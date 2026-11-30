@@ -19,6 +19,10 @@ _TerminalRun = tuple[_RunStamp, float]
 _MAX_OBSERVATION_AGE_SECONDS = 60.0
 
 
+class _RunMetadataDenied(Exception):
+    """The canonical discovery would skip this inaccessible candidate."""
+
+
 def _file_stamp(info: os.stat_result) -> _FileStamp | None:
     if not stat.S_ISREG(info.st_mode) or not info.st_ino:
         return None
@@ -29,8 +33,14 @@ def _readable_stamp(path: Path) -> _RunStamp | None:
     observed_ns = time.time_ns()
     try:
         stamp = _file_stamp(path.stat())
-        if stamp is None:
-            return None
+    except PermissionError as exc:
+        # Path.glob ignores a candidate denied at its existence check.
+        raise _RunMetadataDenied from exc
+    except OSError:
+        return None
+    if stamp is None:
+        return None
+    try:
         # A successful open checks read access even if file metadata is public.
         with path.open("rb") as stream:
             fd = stream.fileno()
@@ -91,7 +101,7 @@ class InspectorRunDiscovery:
             return [], terminal
         try:
             entries = os.scandir(root)
-        except (FileNotFoundError, NotADirectoryError):
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
             return [], terminal
         with entries:
             for entry in entries:
@@ -99,9 +109,12 @@ class InspectorRunDiscovery:
                 try:
                     if not entry.is_dir():
                         continue
+                except PermissionError:
+                    # Path.glob stops scanning this directory in this case.
+                    break
                 except OSError:
-                    # Let the canonical reader classify this entry.
-                    pass
+                    if not path.parent.is_dir():
+                        continue
                 try:
                     cached = previous.get(entry.name)
                     stamp = _readable_stamp(path)
@@ -125,7 +138,7 @@ class InspectorRunDiscovery:
                         terminal[entry.name] = (stamp, now)
                         if cached is None:
                             new_slots -= 1
-                except (FileNotFoundError, NotADirectoryError):
+                except (FileNotFoundError, NotADirectoryError, _RunMetadataDenied):
                     # Publication and removal can race the scan. A later pass
                     # observes the current directory and never reuses this entry.
                     continue

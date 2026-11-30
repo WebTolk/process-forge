@@ -248,12 +248,14 @@ def test_race_with_replacement_does_not_record_a_terminal_observation(
     assert run_reads == Counter([path])
 
 
-def test_inaccessible_document_invalidates_cached_observation(
+def test_denied_metadata_excludes_only_that_run_and_drops_its_observation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
+    sibling = _write_run(tmp_path, "sibling", "open")
     discovery = InspectorRunDiscovery()
-    assert discovery.active_run_ids(tmp_path) == []
+    _settle_headers()
+    assert discovery.active_run_ids(tmp_path) == ["sibling"]
     stat = Path.stat
 
     def unavailable(file: Path, *args: Any, **kwargs: Any) -> os.stat_result:
@@ -263,12 +265,12 @@ def test_inaccessible_document_invalidates_cached_observation(
 
     with monkeypatch.context() as scoped:
         scoped.setattr(Path, "stat", unavailable)
-        with pytest.raises(PermissionError, match="run metadata unavailable"):
-            discovery.active_run_ids(tmp_path)
+        assert RunTaskInputReader().active_run_ids(tmp_path) == ["sibling"]
+        assert discovery.active_run_ids(tmp_path) == ["sibling"]
 
     run_reads.clear()
-    assert discovery.active_run_ids(tmp_path) == []
-    assert run_reads == Counter([path])
+    assert discovery.active_run_ids(tmp_path) == ["sibling"]
+    assert run_reads == Counter([path, sibling])
 
 
 def test_missing_file_identity_reverts_to_a_live_read(
