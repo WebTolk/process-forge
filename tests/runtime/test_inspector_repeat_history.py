@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,8 @@ def test_native_inspector_repeats_and_recovers(tmp_path: Path) -> None:
     protected = capture_worker(fixture, work)
     original = {path: path.read_bytes() for path in protected}
     add_closed_runs(fixture.project, 0, 3)
+    if sys.platform == "linux":
+        time.sleep(0.075)
     inspector = Inspector(fixture.workplace, fixture.project)
 
     cold = measured_pass(inspector, fixture.project)

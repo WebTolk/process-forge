@@ -6,12 +6,12 @@ import os
 import stat
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from ..common.file_change_time import file_change_time
+from ..common.file_change_time import file_change_time, settled_file_change_time
 from ..project.metadata import ProjectMetadataReader
 from .collection import (
     _CAPTURE_READ_ERRORS,
@@ -38,6 +38,7 @@ class _ProofFile:
     stamp: _FileStamp
     change_time: int | None
     raw: bytes
+    reusable_change_time: bool = field(compare=False)
 
 
 def _is_reparse_point(info: os.stat_result) -> bool:
@@ -61,6 +62,7 @@ def _file_stamp(info: os.stat_result) -> _FileStamp:
 def _read_proof(
     path: Path, stamp: _FileStamp, previous: _ProofFile | None = None
 ) -> _ProofFile:
+    observed_ns = time.time_ns()
     with path.open("rb") as stream:
         fd = stream.fileno()
         opened = os.fstat(fd)
@@ -70,6 +72,7 @@ def _read_proof(
         if (
             previous is not None
             and changed is not None
+            and previous.reusable_change_time
             and previous.stamp == stamp
             and previous.change_time == changed
         ):
@@ -84,7 +87,8 @@ def _read_proof(
                 raise ValueError("capture_proof_changed")
     if len(raw) != stamp[2] or _file_stamp(path.lstat()) != stamp:
         raise ValueError("capture_proof_changed")
-    return _ProofFile(path, stamp, changed, raw)
+    reusable = changed is not None and settled_file_change_time(changed, observed_ns)
+    return _ProofFile(path, stamp, changed, raw, reusable)
 
 
 def _proof_directories(project: Path, files: list[_ProofFile]) -> tuple[Path, ...]:
@@ -107,24 +111,26 @@ class _MemoEntry:
     byte_count: int
     verified_at: float
 
-    def proofs_match(self, *, check_bytes: bool = False) -> bool:
+    def revalidate(self, *, check_bytes: bool = False) -> _MemoEntry | None:
         # Check each shared ancestor before opening the known proof files. The
         # full reader already resolved these paths within the correct roots.
         for directory in self.directories:
             info = directory.lstat()
             if not stat.S_ISDIR(info.st_mode) or _is_reparse_point(info):
-                return False
+                return None
         # A current open still checks read access. On filesystems without a
         # usable change time we compare exact bytes on every observation.
+        files: list[_ProofFile] = []
         for previous in self.files:
             stamp = _file_stamp(previous.path.lstat())
+            if stamp != previous.stamp:
+                return None
             candidate = None if check_bytes else previous
-            if (
-                stamp != previous.stamp
-                or _read_proof(previous.path, stamp, candidate) != previous
-            ):
-                return False
-        return True
+            current = _read_proof(previous.path, stamp, candidate)
+            if current != previous:
+                return None
+            files.append(current)
+        return replace(self, files=tuple(files))
 
 
 class InspectorCaptureMemo:
@@ -157,12 +163,15 @@ class InspectorCaptureMemo:
 
             project_id = ProjectMetadataReader(project).project_id()
             if (
-                entry is None
-                or entry.selection != selection
-                or entry.project_id != project_id
-                or time.monotonic() - entry.verified_at >= _MAX_METADATA_AGE_SECONDS
-                or not entry.proofs_match()
+                entry is not None
+                and entry.selection == selection
+                and entry.project_id == project_id
+                and time.monotonic() - entry.verified_at < _MAX_METADATA_AGE_SECONDS
             ):
+                entry = entry.revalidate()
+            else:
+                entry = None
+            if entry is None:
                 entry = self._verify(project, project_id, selection)
                 if entry is None:
                     return None
@@ -214,4 +223,4 @@ class InspectorCaptureMemo:
             sum(len(proof.raw) for proof in files),
             time.monotonic(),
         )
-        return entry if entry.proofs_match(check_bytes=True) else None
+        return entry.revalidate(check_bytes=True)

@@ -5,6 +5,21 @@ from __future__ import annotations
 import os
 import sys
 
+_NANOSECONDS_PER_SECOND = 1_000_000_000
+_POSIX_TIMESTAMP_GUARD_NS = 50_000_000
+
+
+def settled_file_change_time(change_time: int, observed_ns: int) -> bool:
+    if sys.platform == "win32":
+        return True
+    # POSIX ctime can reflect a coarse kernel clock. Treat a very recent
+    # timestamp as unstable and always read through whole-second timestamps.
+    return (
+        change_time % _NANOSECONDS_PER_SECOND != 0
+        and change_time <= observed_ns - _POSIX_TIMESTAMP_GUARD_NS
+    )
+
+
 if sys.platform == "win32":
     import ctypes
     import msvcrt

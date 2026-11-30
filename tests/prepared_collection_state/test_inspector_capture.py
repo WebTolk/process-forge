@@ -88,6 +88,19 @@ def test_identical_replacement_requires_verification(captured, verifications):
     assert verifications == [1, 1]
 
 
+def test_unsettled_timestamp_requires_current_proof_bytes(captured, monkeypatch):
+    monkeypatch.setattr(inspector_capture, "file_change_time", lambda *_: 1)
+    monkeypatch.setattr(inspector_capture, "settled_file_change_time", lambda *_: False)
+    memo = inspector_capture.InspectorCaptureMemo()
+    assert observe(memo, captured) is not None
+    receipt = captured["receipt_path"]
+    before = receipt.stat()
+    original = receipt.read_bytes()
+    receipt.write_bytes(b"!" + original[1:])
+    os.utime(receipt, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert observe(memo, captured) is None
+
+
 def test_redirected_attempt_directory_cannot_reuse_proof(captured):
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)

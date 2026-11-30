@@ -9,7 +9,7 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 
-from ..common.file_change_time import file_change_time
+from ..common.file_change_time import file_change_time, settled_file_change_time
 from ..process_execution import TERMINAL_RUN_STATUSES
 from .consistency import RunTaskInputReader
 
@@ -26,6 +26,7 @@ def _file_stamp(info: os.stat_result) -> _FileStamp | None:
 
 
 def _readable_stamp(path: Path) -> _RunStamp | None:
+    observed_ns = time.time_ns()
     try:
         stamp = _file_stamp(path.stat())
         if stamp is None:
@@ -37,7 +38,9 @@ def _readable_stamp(path: Path) -> _RunStamp | None:
             if _file_stamp(opened) != stamp:
                 return None
             changed = file_change_time(fd, opened)
-            return (stamp, changed) if changed is not None else None
+            if changed is not None and settled_file_change_time(changed, observed_ns):
+                return stamp, changed
+            return None
     except OSError:
         # Use the same read and error behavior as explicit discovery.
         return None
