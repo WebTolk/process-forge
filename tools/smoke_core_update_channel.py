@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import platform
+import platform as host_info
 import subprocess
 import sys
 import zipfile
@@ -147,13 +147,13 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    def stage(
+    def refresh(
         label: str,
         selected_version: str,
         kind: str = "processforge_core",
         *,
         legacy: bool = False,
-    ) -> tuple[str, Path]:
+    ) -> dict[str, Any]:
         feed = {
             "schema_version": 1,
             "product": {"id": "processforge"},
@@ -192,17 +192,22 @@ def main() -> None:
             workplace,
             *(() if legacy else ("--core-root", channel)),
         )
-        cache = json.loads((workplace / "runtime/update/candidates.json").read_bytes())
+        return json.loads((workplace / "runtime/update/candidates.json").read_bytes())
+
+    def stage(
+        label: str, selected_version: str, *, legacy: bool = False
+    ) -> tuple[str, Path]:
+        cache = refresh(label, selected_version, legacy=legacy)
         [candidate] = cache["candidates"]
         assert candidate["installed_version"] == PUBLIC_VERSION
-        assert candidate["subject"]["type"] == kind
+        assert candidate["subject"]["type"] == "processforge_core"
         assert candidate["subject"]["id"] == "processforge"
         assert candidate["available_version"] == selected_version
         assert candidate["sha256"] == args.sha256
         ident = candidate["id"]
         run(
             label + "-stage",
-            entry,
+            published_client if legacy else client,
             "update",
             "stage",
             "--candidate",
@@ -216,23 +221,35 @@ def main() -> None:
         assert sha256(staged.read_bytes()) == args.sha256
         return ident, staged
 
-    for label, advertised, kind in (
-        ("wrong-version", version + ".99", "processforge_core"),
-        ("wrong-type", version, "process_package"),
+    registered = yaml.safe_load(source.read_bytes())
+    for label, local_type, remote_type in (
+        ("wrong-type", "processforge_distribution", "process_package"),
+        ("package-site", "process_package", "processforge_core"),
     ):
-        ident, _ = stage(label, advertised, kind)
-        run(
-            label,
-            client,
-            "update",
-            "verify",
-            "--candidate",
-            ident,
-            "--workplace",
-            workplace,
-            expected=1,
+        source.write_text(
+            yaml.safe_dump({**registered, "type": local_type}), encoding="utf-8"
         )
+        cache = refresh(label, version, remote_type)
+        assert cache["candidates"] == []
+        assert [row["reason"] for row in cache["conflicts"]] == [
+            "Core update source subject mismatch"
+        ]
         assert snapshot(channel) == initial
+    source.write_text(yaml.safe_dump(registered), encoding="utf-8")
+    wrong_version = version.split("-")[0].split("+")[0] + "-qualification.99"
+    ident, _ = stage("wrong-version", wrong_version)
+    run(
+        "wrong-version",
+        client,
+        "update",
+        "verify",
+        "--candidate",
+        ident,
+        "--workplace",
+        workplace,
+        expected=1,
+    )
+    assert snapshot(channel) == initial
 
     old_id, _ = stage("published", version, legacy=True)
     old_result = run(
@@ -255,7 +272,7 @@ def main() -> None:
     with staged.open("ab") as handle:
         handle.write(b"damaged staging")
     result = run("corrupt", client, *apply, "--confirm", expected=1)
-    assert "sha256 mismatch" in result and snapshot(channel) == initial
+    assert "archive_checksum_mismatch" in result and snapshot(channel) == initial
     ident, staged = stage("restaged", version)
     assert ident == selection[1]
 
@@ -356,7 +373,7 @@ def main() -> None:
     assert cache["candidates"] == [] and cache["conflicts"] == []
     assert retained.read_bytes() == b"keep workplace data"
     evidence = {
-        "os": platform.platform(),
+        "os": host_info.platform(),
         "python": sys.version,
         "predecessor_sha256": PUBLIC_SHA256,
         "source_commit": args.commit,
