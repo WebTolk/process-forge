@@ -11,7 +11,7 @@ from ..resources.snapshot import WorkspacePathReferenceReader
 from .documents import UpdateDocumentReader
 from .sites import UpdateSitePolicy
 from .source_contracts import UPDATE_SUBJECT_TYPES, UpdateSourceContractPolicy
-from .update import CoreUpdateError, installed_manifest
+from .update import CoreUpdateError, installed_manifest, manifest_file_map, sha256_bytes
 
 
 class UpdateRegistryReader:
@@ -71,10 +71,34 @@ class UpdateRegistryReader:
                 ):
                     sites.append(source)
         if not sites:
-            source_path = core_root / "updates" / "processforge-update-index.yaml"
-            if not source_path.is_file():
-                return None
-            index = self.documents.yaml(source_path)
+            relative_path = "updates/processforge-update-index.yaml"
+            source_path = core_root / relative_path
+            if manifest is None:
+                if not source_path.is_file():
+                    return None
+                index = self.documents.yaml(source_path)
+            else:
+                entry = manifest_file_map(manifest).get(relative_path)
+                if entry is None:
+                    raise ValueError("installed Core does not own its update index")
+                size = entry.get("size")
+                if type(size) is not int or size < 0:
+                    raise ValueError("invalid installed Core update index size")
+                try:
+                    with source_path.open("rb") as stream:
+                        contents = stream.read(size + 1)
+                except OSError as error:
+                    raise ValueError(
+                        "cannot read installed Core update index"
+                    ) from error
+                if (
+                    len(contents) != size
+                    or sha256_bytes(contents) != entry["sha256"]
+                ):
+                    raise ValueError(
+                        "installed Core update index differs from its manifest"
+                    )
+                index = self.documents.text(contents.decode("utf-8"))
             product = index.get("product")
             if not isinstance(product, dict) or product.get("id") != "processforge":
                 raise ValueError("invalid installed Core update index")

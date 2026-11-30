@@ -23,11 +23,13 @@ from .journal_scan import _check_links
 from .project_event_owner import INERT_LEGACY_PROJECT_TEMPLATE
 from .release_sources import ReleaseSourcePolicy
 from .update import (
+    CORE_CLI_ENTRIES,
     CORE_MANIFEST_NAME,
     CoreUpdateError,
     _build_plan,
     apply_workplace_migration,
     manifest_file_map,
+    require_core_release_version,
 )
 
 _LEGACY_PROJECT_MANIFEST = ".pf/process-forge.yaml"
@@ -508,6 +510,8 @@ def apply_file_update(
         frozen = _freeze_update_archive(archive_raw, {"new_manifest": new})
         if frozen.manifest != controls["new-manifest"]:
             refuse()
+        if CORE_CLI_ENTRIES.issubset(frozen.payload):
+            require_core_release_version(frozen.payload.get("VERSION"), new.get("version"))
         old_files, new_files = manifest_file_map(old), manifest_file_map(new)
         common = old_files.keys() & new_files.keys()
         changed, restored = set(plan["changed"]), set(plan["restored"])

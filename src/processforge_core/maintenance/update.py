@@ -22,6 +22,7 @@ from ..common.digests import FileDigestReader
 
 _file_digests = FileDigestReader()
 CORE_MANIFEST_NAME = "processforge-core.manifest.json"
+CORE_CLI_ENTRIES = frozenset({"bin/pf.py", "tools/processforge.py"})
 CORE_MANIFEST_SCHEMA_VERSION = 1
 WORKPLACE_MIGRATION_KIND = "processforge.workplace_migration"
 
@@ -230,8 +231,21 @@ def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
     return data
 
 
+def require_core_release_version(raw_version: bytes | None, manifest_version: object) -> None:
+    """Require the public CLI's VERSION file to identify the same Core release."""
+    if raw_version is None:
+        raise CoreUpdateError("core_version_mismatch", "Core release has no VERSION")
+    try:
+        version = raw_version.decode("utf-8").strip()
+    except UnicodeDecodeError as error:
+        raise CoreUpdateError("core_version_mismatch", "Core VERSION is not UTF-8") from error
+    if not version or version != manifest_version:
+        raise CoreUpdateError("core_version_mismatch", "Core VERSION and manifest differ")
+
+
 def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> None:
     new_files = manifest_file_map(manifest)
+    version_file = None
     try:
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
@@ -240,12 +254,17 @@ def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> No
                     raise CoreUpdateError(
                         "archive_file_missing", f"archive file missing: {relative_path}"
                     )
-                actual = sha256_bytes(archive.read(relative_path))
+                payload = archive.read(relative_path)
+                if relative_path == "VERSION":
+                    version_file = payload
+                actual = sha256_bytes(payload)
                 if actual != entry["sha256"]:
                     raise CoreUpdateError(
                         "archive_checksum_mismatch",
                         f"archive file sha256 mismatch: {relative_path}",
                     )
+            if CORE_CLI_ENTRIES.issubset(new_files):
+                require_core_release_version(version_file, manifest.get("version"))
             for name in names:
                 if name.endswith("/"):
                     continue

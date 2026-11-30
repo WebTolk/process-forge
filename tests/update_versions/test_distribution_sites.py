@@ -8,7 +8,11 @@ import unittest
 from pathlib import Path
 
 from processforge_core.maintenance.registries import UpdateRegistryReader
-from processforge_core.maintenance.update import CORE_MANIFEST_NAME, make_core_manifest
+from processforge_core.maintenance.update import (
+    CORE_MANIFEST_NAME,
+    make_core_manifest,
+    sha256_bytes,
+)
 
 
 class DistributionSitesTest(unittest.TestCase):
@@ -36,7 +40,18 @@ class DistributionSitesTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        manifest = make_core_manifest(version="1.3.1", source={}, files=[])
+        contents = self.index.read_bytes()
+        manifest = make_core_manifest(
+            version="1.3.1",
+            source={},
+            files=[
+                {
+                    "relative_path": self.index.relative_to(self.core).as_posix(),
+                    "size": len(contents),
+                    "sha256": sha256_bytes(contents),
+                }
+            ],
+        )
         (self.core / CORE_MANIFEST_NAME).write_text(
             json.dumps(manifest), encoding="utf-8"
         )
@@ -51,6 +66,7 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(record["data"]["update_sites"], [self.source])
 
     def test_explicit_disabled_mirror_replaces_distribution_source(self) -> None:
+        self.index.write_text("modified index", encoding="utf-8")
         mirror = {
             **self.source,
             "id": "operator-mirror",
@@ -109,3 +125,35 @@ class DistributionSitesTest(unittest.TestCase):
         (self.core / CORE_MANIFEST_NAME).unlink()
         with self.assertRaisesRegex(ValueError, "no installed manifest"):
             other.entities(self.workplace, core_root=self.core)
+
+    def test_separately_selected_core_refuses_changed_index(self) -> None:
+        other = UpdateRegistryReader(self.core.parent / "another-core")
+        original = self.index.read_bytes()
+        for contents in (original.replace(b"feed.json", b"test.json"), original + b" "):
+            with self.subTest(size=len(contents)):
+                self.index.write_bytes(contents)
+                with self.assertRaisesRegex(ValueError, "differs from its manifest"):
+                    other.entities(self.workplace, core_root=self.core)
+
+    def test_separately_selected_core_requires_owned_index(self) -> None:
+        manifest = make_core_manifest(version="1.3.1", source={}, files=[])
+        (self.core / CORE_MANIFEST_NAME).write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ValueError, "does not own its update index"):
+            self.reader.entities(self.workplace, core_root=self.core)
+
+    def test_matching_hash_requires_matching_recorded_size(self) -> None:
+        manifest_path = self.core / CORE_MANIFEST_NAME
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["files"][0]["size"] += 1
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "differs from its manifest"):
+            self.reader.entities(self.workplace, core_root=self.core)
+
+    def test_source_checkout_without_manifest_reads_its_index(self) -> None:
+        (self.core / CORE_MANIFEST_NAME).unlink()
+        (self.core / "VERSION").write_text("1.3.1", encoding="utf-8")
+        (record,) = self.reader.entities(self.workplace)
+        self.assertEqual(record["version"], "1.3.1")
+        self.assertEqual(record["data"]["update_sites"], [self.source])

@@ -29,6 +29,7 @@ from .update import (
     CORE_MANIFEST_NAME,
     CoreUpdateError,
     installed_manifest,
+    require_core_release_version,
     require_installed_version,
 )
 from .versions import UpdateVersionSelectionPolicy
@@ -102,12 +103,9 @@ def _verified_archive(archive: Path, candidate: dict[str, Any]) -> tuple[bytes, 
                     )
         # The native verifier checks the seal, checksum inventory and every payload.
         build = _freeze_update_archive(raw, {"new_manifest": manifest})
-        if build.payload["VERSION"].decode("utf-8").strip() != manifest["version"]:
-            raise CoreUpdateError(
-                "core_version_mismatch", "Core VERSION and manifest differ"
-            )
         if "tools/processforge.py" not in build.payload:
             raise CoreUpdateError("archive_invalid", "Core CLI is missing")
+        require_core_release_version(build.payload.get("VERSION"), manifest["version"])
     except (
         KeyError,
         OSError,

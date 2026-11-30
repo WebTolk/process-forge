@@ -352,6 +352,52 @@ def test_core_update_refuses_stale_channel_baseline(
     fixture.assert_no_apply(before)
 
 
+@pytest.mark.parametrize("version_file", [b"1.3.1\n", b"\xff", None])
+def test_distribution_version_matches_manifest_on_both_routes(
+    sealed: Any, fixture: Harness, version_file: bytes | None
+) -> None:
+    native = sealed["native"]
+    payload = {
+        path: (ROOT / path).read_bytes()
+        for path in (native.LEAF, "bin/pf.py", "tools/processforge.py")
+    }
+    payload[native.INVENTORY] = b""
+    if version_file is not None:
+        payload["VERSION"] = version_file
+    release = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    fixture.archive.write_bytes(archive_bytes(release))
+    before = fixture.snapshot()
+    for operation in ("plan", "apply"):
+        command = [
+            sys.executable, "-I", "-B", str(fixture.manager / "bin/pf.py"),
+            "core-update", operation, "--core-root", str(fixture.target),
+            "--archive", str(fixture.archive),
+        ]
+        if operation == "apply":
+            command.append("--confirm")
+        result = subprocess.run(command, cwd=fixture.root, capture_output=True, timeout=30)
+        assert result.returncode == 1, (result.stdout, result.stderr)
+        assert json.loads(result.stdout)["error"]["code"] == "core_version_mismatch"
+        fixture.assert_no_apply(before)
+    result = fixture.run("""
+        import hashlib
+        from processforge_core.maintenance.core_candidate import verify_core_candidate
+        try:
+            verify_core_candidate(archive, {
+                "subject": {"type": "processforge_core", "id": "processforge"},
+                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+                "available_version": "2.0.0",
+            })
+        except CoreUpdateError as error:
+            emit({"code": error.code})
+        else:
+            emit({"code": "accepted"})
+    """)
+    assert result["code"] == "core_version_mismatch"
+
+
 @pytest.mark.parametrize("locally_modified", [False, True])
 def test_removed_owned_file_becomes_directory(
     fixture: Harness, sealed: Any, locally_modified: bool
