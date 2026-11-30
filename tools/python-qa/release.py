@@ -41,7 +41,9 @@ def _checks(directory: Path) -> dict[str, tuple[str, ...]]:
         "docstrings": ("--output-format", "json", "."),
         "typecheck": (
             "--explicit-package-bases",
-            "--follow-imports=silent",
+            # Check the explicit roots once, even when a script also imports
+            # a sibling by its standalone module name.
+            "--follow-imports=skip",
             "--cache-dir",
             str(directory / "mypy-cache"),
             "bin",
