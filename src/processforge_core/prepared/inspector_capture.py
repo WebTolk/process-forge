@@ -69,9 +69,12 @@ def _read_proof(
         if _file_stamp(opened) != stamp:
             raise ValueError("capture_proof_changed")
         changed = file_change_time(fd, opened)
+        reusable = changed is not None and settled_file_change_time(
+            changed, observed_ns
+        )
         if (
             previous is not None
-            and changed is not None
+            and reusable
             and previous.reusable_change_time
             and previous.stamp == stamp
             and previous.change_time == changed
@@ -87,7 +90,6 @@ def _read_proof(
                 raise ValueError("capture_proof_changed")
     if len(raw) != stamp[2] or _file_stamp(path.lstat()) != stamp:
         raise ValueError("capture_proof_changed")
-    reusable = changed is not None and settled_file_change_time(changed, observed_ns)
     return _ProofFile(path, stamp, changed, raw, reusable)
 
 

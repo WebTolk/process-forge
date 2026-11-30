@@ -7,9 +7,11 @@ import shutil
 import subprocess
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from processforge_core.common import file_change_time as change_clock
 from processforge_core.prepared import collection, inspector_capture
 
 from .test_capture_reader import captured as captured
@@ -88,11 +90,18 @@ def test_identical_replacement_requires_verification(captured, verifications):
     assert verifications == [1, 1]
 
 
-def test_unsettled_timestamp_requires_current_proof_bytes(captured, monkeypatch):
-    monkeypatch.setattr(inspector_capture, "file_change_time", lambda *_: 1)
-    monkeypatch.setattr(inspector_capture, "settled_file_change_time", lambda *_: False)
+@pytest.mark.parametrize("first_age_ms", [1, 100])
+def test_unsettled_timestamp_requires_current_proof_bytes(
+    captured, monkeypatch, first_age_ms
+):
+    stamp = 1_700_000_000_012_345_678
+    observed = stamp + first_age_ms * 1_000_000
+    monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(inspector_capture, "file_change_time", lambda *_: stamp)
+    monkeypatch.setattr(inspector_capture.time, "time_ns", lambda: observed)
     memo = inspector_capture.InspectorCaptureMemo()
     assert observe(memo, captured) is not None
+    observed = stamp + 10_000_000
     receipt = captured["receipt_path"]
     before = receipt.stat()
     original = receipt.read_bytes()

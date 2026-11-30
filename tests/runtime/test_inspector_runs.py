@@ -8,10 +8,12 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from processforge_core.common import file_change_time as change_clock
 from processforge_core.maintenance.temporary_disposal import atomic_staging
 from processforge_core.work import inspector_runs
 from processforge_core.work.consistency import RunTaskInputReader
@@ -164,10 +166,19 @@ def test_terminal_observation_expires_even_when_metadata_matches(
     assert run_reads == Counter([path])
 
 
+@pytest.mark.parametrize("same_tick", [False, True])
 def test_in_place_change_with_restored_mtime_is_seen(
-    tmp_path: Path, run_reads: Counter[Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_reads: Counter[Path],
+    same_tick: bool,
 ) -> None:
     path = _write_run(tmp_path, "edited", "failed")
+    if same_tick:
+        stamp = 1_700_000_000_012_345_678
+        monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="linux"))
+        monkeypatch.setattr(inspector_runs, "file_change_time", lambda *_: stamp)
+        monkeypatch.setattr(inspector_runs.time, "time_ns", lambda: stamp + 1_000_000)
     discovery = InspectorRunDiscovery()
     assert discovery.active_run_ids(tmp_path) == []
     before = path.stat()

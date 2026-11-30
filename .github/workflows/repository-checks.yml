@@ -390,7 +390,7 @@ jobs:
   runtime-public-event-reads:
     name: Runtime public event reads (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
