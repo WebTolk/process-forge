@@ -51,6 +51,10 @@ When the installed client is 1.3.1, its channel verifier can reject the Core ZIP
 with `artifact subject id mismatch`. Check the target archive against the
 official release digest and use the explicit archive procedure below.
 
+When upgrading to 1.3.1 itself, the channel command checks the installed
+version before starting the installer. Keep other Core writers stopped until the
+update finishes. The updated installer also checks the version under its write lock.
+
 Do not unpack a release over a project's `.pf/`. Back up the installation and
 its mutable data. In Garage, the operator stops PF and other writers before
 replacement and restarts the intended version after validation. In Forge,
