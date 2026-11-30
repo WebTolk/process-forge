@@ -41,10 +41,12 @@ UPDATE_SOURCE_LOCAL_KEYS = [
 
 class UpdateSitePolicy:
     @staticmethod
-    def core_subject(subject: dict[str, Any]) -> bool:
+    def core_subject(subject: object) -> bool:
         """Recognize the registered distribution and its release-channel identity."""
-        return subject.get("id") == "processforge" and subject.get("type") in (
-            "processforge_distribution", "processforge_core"
+        return (
+            isinstance(subject, dict)
+            and subject.get("id") == "processforge"
+            and subject.get("type") in ("processforge_distribution", "processforge_core")
         )
 
     def core_candidate_site(self, candidate: dict[str, Any]) -> bool:

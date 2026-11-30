@@ -24,6 +24,7 @@ from pf_native_control import (
     parse_manifest,
 )
 
+from .sites import UpdateSitePolicy
 from .update import (
     CORE_MANIFEST_NAME,
     CoreUpdateError,
@@ -43,12 +44,7 @@ _ISOLATED_CLI = (
 
 
 def _verified_archive(archive: Path, candidate: dict[str, Any]) -> tuple[bytes, Build]:
-    subject = candidate.get("subject")
-    if (
-        not isinstance(subject, dict)
-        or subject.get("type") not in ("processforge_core", "processforge_distribution")
-        or subject.get("id") != "processforge"
-    ):
+    if not UpdateSitePolicy.core_subject(candidate.get("subject")):
         raise CoreUpdateError(
             "core_subject_mismatch", "expected the ProcessForge Core subject"
         )
