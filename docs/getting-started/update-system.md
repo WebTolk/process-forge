@@ -7,7 +7,10 @@ agents must not update Core or repair optional infrastructure as a task workarou
 
 ## Discover and review an update
 
-The unified updater discovers servers and candidates, stages an artifact,
+On a fresh Workplace, candidate refresh uses the Update URL declared by the
+installed Core. To check a different installation, pass its directory to
+`update candidates refresh --core-root` and use that same directory for
+`update verify` and `update apply`. The unified updater discovers candidates, stages an artifact,
 verifies it, and applies supported file-based updates after explicit confirmation:
 
 ```bash
@@ -54,6 +57,7 @@ replacement and restarts the intended version after validation. In Forge,
 the updater owns that lifecycle for the single PF executor. File-only Garage
 needs no service installation.
 
+For a ZIP supplied by the operator, the explicit archive procedure runs offline.
 Extract the verified target archive outside the installed Core. Run the
 following commands from that extracted distribution, retaining the original ZIP.
 Inspect conflicts and the declared Workplace migration before apply:

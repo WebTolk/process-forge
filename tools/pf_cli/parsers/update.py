@@ -147,6 +147,7 @@ class UpdateCommandParser:
         update_verify = update_sub.add_parser("verify", help="Verify a staged update candidate.")
         update_verify.add_argument("--workplace", required=True, help="Workplace root path or workplace.yaml.")
         update_verify.add_argument("--candidate", required=True, help="Candidate id.")
+        update_verify.add_argument("--core-root", help="Check a Core candidate against this installation's update site.")
         update_verify.set_defaults(func=self._update_verify)
         update_apply = update_sub.add_parser("apply", help="Apply a staged update candidate.")
         update_apply.add_argument("--workplace", required=True, help="Workplace root path or workplace.yaml.")

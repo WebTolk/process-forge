@@ -15658,7 +15658,9 @@ def command_update_sources(args: argparse.Namespace) -> int:
     return command_update_bootstrap_source_list(args)
 
 
-def build_installed_update_sites(workplace_root: Path) -> tuple[dict[str, Any], list[Check]]:
+def build_installed_update_sites(
+    workplace_root: Path, *, core_root: Path | None = None
+) -> tuple[dict[str, Any], list[Check]]:
     checks: list[Check] = []
     overrides_path = _update_document_reader.overrides_path(workplace_root)
     if overrides_path.is_file():
@@ -15666,7 +15668,12 @@ def build_installed_update_sites(workplace_root: Path) -> tuple[dict[str, Any], 
     overrides = _update_registry_reader.overrides(workplace_root)
     installed_versions = _update_registry_reader.installed_versions(workplace_root)
     sites: list[dict[str, Any]] = []
-    for record in _update_registry_reader.entities(workplace_root):
+    try:
+        records = _update_registry_reader.entities(workplace_root, core_root=core_root)
+    except (ValueError, OSError):
+        checks.append(check("FAIL", "unable to read configured update sources"))
+        records = []
+    for record in records:
         installed_version = installed_versions.get((record["type"], record["id"]), record["version"])
         data = record["data"]
         update_sites = data.get("update_sites")
@@ -15872,7 +15879,9 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
 def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     channel = args.channel
-    derived, checks = build_installed_update_sites(workplace_root)
+    selected_core = getattr(args, "core_root", None)
+    target = Path(selected_core or ROOT).expanduser()
+    derived, checks = build_installed_update_sites(workplace_root, core_root=target)
     failures = [item for item in checks if item.level == "FAIL"]
     if failures:
         print_checks(checks)
@@ -15902,7 +15911,6 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         if _update_site_policy.core_subject(subject):
             from processforge_core.maintenance.update import CoreUpdateError, installed_manifest
 
-            target = Path(getattr(args, "core_root", None) or ROOT).expanduser()
             try:
                 manifest = installed_manifest(target)
             except (CoreUpdateError, OSError) as error:
@@ -15910,7 +15918,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
                 return 1
             if manifest:
                 installed_version = manifest["version"]
-            elif getattr(args, "core_root", None):
+            elif selected_core:
                 print("FAIL: selected Core has no installed manifest")
                 return 1
         source_policy = _update_site_policy.policy(source, installed_subject)
@@ -16215,15 +16223,20 @@ def command_update_verify(args: argparse.Namespace, *, persist_record: bool = Tr
     if not candidate or not record:
         print(f"FAIL: staged candidate not found: {args.candidate}")
         return 1
-    return _verify_staged_update(workplace_root, candidate, record, persist_record=persist_record)
+    return _verify_staged_update(
+        workplace_root, candidate, record, persist_record=persist_record,
+        core_root=Path(getattr(args, "core_root", None) or ROOT).expanduser(),
+    )
 
 
-def _check_core_update_source(workplace_root: Path, candidate: dict[str, Any]) -> None:
+def _check_core_update_source(
+    workplace_root: Path, candidate: dict[str, Any], core_root: Path
+) -> None:
     """Bind the channel release to the operator's enabled distribution source."""
     subject = candidate.get("subject") or {}
     if not _update_site_policy.core_subject(subject) or not _update_site_policy.core_candidate_site(candidate):
         raise ValueError("Core update source subject mismatch")
-    sites, checks = build_installed_update_sites(workplace_root)
+    sites, checks = build_installed_update_sites(workplace_root, core_root=core_root)
     matches = [
         site for site in sites["sites"]
         if site["site_id"] == candidate["site_id"]
@@ -16241,7 +16254,8 @@ def _check_core_update_source(workplace_root: Path, candidate: dict[str, Any]) -
 
 
 def _verify_staged_update(
-    workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any], *, persist_record: bool
+    workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any],
+    *, persist_record: bool, core_root: Path,
 ) -> int:
     artifact_info = record.get("artifact") if isinstance(record.get("artifact"), dict) else {}
     artifact_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(artifact_info.get("path") or "")))
@@ -16254,7 +16268,7 @@ def _verify_staged_update(
         from processforge_core.maintenance.update import CoreUpdateError
 
         try:
-            _check_core_update_source(workplace_root, candidate)
+            _check_core_update_source(workplace_root, candidate, core_root)
             verify_core_candidate(artifact_path, candidate)
         except ValueError as error:
             print(f"FAIL: {error}")
@@ -16425,11 +16439,13 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
         from processforge_core.maintenance.core_candidate import apply_core_candidate
         from processforge_core.maintenance.update import CoreUpdateError
 
-        _check_core_update_source(workplace_root, candidate)
+        target = Path(core_root or ROOT).expanduser()
+        _check_core_update_source(workplace_root, candidate, target)
+
         def install_core() -> int:
             try:
                 return apply_core_candidate(
-                    artifact_path, candidate, Path(core_root or ROOT), workplace_root,
+                    artifact_path, candidate, target, workplace_root,
                     dry_run=args.dry_run, manage_runtime=manage_runtime,
                 )
             except CoreUpdateError as error:
@@ -16441,7 +16457,7 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
         print("FAIL: --core-root and --manage-runtime require a Core candidate")
         return 1
     verify_status = _verify_staged_update(
-        workplace_root, candidate, record, persist_record=not args.dry_run
+        workplace_root, candidate, record, persist_record=not args.dry_run, core_root=ROOT
     )
     if verify_status != 0:
         return verify_status
