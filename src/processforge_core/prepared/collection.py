@@ -120,7 +120,7 @@ def _prepared_attempt(
     project: Path,
     reference: _AttemptReference,
     *,
-    read_file: Callable[[Path], bytes] = bounded_read,
+    read_file: Callable[[Path], bytes],
     project_id: str | None = None,
 ) -> _PreparedAttempt | None:
     """Read only current metadata identifying an existing prepared attempt."""
@@ -180,7 +180,7 @@ class CollectionRecoveryStore:
         reference = _attempt_reference(task, state, run_id)
         if reference is None:
             return None
-        prepared = _prepared_attempt(project, reference)
+        prepared = _prepared_attempt(project, reference, read_file=bounded_read)
         if prepared is None:
             return None
         context_id = prepared.identity.get("context_id")
@@ -382,7 +382,9 @@ class CapturedAttemptReader:
             selection = _capture_selection(task, state, run_id)
             if selection is None:
                 return None
-            return self._read(self.project_root.resolve(), selection)
+            return self._read(
+                self.project_root.resolve(), selection, read_file=bounded_read
+            )
         except _CAPTURE_READ_ERRORS:
             return None
 
@@ -391,7 +393,7 @@ class CapturedAttemptReader:
         project: Path,
         selection: _CaptureSelection,
         *,
-        read_file: Callable[[Path], bytes] = bounded_read,
+        read_file: Callable[[Path], bytes],
         project_id: str | None = None,
     ) -> CapturedAttempt | None:
         """Verify historical metadata, without current source or output acceptance."""
