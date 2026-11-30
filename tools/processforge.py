@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal
 from urllib.parse import urlparse
@@ -66,7 +67,6 @@ else:
 
 
 if TYPE_CHECKING:
-    from processforge_core.runtime.codex_catalog import CodexLaunchProfile
     from pf_cli.forge_work import ForgeWorkClient
 
     from processforge_core.configuration import ConfigService, ConfigurationProvider
@@ -80,6 +80,8 @@ if TYPE_CHECKING:
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
     from processforge_core.project.bootstrap_binding import ProjectBootstrapBinding
     from processforge_core.resources.local_search import ResourceSearchIndex
+    from processforge_core.runtime.codex_catalog import CodexLaunchProfile
+    from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.work.resources import WorkResourceService
 
 
@@ -13754,13 +13756,21 @@ def sync_failed_worker_lifecycle(project_root: Path, task: dict[str, Any], state
     _process_event_recorder.emit_process_event(project_root, "task.failed", process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": run_id, "task_id": task_id, "runtime_status": runtime_status, "failure_reason": failure_reason}, correlation_id=f"run-{run_id}")
 
 
-def historical_worker_capture(project_root: Path, run_id: str, task_id: str) -> bool:
+def historical_worker_capture(
+    project_root: Path,
+    run_id: str,
+    task_id: str,
+    *,
+    observations: InspectorObservations | None = None,
+) -> bool:
     from processforge_core.prepared.collection import CapturedAttemptReader
 
     try:
         with worker_run_lifecycle_lock(project_root, run_id, task_id):
             task = _worker_assignment_service.load(project_root, task_id)
             state = load_agent_run_state(project_root, run_id, task_id)
+            if observations is not None:
+                return observations.captured(project_root, task, state, run_id=run_id)
             return CapturedAttemptReader(project_root).read(task, state, run_id=run_id) is not None
     except (OSError, ValueError, RuntimeError, SystemExit):
         # This optional observation cannot turn a failed/missing proof into a
@@ -13829,7 +13839,16 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     profile = _supervisor_input_service.load_supervisor_profile(project_root, getattr(args, "profile", None))
-    run_ids = [safe_id(args.run, "run")] if getattr(args, "run", None) else _run_task_inputs.active_run_ids(project_root)
+    observations = getattr(args, "_inspector_observations", None)
+    if getattr(args, "run", None):
+        run_ids = [safe_id(args.run, "run")]
+    elif observations is not None:
+        run_ids = observations.active_run_ids(project_root)
+    else:
+        run_ids = _run_task_inputs.active_run_ids(project_root)
+    historical_capture = historical_worker_capture
+    if observations is not None:
+        historical_capture = partial(historical_worker_capture, observations=observations)
     started: list[str] = []
     collected: list[str] = []
     skipped: list[str] = []
@@ -13873,7 +13892,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
                     running.append(task_id)
                     running_scopes[task_id] = _context_contract_inputs.assignment_write_scope(task)
                 elif observed_state.get("status") == "completed" and str(task.get("status")) not in {"done", "completed"}:
-                    if historical_worker_capture(project_root, run_id, task_id):
+                    if historical_capture(project_root, run_id, task_id):
                         historical_observed.append(task_id)
                     elif recovery := worker_collection_recovery_required(project_root, run_id, task_id):
                         recovery_required.append(recovery)
@@ -13894,7 +13913,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
                     sync_failed_worker_lifecycle(project_root, task, observed_state)
                     failed.append(task_id)
             elif state.get("status") == "completed" and str(task.get("status")) not in {"done", "completed"}:
-                if historical_worker_capture(project_root, run_id, task_id):
+                if historical_capture(project_root, run_id, task_id):
                     observed.append(task_id)
                     historical_observed.append(task_id)
                 elif recovery := worker_collection_recovery_required(project_root, run_id, task_id):

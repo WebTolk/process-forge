@@ -1,0 +1,257 @@
+"""Automatic Inspector reuse of verified capture only."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+from processforge_core.prepared import collection, inspector_capture
+
+from .test_capture_reader import captured as captured
+from .test_capture_reader import guarded_history
+from .test_verifier import accepted as accepted
+from .test_verifier import rewrite_prepared
+
+
+@pytest.fixture
+def verifications(captured, monkeypatch):
+    calls = []
+    verify = collection.CapturedAttemptReader._read
+
+    def track(project, selection, **kwargs):
+        calls.append(selection.reference.attempt)
+        return verify(project, selection, **kwargs)
+
+    monkeypatch.setattr(collection.CapturedAttemptReader, "_read", staticmethod(track))
+    return calls
+
+
+def observe(memo, fixture):
+    return memo.read(
+        fixture["project"], fixture["task"], fixture["state"], run_id="run"
+    )
+
+
+def test_same_history_reuses_verification_only_in_that_instance(
+    captured, monkeypatch, verifications
+):
+    memo = inspector_capture.InspectorCaptureMemo()
+    with guarded_history(captured, monkeypatch):
+        first = observe(memo, captured)
+        assert first is not None
+        captured["task"]["stage"] = "stage-b"
+        assert observe(memo, captured) == first
+        assert observe(memo, captured) == first
+        assert verifications == [1]
+        assert observe(inspector_capture.InspectorCaptureMemo(), captured) == first
+    assert verifications == [1, 1]
+
+
+@pytest.mark.parametrize(
+    "proof", ["receipt_path", "completion_path", "path", "capsule_path"]
+)
+def test_same_size_corruption_with_restored_mtime_is_seen(captured, proof):
+    memo = inspector_capture.InspectorCaptureMemo()
+    assert observe(memo, captured) is not None
+
+    path = captured[proof]
+    original = path.read_bytes()
+    previous = path.stat()
+    path.write_bytes(b"!" + original[1:])
+    os.utime(path, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    assert path.stat().st_mtime_ns == previous.st_mtime_ns
+    assert observe(memo, captured) is None
+    assert observe(inspector_capture.InspectorCaptureMemo(), captured) is None
+
+    path.write_bytes(original)
+    assert observe(memo, captured) is not None
+
+
+def test_identical_replacement_requires_verification(captured, verifications):
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    proof = captured["receipt_path"]
+    previous = proof.stat()
+    replacement = proof.with_name("replacement.json")
+    replacement.write_bytes(proof.read_bytes())
+    os.utime(replacement, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+    replacement.replace(proof)
+    assert proof.stat().st_ino != previous.st_ino
+    assert observe(memo, captured) == first
+    assert observe(memo, captured) == first
+    assert verifications == [1, 1]
+
+
+def test_redirected_attempt_directory_cannot_reuse_proof(captured):
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    directory = captured["path"].parent
+    moved = directory.rename(directory.with_name("moved"))
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd.exe", "/d", "/c", "mklink", "/J", str(directory), str(moved)],
+            check=True,
+            capture_output=True,
+            cwd=directory.parent,
+        )
+    else:
+        directory.symlink_to(moved, target_is_directory=True)
+    try:
+        assert observe(memo, captured) is None
+    finally:
+        if os.name == "nt":
+            directory.rmdir()
+        else:
+            directory.unlink()
+        moved.rename(directory)
+    assert observe(memo, captured) == first
+
+
+def test_incomplete_and_missing_proof_is_reconciled_again(captured, verifications):
+    memo = inspector_capture.InspectorCaptureMemo()
+    completion = captured["completion_path"]
+    original = completion.read_bytes()
+    completion.unlink()
+    assert observe(memo, captured) is None
+    assert observe(memo, captured) is None
+    completion.write_bytes(original)
+    assert observe(memo, captured) is not None
+    completion.unlink()
+    assert observe(memo, captured) is None
+    completion.write_bytes(original)
+    assert observe(memo, captured) is not None
+    assert verifications == [1, 1, 1, 1]
+
+
+def test_inaccessible_proof_is_never_reused(captured, monkeypatch, verifications):
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    open_path = Path.open
+
+    def deny_proof(path, *args, **kwargs):
+        if path == captured["capsule_path"]:
+            raise PermissionError("fixture denied")
+        return open_path(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", deny_proof)
+        assert observe(memo, captured) is None
+        assert observe(inspector_capture.InspectorCaptureMemo(), captured) is None
+    assert observe(memo, captured) == first
+    assert verifications == [1, 1, 1]
+
+
+def test_proof_that_changes_during_verification_does_not_seed_memo(
+    captured, monkeypatch, verifications
+):
+    memo = inspector_capture.InspectorCaptureMemo()
+    receipt = captured["receipt_path"]
+    original = receipt.read_bytes()
+    validate_outputs = collection._collection_outputs
+
+    def change_receipt(*args):
+        validate_outputs(*args)
+        receipt.write_bytes(b"!" + original[1:])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(collection, "_collection_outputs", change_receipt)
+        assert observe(memo, captured) is None
+    receipt.write_bytes(original)
+    assert observe(memo, captured) is not None
+    assert verifications == [1, 1]
+
+
+def test_new_attempt_with_its_own_proof_is_observed(captured, verifications):
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None and first.attempt == 1
+
+    newer = deepcopy(captured)
+    newer["state"]["attempt"] = 2
+    assert observe(memo, newer) is None
+    directory = captured["path"].parent.with_name("2")
+    directory.mkdir()
+    for key in ("path", "receipt_path", "completion_path"):
+        newer[key] = directory / captured[key].name
+    newer["state"]["prepared_input"]["path"] = (
+        newer["path"].relative_to(newer["project"]).as_posix()
+    )
+    newer["document"]["identity"]["attempt"] = 2
+    newer["receipt"]["identity"]["attempt"] = 2
+    rewrite_prepared(newer)
+
+    second = observe(memo, newer)
+    assert second is not None and second.attempt == 2
+    assert second.receipt_id != first.receipt_id
+    assert observe(memo, newer) == second
+    assert verifications == [1, 2]
+
+
+def test_current_selection_and_project_identity_are_required(captured, tmp_path):
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    project, task, state = (captured[key] for key in ("project", "task", "state"))
+    assert memo.read(project, task, state, run_id="another") is None
+    assert memo.read(project, dict(task, id="another"), state, run_id="run") is None
+    for changes in (
+        {"status": "running"},
+        {"attempt": True},
+        {"task_id": "another"},
+        {"capsule_path": "other.yaml"},
+        {"prepared_input": dict(state["prepared_input"], extra=True)},
+    ):
+        assert memo.read(project, task, {**state, **changes}, run_id="run") is None
+    incorrect = dict(task["process_execution"], assignment_capsule_checksum="wrong")
+    assert (
+        memo.read(project, dict(task, process_execution=incorrect), state, run_id="run")
+        is None
+    )
+
+    other = tmp_path / "other"
+    shutil.copytree(project, other)
+    assert memo.read(other, task, state, run_id="run") is None
+    manifest = project / ".pf/process-forge.yaml"
+    manifest.write_text("project:\n  id: other\n", encoding="utf-8")
+    assert observe(memo, captured) is None
+
+
+def test_prepared_context_must_match_verified_capsule(captured):
+    memo = inspector_capture.InspectorCaptureMemo()
+    assert observe(memo, captured) is not None
+    captured["document"]["identity"]["context_id"] = "different-context"
+    captured["document"]["input"]["identity"]["context_id"] = "different-context"
+    captured["receipt"]["identity"]["context_id"] = "different-context"
+    rewrite_prepared(captured)
+    assert observe(memo, captured) is None
+
+
+def test_historical_v1_without_assignment_pin_remains_observable(
+    captured, verifications
+):
+    del captured["task"]["process_execution"]
+    captured["state"]["attempt"] = "1"
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    assert observe(memo, captured) == first
+    assert verifications == [1]
+
+
+def test_proof_exceeding_memo_budget_is_still_verified(
+    captured, monkeypatch, verifications
+):
+    monkeypatch.setattr(inspector_capture, "_MAX_CACHED_BYTES", 1)
+    memo = inspector_capture.InspectorCaptureMemo()
+    first = observe(memo, captured)
+    assert first is not None
+    assert observe(memo, captured) == first
+    assert verifications == [1, 1]

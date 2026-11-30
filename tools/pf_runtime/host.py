@@ -15,7 +15,7 @@ import threading
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import RUNTIME_PROTOCOL_VERSION
 from .builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY
@@ -25,6 +25,9 @@ from .raw_ingress_kernel import (
     RawIngressKernel,
     deterministic_derived_key,
 )
+
+if TYPE_CHECKING:
+    from processforge_core.runtime.inspector import InspectorObservations
 
 # One Runtime process may serve several concurrent loopback requests.  This
 # lock protects the read-modify-write cache and event-deduplication sequence;
@@ -2795,6 +2798,7 @@ def tick_payload(
     driver: str | None = None,
     wait_ttl: int = 3600,
     lease_ttl: int = 3600,
+    inspector_observations: InspectorObservations | None = None,
 ) -> tuple[dict[str, Any], int]:
     from contextlib import ExitStack
 
@@ -2859,6 +2863,7 @@ def tick_payload(
                                 profile=profile,
                                 driver=driver,
                                 start_allowed=False,
+                                _inspector_observations=inspector_observations,
                                 _command_output=CommandOutput(None),
                             )
                         )

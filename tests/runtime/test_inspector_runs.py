@@ -1,0 +1,274 @@
+"""Count actual Run document reads across automatic discovery passes."""
+
+from __future__ import annotations
+
+import os
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from processforge_core.maintenance.temporary_disposal import atomic_staging
+from processforge_core.work import inspector_runs
+from processforge_core.work.consistency import RunTaskInputReader
+from processforge_core.work.inspector_runs import InspectorRunDiscovery
+
+
+@pytest.fixture
+def run_reads(monkeypatch: pytest.MonkeyPatch) -> Counter[Path]:
+    original = Path.read_text
+    reads: Counter[Path] = Counter()
+
+    def read_text(path: Path, *args: Any, **kwargs: Any) -> str:
+        text = original(path, *args, **kwargs)
+        if path.name == "run.yaml":
+            reads[path] += 1
+        return text
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    return reads
+
+
+def _run_path(project: Path, run_id: str) -> Path:
+    return project / ".pf" / "runs" / run_id / "run.yaml"
+
+
+def _write_run(project: Path, run_id: str, status: str) -> Path:
+    path = _run_path(project, run_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"id: {run_id}\nstatus: {status}\n", encoding="utf-8")
+    return path
+
+
+def test_warm_discovery_reads_only_active_documents(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    statuses = ("completed", "cancelled", "failed")
+    history = [
+        _write_run(tmp_path, f"history-{index:03}", statuses[index % len(statuses)])
+        for index in range(256)
+    ]
+    active = [
+        _write_run(tmp_path, f"current-{status}", status)
+        for status in ("draft", "open", "in_progress", "blocked", "review")
+    ]
+    expected = [path.parent.name for path in sorted(active)]
+    discovery = InspectorRunDiscovery()
+
+    assert discovery.active_run_ids(tmp_path) == expected
+    assert run_reads == Counter([*history, *active])
+    for _ in range(3):
+        run_reads.clear()
+        assert discovery.active_run_ids(tmp_path) == expected
+        assert run_reads == Counter(active)
+
+    run_reads.clear()
+    assert RunTaskInputReader().active_run_ids(tmp_path) == expected
+    assert run_reads == Counter([*history, *active])
+
+
+def test_discovers_atomic_publication_and_status_changes(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    changed = _write_run(tmp_path, "changed", "completed  ")
+    cancelled = _write_run(tmp_path, "to-cancel", "open")
+    published = _run_path(tmp_path, "new-run")
+    published.parent.mkdir()
+    discovery = InspectorRunDiscovery()
+
+    assert discovery.active_run_ids(tmp_path) == ["to-cancel"]
+    run_reads.clear()
+    assert discovery.active_run_ids(tmp_path) == ["to-cancel"]
+    assert run_reads == Counter([cancelled])
+    run_reads.clear()
+
+    # PF publishes and updates run.yaml via a sibling atomic replacement.
+    # New documents may appear in already visible Run directories.
+    with atomic_staging(published) as staging:
+        staging.write_text("status: open\n", encoding="utf-8")
+        staging.replace(published)
+    new_directory = _write_run(tmp_path, "new-directory", "draft")
+    with atomic_staging(cancelled) as staging:
+        staging.write_text("id: to-cancel\nstatus: cancelled\n", encoding="utf-8")
+        staging.replace(cancelled)
+    before = changed.stat()
+    with atomic_staging(changed) as staging:
+        staging.write_text("id: changed\nstatus: in_progress\n", encoding="utf-8")
+        os.utime(staging, ns=(before.st_atime_ns, before.st_mtime_ns))
+        staging.replace(changed)
+    after = changed.stat()
+    assert after.st_size == before.st_size
+    assert after.st_mtime_ns == before.st_mtime_ns
+
+    assert discovery.active_run_ids(tmp_path) == ["changed", "new-directory", "new-run"]
+    assert run_reads == Counter([changed, published, new_directory, cancelled])
+    run_reads.clear()
+    assert discovery.active_run_ids(tmp_path) == ["changed", "new-directory", "new-run"]
+    assert run_reads == Counter([changed, published, new_directory])
+
+
+def test_reconciles_invalid_missing_and_legacy_documents(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    broken = _write_run(tmp_path, "broken", "completed")
+    removed = _write_run(tmp_path, "removed", "failed")
+    unknown = _write_run(tmp_path, "unknown", "unrecognized")
+    discovery = InspectorRunDiscovery()
+
+    assert discovery.active_run_ids(tmp_path) == []
+    broken.write_text("status: completed\ntasks: [invalid", encoding="utf-8")
+    removed.unlink()
+    for _ in range(2):
+        run_reads.clear()
+        assert discovery.active_run_ids(tmp_path) == []
+        assert run_reads == Counter([broken, unknown])
+
+    broken.write_text("status: review\n", encoding="utf-8")
+    removed.write_text("id: restored\nstatus: open\n", encoding="utf-8")
+    unknown.write_text("status: blocked\n", encoding="utf-8")
+    assert discovery.active_run_ids(tmp_path) == ["broken", "restored", "unknown"]
+
+
+def test_terminal_observation_expires_even_when_metadata_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+) -> None:
+    path = _write_run(tmp_path, "history", "completed")
+    stamp = inspector_runs._file_stamp(path.stat())
+    monkeypatch.setattr(inspector_runs, "_file_stamp", lambda _info: stamp)
+    now = 0.0
+    monkeypatch.setattr(inspector_runs.time, "monotonic", lambda: now)
+    discovery = InspectorRunDiscovery()
+    assert discovery.active_run_ids(tmp_path) == []
+
+    run_reads.clear()
+    path.write_text("status: open\n", encoding="utf-8")
+    now += inspector_runs._MAX_OBSERVATION_AGE_SECONDS / 2
+    assert discovery.active_run_ids(tmp_path) == []
+    assert not run_reads
+    now *= 2
+    assert discovery.active_run_ids(tmp_path) == ["history"]
+    assert run_reads == Counter([path])
+
+
+def test_race_with_replacement_does_not_record_a_terminal_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+) -> None:
+    path = _write_run(tmp_path, "racing", "completed")
+    read_text = Path.read_text
+
+    def replace_after_read(file: Path, *args: Any, **kwargs: Any) -> str:
+        result = read_text(file, *args, **kwargs)
+        if file == path:
+            with atomic_staging(path) as staging:
+                staging.write_text("status: open\n", encoding="utf-8")
+                staging.replace(path)
+        return result
+
+    discovery = InspectorRunDiscovery()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "read_text", replace_after_read)
+        assert discovery.active_run_ids(tmp_path) == []
+
+    run_reads.clear()
+    assert discovery.active_run_ids(tmp_path) == ["racing"]
+    assert run_reads == Counter([path])
+
+
+def test_inaccessible_document_invalidates_cached_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+) -> None:
+    path = _write_run(tmp_path, "history", "completed")
+    discovery = InspectorRunDiscovery()
+    assert discovery.active_run_ids(tmp_path) == []
+    stat = Path.stat
+
+    def unavailable(file: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if file == path:
+            raise PermissionError("run metadata unavailable")
+        return stat(file, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "stat", unavailable)
+        with pytest.raises(PermissionError, match="run metadata unavailable"):
+            discovery.active_run_ids(tmp_path)
+
+    run_reads.clear()
+    assert discovery.active_run_ids(tmp_path) == []
+    assert run_reads == Counter([path])
+
+
+def test_missing_file_identity_reverts_to_a_live_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+) -> None:
+    path = _write_run(tmp_path, "history", "completed")
+    discovery = InspectorRunDiscovery()
+    assert discovery.active_run_ids(tmp_path) == []
+    stat = Path.stat
+
+    def without_inode(file: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        info = stat(file, *args, **kwargs)
+        if file == path:
+            return os.stat_result((info.st_mode, 0, *info[2:]))
+        return info
+
+    monkeypatch.setattr(Path, "stat", without_inode)
+    for _ in range(2):
+        run_reads.clear()
+        assert discovery.active_run_ids(tmp_path) == []
+        assert run_reads == Counter([path])
+
+
+def test_project_isolation_canonical_root_and_restart(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    first, second = (tmp_path / name for name in ("first", "second"))
+    history = _write_run(first, "same-id", "completed")
+    live = _write_run(second, "same-id", "open")
+    other_history = _write_run(second, "other-id", "cancelled")
+    discovery = InspectorRunDiscovery(max_projects=2)
+
+    assert discovery.active_run_ids(first) == []
+    assert discovery.active_run_ids(second) == ["same-id"]
+    assert run_reads == Counter([history, live, other_history])
+
+    run_reads.clear()
+    assert discovery.active_run_ids(first / ".." / first.name) == []
+    assert discovery.active_run_ids(second) == ["same-id"]
+    assert run_reads == Counter([live])
+
+    restarted = InspectorRunDiscovery()
+    run_reads.clear()
+    assert restarted.active_run_ids(first) == []
+    assert restarted.active_run_ids(second) == ["same-id"]
+    assert run_reads == Counter([history, live, other_history])
+
+
+def test_cache_is_bounded_without_thrashing_on_overflow(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    first, second = (tmp_path / name for name in ("first", "second"))
+    history = [_write_run(first, f"run-{index}", "completed") for index in range(5)]
+    other = _write_run(second, "other", "completed")
+    discovery = InspectorRunDiscovery(max_projects=1, max_terminal_runs=2)
+
+    assert discovery.active_run_ids(first) == []
+    assert run_reads == Counter(history)
+    run_reads.clear()
+    assert discovery.active_run_ids(first) == []
+    assert run_reads.total() == 3
+    untracked = run_reads.copy()
+    run_reads.clear()
+    assert discovery.active_run_ids(first) == []
+    assert run_reads == untracked
+
+    path = next(iter(untracked))
+    path.write_text("status: open\n", encoding="utf-8")
+    assert discovery.active_run_ids(first) == [path.parent.name]
+
+    run_reads.clear()
+    assert discovery.active_run_ids(second) == []
+    assert run_reads == Counter([other])
+    run_reads.clear()
+    assert discovery.active_run_ids(first) == [path.parent.name]
+    assert run_reads == Counter(history)
