@@ -9,28 +9,38 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 
+from ..common.file_change_time import file_change_time
 from ..process_execution import TERMINAL_RUN_STATUSES
 from .consistency import RunTaskInputReader
 
-_FileStamp = tuple[int, int, int, int, int, int, int]
-_TerminalRun = tuple[_FileStamp, float]
+_FileStamp = tuple[int, int, int, int]
+_RunStamp = tuple[_FileStamp, int]
+_TerminalRun = tuple[_RunStamp, float]
 _MAX_OBSERVATION_AGE_SECONDS = 60.0
 
 
 def _file_stamp(info: os.stat_result) -> _FileStamp | None:
-    # PF writers replace run.yaml, so a preserved mtime alone cannot establish
-    # continuity. File systems without usable identity take the live read path.
-    if not info.st_ino:
+    if not stat.S_ISREG(info.st_mode) or not info.st_ino:
         return None
-    return (
-        info.st_dev,
-        info.st_ino,
-        info.st_mode,
-        info.st_size,
-        info.st_mtime_ns,
-        info.st_ctime_ns,
-        getattr(info, "st_file_attributes", 0),
-    )
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _readable_stamp(path: Path) -> _RunStamp | None:
+    try:
+        stamp = _file_stamp(path.stat())
+        if stamp is None:
+            return None
+        # A successful open checks read access even if file metadata is public.
+        with path.open("rb") as stream:
+            fd = stream.fileno()
+            opened = os.fstat(fd)
+            if _file_stamp(opened) != stamp:
+                return None
+            changed = file_change_time(fd, opened)
+            return (stamp, changed) if changed is not None else None
+    except OSError:
+        # Use the same read and error behavior as explicit discovery.
+        return None
 
 
 class InspectorRunDiscovery:
@@ -74,6 +84,8 @@ class InspectorRunDiscovery:
         # An evicted or untracked Run is always read on discovery.
         new_slots = self._max_terminal_runs - len(previous)
         root = self._inputs.run_directory(project_root)
+        if not root.is_dir():
+            return [], terminal
         try:
             entries = os.scandir(root)
         except (FileNotFoundError, NotADirectoryError):
@@ -84,11 +96,12 @@ class InspectorRunDiscovery:
                 try:
                     if not entry.is_dir():
                         continue
-                    info = path.stat()
-                    if not stat.S_ISREG(info.st_mode):
-                        continue
+                except OSError:
+                    # Let the canonical reader classify this entry.
+                    pass
+                try:
                     cached = previous.get(entry.name)
-                    stamp = _file_stamp(info)
+                    stamp = _readable_stamp(path)
                     if (
                         cached is not None
                         and stamp == cached[0]
@@ -103,7 +116,7 @@ class InspectorRunDiscovery:
                         status in TERMINAL_RUN_STATUSES
                         and stamp is not None
                         and (cached is not None or new_slots > 0)
-                        and stamp == _file_stamp(path.stat())
+                        and stamp == _readable_stamp(path)
                     ):
                         # Pair the terminal status with a stable file observation.
                         terminal[entry.name] = (stamp, now)

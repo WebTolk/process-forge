@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from ..common.file_change_time import file_change_time
 from ..project.metadata import ProjectMetadataReader
 from .collection import (
     _CAPTURE_READ_ERRORS,
@@ -25,47 +26,6 @@ _MAX_ENTRIES = 512
 _MAX_CACHED_BYTES = 8 * 1024 * 1024
 _MAX_METADATA_AGE_SECONDS = 60.0
 _FileStamp = tuple[int, int, int, int]
-
-if os.name == "nt":
-    import ctypes
-    import msvcrt
-    from ctypes import wintypes
-
-    class _FileBasicInfo(ctypes.Structure):
-        _fields_ = [
-            ("creation_time", ctypes.c_longlong),
-            ("access_time", ctypes.c_longlong),
-            ("write_time", ctypes.c_longlong),
-            ("change_time", ctypes.c_longlong),
-            ("attributes", wintypes.DWORD),
-        ]
-
-    _file_basic_info = 0  # FILE_INFO_BY_HANDLE_CLASS.FileBasicInfo
-    _query_file_info = ctypes.WinDLL("kernel32").GetFileInformationByHandleEx
-    _query_file_info.argtypes = [
-        wintypes.HANDLE,
-        ctypes.c_int,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-    ]
-    _query_file_info.restype = wintypes.BOOL
-
-    def _change_time(fd: int, info: os.stat_result) -> int | None:
-        # Windows st_ctime is creation time. Query the actual change time
-        # on the handle that proves the caller still has read access.
-        basic = _FileBasicInfo()
-        if _query_file_info(
-            msvcrt.get_osfhandle(fd),
-            _file_basic_info,
-            ctypes.byref(basic),
-            ctypes.sizeof(basic),
-        ):
-            return int(basic.change_time) or None
-        return None
-else:
-
-    def _change_time(fd: int, info: os.stat_result) -> int | None:
-        return info.st_ctime_ns or None
 
 
 class _FileIdentityUnavailable(Exception):
@@ -106,7 +66,7 @@ def _read_proof(
         opened = os.fstat(fd)
         if _file_stamp(opened) != stamp:
             raise ValueError("capture_proof_changed")
-        changed = _change_time(fd, opened)
+        changed = file_change_time(fd, opened)
         if (
             previous is not None
             and changed is not None
@@ -117,7 +77,10 @@ def _read_proof(
         else:
             raw = stream.read(stamp[2] + 1)
             current = os.fstat(fd)
-            if _file_stamp(current) != stamp or _change_time(fd, current) != changed:
+            if (
+                _file_stamp(current) != stamp
+                or file_change_time(fd, current) != changed
+            ):
                 raise ValueError("capture_proof_changed")
     if len(raw) != stamp[2] or _file_stamp(path.lstat()) != stamp:
         raise ValueError("capture_proof_changed")

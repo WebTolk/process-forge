@@ -200,12 +200,13 @@ def measured_pass(inspector: Inspector, project: Path) -> dict[str, Any]:
     is_static = isinstance(read_descriptor, staticmethod)
     original_read = read_descriptor.__func__ if is_static else read_descriptor
 
-    class ProofStream:
-        def __init__(self, stream: Any, name: str) -> None:
+    class CountedStream:
+        def __init__(self, stream: Any, path: Path, proof: str | None = None) -> None:
             self.stream = stream
-            self.name = name
+            self.path = path
+            self.proof = proof
 
-        def __enter__(self) -> ProofStream:
+        def __enter__(self) -> CountedStream:
             self.stream.__enter__()
             return self
 
@@ -215,26 +216,28 @@ def measured_pass(inspector: Inspector, project: Path) -> dict[str, Any]:
         def fileno(self) -> int:
             return int(self.stream.fileno())
 
-        def read(self, *args: Any) -> bytes:
-            proof_reads[self.name] += 1
-            content: bytes = self.stream.read(*args)
-            return content
+        def read(self, *args: Any) -> Any:
+            nonlocal run_reads, closed_reads
+            if self.proof is None:
+                run_reads += 1
+                closed_reads += self.path.parent.name.startswith("closed-")
+            else:
+                proof_reads[self.proof] += 1
+            return self.stream.read(*args)
 
     def open_file(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
-        nonlocal run_reads, closed_reads
         stream = original_open(path, mode, *args, **kwargs)
         if mode in {"r", "rb", "rt"}:
             if path.name == "run.yaml" and path.parent.parent == runs:
-                run_reads += 1
-                closed_reads += path.parent.name.startswith("closed-")
+                return CountedStream(stream, path)
             elif path.name.endswith(".capsule.yaml") and path.parent == (
                 flow / "contexts/assignment-capsules"
             ):
-                return ProofStream(stream, "capsule")
+                return CountedStream(stream, path, "capsule")
             elif path.name in proof_reads and path.is_relative_to(
                 flow / "runtime/agent-runs"
             ):
-                return ProofStream(stream, path.name)
+                return CountedStream(stream, path, path.name)
         return stream
 
     def read_capture(*args: Any, **kwargs: Any) -> Any:

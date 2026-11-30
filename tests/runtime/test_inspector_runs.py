@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 from collections import Counter
 from pathlib import Path
@@ -134,8 +135,9 @@ def test_terminal_observation_expires_even_when_metadata_matches(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
-    stamp = inspector_runs._file_stamp(path.stat())
-    monkeypatch.setattr(inspector_runs, "_file_stamp", lambda _info: stamp)
+    stamp = inspector_runs._readable_stamp(path)
+    assert stamp is not None
+    monkeypatch.setattr(inspector_runs, "_readable_stamp", lambda _path: stamp)
     now = 0.0
     monkeypatch.setattr(inspector_runs.time, "monotonic", lambda: now)
     discovery = InspectorRunDiscovery()
@@ -149,6 +151,65 @@ def test_terminal_observation_expires_even_when_metadata_matches(
     now *= 2
     assert discovery.active_run_ids(tmp_path) == ["history"]
     assert run_reads == Counter([path])
+
+
+def test_in_place_change_with_restored_mtime_is_seen(
+    tmp_path: Path, run_reads: Counter[Path]
+) -> None:
+    path = _write_run(tmp_path, "edited", "failed")
+    discovery = InspectorRunDiscovery()
+    assert discovery.active_run_ids(tmp_path) == []
+    before = path.stat()
+    path.write_text("id: edited\nstatus: review\n", encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+    run_reads.clear()
+    assert discovery.active_run_ids(tmp_path) == ["edited"]
+    assert run_reads == Counter([path])
+
+
+def test_denied_content_read_is_seen_when_stat_is_accessible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write_run(tmp_path, "history", "completed")
+    discovery = InspectorRunDiscovery()
+    assert discovery.active_run_ids(tmp_path) == []
+    original_open = Path.open
+
+    def deny_read(file: Path, *args: Any, **kwargs: Any) -> Any:
+        if file == path:
+            raise PermissionError("Run header is unreadable")
+        return original_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_read)
+    assert path.is_file()
+    with pytest.raises(PermissionError, match="Run header is unreadable"):
+        discovery.active_run_ids(tmp_path)
+    with pytest.raises(PermissionError, match="Run header is unreadable"):
+        RunTaskInputReader().active_run_ids(tmp_path)
+
+
+def test_unresolvable_header_does_not_hide_an_active_sibling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = _write_run(tmp_path, "loop", "completed")
+    _write_run(tmp_path, "sibling", "open")
+    original_stat = Path.stat
+
+    def stat_header(file: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+        if file == loop:
+            raise OSError(errno.ELOOP, "Run header has a symlink loop")
+        return original_stat(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_header)
+    assert RunTaskInputReader().active_run_ids(tmp_path) == ["sibling"]
+    assert InspectorRunDiscovery().active_run_ids(tmp_path) == ["sibling"]
 
 
 def test_race_with_replacement_does_not_record_a_terminal_observation(
