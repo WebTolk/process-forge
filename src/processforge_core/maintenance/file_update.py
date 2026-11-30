@@ -29,6 +29,7 @@ from .update import (
     _build_plan,
     apply_workplace_migration,
     manifest_file_map,
+    read_validated_archive_manifest,
     require_core_release_version,
 )
 
@@ -79,7 +80,9 @@ def _has_project_records(flow: Path) -> bool:
     if _marker_exists(runs):
         for child in runs.iterdir():
             _check_links(child, "storage_path_unsafe")
-            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(child / "run.yaml"):
+            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(
+                child / "run.yaml"
+            ):
                 return True
     return False
 
@@ -437,7 +440,9 @@ def apply_file_update(
             "plan_blocked", "file recovery proof or target state differs"
         )
 
-    def resume_inputs() -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any], bool]:
+    def resume_inputs() -> tuple[
+        dict[str, Any], dict[str, Any], Any, dict[str, Any], bool
+    ]:
         progress = json.loads(
             read("runtime/core-update/in-progress.json", MAX_MANIFEST)
         )
@@ -511,7 +516,9 @@ def apply_file_update(
         if frozen.manifest != controls["new-manifest"]:
             refuse()
         if CORE_CLI_ENTRIES.issubset(frozen.payload):
-            require_core_release_version(frozen.payload.get("VERSION"), new.get("version"))
+            require_core_release_version(
+                frozen.payload.get("VERSION"), new.get("version")
+            )
         old_files, new_files = manifest_file_map(old), manifest_file_map(new)
         common = old_files.keys() & new_files.keys()
         changed, restored = set(plan["changed"]), set(plan["restored"])
@@ -602,10 +609,10 @@ def apply_file_update(
             if relative not in proof["initial"] and current(relative) != content:
                 refuse()
 
-    def run() -> dict[str, Any]:
+    def run(new_manifest: dict[str, Any] | None) -> dict[str, Any]:
         require_update_target(root)
         require_offline()
-        if resume:
+        if new_manifest is None:
             progress, plan, frozen, proof, release_owned = resume_inputs()
             return execute(progress, plan, frozen, proof, release_owned, resuming=True)
         old_raw = read(CORE_MANIFEST_NAME, MAX_MANIFEST)
@@ -626,6 +633,7 @@ def apply_file_update(
             plan = _build_plan(
                 root,
                 frozen_path,
+                new_manifest=new_manifest,
                 workplace_root=workplace_root,
                 read_installed=lambda: json.loads(old_raw),
                 sha256_owned=physical_digest,
@@ -909,6 +917,12 @@ def apply_file_update(
             raise _Failure(str(failure["code"]), message) from error
 
     try:
+        # A fresh apply must reject an inconsistent release before creating
+        # even the maintenance lock in the target. Recovery verifies its proof first.
+        new_manifest = None
+        if not resume:
+            with io.BytesIO(archive_raw) as archive:
+                new_manifest = read_validated_archive_manifest(archive)
         with registry_file_lock(lock, timeout_seconds=30, stale_after_seconds=0):
             with ExitStack() as lifecycle:
                 try:
@@ -942,7 +956,7 @@ def apply_file_update(
                                 stale_after_seconds=0,
                             )
                         )
-                    return run()
+                    return run(new_manifest)
                 except CoreUpdateError as error:
                     raise _Failure(error.code, error.message) from error
     except _Failure as error:

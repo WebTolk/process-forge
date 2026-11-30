@@ -203,7 +203,7 @@ def read_manifest(path: Path) -> dict[str, Any]:
     return data
 
 
-def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
+def read_archive_manifest(archive_path: Path | BinaryIO) -> dict[str, Any]:
     try:
         with zipfile.ZipFile(archive_path) as archive:
             try:
@@ -214,9 +214,7 @@ def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
                     f"archive does not contain {CORE_MANIFEST_NAME}",
                 ) from exc
     except zipfile.BadZipFile as exc:
-        raise CoreUpdateError(
-            "archive_invalid", f"invalid ZIP archive: {archive_path}"
-        ) from exc
+        raise CoreUpdateError("archive_invalid", "invalid Core ZIP archive") from exc
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -231,19 +229,27 @@ def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
     return data
 
 
-def require_core_release_version(raw_version: bytes | None, manifest_version: object) -> None:
+def require_core_release_version(
+    raw_version: bytes | None, manifest_version: object
+) -> None:
     """Require the public CLI's VERSION file to identify the same Core release."""
     if raw_version is None:
         raise CoreUpdateError("core_version_mismatch", "Core release has no VERSION")
     try:
         version = raw_version.decode("utf-8").strip()
     except UnicodeDecodeError as error:
-        raise CoreUpdateError("core_version_mismatch", "Core VERSION is not UTF-8") from error
+        raise CoreUpdateError(
+            "core_version_mismatch", "Core VERSION is not UTF-8"
+        ) from error
     if not version or version != manifest_version:
-        raise CoreUpdateError("core_version_mismatch", "Core VERSION and manifest differ")
+        raise CoreUpdateError(
+            "core_version_mismatch", "Core VERSION and manifest differ"
+        )
 
 
-def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> None:
+def validate_archive_payload(
+    archive_path: Path | BinaryIO, manifest: dict[str, Any]
+) -> None:
     new_files = manifest_file_map(manifest)
     version_file = None
     try:
@@ -272,9 +278,14 @@ def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> No
                     continue
                 safe_relative_path(name)
     except zipfile.BadZipFile as exc:
-        raise CoreUpdateError(
-            "archive_invalid", f"invalid ZIP archive: {archive_path}"
-        ) from exc
+        raise CoreUpdateError("archive_invalid", "invalid Core ZIP archive") from exc
+
+
+def read_validated_archive_manifest(archive: BinaryIO) -> dict[str, Any]:
+    """Validate the manifest and its payload through the same open archive."""
+    manifest = read_archive_manifest(archive)
+    validate_archive_payload(archive, manifest)
+    return manifest
 
 
 def load_yaml_bytes(content: bytes, *, source: str) -> dict[str, Any]:
@@ -687,9 +698,13 @@ def build_plan(
     workplace_root: Path | None = None,
     expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
+    archive_path = archive_path.resolve()
+    with archive_path.open("rb") as archive:
+        new_manifest = read_validated_archive_manifest(archive)
     return _build_plan(
         core_root,
         archive_path,
+        new_manifest=new_manifest,
         workplace_root=workplace_root,
         read_installed=lambda: installed_manifest(core_root.resolve()),
         sha256_owned=sha256_file,
@@ -701,6 +716,7 @@ def _build_plan(
     core_root: Path,
     archive_path: Path,
     *,
+    new_manifest: dict[str, Any],
     workplace_root: Path | None,
     read_installed: Callable[[], dict[str, Any] | None],
     sha256_owned: Callable[[Path], str],
@@ -708,8 +724,6 @@ def _build_plan(
 ) -> dict[str, Any]:
     core_root = core_root.resolve()
     archive_path = archive_path.resolve()
-    new_manifest = read_archive_manifest(archive_path)
-    validate_archive_payload(archive_path, new_manifest)
     old_manifest = read_installed()
     require_installed_version(old_manifest, expected_installed_version)
     old_files = manifest_file_map(old_manifest) if old_manifest else {}

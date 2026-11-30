@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -177,6 +178,7 @@ def sealed() -> Any:
     return {
         "native": native,
         "manager": manager,
+        "manager_build": build,
         "base": base,
         "incoming": incoming,
         "archive": archive_bytes(incoming()),
@@ -352,7 +354,7 @@ def test_core_update_refuses_stale_channel_baseline(
     fixture.assert_no_apply(before)
 
 
-@pytest.mark.parametrize("version_file", [b"1.3.1\n", b"\xff", None])
+@pytest.mark.parametrize("version_file", [b"1.3.1\n", b" \n", b"\xff", None])
 def test_distribution_version_matches_manifest_on_both_routes(
     sealed: Any, fixture: Harness, version_file: bytes | None
 ) -> None:
@@ -367,35 +369,119 @@ def test_distribution_version_matches_manifest_on_both_routes(
     release = native.build_publication(
         payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
     )
-    fixture.archive.write_bytes(archive_bytes(release))
-    before = fixture.snapshot()
+    archive_raw = archive_bytes(release)
+    fixture.archive.write_bytes(archive_raw)
+    before = evidence_snapshot(fixture)
     for operation in ("plan", "apply"):
         command = [
-            sys.executable, "-I", "-B", str(fixture.manager / "bin/pf.py"),
-            "core-update", operation, "--core-root", str(fixture.target),
-            "--archive", str(fixture.archive),
+            sys.executable,
+            "-I",
+            "-B",
+            str(fixture.manager / "bin/pf.py"),
+            "core-update",
+            operation,
+            "--core-root",
+            str(fixture.target),
+            "--archive",
+            str(fixture.archive),
         ]
         if operation == "apply":
             command.append("--confirm")
-        result = subprocess.run(command, cwd=fixture.root, capture_output=True, timeout=30)
-        assert result.returncode == 1, (result.stdout, result.stderr)
-        assert json.loads(result.stdout)["error"]["code"] == "core_version_mismatch"
-        fixture.assert_no_apply(before)
-    result = fixture.run("""
+        cli = subprocess.run(command, cwd=fixture.root, capture_output=True, timeout=30)
+        assert cli.returncode == 1, (cli.stdout, cli.stderr)
+        assert json.loads(cli.stdout)["error"]["code"] == "core_version_mismatch"
+        assert evidence_snapshot(fixture) == before
+        assert not (fixture.target / "runtime/core-update").exists()
+    channel = fixture.run("""
         import hashlib
-        from processforge_core.maintenance.core_candidate import verify_core_candidate
-        try:
-            verify_core_candidate(archive, {
-                "subject": {"type": "processforge_core", "id": "processforge"},
-                "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
-                "available_version": "2.0.0",
-            })
-        except CoreUpdateError as error:
-            emit({"code": error.code})
-        else:
-            emit({"code": "accepted"})
+        from functools import partial
+        from processforge_core.maintenance.core_candidate import apply_core_candidate, verify_core_candidate
+        workplace = case / "workplace"
+        workplace.mkdir()
+        candidate = {
+            "subject": {"type": "processforge_core", "id": "processforge"},
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "installed_version": "1.0.0",
+            "available_version": "2.0.0",
+        }
+        apply = partial(apply_core_candidate, core_root=target, workplace=workplace,
+                        dry_run=False, manage_runtime=False)
+        codes = []
+        for operation in (verify_core_candidate, apply):
+            try:
+                operation(archive, candidate)
+            except CoreUpdateError as error:
+                codes.append(error.code)
+        emit({"codes": codes, "staged": any(workplace.iterdir())})
     """)
-    assert result["code"] == "core_version_mismatch"
+    assert channel == {"codes": ["core_version_mismatch"] * 2, "staged": False}
+    assert evidence_snapshot(fixture) == before
+    assert fixture.archive.read_bytes() == archive_raw
+
+
+def test_partial_release_without_version_can_apply(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    partial = native.build_publication(
+        {native.LEAF: (ROOT / native.LEAF).read_bytes(), native.INVENTORY: b"", **NEW},
+        version="2.0.0",
+        source={"fixture": True},
+        generated_at="fixture",
+    )
+    fixture.archive.write_bytes(archive_bytes(partial))
+    result = fixture.run("emit(invoke())")
+    assert result["ok"], result
+    assert (fixture.target / native.MANIFEST).read_bytes() == partial.manifest
+    assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+    assert not (fixture.target / "VERSION").exists()
+
+
+def test_channel_installs_verified_bytes_after_download_path_changes(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    prepare_workplace(fixture)
+    release = native.build_publication(
+        {**sealed["manager_build"].payload, "VERSION": b"2.0.0\r\n"},
+        version="2.0.0",
+        source={"fixture": True},
+        generated_at="fixture",
+    )
+    raw = archive_bytes(release)
+    fixture.archive.write_bytes(raw)
+    result = fixture.run(
+        """
+        import hashlib
+        from processforge_core.maintenance import core_candidate
+        candidate = {
+            "subject": {"type": "processforge_core", "id": "processforge"},
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "installed_version": "1.0.0",
+            "available_version": "2.0.0",
+        }
+        prepare = core_candidate._prepare_installer
+        def replace_download(directory, raw, build):
+            archive.write_bytes(b"replaced download")
+            prepare(directory, raw, build)
+        core_candidate._prepare_installer = replace_download
+        status = core_candidate.apply_core_candidate(
+            archive, candidate, target, case / "workplace",
+            dry_run=False, manage_runtime=False,
+        )
+        emit({"status": status})
+        """,
+        timeout=90,
+    )
+    assert result["status"] == 0
+    assert fixture.archive.read_bytes() == b"replaced download"
+    assert (fixture.target / "VERSION").read_bytes() == release.payload["VERSION"]
+    assert (fixture.target / native.MANIFEST).read_bytes() == release.manifest
+    record = json.loads(
+        (fixture.target / "runtime/core-update/last-apply.json").read_bytes()
+    )
+    assert record["archive_sha256"] == sha(raw)
 
 
 @pytest.mark.parametrize("locally_modified", [False, True])

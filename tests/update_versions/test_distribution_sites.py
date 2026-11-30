@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from processforge_core.maintenance.registries import UpdateRegistryReader
 from processforge_core.maintenance.update import (
@@ -32,14 +36,17 @@ class DistributionSitesTest(unittest.TestCase):
             "changelog_url": (root / "notes.md").as_uri(),
         }
         self.index.write_text(
-            json.dumps(
-                {
-                    "product": {"id": "processforge", "current_version": "0.9.0"},
-                    "update_sites": [self.source],
-                }
-            ),
+            "product:\n"
+            "  id: processforge\n"
+            '  current_version: "0.9.0"\n'
+            "update_sites:\n"
+            f"  - {json.dumps(self.source)}\n",
             encoding="utf-8",
         )
+        self._write_index_manifest()
+        self.reader = UpdateRegistryReader(self.core)
+
+    def _write_index_manifest(self) -> None:
         contents = self.index.read_bytes()
         manifest = make_core_manifest(
             version="1.3.1",
@@ -55,7 +62,27 @@ class DistributionSitesTest(unittest.TestCase):
         (self.core / CORE_MANIFEST_NAME).write_text(
             json.dumps(manifest), encoding="utf-8"
         )
-        self.reader = UpdateRegistryReader(self.core)
+
+    def _refresh(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "bin/pf.py",
+                "update",
+                "candidates",
+                "refresh",
+                "--core-root",
+                str(self.core),
+                "--workplace",
+                str(self.workplace),
+                "--dry-run",
+            ],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
     def test_clean_workplace_uses_installed_manifest_and_distribution_source(
         self,
@@ -64,6 +91,68 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(record["version"], "1.3.1")
         self.assertEqual(record["manifest_path"], self.index)
         self.assertEqual(record["data"]["update_sites"], [self.source])
+
+    def test_installed_shipped_index_preserves_its_declared_sites(self) -> None:
+        checkout = Path(__file__).resolve().parents[2]
+        shipped = checkout / self.index.relative_to(self.core)
+        self.index.write_bytes(shipped.read_bytes())
+        self._write_index_manifest()
+
+        (record,) = self.reader.entities(self.workplace, core_root=self.core)
+        declared_sites = self.reader.documents.yaml(shipped)["update_sites"]
+        self.assertTrue(declared_sites)
+        self.assertEqual(record["data"]["update_sites"], declared_sites)
+
+    def test_cli_refresh_reads_the_feed_declared_by_the_selected_core(self) -> None:
+        feed = self.core.parent / "feed.json"
+        release = {
+            "version": "1.3.2",
+            "download_url": feed.with_suffix(".zip").as_uri(),
+        }
+        feed.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "kind": "processforge.update_manifest",
+                    "subject": {
+                        "type": "processforge_distribution",
+                        "id": "processforge",
+                    },
+                    "channels": {"stable": {"versions": [release]}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = self._refresh()
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        (candidate,) = json.loads(result.stdout)["candidates"]
+        self.assertEqual(candidate["source_id"], self.source["id"])
+        self.assertEqual(candidate["installed_version"], "1.3.1")
+        self.assertEqual(candidate["available_version"], release["version"])
+        self.assertEqual(candidate["download_url"], release["download_url"])
+
+    def test_cli_refresh_refuses_a_changed_url(self) -> None:
+        changed = self.index.read_bytes().replace(b"feed.json", b"next.json")
+        self.index.write_bytes(changed)
+        result = self._refresh()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from its manifest", result.stdout + result.stderr)
+
+    def test_installed_index_parses_the_bytes_that_were_hashed(self) -> None:
+        def change_index_after_hash(contents: bytes) -> str:
+            digest = sha256_bytes(contents)
+            self.index.write_bytes(contents.replace(b"feed.json", b"next.json"))
+            return digest
+
+        with patch(
+            "processforge_core.maintenance.registries.sha256_bytes",
+            side_effect=change_index_after_hash,
+        ):
+            (record,) = self.reader.entities(self.workplace)
+
+        self.assertEqual(record["data"]["update_sites"], [self.source])
+        with self.assertRaisesRegex(ValueError, "differs from its manifest"):
+            self.reader.entities(self.workplace)
 
     def test_explicit_disabled_mirror_replaces_distribution_source(self) -> None:
         self.index.write_text("modified index", encoding="utf-8")
@@ -143,13 +232,39 @@ class DistributionSitesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not own its update index"):
             self.reader.entities(self.workplace, core_root=self.core)
 
+    def test_missing_owned_index_fails_discovery(self) -> None:
+        self.index.unlink()
+        with self.assertRaisesRegex(
+            ValueError, "cannot read installed Core update index"
+        ):
+            self.reader.entities(self.workplace)
+
     def test_matching_hash_requires_matching_recorded_size(self) -> None:
         manifest_path = self.core / CORE_MANIFEST_NAME
         manifest = json.loads(manifest_path.read_bytes())
-        manifest["files"][0]["size"] += 1
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "differs from its manifest"):
-            self.reader.entities(self.workplace, core_root=self.core)
+        actual_size = manifest["files"][0]["size"]
+        for size in (actual_size - 1, actual_size + 1, sys.maxsize):
+            with self.subTest(recorded_size=size):
+                manifest["files"][0]["size"] = size
+                manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "differs from its manifest"):
+                    self.reader.entities(self.workplace, core_root=self.core)
+
+    def test_installed_index_must_resolve_inside_its_core(self) -> None:
+        outside = self.core.parent / "other-updates"
+        self.index.parent.rename(outside)
+        if os.name == "nt":
+            subprocess.run(
+                ["cmd.exe", "/d", "/c", "mklink", "/j", "updates", r"..\other-updates"],
+                cwd=self.core,
+                check=True,
+                capture_output=True,
+            )
+        else:
+            self.index.parent.symlink_to(outside, target_is_directory=True)
+
+        with self.assertRaisesRegex(ValueError, "outside its root"):
+            self.reader.entities(self.workplace)
 
     def test_source_checkout_without_manifest_reads_its_index(self) -> None:
         (self.core / CORE_MANIFEST_NAME).unlink()
