@@ -252,7 +252,8 @@ entry conflict. Context/doctor failures must be resolved before substantive Work
 
 Apply the [collaboration profile](collaboration-profile.json) to supplemental
 `project.collaboration` fields, keeping the actual local project identity. The
-default is `local_pf` for 1.3.0. Read [both task workflows and link fields](task-collaboration.md).
+default is `local_pf` for development targeting 1.4.0.
+Read [both task workflows and link fields](task-collaboration.md).
 For `github` mode, read/create the issue before starting its Work. For `local_pf`,
 an issue may be created later when publishing a substantial task or result.
 

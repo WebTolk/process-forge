@@ -459,11 +459,21 @@ class StdioBridgeTest(unittest.TestCase):
         properties.write_text(changed, encoding="utf-8")
         entry = self.source / "tools/pf_runtime/mcp_server.py"
         original_entry = entry.read_text(encoding="utf-8")
-        changed_entry = original_entry.replace(
-            '"pf.context": "Read Garage context',
-            '"pf.context": "Обновлённый каталог: \u0085 \u2028 \u2029 Read Garage context',
+        previous_description = next(
+            tool["description"]
+            for tool in before["result"]["tools"]
+            if tool["name"] == "pf.context"
         )
-        self.assertNotEqual(original_entry, changed_entry)
+        description = (
+            f"Обновлённый каталог: \u0085 \u2028 \u2029 {previous_description}"
+        )
+        registry_update = "TOOLS.update(TOOL_DESCRIPTIONS)\n"
+        self.assertEqual(original_entry.count(registry_update), 1)
+        changed_entry = original_entry.replace(
+            registry_update,
+            registry_update + f'TOOLS["pf.context"] = {json.dumps(description)}\n',
+            1,
+        )
         entry.write_text(changed_entry, encoding="utf-8")
         self.refresh_inventory()
         print(
@@ -491,9 +501,12 @@ class StdioBridgeTest(unittest.TestCase):
             [tool["name"] for tool in before["result"]["tools"]],
             [tool["name"] for tool in after["result"]["tools"]],
         )
-        self.assertIn("Обновлённый каталог", after["result"]["tools"][0]["description"])
-        for separator in ("\u0085", "\u2028", "\u2029"):
-            self.assertIn(separator, after["result"]["tools"][0]["description"])
+        updated_description = next(
+            tool["description"]
+            for tool in after["result"]["tools"]
+            if tool["name"] == "pf.context"
+        )
+        self.assertEqual(updated_description, description)
         ping, _ = self.client.exchange("ping")
         self.assertEqual(ping["result"], {})
         self.client.exchange("resources/unsubscribe", {"uri": IDENTITY_URI})

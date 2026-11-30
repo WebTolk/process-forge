@@ -58,8 +58,8 @@ fingerprints. Search reports verified material coverage and returns matching
 documents from the selected resources. Resolve distinguishes
 `metadata_only` navigation from `verified_declared_material`; only the latter
 has verified fulltext content. Blocked responses include a stable reason.
-The feature reports source-level behavior; acceptance against an installed
-Core and a real host remains pending.
+Use these contracts for the Core serving the request. Compare its loaded build
+and advertised tools with the source under test. [Runtime MCP](runtime-mcp.md)
 
 Access is the intersection of the resources pinned to the Work, current project
 authorization and the current process stage subset. An omitted stage subset
@@ -69,6 +69,16 @@ material block the read. A newly granted resource is not added to an older
 Work. New governed capsules carry `resource_bindings.schema_version: 1`.
 Existing context capsules are not rewritten: when their bindings are missing,
 the read asks for a successor Work rather than silently migrating them.
+
+## Add a registered resource to governed Work
+
+When `pf.resolve` reports `not_in_project_snapshot` for a known registered
+resource, select it in the project's `context_requirements.knowledge_resources`
+and refresh the [project context snapshot](project-context-snapshot.md).
+When `pf.work.resolve` reports `resource_not_in_work`, create an authorized
+successor Work that pins the resource. Verify access with `pf.work.resolve`
+and the new selectors. Resuming a continuation keeps its existing capsule.
+Project search uses an index maintained separately from context refresh.
 
 For new Work bindings, resource materialization keeps grant membership from the
 authorized local-search rows but treats the resolved resource declaration as the

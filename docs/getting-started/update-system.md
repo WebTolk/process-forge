@@ -32,16 +32,18 @@ of the release source and migration notes. See [requirements](../requirements.md
 ## Update the installed Core
 
 For a staged `processforge_core` candidate, `update verify` checks the ZIP
-against the channel digest and the version in its root
-`processforge-core.manifest.json`. To inspect the plan and then apply it to a
-specific installation, use the same staged archive for both commands.
+against the channel SHA-256 and checks that the version in its root
+`processforge-core.manifest.json` matches the candidate. To inspect the plan
+and then apply it to a specific installation, use the same staged archive
+for both commands.
 
 ```bash
 python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm --dry-run
 python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm
 ```
 
-The channel command runs the release's external Core installer. With
+The channel command delegates file replacement to the same external Core
+installer used for an explicit archive. With
 `--core-root` omitted, it targets the current distribution. For a managed
 Runtime, add `--manage-runtime` on apply. Core recovery uses `core-update
 status` and `core-update repair` with the original archive. Package rollback
@@ -51,20 +53,21 @@ When the installed client is 1.3.1, its channel verifier can reject the Core ZIP
 with `artifact subject id mismatch`. Check the target archive against the
 official release digest and use the explicit archive procedure below.
 
-When upgrading to 1.3.1 itself, the channel command checks the installed
-version before starting the installer. Keep other Core writers stopped until the
-update finishes. The updated installer also checks the version under its write lock.
+The channel command checks the installed version against the candidate's
+baseline before starting the installer. Target installers that support
+`--expected-installed-version` recheck the baseline under the write lock.
+Keep other Core writers stopped until the update finishes.
 
 Do not unpack a release over a project's `.pf/`. Back up the installation and
-its mutable data. In Garage, the operator stops PF and other writers before
-replacement and restarts the intended version after validation. In Forge,
-the updater owns that lifecycle for the single PF executor. File-only Garage
-needs no service installation.
+its mutable data. For file-only replacement, stop PF and other writers before
+apply and restart the intended version after validation. In Forge, add
+`--manage-runtime` to apply to request a guarded stop and restart of the
+workplace Runtime.
 
 For a ZIP supplied by the operator, the explicit archive procedure runs offline.
 Extract the verified target archive outside the installed Core. Run the
 following commands from that extracted distribution, retaining the original ZIP.
-Inspect conflicts and the declared Workplace migration before apply:
+Inspect conflicts and any planned Workplace file changes before apply.
 
 ```bash
 python bin/pf.py core-update plan --core-root <installed-processforge> --archive <release-archive.zip> --workplace-root <workplace>
@@ -73,13 +76,14 @@ python bin/pf.py core-update status --core-root <installed-processforge>
 python bin/pf.py doctor-workplace --root <workplace>
 ```
 
-The updater validates the archive's managed-file manifest, records backups and
-an operation journal, and applies a matching archive-declared workplace
-migration when one exists. The order is Core, then Workplace; do not run
-independent workplace migrations concurrently. Existing user configuration is
-not a reason to rerun `workplace-init`: that command is for initial setup.
-For an interrupted operation, inspect `core-update status` and use the supported
-`core-update repair` flow.
+The updater validates the archive's managed-file manifest and records backups
+and an operation journal. After publishing the Core manifest, it applies
+matching archive-declared Workplace file operations in the plan when
+`--workplace-root` is supplied. Run any other Workplace maintenance or project
+journal migration separately. Use `workplace-init` for initial setup.
+For an interrupted file replacement,
+inspect `core-update status` and use the supported `core-update repair` flow.
+[Workplace and project data](../concepts/core-update-manifest.md#workplace-and-project-data)
 
 The older public 1.0.2 distribution has no manifest-based Core updater. Its
 first managed transition uses the updater from an extracted target distribution,
