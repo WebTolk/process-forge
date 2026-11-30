@@ -36,9 +36,9 @@ def _git(root: Path, *arguments: str) -> str:
 def _checks(directory: Path) -> dict[str, tuple[str, ...]]:
     return {
         "versions": (),
-        "lint": ("--output-format", "json", "."),
-        "format": ("--output-format", "concise", "."),
-        "docstrings": ("--output-format", "json", "."),
+        "lint": ("--no-cache", "--output-format", "json", "."),
+        "format": ("--no-cache", "--output-format", "concise", "."),
+        "docstrings": ("--no-cache", "--output-format", "json", "."),
         "typecheck": (
             "--explicit-package-bases",
             # Check the explicit roots once, even when a script also imports
