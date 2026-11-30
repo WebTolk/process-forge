@@ -60,11 +60,16 @@ def managed_core_update(
     target = require_update_target(target)
     # Preflight before contacting the service. The file updater revalidates its
     # frozen input and takes the existing singleton mutex after the guarded stop.
+    expected_version = getattr(args, "expected_installed_version", None)
     if resume:
         manifest = read_archive_manifest(archive)
         validate_archive_payload(archive, manifest)
     else:
-        plan = build_plan(target, archive)
+        plan = build_plan(
+            target,
+            archive,
+            expected_installed_version=expected_version,
+        )
         if plan["status"] == "blocked":
             raise CoreUpdateError(
                 "plan_blocked",
@@ -100,6 +105,7 @@ def managed_core_update(
                 confirm=True,
                 workplace_root=workplace,
                 force_local_modifications=bool(args.force_local_modifications),
+                expected_installed_version=expected_version,
             )
     except CoreUpdateError as error:
         raise CoreUpdateError(

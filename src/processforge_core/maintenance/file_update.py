@@ -23,11 +23,14 @@ from .journal_scan import _check_links
 from .project_event_owner import INERT_LEGACY_PROJECT_TEMPLATE
 from .release_sources import ReleaseSourcePolicy
 from .update import (
+    CORE_CLI_ENTRIES,
     CORE_MANIFEST_NAME,
     CoreUpdateError,
     _build_plan,
     apply_workplace_migration,
     manifest_file_map,
+    preflight_archive_version,
+    require_core_release_version,
 )
 
 _LEGACY_PROJECT_MANIFEST = ".pf/process-forge.yaml"
@@ -77,7 +80,9 @@ def _has_project_records(flow: Path) -> bool:
     if _marker_exists(runs):
         for child in runs.iterdir():
             _check_links(child, "storage_path_unsafe")
-            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(child / "run.yaml"):
+            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(
+                child / "run.yaml"
+            ):
                 return True
     return False
 
@@ -186,6 +191,7 @@ def apply_file_update(
     workplace_root: Path | None,
     resume: bool = False,
     force_local_modifications: bool = False,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     """Apply a frozen release archive using the existing ownership contract."""
     from pf_native_control import (
@@ -434,7 +440,9 @@ def apply_file_update(
             "plan_blocked", "file recovery proof or target state differs"
         )
 
-    def resume_inputs() -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any], bool]:
+    def resume_inputs() -> tuple[
+        dict[str, Any], dict[str, Any], Any, dict[str, Any], bool
+    ]:
         progress = json.loads(
             read("runtime/core-update/in-progress.json", MAX_MANIFEST)
         )
@@ -507,6 +515,10 @@ def apply_file_update(
         frozen = _freeze_update_archive(archive_raw, {"new_manifest": new})
         if frozen.manifest != controls["new-manifest"]:
             refuse()
+        if CORE_CLI_ENTRIES.issubset(frozen.payload):
+            require_core_release_version(
+                frozen.payload.get("VERSION"), new.get("version")
+            )
         old_files, new_files = manifest_file_map(old), manifest_file_map(new)
         common = old_files.keys() & new_files.keys()
         changed, restored = set(plan["changed"]), set(plan["restored"])
@@ -624,6 +636,7 @@ def apply_file_update(
                 workplace_root=workplace_root,
                 read_installed=lambda: json.loads(old_raw),
                 sha256_owned=physical_digest,
+                expected_installed_version=expected_installed_version,
             )
         finally:
             if created:
@@ -903,6 +916,11 @@ def apply_file_update(
             raise _Failure(str(failure["code"]), message) from error
 
     try:
+        # A fresh apply must reject an inconsistent release before creating
+        # even the maintenance lock in the target. Recovery verifies its proof first.
+        if not resume:
+            with io.BytesIO(archive_raw) as archive:
+                preflight_archive_version(archive)
         with registry_file_lock(lock, timeout_seconds=30, stale_after_seconds=0):
             with ExitStack() as lifecycle:
                 try:

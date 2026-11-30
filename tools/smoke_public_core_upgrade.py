@@ -510,7 +510,7 @@ def main() -> int:
         "software-feature-development",
         "--apply",
     )
-    scope = {
+    scope: dict[str, Any] = {
         "schema_version": 1,
         "assignment": {
             "execution_mode": {

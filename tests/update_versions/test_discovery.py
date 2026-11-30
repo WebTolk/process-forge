@@ -11,7 +11,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from tools.update_smoke_helpers import make_package_zip, sha256, write_json, write_yaml
+from tools.update_smoke_helpers import (
+    disable_distribution_updates,
+    make_package_zip,
+    sha256,
+    write_json,
+    write_yaml,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT_ID = "acme.software-processes"
@@ -33,6 +39,7 @@ def _make_workplace(
     installed_policy: Mapping[str, str | bool] | None = None,
     channel: str = "stable",
 ) -> None:
+    disable_distribution_updates(workplace)
     install_path = f"packages/{SUBJECT_ID}"
     policy = {
         "notify_operator": True,
@@ -338,8 +345,8 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
 
         after = _file_hashes(workplace)
         derived_sites = _read_json(workplace / DERIVED_SITES)["sites"]
-        self.assertEqual(len(derived_sites), 1)
-        site = derived_sites[0]
+        self.assertEqual(len(derived_sites), 2)
+        (site,) = [entry for entry in derived_sites if entry["enabled"]]
         self.assertEqual(site["site_id"], SITE_ID)
         self.assertIs(site["enabled"], True)
         self.assertEqual(

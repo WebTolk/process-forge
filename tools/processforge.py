@@ -15658,7 +15658,9 @@ def command_update_sources(args: argparse.Namespace) -> int:
     return command_update_bootstrap_source_list(args)
 
 
-def build_installed_update_sites(workplace_root: Path) -> tuple[dict[str, Any], list[Check]]:
+def build_installed_update_sites(
+    workplace_root: Path, *, core_root: Path | None = None
+) -> tuple[dict[str, Any], list[Check]]:
     checks: list[Check] = []
     overrides_path = _update_document_reader.overrides_path(workplace_root)
     if overrides_path.is_file():
@@ -15666,8 +15668,15 @@ def build_installed_update_sites(workplace_root: Path) -> tuple[dict[str, Any], 
     overrides = _update_registry_reader.overrides(workplace_root)
     installed_versions = _update_registry_reader.installed_versions(workplace_root)
     sites: list[dict[str, Any]] = []
-    for record in _update_registry_reader.entities(workplace_root):
-        installed_version = installed_versions.get((record["type"], record["id"]), record["version"])
+    try:
+        records = _update_registry_reader.entities(workplace_root, core_root=core_root)
+    except (ValueError, OSError) as error:
+        checks.append(check("FAIL", f"unable to read configured update sources: {error}"))
+        records = []
+    for record in records:
+        installed_version = record["version"]
+        if not _update_site_policy.core_subject(record):
+            installed_version = installed_versions.get((record["type"], record["id"]), installed_version)
         data = record["data"]
         update_sites = data.get("update_sites")
         if isinstance(update_sites, list):
@@ -15872,7 +15881,9 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
 def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     channel = args.channel
-    derived, checks = build_installed_update_sites(workplace_root)
+    selected_core = getattr(args, "core_root", None)
+    target = Path(selected_core).expanduser() if selected_core else None
+    derived, checks = build_installed_update_sites(workplace_root, core_root=target)
     failures = [item for item in checks if item.level == "FAIL"]
     if failures:
         print_checks(checks)
@@ -15912,6 +15923,10 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             conflicts.append({"site_id": site.get("site_id"), "reason": conflict_reason})
             continue
         if not selected:
+            continue
+        release_subject = selected.get("subject") or subject
+        if _update_site_policy.core_subject(release_subject) != _update_site_policy.core_subject(subject):
+            conflicts.append({"site_id": site.get("site_id"), "reason": "Core update source subject mismatch"})
             continue
         trust = source.get("trust") if isinstance(source.get("trust"), dict) else {}
         require_sha = bool(trust.get("require_sha256", trust.get("require_sha256_for_install", source_policy.get("require_sha256", True))))
@@ -16136,7 +16151,11 @@ def safe_extract_zip(archive_path: Path, destination: Path) -> None:
 
 
 def artifact_manifest_from_zip(archive_path: Path) -> dict[str, Any]:
+    from processforge_core.maintenance.update import CORE_MANIFEST_NAME
+
     with zipfile.ZipFile(archive_path) as archive:
+        if CORE_MANIFEST_NAME in archive.namelist():
+            raise ValueError("Core distribution supplied for a package candidate")
         names = [name for name in archive.namelist() if name.endswith((".yaml", ".yml", ".json"))]
         preferred = [name for name in names if Path(name).name in {"package.yaml", "package.yml", "template.yaml", "template.yml", "tool.yaml", "tool.yml", "process.yaml", "process.yml"}]
         for name in preferred + names:
@@ -16193,39 +16212,115 @@ def command_update_verify(args: argparse.Namespace, *, persist_record: bool = Tr
     if not candidate or not record:
         print(f"FAIL: staged candidate not found: {args.candidate}")
         return 1
+    return _verify_staged_update(
+        workplace_root, candidate, record, persist_record=persist_record,
+        core_root=Path(args.core_root).expanduser() if getattr(args, "core_root", None) else None,
+    )
+
+
+def _check_core_update_source(
+    workplace_root: Path, candidate: dict[str, Any], core_root: Path | None
+) -> None:
+    """Bind the channel release to the operator's enabled distribution source."""
+    subject = candidate.get("subject") or {}
+    if not _update_site_policy.core_subject(subject) or not _update_site_policy.core_candidate_site(candidate):
+        raise ValueError("Core update source subject mismatch")
+    sites, checks = build_installed_update_sites(workplace_root, core_root=core_root)
+    matches = [
+        site for site in sites["sites"]
+        if site["site_id"] == candidate["site_id"]
+    ]
+    if any(item.level == "FAIL" for item in checks) or len(matches) != 1:
+        raise ValueError("Core update source is missing, invalid or ambiguous")
+    site = matches[0]
+    source = site["source"]
+    if (
+        not site["enabled"]
+        or not _update_site_policy.core_subject(site["subject"])
+        or source["id"] != candidate["source_id"]
+        or source["manifest_url"] != candidate.get("manifest_url")
+    ):
+        raise ValueError("Core update source has changed")
+    if source.get("channel") and source["channel"] != candidate.get("channel"):
+        raise ValueError("Core update source channel has changed")
+    installed = _update_registry_reader.installed_subjects(workplace_root)
+    identity = site["subject"]
+    policy = _update_site_policy.policy(source, installed.get((identity["type"], identity["id"])))
+    selected, _, reason = _update_version_selection_policy.select_admissible(
+        [{"version": candidate.get("available_version")}],
+        identity.get("installed_version"),
+        pin_version=policy.get("pin_version"),
+        allow_major=policy.get("allow_major") is not False,
+    )
+    if selected is None:
+        raise ValueError(reason or "Core candidate is no longer newer than the installed version")
+    trust = source.get("trust", {})
+    if not isinstance(trust, dict):
+        raise ValueError("invalid Core update source trust settings")
+    if (
+        trust.get("require_signature_for_install")
+        or trust.get("signature_required")
+        or trust.get("allow_unsigned") is False
+    ):
+        raise ValueError("Core update source requires signature verification, which is unavailable")
+
+
+def _verify_staged_update(
+    workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any],
+    *, persist_record: bool, core_root: Path | None,
+) -> int:
     artifact_info = record.get("artifact") if isinstance(record.get("artifact"), dict) else {}
     artifact_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(artifact_info.get("path") or "")))
     if not artifact_path.is_file():
         print(f"FAIL: staged artifact missing: {artifact_path}")
         return 1
-    actual_sha = sha256_file(artifact_path)
-    expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
-    if expected_sha and actual_sha.lower() != expected_sha.lower():
-        print("FAIL: sha256 mismatch")
-        return 1
     subject = candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
-    manifest = artifact_manifest_from_zip(artifact_path) if artifact_path.suffix.lower() == ".zip" else {}
-    if manifest:
-        if str(manifest.get("id") or "") != str(subject.get("id") or ""):
-            print("FAIL: artifact subject id mismatch")
+    if _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate):
+        from processforge_core.maintenance.core_candidate import verify_core_candidate
+        from processforge_core.maintenance.update import CoreUpdateError
+
+        try:
+            _check_core_update_source(workplace_root, candidate, core_root)
+            verify_core_candidate(artifact_path, candidate)
+        except ValueError as error:
+            print(f"FAIL: {error}")
             return 1
-        if str(manifest.get("type") or subject.get("type") or "") != str(subject.get("type") or ""):
-            print("FAIL: artifact subject type mismatch")
+        except CoreUpdateError as error:
+            print(f"FAIL: {error.code}: {error.message}")
             return 1
-        if str(manifest.get("version") or "") != str(candidate.get("available_version") or ""):
-            print("FAIL: artifact version mismatch")
+        identity = "pass"
+    else:
+        expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
+        if expected_sha and sha256_file(artifact_path).lower() != expected_sha.lower():
+            print("FAIL: sha256 mismatch")
             return 1
+        try:
+            manifest = artifact_manifest_from_zip(artifact_path) if artifact_path.suffix.lower() == ".zip" else {}
+        except (ValueError, zipfile.BadZipFile) as error:
+            print(f"FAIL: {error}")
+            return 1
+        if manifest:
+            if str(manifest.get("id") or "") != str(subject.get("id") or ""):
+                print("FAIL: artifact subject id mismatch")
+                return 1
+            if str(manifest.get("type") or subject.get("type") or "") != str(subject.get("type") or ""):
+                print("FAIL: artifact subject type mismatch")
+                return 1
+            if str(manifest.get("version") or "") != str(candidate.get("available_version") or ""):
+                print("FAIL: artifact version mismatch")
+                return 1
+        identity = "pass" if manifest else "not_applicable"
     if persist_record:
         record["status"] = "verified"
         record["verified_at"] = _core_common_clock.now_utc()
         record["verification"] = {
             "sha256": "pass",
-            "subject_identity": "pass" if manifest else "not_applicable",
+            "subject_identity": identity,
         }
-        _update_document_reader.staged_path(workplace_root, args.candidate).write_text(
+        _update_document_reader.staged_path(workplace_root, candidate["id"]).write_text(
             dump_yaml(record), encoding="utf-8"
         )
-    print(f"VERIFIED: {args.candidate}")
+    print(f"VERIFIED: {candidate['id']}")
     return 0
 
 
@@ -16301,18 +16396,25 @@ def command_update_apply(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     try:
         if args.dry_run:
-            return _command_update_apply_locked(args, workplace_root)
-        with registry_file_lock(
-            _update_document_reader.installed_registry(workplace_root),
-            stale_after_seconds=0,
-        ):
-            return _command_update_apply_locked(args, workplace_root)
+            result = _command_update_apply_locked(args, workplace_root)
+        else:
+            with registry_file_lock(
+                _update_document_reader.installed_registry(workplace_root),
+                stale_after_seconds=0,
+            ):
+                result = _command_update_apply_locked(args, workplace_root)
+        if callable(result):
+            if hasattr(args, "_deferred_core_update"):
+                args._deferred_core_update = result
+                return 0
+            return result()
+        return result
     except (ValueError, OSError) as error:
         print(f"FAIL: package update: {error}")
         return 1
 
 
-def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path) -> int:
+def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path) -> int | Callable[[], int]:
     from processforge_core.maintenance.package_rollback import package_file_mode
     from processforge_core.maintenance.update_metadata import SubjectMetadataBackup
 
@@ -16321,15 +16423,16 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
     if not candidate or not record:
         print(f"FAIL: staged candidate not found: {args.candidate}")
         return 1
-    verify_status = command_update_verify(
-        argparse.Namespace(workplace=args.workplace, candidate=args.candidate),
-        persist_record=not args.dry_run,
-    )
-    if verify_status != 0:
-        return verify_status
     subject = (
         candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
     )
+    core_candidate = _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate)
+    if not core_candidate:
+        verify_status = _verify_staged_update(
+            workplace_root, candidate, record, persist_record=not args.dry_run, core_root=None
+        )
+        if verify_status != 0:
+            return verify_status
     policy = (
         candidate.get("update_policy")
         if isinstance(candidate.get("update_policy"), dict)
@@ -16349,6 +16452,29 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
     artifact_path = path_resolution_to_path(
         workplace_path_resolution(workplace_root, str(artifact_info.get("path") or ""))
     )
+    core_root = getattr(args, "core_root", None)
+    manage_runtime = bool(getattr(args, "manage_runtime", False))
+    if core_candidate:
+        from processforge_core.maintenance.core_candidate import apply_core_candidate
+        from processforge_core.maintenance.update import CoreUpdateError
+
+        target = Path(core_root or ROOT).expanduser()
+        _check_core_update_source(workplace_root, candidate, target)
+
+        def install_core() -> int:
+            try:
+                return apply_core_candidate(
+                    artifact_path, candidate, target, workplace_root,
+                    dry_run=args.dry_run, manage_runtime=manage_runtime,
+                )
+            except CoreUpdateError as error:
+                print(f"FAIL: {error.code}: {error.message}")
+                return 1
+
+        return install_core
+    if core_root or manage_runtime:
+        print("FAIL: --core-root and --manage-runtime require a Core candidate")
+        return 1
     backup_dir = _update_document_reader.backup_dir(workplace_root, args.candidate)
     apply_path = _update_document_reader.applied_path(workplace_root, args.candidate)
     file_mode = package_file_mode(subject, policy)
@@ -16728,6 +16854,7 @@ def command_core_update_plan(args: argparse.Namespace) -> int:
             Path(args.core_root).expanduser().resolve(),
             Path(args.archive).expanduser().resolve(),
             workplace_root=Path(args.workplace_root).expanduser().resolve() if args.workplace_root else None,
+            expected_installed_version=getattr(args, "expected_installed_version", None),
         )
     except CoreUpdateError as exc:
         print(json.dumps({"error": {"code": exc.code, "message": exc.message}}, indent=2, sort_keys=True))
@@ -16752,6 +16879,7 @@ def command_core_update_apply(args: argparse.Namespace) -> int:
             Path(args.archive).expanduser().resolve(),
             confirm=bool(args.confirm),
             force_local_modifications=bool(args.force_local_modifications),
+            expected_installed_version=getattr(args, "expected_installed_version", None),
             workplace_root=Path(args.workplace_root).expanduser().resolve()
             if args.workplace_root
             else None,
