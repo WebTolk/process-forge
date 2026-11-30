@@ -11,7 +11,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
 
@@ -67,6 +66,16 @@ content: {body}
 
 
 def make_update_fixture(workplace: Path, *, subject_id: str = "acme.software-processes", subject_type: str = "process_package", tool: bool = False) -> dict[str, Path | str]:
+    # These fixtures qualify local package and tool updates with no network access.
+    write_yaml(
+        workplace / "registries" / "update-site-overrides.yaml",
+        """
+schema_version: 1
+overrides:
+  - site_id: processforge_distribution:processforge:processforge-official
+    enabled: false
+""",
+    )
     packages = workplace / "packages" / subject_id
     packages.mkdir(parents=True, exist_ok=True)
     if tool:

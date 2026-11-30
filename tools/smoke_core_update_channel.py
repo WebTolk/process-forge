@@ -99,10 +99,21 @@ def main() -> None:
         XDG_CONFIG_HOME=str(root / "config"),
     )
 
-    def run(label: str, cli: Path, *options: str | Path, expected: int = 0) -> str:
+    def run(
+        label: str,
+        cli: Path,
+        *options: str | Path,
+        expected: int = 0,
+        offline: bool = False,
+    ) -> str:
         cmd = [sys.executable, "-I", "-B", str(cli / "bin/pf.py"), *map(str, options)]
+        run_env = env.copy()
+        if offline:
+            for name in ("http_proxy", "https_proxy", "all_proxy"):
+                run_env[name] = run_env[name.upper()] = "http://127.0.0.1:1"
+            run_env["no_proxy"] = run_env["NO_PROXY"] = ""
         result = subprocess.run(
-            cmd, cwd=root, env=env, capture_output=True, timeout=180
+            cmd, cwd=root, env=run_env, capture_output=True, timeout=180
         )
         (out / (label + ".stdout")).write_bytes(result.stdout)
         (out / (label + ".stderr")).write_bytes(result.stderr)
@@ -115,6 +126,102 @@ def main() -> None:
         )
         assert b"Traceback" not in result.stderr, (label, result.stderr)
         return text
+
+    # Exercise default source discovery from genuinely older installed Core.
+    old_public = args.public_dir / "processforge-1.3.0.zip"
+    old_meta = args.public_dir / "processforge-1.3.0.manifest.json"
+    assert (
+        sha256(old_meta.read_bytes())
+        == "7c338d0546c3c081cf7b568a79922caa8ef4cc0f76f4b2cdd3039a1b21442518"
+    )
+    verify_archive(
+        old_public,
+        old_meta,
+        "80a4f15b1f4cfdce66dec44d15fbc9a9cc1fd615d8dc4c9c75ab872be679684a",
+        "804c53a775b963aceddc5759f8d94a8ed4b8d533",
+    )
+    older_target = root / "official-target"
+    with zipfile.ZipFile(old_public) as bundle:
+        bundle.extractall(older_target)
+        [official] = yaml.safe_load(
+            bundle.read("updates/processforge-update-index.yaml")
+        )["update_sites"]
+    clean = root / "clean-workplace"
+    run(
+        "clean-init",
+        published_client,
+        "workplace-init",
+        "--workplace",
+        clean,
+        "--apply",
+    )
+    run(
+        "default-refresh",
+        client,
+        "update",
+        "candidates",
+        "refresh",
+        "--workplace",
+        clean,
+        "--core-root",
+        older_target,
+    )
+    official_cache = json.loads((clean / "runtime/update/candidates.json").read_bytes())
+    [release] = [
+        row
+        for row in official_cache["candidates"]
+        if row["subject"]["id"] == "processforge"
+        and row["subject"]["type"] == "processforge_core"
+    ]
+    assert (
+        release["installed_version"] == "1.3.0"
+        and release["available_version"] != "1.3.0"
+    )
+    assert (
+        release["manifest_url"] == official["manifest_url"]
+        and release["source_id"] == official["id"]
+    )
+    assert (
+        release["download_url"].startswith("https://") and len(release["sha256"]) == 64
+    )
+    chooser = ("--workplace", clean, "--candidate", release["id"])
+    run("default-stage", client, "update", "stage", *chooser)
+    run(
+        "default-verify",
+        client,
+        "update",
+        "verify",
+        *chooser,
+        "--core-root",
+        older_target,
+    )
+    default_apply = canonical_result(
+        run(
+            "default-apply",
+            client,
+            "update",
+            "apply",
+            *chooser,
+            "--core-root",
+            older_target,
+            "--confirm",
+        )
+    )
+    assert default_apply["status"] == "applied"
+    default_status = canonical_result(
+        run(
+            "default-status",
+            older_target,
+            "core-update",
+            "status",
+            "--core-root",
+            older_target,
+        )
+    )
+    assert (
+        default_status["version"] == release["available_version"]
+        and not default_status["incomplete_update"]
+    )
 
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(
@@ -222,20 +329,42 @@ def main() -> None:
         return ident, staged
 
     registered = yaml.safe_load(source.read_bytes())
-    for label, local_type, remote_type in (
-        ("wrong-type", "processforge_distribution", "process_package"),
-        ("package-site", "process_package", "processforge_core"),
-    ):
+    source.unlink()
+    registry = workplace / "registries/update-sources.yaml"
+    registry.parent.mkdir()
+    declared = {
+        **registered["update_sites"][0],
+        "subjects": [{"type": "processforge_distribution", "ids": ["processforge"]}],
+    }
+
+    def configure(enabled: bool) -> None:
+        registry.write_text(
+            yaml.safe_dump(
+                {
+                    "schema_version": 1,
+                    "product": "processforge",
+                    "sources": [{**declared, "enabled": enabled}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    configure(False)
+    assert refresh("disabled", version)["candidates"] == []
+    for local_type in ("process_package", "processforge_distribution"):
         source.write_text(
             yaml.safe_dump({**registered, "type": local_type}), encoding="utf-8"
         )
-        cache = refresh(label, version, remote_type)
+        cache = refresh("package-site-" + local_type, version)
         assert cache["candidates"] == []
-        assert [row["reason"] for row in cache["conflicts"]] == [
-            "Core update source subject mismatch"
-        ]
         assert snapshot(channel) == initial
-    source.write_text(yaml.safe_dump(registered), encoding="utf-8")
+    source.unlink()
+    configure(True)
+    cache = refresh("wrong-type", version, "process_package")
+    assert cache["candidates"] == []
+    assert [row["reason"] for row in cache["conflicts"]] == [
+        "Core update source subject mismatch"
+    ]
     wrong_version = version.split("-")[0].split("+")[0] + "-qualification.99"
     ident, _ = stage("wrong-version", wrong_version)
     run(
@@ -247,10 +376,13 @@ def main() -> None:
         ident,
         "--workplace",
         workplace,
+        "--core-root",
+        channel,
         expected=1,
     )
     assert snapshot(channel) == initial
 
+    source.write_text(yaml.safe_dump(registered), encoding="utf-8")
     old_id, _ = stage("published", version, legacy=True)
     old_result = run(
         "published-verify",
@@ -264,10 +396,11 @@ def main() -> None:
         expected=1,
     )
     assert "artifact subject id mismatch" in old_result
+    source.unlink()
     ident, staged = stage("core", version)
     selection = ("--candidate", ident, "--workplace", workplace)
     apply = ("update", "apply", *selection, "--core-root", channel)
-    run("fixed-verify", client, "update", "verify", *selection)
+    run("fixed-verify", client, "update", "verify", *selection, "--core-root", channel)
     run("no-confirm", client, *apply, expected=1)
     with staged.open("ab") as handle:
         handle.write(b"damaged staging")
@@ -277,7 +410,11 @@ def main() -> None:
     assert ident == selection[1]
 
     local = ("--archive", archive, "--workplace-root", workplace, "--core-root", direct)
-    plan_a = canonical_result(run("direct-plan", client, "core-update", "plan", *local))
+    unavailable_feed = feed_path.with_suffix(".offline")
+    feed_path.rename(unavailable_feed)
+    plan_a = canonical_result(
+        run("direct-plan", client, "core-update", "plan", *local, offline=True)
+    )
     plan_b = canonical_result(
         run("channel-plan", client, *apply, "--dry-run", "--confirm")
     )
@@ -297,8 +434,17 @@ def main() -> None:
     assert snapshot(channel) == snapshot(direct) == initial
 
     result_a = canonical_result(
-        run("direct-apply", client, "core-update", "apply", *local, "--confirm")
+        run(
+            "direct-apply",
+            client,
+            "core-update",
+            "apply",
+            *local,
+            "--confirm",
+            offline=True,
+        )
     )
+    unavailable_feed.rename(feed_path)
     result_b = canonical_result(run("channel-apply", client, *apply, "--confirm"))
     # Reuse the original published client as a third disposable target.
     recovery_target = published_client
@@ -379,6 +525,9 @@ def main() -> None:
         "source_commit": args.commit,
         "candidate_version": version,
         "candidate_sha256": args.sha256,
+        "default_source": release["manifest_url"],
+        "default_available_version": release["available_version"],
+        "default_archive_sha256": release["sha256"],
         "verified_files": len(json.loads(target_manifest)["files"]),
         "plan_counts": plan_a["counts"],
     }

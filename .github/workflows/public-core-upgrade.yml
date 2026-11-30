@@ -152,9 +152,11 @@ jobs:
           repo = "WebTolk/process-forge"
           subprocess.run(["gh", "run", "download", os.environ["GITHUB_RUN_ID"], "--repo", repo,
                           "--name", os.environ["ARCHIVES"], "--dir", str(assets)], check=True, timeout=90)
-          subprocess.run(["gh", "release", "download", "v1.3.1", "--repo", repo,
-                          "--pattern", "processforge-1.3.1.zip", "--pattern", "processforge-1.3.1.manifest.json",
-                          "--dir", str(assets)], check=True, timeout=90)
+          for version in ("1.3.0", "1.3.1"):
+              subprocess.run(["gh", "release", "download", "v" + version, "--repo", repo,
+                              "--pattern", f"processforge-{version}.zip",
+                              "--pattern", f"processforge-{version}.manifest.json",
+                              "--dir", str(assets)], check=True, timeout=90)
           subprocess.run([sys.executable, "-B", "tools/smoke_core_update_channel.py",
                           "--public-dir", str(assets), "--candidate", str(assets / "processforge-channel.zip"),
                           "--sidecar", str(assets / "processforge-channel.manifest.json"), "--sha256", os.environ["SHA256"],
