@@ -965,6 +965,24 @@ emit(invoke())
     assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
 
 
+def test_staged_manifest_must_match_the_captured_archive(
+    fixture: Harness, sealed: Any
+) -> None:
+    before = fixture.snapshot()
+    replacement = sealed["incoming"]({"changed.txt": b"different release\n"})
+    (fixture.root / "alternate.zip").write_bytes(archive_bytes(replacement))
+    result = fixture.run("""
+        planner = file_update._build_plan
+        def replace_staging(root, staged, **options):
+            staged.write_bytes((case / "alternate.zip").read_bytes())
+            return planner(root, staged, **options)
+        file_update._build_plan = replace_staging
+        emit(invoke())
+    """)
+    assert result["code"] == "plan_blocked", result
+    fixture.assert_no_apply(before)
+
+
 @pytest.mark.parametrize(
     "fault", ["not_zip", "tampered_payload", "duplicate_member", "unsealed"]
 )
