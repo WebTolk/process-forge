@@ -16240,6 +16240,11 @@ def _check_core_update_source(
         or site["source"]["manifest_url"] != candidate.get("manifest_url")
     ):
         raise ValueError("Core update source has changed")
+    trust = site["source"].get("trust", {})
+    if not isinstance(trust, dict):
+        raise ValueError("invalid Core update source trust settings")
+    if trust.get("require_signature_for_install") or trust.get("signature_required") or trust.get("allow_unsigned") is False:
+        raise ValueError("Core update source requires signature verification, which is unavailable")
 
 
 def _verify_staged_update(
