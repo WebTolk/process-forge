@@ -16,10 +16,11 @@ boundary.
 наблюдения за исполнителями и оперативного состояния. Это долгоживущий процесс
 PF Runtime, доступный через существующие команды runtime/server.
 
-Приложение-хост отдельно запускает stdio-процесс MCP и управляет им.
-Запуск или перезапуск app-server не запускает и не перезагружает MCP.
-Обновление файлов Core не меняет код, уже загруженный подключённым хостом.
-Действия с инфраструктурой выполняет уполномоченный оператор.
+Приложение управляет stdio-соединением MCP. В Garage новый запрос к ядру
+запускает дочерний процесс. При включённом `coordination.director_enabled`
+рабочего места мост обращается к запущенному Runtime. После совместимого
+обновления следующий запрос через то же соединение может попасть в новый
+дочерний процесс или перезапущенный Runtime. [Маршрутизация и обновления MCP](mcp-updates.md)
 
 ## Долговечные файлы проекта
 
@@ -32,7 +33,8 @@ File layout является runtime contract:
 - `.pf/artifacts/`, `.pf/reviews/` и `.pf/handoffs/` хранят evidence и delivery material.
 - `.pf/runtime/events/events.sqlite3` хранит необязательную историю и необходимые ID и факты проверки.
 - `.pf/runtime/agent-events/hooks.sqlite3` хранит квитанции хуков, незавершённую обработку и необязательные сырые данные.
-- `.pf/runtime/agent-runs/` хранит optional worker process state.
+- `.pf/data/pf.sqlite3` — стандартная привязанная база попыток запуска и текущего состояния исполнителей.
+- `.pf/runtime/agent-runs/` хранит квитанции, выход исполнителей и проекции для совместимости. [Хранилище исполнений](execution-storage.md)
 - `.pf/runtime/supervisor/` хранит optional supervisor loop state.
 
 ## Приём хуков проекта
@@ -84,14 +86,19 @@ python .pf/runtime/bin/pf.py doctor-project --project-root .
 
 Default Runtime usage не требует PowerShell, Git, daemon или background process.
 Git нужен только для version-control integration или development/release checks.
-Optional PF Runtime service startup описан в
-[Автозапуск Runtime и запуск Codex MCP](../getting-started/runtime-autostart.md).
+Запуск службы описан в [руководстве по автозапуску Runtime и подключению MCP-клиента](../getting-started/runtime-autostart.md).
 
 ## Runtime, Ledger и MCP interfaces
 
 PF Runtime — workplace-scoped local lifecycle host, scheduler и IPC transport.
 Это не второй PF Core. Agent Ledger владеет canonical session-to-project
 binding; project и session maps Runtime являются только rebuildable caches.
+
+У каждого нативного вызова MCP свой результат с кодом возврата, данными
+операции и диагностикой. Каталог драйверов и статус исполнителя передают
+данные в MCP напрямую. CLI пишет своё представление в поток текущего вызова.
+Director, Inspector и Ledger передают вывод явно и сохраняют потоки
+процесса Runtime.
 
 ## Справка по реализации: исправность и восстановление
 
@@ -144,17 +151,15 @@ Routed session восстанавливается из Ledger record `project_id
 Request или event с другим project отклоняется. Это сохраняет recovery после
 удаления Runtime cache и cross-project isolation независимо от daemon.
 
-Codex hooks — тонкие fact adapters. Они нормализуют documented lifecycle или
-tool facts, добавляют existing PF events и делегируют check-in, heartbeat и
-checkout в Core. Stdio MCP facade в основном bounded/read-oriented, но также
-предоставляет governed mutation tools для project initialization, repair и work
-bootstrap. Эти mutating tools ограничены и требуют guard inputs, например
-`apply: true`.
+Адаптеры хуков нормализуют полученные от клиента события сессии и инструментов.
+Они добавляют события PF и передают Core операции регистрации, подтверждения
+активности и завершения сессии. Через MCP также доступны создание Work, чтение состояния,
+переход, отмена и продолжение, подготовка, запуск и сбор результата исполнителя,
+инициализация и восстановление проекта. У каждого действия свои идентификаторы,
+права и требования к `apply`. [Каталог действий](action-discovery.md)
 
-Stdio MCP process принадлежит MCP host, а не PF Runtime autostart. Codex
-запускает его из host MCP configuration для каждой connected session. См.
-[PF Runtime MCP facade](runtime-mcp.md) и
-[Автозапуск Runtime и запуск Codex MCP](../getting-started/runtime-autostart.md).
+Для каждого соединения MCP-клиент запускает stdio-сервер из своей конфигурации.
+[Фасад PF Runtime MCP](runtime-mcp.md) · [Автозапуск Runtime и подключение MCP-клиента](../getting-started/runtime-autostart.md)
 
 ## Декларативные технические проекции
 

@@ -59,7 +59,7 @@ workplace; репозиторий хранит состояние процесс
 - [Этапы встроенных процессов](processes/built-in-processes.md)
 - [Multi-agent orchestration](getting-started/multi-agent-orchestration.md)
 - [Runtime driver and supervisor](getting-started/runtime-driver-supervisor.md)
-- [Автозапуск Runtime и запуск Codex MCP](getting-started/runtime-autostart.md)
+- [Автозапуск Runtime и подключение MCP-клиента](getting-started/runtime-autostart.md)
 
 ## Авторинг
 
@@ -114,6 +114,7 @@ workplace; репозиторий хранит состояние процесс
 - [Чтение документов и границы кэша](concepts/document-reads.md)
 - [Журналы SQLite и их перенос](concepts/hook-journal-sqlite.md)
 - [Доказательства аудита разработки](audits/canonical-work-selection-20261016.md)
+- [Замеры на двух устройствах и аудит документации ядра, ноябрь 2026](audits/core-measurements-20261120.md)
 - [Проверки (EN)](../validation/validation.md)
 
 ## Порядок слоёв

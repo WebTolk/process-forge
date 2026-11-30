@@ -22,6 +22,7 @@ from ..common.digests import FileDigestReader
 
 _file_digests = FileDigestReader()
 CORE_MANIFEST_NAME = "processforge-core.manifest.json"
+CORE_CLI_ENTRIES = frozenset({"bin/pf.py", "tools/processforge.py"})
 CORE_MANIFEST_SCHEMA_VERSION = 1
 WORKPLACE_MIGRATION_KIND = "processforge.workplace_migration"
 
@@ -202,7 +203,7 @@ def read_manifest(path: Path) -> dict[str, Any]:
     return data
 
 
-def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
+def read_archive_manifest(archive_path: Path | BinaryIO) -> dict[str, Any]:
     try:
         with zipfile.ZipFile(archive_path) as archive:
             try:
@@ -213,9 +214,7 @@ def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
                     f"archive does not contain {CORE_MANIFEST_NAME}",
                 ) from exc
     except zipfile.BadZipFile as exc:
-        raise CoreUpdateError(
-            "archive_invalid", f"invalid ZIP archive: {archive_path}"
-        ) from exc
+        raise CoreUpdateError("archive_invalid", "invalid Core ZIP archive") from exc
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -230,22 +229,77 @@ def read_archive_manifest(archive_path: Path) -> dict[str, Any]:
     return data
 
 
-def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> None:
+def require_core_release_version(
+    raw_version: bytes | None, manifest_version: object
+) -> None:
+    """Require the public CLI's VERSION file to identify the same Core release."""
+    if raw_version is None:
+        raise CoreUpdateError("core_version_mismatch", "Core release has no VERSION")
+    try:
+        version = raw_version.decode("utf-8").strip()
+    except UnicodeDecodeError as error:
+        raise CoreUpdateError(
+            "core_version_mismatch", "Core VERSION is not UTF-8"
+        ) from error
+    if not version or version != manifest_version:
+        raise CoreUpdateError(
+            "core_version_mismatch", "Core VERSION and manifest differ"
+        )
+
+
+def _checked_archive_member(
+    archive: zipfile.ZipFile, relative_path: str, expected_hash: str
+) -> bytes:
+    try:
+        payload = archive.read(relative_path)
+    except KeyError as exc:
+        raise CoreUpdateError(
+            "archive_file_missing", f"archive file missing: {relative_path}"
+        ) from exc
+    if sha256_bytes(payload) != expected_hash:
+        raise CoreUpdateError(
+            "archive_checksum_mismatch",
+            f"archive file sha256 mismatch: {relative_path}",
+        )
+    return payload
+
+
+def preflight_archive_version(archive: BinaryIO) -> None:
+    """Check release identity in captured bytes before taking target locks."""
+    manifest = read_archive_manifest(archive)
+    files = manifest_file_map(manifest)
+    if not CORE_CLI_ENTRIES.issubset(files):
+        return
+    raw_version = None
+    if "VERSION" in files:
+        try:
+            with zipfile.ZipFile(archive) as bundle:
+                raw_version = _checked_archive_member(
+                    bundle, "VERSION", files["VERSION"]["sha256"]
+                )
+        except zipfile.BadZipFile as exc:
+            raise CoreUpdateError(
+                "archive_invalid", "invalid Core ZIP archive"
+            ) from exc
+    require_core_release_version(raw_version, manifest.get("version"))
+
+
+def validate_archive_payload(
+    archive_path: Path | BinaryIO, manifest: dict[str, Any]
+) -> None:
     new_files = manifest_file_map(manifest)
+    version_file = None
     try:
         with zipfile.ZipFile(archive_path) as archive:
             names = set(archive.namelist())
             for relative_path, entry in new_files.items():
-                if relative_path not in names:
-                    raise CoreUpdateError(
-                        "archive_file_missing", f"archive file missing: {relative_path}"
-                    )
-                actual = sha256_bytes(archive.read(relative_path))
-                if actual != entry["sha256"]:
-                    raise CoreUpdateError(
-                        "archive_checksum_mismatch",
-                        f"archive file sha256 mismatch: {relative_path}",
-                    )
+                payload = _checked_archive_member(
+                    archive, relative_path, entry["sha256"]
+                )
+                if relative_path == "VERSION":
+                    version_file = payload
+            if CORE_CLI_ENTRIES.issubset(new_files):
+                require_core_release_version(version_file, manifest.get("version"))
             for name in names:
                 if name.endswith("/"):
                     continue
@@ -253,9 +307,7 @@ def validate_archive_payload(archive_path: Path, manifest: dict[str, Any]) -> No
                     continue
                 safe_relative_path(name)
     except zipfile.BadZipFile as exc:
-        raise CoreUpdateError(
-            "archive_invalid", f"invalid ZIP archive: {archive_path}"
-        ) from exc
+        raise CoreUpdateError("archive_invalid", "invalid Core ZIP archive") from exc
 
 
 def load_yaml_bytes(content: bytes, *, source: str) -> dict[str, Any]:
@@ -608,6 +660,16 @@ def installed_manifest(core_root: Path) -> dict[str, Any] | None:
     return read_manifest(path) if path.is_file() else None
 
 
+def require_installed_version(
+    manifest: dict[str, Any] | None, expected: str | None
+) -> None:
+    if expected is not None and (not manifest or manifest.get("version") != expected):
+        raise CoreUpdateError(
+            "installed_version_mismatch",
+            "installed Core version differs from the selected update baseline",
+        )
+
+
 def unowned_path_blocker(
     core_root: Path,
     relative_path: str,
@@ -652,7 +714,11 @@ def unowned_path_blocker(
 
 
 def build_plan(
-    core_root: Path, archive_path: Path, *, workplace_root: Path | None = None
+    core_root: Path,
+    archive_path: Path,
+    *,
+    workplace_root: Path | None = None,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     return _build_plan(
         core_root,
@@ -660,6 +726,7 @@ def build_plan(
         workplace_root=workplace_root,
         read_installed=lambda: installed_manifest(core_root.resolve()),
         sha256_owned=sha256_file,
+        expected_installed_version=expected_installed_version,
     )
 
 
@@ -670,12 +737,15 @@ def _build_plan(
     workplace_root: Path | None,
     read_installed: Callable[[], dict[str, Any] | None],
     sha256_owned: Callable[[Path], str],
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     core_root = core_root.resolve()
     archive_path = archive_path.resolve()
-    new_manifest = read_archive_manifest(archive_path)
-    validate_archive_payload(archive_path, new_manifest)
+    with archive_path.open("rb") as archive:
+        new_manifest = read_archive_manifest(archive)
+        validate_archive_payload(archive, new_manifest)
     old_manifest = read_installed()
+    require_installed_version(old_manifest, expected_installed_version)
     old_files = manifest_file_map(old_manifest) if old_manifest else {}
     new_files = manifest_file_map(new_manifest)
     old_paths = set(old_files)
@@ -839,6 +909,7 @@ def apply_update(
     confirm: bool = False,
     force_local_modifications: bool = False,
     workplace_root: Path | None = None,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     if not confirm:
         raise CoreUpdateError(
@@ -863,6 +934,7 @@ def apply_update(
         archive_path,
         workplace_root=workplace_root,
         force_local_modifications=force_local_modifications,
+        expected_installed_version=expected_installed_version,
     )
 
 

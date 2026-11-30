@@ -15,10 +15,11 @@ Enable the optional **pf-app-server** when workplace scheduling, worker
 supervision and live operational views are needed. It is the long-lived PF
 Runtime process reached through existing runtime/server commands.
 
-The application's MCP host independently starts and owns the stdio MCP process.
-Starting or restarting the app-server does not start or reload that MCP process;
-updating Core files does not update code already loaded by a connected host.
-Infrastructure lifecycle actions belong to an authorized operator.
+The application host owns the stdio MCP connection. In Garage a backend
+request starts a fresh Core child. With `coordination.director_enabled` in
+the workplace, the bridge uses the running Runtime. After a compatible update,
+the next request can use the replacement child or the restarted Runtime over
+the same connection. [MCP routing and updates](mcp-updates.md)
 
 ## Durable project files
 
@@ -32,7 +33,8 @@ The file layout is the runtime contract:
   delivery material.
 - `.pf/runtime/events/events.sqlite3` stores optional event envelopes and required admission/verification state.
 - `.pf/runtime/agent-events/hooks.sqlite3` stores project hook receipts, pending input and optional raw history.
-- `.pf/runtime/agent-runs/` stores optional worker process state.
+- `.pf/data/pf.sqlite3` is the default bound store for worker attempts and current execution state.
+- `.pf/runtime/agent-runs/` holds worker receipts, output and compatibility projections. [Execution storage](execution-storage.md)
 - `.pf/runtime/supervisor/` stores optional supervisor loop state.
 
 ## Project raw ingress
@@ -89,7 +91,7 @@ Default Runtime usage does not require PowerShell, Git, a daemon, or a
 background process. Git is only needed when the user wants version-control
 integration or when development/release checks are being run. Optional PF
 Runtime service startup is documented in
-[Runtime Autostart And Codex MCP Startup](../getting-started/runtime-autostart.md).
+[Runtime autostart and MCP client setup](../getting-started/runtime-autostart.md).
 
 ## Runtime, Ledger, and MCP interfaces
 
@@ -97,6 +99,12 @@ PF Runtime is a workplace-scoped local lifecycle host, scheduler, and IPC
 transport. It is not a second PF Core. Agent Ledger owns agent/session
 presence and the canonical session-to-project binding; Runtime's project and
 session maps are rebuildable caches only.
+
+Each native MCP action has its own result containing the exit status,
+operation data and command diagnostics. The driver catalogue and worker status
+pass their data directly to MCP. The CLI writes its presentation to the
+invocation's output stream. Director, Inspector and Ledger calls use the same
+explicit output dependency and keep the Runtime process streams stable.
 
 ## Implementation reference: health and recovery
 
@@ -144,17 +152,15 @@ A routed session is recovered from the Ledger record's `project_id` and
 This keeps recovery after Runtime-cache removal and cross-project isolation
 independent of the daemon.
 
-Codex hooks are thin fact adapters. They normalize documented lifecycle or tool
-facts, append existing PF events, and delegate check-in, heartbeat, and
-checkout to Core. The stdio MCP facade is mostly bounded/read-oriented, but it
-also exposes governed mutation tools for project initialization, repair, and
-work bootstrap. Those mutating tools are explicit, limited, and require their
-documented guard inputs such as `apply: true`.
+Supported hook adapters normalize lifecycle and tool events received from the
+client. They append PF events and delegate check-in, heartbeat and checkout
+to Core. The MCP catalogue also includes governed Work start, state,
+transition and cancellation, continuation, worker prepare/start/collect,
+project initialization and repair. Each action declares its own selectors,
+permissions and apply requirements. [Action discovery](action-discovery.md)
 
-The stdio MCP process is owned by the MCP host, not by PF Runtime autostart.
-Codex starts it from host MCP configuration for each connected session. See
-[PF Runtime MCP facade](runtime-mcp.md) and
-[Runtime Autostart And Codex MCP Startup](../getting-started/runtime-autostart.md).
+The MCP client launches the stdio server from its own configuration for each
+connection. [PF Runtime MCP facade](runtime-mcp.md) · [Runtime autostart and MCP client setup](../getting-started/runtime-autostart.md)
 
 ## Declaration-driven technical projections
 

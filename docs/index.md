@@ -50,7 +50,7 @@ provides explicit paths and choices.
 - [Built-in process stages](processes/built-in-processes.md)
 - [Multi-agent orchestration](getting-started/multi-agent-orchestration.md)
 - [Runtime driver and supervisor quickstart](getting-started/runtime-driver-supervisor.md)
-- [Runtime autostart and Codex MCP startup](getting-started/runtime-autostart.md)
+- [Runtime autostart and MCP client setup](getting-started/runtime-autostart.md)
 - [Quick getting started path](getting-started.md)
 - [Russian documentation](ru/index.md)
 
@@ -112,6 +112,7 @@ These pages explain implementation and validation; they are not setup steps:
 - [Document reads and cache boundaries](concepts/document-reads.md)
 - [SQLite journal storage and migration](concepts/hook-journal-sqlite.md)
 - [Development audit evidence](audits/canonical-work-selection-20261016.md)
+- [Two-device measurements and Core documentation audit, November 2026](audits/core-measurements-20261120.md)
 - [Validation](validation/validation.md)
 
 ## Layer Order

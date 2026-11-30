@@ -40,6 +40,22 @@ UPDATE_SOURCE_LOCAL_KEYS = [
 
 
 class UpdateSitePolicy:
+    @staticmethod
+    def core_subject(subject: object) -> bool:
+        """Recognize the registered distribution and its release-channel identity."""
+        return (
+            isinstance(subject, dict)
+            and subject.get("id") == "processforge"
+            and subject.get("type") in ("processforge_distribution", "processforge_core")
+        )
+
+    def core_candidate_site(self, candidate: dict[str, Any]) -> bool:
+        """Check the local site identifier independently of the provider's subject."""
+        return candidate.get("site_id") in {
+            self.stable_key(kind, "processforge", candidate.get("source_id", ""))
+            for kind in ("processforge_distribution", "processforge_core")
+        }
+
     def location(self, source: dict[str, Any], provider_key: str) -> str:
         return str(source.get("manifest_url") or "")
 

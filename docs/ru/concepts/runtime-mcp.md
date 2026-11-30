@@ -12,10 +12,9 @@
 Уровни детализации, защиту данных и локальный экспорт описывает
 [контракт диагностики](diagnostics.md). Stdout MCP содержит только JSON-RPC.
 
-`tools/pf_runtime/mcp_server.py` — минимальный stdio MCP-сервер. Процессом
-владеет host: Codex запускает Python-процесс из своей MCP-конфигурации и владеет
-stdin/stdout pipes. Этот сервер не регистрируется как Windows scheduled task или
-detached background service.
+`tools/pf_runtime/mcp_server.py` обслуживает MCP по stdio. Процессом
+владеет host (MCP-клиент), который запускает Python и управляет потоками ввода
+и вывода. Сервер не регистрируется как Windows scheduled task или фоновая служба.
 
 **pf-app-server** — служба Runtime для планирования и координации workplace.
 Контекст Garage и управляемая Work не требуют работающего app-server.
@@ -43,15 +42,15 @@ backend, без перехода на локальный Core. См.
 
 ## Инструменты проекта и Work
 
-Garage read tools принимают явный `project_root` и не требуют session identity,
-hooks, daemon, Ledger event, Director process или chat transcript. Session и
-Forge tools по-прежнему требуют session identity (`--session`,
-`PF_MCP_SESSION_ID` или `session_id`), которая уже существует в Agent Ledger.
+Для чтения контекста проекта можно передать `project_root`. Для выбранной
+Work передаются идентификаторы run, assignment и context. Для чтения данных
+сессии нужна её привязка в Ledger через `--session`, `PF_MCP_SESSION_ID`
+или `session_id`. Эти правила действуют и при обработке запроса Runtime в
+Forge. [Выбор Work](work-continuation.md)
 
-Обычная инициализация проекта не зависит от host и не устанавливает Codex
-hooks, а также не запускает Runtime infrastructure. Телеметрия Codex hooks —
-опциональная host-интеграция, которую оператор включает явно, если нужен сбор
-Forge sessions.
+Инициализация использует ту же службу ядра, что и CLI. Если режим связанного
+workplace по умолчанию — `organized`, применение плана готовит проектную
+конфигурацию поддерживаемых хуков. [Настройка и поддерживаемые клиенты](../guides/forge-init-hooks.md)
 
 Доступные tools: `pf.context`, `pf.project_state`,
 `pf.project_initialization.status`, `pf.project_initialization.initialize`,
@@ -136,13 +135,11 @@ technical projectors остаются declaration-driven.
 
 MCP не является API приёма хуков и не раскрывает их сырые данные.
 `pf.session_chat` показывает только trusted redacted private transcript для той
-же Ledger session. См. [Codex Session Read Layer](../../concepts/codex-session-read.md) и
+же сессии Ledger. См. [чтение данных сессии](session-reads.md) и
 [Hooks и события](hooks-events.md).
 
-Codex host registration можно проверить, установить или удалить командами
-`python bin/pf.py codex-mcp status|install|remove --workplace <workplace>`.
-Install и remove по умолчанию dry-run и требуют `--apply` для изменения Codex
-configuration. После изменения регистрации перезапустите или reload Codex.
+Укажите команду Python и аргументы в настройках MCP-клиента. После
+переподключения проверьте список инструментов. [Подключение клиента](../getting-started/runtime-autostart.md#подключение-mcp-клиента-по-stdio)
 
 Для оператора доступны `pf server` и `python bin/pf-server.py`: start, run,
 status, stop, restart. Защищённая остановка требует свободных работников,

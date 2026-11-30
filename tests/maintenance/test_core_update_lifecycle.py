@@ -31,7 +31,10 @@ def lifecycle(monkeypatch, tmp_path):
     monkeypatch.setattr(files, "file_update_candidate", lambda _: True)
     monkeypatch.setattr(files, "require_update_target", lambda path: path)
 
-    def plan(*_):
+    def plan(*_, **kwargs):
+        assert kwargs["expected_installed_version"] == getattr(
+            args, "expected_installed_version", None
+        )
         events.append("plan")
         return {"status": "planned"}
 
@@ -42,6 +45,9 @@ def lifecycle(monkeypatch, tmp_path):
 
     def apply(*_, **kwargs):
         assert kwargs["confirm"] is True
+        assert kwargs["expected_installed_version"] == getattr(
+            args, "expected_installed_version", None
+        )
         events.append("apply")
         return {"status": "applied"}
 
@@ -99,7 +105,7 @@ def test_missing_preconditions_never_stop_runtime(lifecycle, field, value, code)
 
 def test_blocked_plan_never_stops_runtime(lifecycle, monkeypatch):
     module, _, args, events = lifecycle
-    monkeypatch.setattr(module, "build_plan", lambda *_: {"status": "blocked"})
+    monkeypatch.setattr(module, "build_plan", lambda *_, **__: {"status": "blocked"})
     with pytest.raises(module.CoreUpdateError) as caught:
         module.managed_core_update(args, object())
     assert caught.value.code == "plan_blocked"
@@ -137,6 +143,7 @@ def test_failed_apply_never_starts_partial_core(lifecycle, monkeypatch):
 
 def test_success_starts_verified_target_after_apply(lifecycle):
     module, _, args, events = lifecycle
+    args.expected_installed_version = "1.3.1"
     result, code = module.managed_core_update(args, object())
     assert code == 0
     assert result["status"] == "applied"

@@ -1,38 +1,17 @@
-# Codex session read layer
+# Example integration with Codex sessions
 
-ProcessForge exposes three read-only MCP tools for the active Codex session:
+A Codex client can call the shared [Ledger session reads](session-reads.md)
+once its session is bound. The adapter below supplies events and conversation
+fields available from that client.
 
-- `pf.session_context` returns a bounded projection of project, work, blockers,
-  active agents, context freshness, resource readiness, execution readiness and
-  normalized session activity.
-- `pf.session_chat` returns the private, redacted PF transcript for that same
-  session. It accepts `limit` (1--100), `before`/`cursor`, and an optional
-  `roles` array.
-- `pf.session_activity` returns bounded normalized project-event facts for that
-  session. It never returns raw provider journal entries.
+## Example of conversation capture with Codex hooks
 
-Each call requires an existing Agent Ledger session. `session_id` is accepted
-as a tool argument (or the explicitly configured `PF_MCP_SESSION_ID`); the
-optional `project_root` is only a consistency assertion. A mismatch fails
-closed with `session_project_mismatch`. Stable tool error objects contain only
-an error code, such as `missing_session`, `unknown_session`, `session_mismatch`,
-`session_not_routed`, or `invalid_cursor`.
-
-Read-only session tools keep context validity separate from execution blockers.
-When a project snapshot is fresh but the current work lacks a capability,
-`pf.session_context` still returns the session projection and reports the
-capability under `execution_readiness.missing_capabilities`. `pf.search` and
-`pf.resolve` may still read authorized fresh resources; actions that actually
-need the missing capability remain blocked.
-
-## Conversation capture
-
-`tools/pf_runtime/codex_hooks.py` stores every registered Codex hook payload
-raw-first through the existing ingress path. `UserPromptSubmit` captures the
-user message; `Stop` captures `last_assistant_message`; and `SubagentStop`
-captures the subagent final message. All three use the pre-existing transcript
-writer, deterministic message identity and replay rules. Project events retain
-only message metadata, never transcript content.
+The Codex adapter submits supported inputs to the project’s raw hook journal
+when collection is enabled. The journal keeps the receipt and any pending
+processing state. `logging.raw_hooks` controls retention of raw payload history.
+With a verified binding, `UserPromptSubmit` can record the user message, and
+`Stop`, `SessionEnd` or `SubagentStop` can record a supplied final message.
+The transcript writer owns the content. [Hook and chat storage](hooks-events.md)
 
 The `Stop` and `SubagentStop` handlers output `{}`: this is valid neutral
 Codex hook protocol and does not block, rewrite or continue a turn. On a
@@ -41,10 +20,11 @@ additional context so that the current turn can invoke session MCP methods
 without manually locating PF files. A session id is project-scoped context,
 not a cross-project capability.
 
-## Opt-in hook registration
+## Project-local hook registration
 
-The distribution does not alter a user's Codex files automatically. To inspect
-or install project-local observation hooks, run:
+On a workplace with an `organized` default, applying project initialization
+merges the supported handlers. Operators can also inspect or manage the
+registration directly. [Forge hook setup](../guides/forge-init-hooks.md)
 
 ```powershell
 python tools/pf_runtime/codex_integration.py status --project-root .

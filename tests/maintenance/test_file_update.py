@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -176,6 +178,7 @@ def sealed() -> Any:
     return {
         "native": native,
         "manager": manager,
+        "manager_build": build,
         "base": base,
         "incoming": incoming,
         "archive": archive_bytes(incoming()),
@@ -315,6 +318,170 @@ assert result.returncode==0,result.stdout+result.stderr
     assert not (fixture.target / "old").exists()
     assert not (fixture.target / "runtime/native-control").exists()
     assert not (fixture.target / "runtime/managed-ingress").exists()
+
+
+@pytest.mark.parametrize("operation", ["plan", "apply"])
+def test_core_update_refuses_stale_channel_baseline(
+    fixture: Harness, operation: str
+) -> None:
+    before = fixture.snapshot()
+    command = [
+        sys.executable,
+        "-I",
+        "-B",
+        str(fixture.manager / "bin/pf.py"),
+        "core-update",
+        operation,
+        "--core-root",
+        str(fixture.target),
+        "--archive",
+        str(fixture.archive),
+        "--expected-installed-version",
+        "0.9.0",
+    ]
+    if operation == "apply":
+        command.append("--confirm")
+    result = subprocess.run(
+        command,
+        cwd=fixture.root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(result.stdout)["error"]["code"] == "installed_version_mismatch"
+    fixture.assert_no_apply(before)
+
+
+@pytest.mark.parametrize("version_file", [b"1.3.1\n", b" \n", b"\xff", None])
+def test_distribution_version_matches_manifest_on_both_routes(
+    sealed: Any, fixture: Harness, version_file: bytes | None
+) -> None:
+    native = sealed["native"]
+    payload = {
+        path: (ROOT / path).read_bytes()
+        for path in (native.LEAF, "bin/pf.py", "tools/processforge.py")
+    }
+    payload[native.INVENTORY] = b""
+    if version_file is not None:
+        payload["VERSION"] = version_file
+    release = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    archive_raw = archive_bytes(release)
+    fixture.archive.write_bytes(archive_raw)
+    before = evidence_snapshot(fixture)
+    for operation in ("plan", "apply"):
+        command = [
+            sys.executable,
+            "-I",
+            "-B",
+            str(fixture.manager / "bin/pf.py"),
+            "core-update",
+            operation,
+            "--core-root",
+            str(fixture.target),
+            "--archive",
+            str(fixture.archive),
+        ]
+        if operation == "apply":
+            command.append("--confirm")
+        cli = subprocess.run(command, cwd=fixture.root, capture_output=True, timeout=30)
+        assert cli.returncode == 1, (cli.stdout, cli.stderr)
+        assert json.loads(cli.stdout)["error"]["code"] == "core_version_mismatch"
+        assert evidence_snapshot(fixture) == before
+        assert not (fixture.target / "runtime/core-update").exists()
+    channel = fixture.run("""
+        import hashlib
+        from functools import partial
+        from processforge_core.maintenance.core_candidate import apply_core_candidate, verify_core_candidate
+        workplace = case / "workplace"
+        workplace.mkdir()
+        candidate = {
+            "subject": {"type": "processforge_core", "id": "processforge"},
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "installed_version": "1.0.0",
+            "available_version": "2.0.0",
+        }
+        apply = partial(apply_core_candidate, core_root=target, workplace=workplace,
+                        dry_run=False, manage_runtime=False)
+        codes = []
+        for operation in (verify_core_candidate, apply):
+            try:
+                operation(archive, candidate)
+            except CoreUpdateError as error:
+                codes.append(error.code)
+        emit({"codes": codes, "staged": any(workplace.iterdir())})
+    """)
+    assert channel == {"codes": ["core_version_mismatch"] * 2, "staged": False}
+    assert evidence_snapshot(fixture) == before
+    assert fixture.archive.read_bytes() == archive_raw
+
+
+def test_partial_release_without_version_can_apply(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    partial = native.build_publication(
+        {native.LEAF: (ROOT / native.LEAF).read_bytes(), native.INVENTORY: b"", **NEW},
+        version="2.0.0",
+        source={"fixture": True},
+        generated_at="fixture",
+    )
+    fixture.archive.write_bytes(archive_bytes(partial))
+    result = fixture.run("emit(invoke())")
+    assert result["ok"], result
+    assert (fixture.target / native.MANIFEST).read_bytes() == partial.manifest
+    assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+    assert not (fixture.target / "VERSION").exists()
+
+
+def test_channel_installs_verified_bytes_after_download_path_changes(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    prepare_workplace(fixture)
+    release = native.build_publication(
+        {**sealed["manager_build"].payload, "VERSION": b"2.0.0\r\n"},
+        version="2.0.0",
+        source={"fixture": True},
+        generated_at="fixture",
+    )
+    raw = archive_bytes(release)
+    fixture.archive.write_bytes(raw)
+    result = fixture.run(
+        """
+        import hashlib
+        from processforge_core.maintenance import core_candidate
+        candidate = {
+            "subject": {"type": "processforge_core", "id": "processforge"},
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "installed_version": "1.0.0",
+            "available_version": "2.0.0",
+        }
+        prepare = core_candidate._prepare_installer
+        def replace_download(directory, raw, build):
+            archive.write_bytes(b"replaced download")
+            prepare(directory, raw, build)
+        core_candidate._prepare_installer = replace_download
+        status = core_candidate.apply_core_candidate(
+            archive, candidate, target, case / "workplace",
+            dry_run=False, manage_runtime=False,
+        )
+        emit({"status": status})
+        """,
+        timeout=90,
+    )
+    assert result["status"] == 0
+    assert fixture.archive.read_bytes() == b"replaced download"
+    assert (fixture.target / "VERSION").read_bytes() == release.payload["VERSION"]
+    assert (fixture.target / native.MANIFEST).read_bytes() == release.manifest
+    record = json.loads(
+        (fixture.target / "runtime/core-update/last-apply.json").read_bytes()
+    )
+    assert record["archive_sha256"] == sha(raw)
 
 
 @pytest.mark.parametrize("locally_modified", [False, True])
@@ -543,6 +710,9 @@ def test_recovery_refusals_preserve_all_bytes(fixture: Harness, fault: str) -> N
 
 
 def test_recovery_accepts_write_before_journal_publication(fixture: Harness) -> None:
+    changed = fixture.target / "changed.txt"
+    if os.name == "posix":
+        changed.chmod(0o751)
     result = fixture.run("""
 original_replace=file_update.os.replace
 def interrupt(source,destination):
@@ -559,15 +729,79 @@ finally:
     file_update.os.replace=original_replace
 """)
     assert result["interrupted"]
-    progress = json.loads(
-        (fixture.target / "runtime/core-update/in-progress.json").read_bytes()
-    )
+    journal = fixture.target / "runtime/core-update/in-progress.json"
+    progress = json.loads(journal.read_bytes())
     assert {"op": "write", "path": "changed.txt"} in progress["pending_operations"]
-    assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+    assert changed.read_bytes() == NEW["changed.txt"]
+    replaced = changed.stat()
+    if os.name == "posix":
+        assert stat.S_IMODE(replaced.st_mode) == 0o751
     code, result = recovery_cli(
         fixture, "--resume", "--archive", str(fixture.archive), "--confirm"
     )
     assert code == 0 and result["resumed"]
+    assert result["update_id"] == progress["update_id"]
+    assert not journal.exists()
+    assert changed.read_bytes() == NEW["changed.txt"]
+    if os.name == "posix":
+        resumed = changed.stat()
+        assert os.path.samestat(replaced, resumed)
+        assert stat.S_IMODE(resumed.st_mode) == 0o751
+
+
+@pytest.mark.skipif(
+    os.name != "posix", reason="requires POSIX staging mode preservation"
+)
+def test_unreadable_staged_payload_preserves_preimage_and_can_resume(
+    fixture: Harness,
+) -> None:
+    changed = fixture.target / "changed.txt"
+    changed.chmod(0o440)
+    manifest = fixture.target / "processforge-core.manifest.json"
+    original_manifest = manifest.read_bytes()
+    result = fixture.run("""
+import errno
+import stat
+
+# The owned fixture preimage stays readable. Simulate denial on its replacement.
+os.umask(0o077)
+changed = target / "changed.txt"
+preimage = changed.stat()
+physical_open = native._PHYSICAL_OPEN
+
+def deny_replacement_read(path, mode, *args, **kwargs):
+    if mode == "rb" and path.parent == changed.parent:
+        staged = path.match(".changed.txt.*.pf-update-tmp")
+        published = path == changed and not os.path.samestat(preimage, path.stat())
+        if staged or published:
+            assert stat.S_IMODE(path.stat().st_mode) == 0o440
+            raise PermissionError(errno.EACCES, "fixture cannot reopen replacement")
+    return physical_open(path, mode, *args, **kwargs)
+
+native._PHYSICAL_OPEN = deny_replacement_read
+try:
+    emit(invoke())
+finally:
+    native._PHYSICAL_OPEN = physical_open
+""")
+    assert changed.read_bytes() == OLD["changed.txt"]
+    assert manifest.read_bytes() == original_manifest
+    assert result["code"] == "file_operation_failed", result
+    journal = fixture.target / "runtime/core-update/in-progress.json"
+    progress = json.loads(journal.read_bytes())
+    assert progress["status"] == "failed"
+    assert progress["error"]["errno"] == errno.EACCES
+    assert {"op": "write", "path": "changed.txt"} in progress["pending_operations"]
+
+    code, resumed = recovery_cli(
+        fixture, "--resume", "--archive", str(fixture.archive), "--confirm"
+    )
+    assert code == 0 and resumed["status"] == "applied" and resumed["resumed"], resumed
+    assert resumed["update_id"] == progress["update_id"]
+    assert changed.read_bytes() == NEW["changed.txt"]
+    with zipfile.ZipFile(fixture.archive) as bundle:
+        assert manifest.read_bytes() == bundle.read(manifest.name)
+    assert not journal.exists()
 
 
 def test_recovery_failure_can_be_resumed_without_replacing_backups(
@@ -611,6 +845,10 @@ def test_actual_preimages_missing_owned_and_private_data_survive(
     }
     for name, raw in preimages.items():
         (fixture.target / name).write_bytes(raw)
+    modes = {"changed.txt": 0o751, "same.txt": 0o640}
+    if os.name == "posix":
+        for name, mode in modes.items():
+            (fixture.target / name).chmod(mode)
     (fixture.target / "missing.txt").unlink()
     original_manifest = (
         fixture.target / "processforge-core.manifest.json"
@@ -626,6 +864,9 @@ def test_actual_preimages_missing_owned_and_private_data_survive(
     assert receipt["counts"]["restored"] == 1
     for name, raw in {**NEW, **PRIVATE}.items():
         assert (fixture.target / name).read_bytes() == raw
+    if os.name == "posix":
+        for name, mode in modes.items():
+            assert stat.S_IMODE((fixture.target / name).stat().st_mode) == mode
 
 
 @pytest.mark.parametrize("stage", ["payload", "manifest", "last_record"])
@@ -722,6 +963,24 @@ emit(invoke())
     assert result["result"]["archive_sha256"] == expected_hash
     assert sha(fixture.archive.read_bytes()) != expected_hash
     assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+
+
+def test_staged_manifest_must_match_the_captured_archive(
+    fixture: Harness, sealed: Any
+) -> None:
+    before = fixture.snapshot()
+    replacement = sealed["incoming"]({"changed.txt": b"different release\n"})
+    (fixture.root / "alternate.zip").write_bytes(archive_bytes(replacement))
+    result = fixture.run("""
+        planner = file_update._build_plan
+        def replace_staging(root, staged, **options):
+            staged.write_bytes((case / "alternate.zip").read_bytes())
+            return planner(root, staged, **options)
+        file_update._build_plan = replace_staging
+        emit(invoke())
+    """)
+    assert result["code"] == "plan_blocked", result
+    fixture.assert_no_apply(before)
 
 
 @pytest.mark.parametrize(
@@ -825,6 +1084,522 @@ def test_old_owned_entry_templates_are_backed_up_and_removed(
             assert (backup / receipt["backed_up"][relative]).read_bytes() == raw
     for relative, raw in PRIVATE.items():
         assert (fixture.target / relative).read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "relative", [".pf/process-forge.yaml", ".PF/PROCESS-FORGE.YAML"]
+)
+def test_apply_refuses_legacy_project_manifest_removal_without_workplace(
+    fixture: Harness, relative: str
+) -> None:
+    canonical = ".pf/process-forge.yaml"
+    manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
+    put(fixture.target, canonical, manifest)
+    put(fixture.target, relative, manifest)
+    local = b"workplace:\n  manifest: ../workplace/workplace.yaml\n"
+    put(fixture.target, ".pf/process-forge.local.yaml", local)
+    put(
+        fixture.root,
+        "workplace/workplace.yaml",
+        b"schema_version: 1\nworkplace:\n  id: fixture-workplace\n",
+    )
+    put(
+        fixture.target,
+        "processforge-core.manifest.json",
+        old_manifest({**OLD, relative: manifest}, version="1.2.0"),
+    )
+    before = fixture.snapshot()
+    result = fixture.run("emit(invoke(force_local_modifications=True))")
+    assert result.get("code") == "plan_blocked", result
+    assert canonical in result["message"]
+    assert (fixture.target / canonical).read_bytes() == manifest
+    assert (fixture.target / relative).read_bytes() == manifest
+    assert (fixture.target / ".pf/process-forge.local.yaml").read_bytes() == local
+    fixture.assert_no_apply(before)
+
+
+def test_resume_refuses_legacy_project_manifest_removal_and_preserves_proof(
+    fixture: Harness,
+) -> None:
+    relative = ".pf/process-forge.yaml"
+    manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
+    put(fixture.target, relative, manifest)
+    put(
+        fixture.target,
+        "processforge-core.manifest.json",
+        old_manifest({**OLD, relative: manifest}, version="1.2.0"),
+    )
+    # Model the predecessor's missing guard and interrupt its first planned
+    # deletion after the real backup, plan and journal have been published.
+    interrupted = fixture.run("""
+file_update._require_disjoint_legacy_project_manifest = lambda *args: None
+original_unlink = Path.unlink
+def interrupt(path, *args, **kwargs):
+    if path == target / '.pf/process-forge.yaml':
+        raise PermissionError(13, 'fixture interruption before unlink')
+    return original_unlink(path, *args, **kwargs)
+Path.unlink = interrupt
+emit(invoke())
+""")
+    assert interrupted.get("code") == "file_operation_failed", interrupted
+    control = fixture.target / "runtime/core-update"
+    progress = json.loads((control / "in-progress.json").read_bytes())
+    backup = Path(progress["backup_dir"])
+    plan = json.loads((backup / "control/plan.json").read_bytes())
+    assert relative in plan["removed"]
+    assert progress["pending_operations"][0] == {"op": "delete", "path": relative}
+    assert (backup / progress["backed_up"][relative]).read_bytes() == manifest
+    before = evidence_snapshot(fixture)
+    code, result = recovery_cli(
+        fixture, "--resume", "--archive", str(fixture.archive), "--confirm"
+    )
+    assert code == 1 and result["error"]["code"] == "plan_blocked", result
+    assert ".pf/process-forge.yaml" in result["error"]["message"]
+    assert evidence_snapshot(fixture) == before
+
+
+def test_legacy_template_disjointness_is_rechecked_at_removal(
+    fixture: Harness,
+) -> None:
+    earlier = ".pf/AGENTS.md"
+    relative = ".pf/process-forge.yaml"
+    released = {earlier: b"public startup template\n", relative: b"schema_version: 1\n"}
+    for name, raw in released.items():
+        put(fixture.target, name, raw)
+    put(
+        fixture.target,
+        "processforge-core.manifest.json",
+        old_manifest({**OLD, **released}, version="1.2.0"),
+    )
+    result = fixture.run("""
+original_unlink = Path.unlink
+def introduce_enrollment(path, *args, **kwargs):
+    if path == target / '.pf/AGENTS.md':
+        local = target / '.pf/process-forge.local.yaml'
+        local.write_bytes(b'workplace:\\n  manifest: ../workplace/workplace.yaml\\n')
+    return original_unlink(path, *args, **kwargs)
+Path.unlink = introduce_enrollment
+emit(invoke())
+""")
+    assert result.get("code") == "plan_blocked", result
+    assert ".pf/process-forge.yaml" in result["message"]
+    assert (fixture.target / relative).read_bytes() == released[relative]
+    control = fixture.target / "runtime/core-update"
+    progress = json.loads((control / "in-progress.json").read_bytes())
+    backup = Path(progress["backup_dir"])
+    assert progress["pending_operations"][0] == {"op": "delete", "path": relative}
+    assert (backup / progress["backed_up"][relative]).read_bytes() == released[relative]
+    assert (backup / "control/recovery-proof.json").is_file()
+
+
+def prepare_legacy_project_template(fixture: Harness) -> str:
+    relative = ".pf/process-forge.yaml"
+    raw = b"schema_version: 1\n"
+    put(fixture.target, relative, raw)
+    put(
+        fixture.target,
+        "processforge-core.manifest.json",
+        old_manifest({**OLD, relative: raw}, version="1.2.0"),
+    )
+    return relative
+
+
+RELEASED_TEMPLATE = (
+    b"schema_version: 1\nprocess_forge: {mode: file_only}\n"
+    b"project: {id: process-forge}\n"
+)
+
+
+def prepare_release_project_template(
+    fixture: Harness, *, owned: bytes = RELEASED_TEMPLATE
+) -> tuple[str, str]:
+    path = ".pf/process-forge.yaml"
+    put(fixture.target, path, RELEASED_TEMPLATE)
+    put(
+        fixture.target,
+        "processforge-core.manifest.json",
+        old_manifest({**OLD, path: owned}, version="1.2.0"),
+    )
+    # The public upgrade workflow runs the production pin against release bytes.
+    # This fixture can vary project state while using a small pinned file.
+    pin = {"size": len(RELEASED_TEMPLATE), "sha256": sha(RELEASED_TEMPLATE)}
+    return path, f"file_update._RELEASED_CORE_TEMPLATE_PIN = {pin!r}\n"
+
+
+def test_removes_pinned_core_template_and_preserves_loose_history(
+    fixture: Harness,
+) -> None:
+    relative, configure = prepare_release_project_template(fixture)
+    result = fixture.run(configure + "emit(invoke())")
+    assert result["ok"], result
+    receipt = result["result"]
+    assert not (fixture.target / relative).exists()
+    assert (
+        Path(receipt["backup_dir"]) / receipt["backed_up"][relative]
+    ).read_bytes() == RELEASED_TEMPLATE
+    for name, raw in PRIVATE.items():
+        assert (fixture.target / name).read_bytes() == raw
+
+
+@pytest.mark.parametrize(
+    "marker",
+    (
+        "process-forge.local.yaml",
+        "maintenance/project-initialization.json",
+        "data/storage-identities.json",
+        "contexts/project-context.snapshot.yaml",
+        "assignments/work.yaml",
+        "contexts/assignment-capsules/work.capsule.yaml",
+        "runs/work/run.yaml",
+        "runtime/events/events.ndjson",
+        "runtime/events/events.sqlite3",
+        "runtime/events/events.sqlite3-wal",
+        "runtime/events/events.sqlite3-shm",
+        "runtime/events/events.sqlite3-journal",
+    ),
+)
+def test_pinned_release_template_cannot_remove_project_binding(
+    fixture: Harness, marker: str
+) -> None:
+    relative, configure = prepare_release_project_template(fixture)
+    put(fixture.target, f".pf/{marker}", b"")
+    before = fixture.snapshot()
+
+    result = fixture.run(configure + "emit(invoke(force_local_modifications=True))")
+
+    assert result.get("code") == "plan_blocked", result
+    assert (fixture.target / relative).read_bytes() == RELEASED_TEMPLATE
+    assert (fixture.target / ".pf" / marker).read_bytes() == b""
+    fixture.assert_no_apply(before)
+
+
+@pytest.mark.parametrize(
+    ("owned", "live"),
+    (
+        (RELEASED_TEMPLATE + b"# different owner row\n", RELEASED_TEMPLATE),
+        (RELEASED_TEMPLATE, RELEASED_TEMPLATE.replace(b"\n", b"\r\n")),
+    ),
+)
+def test_release_template_requires_exact_owned_and_live_bytes(
+    fixture: Harness, owned: bytes, live: bytes
+) -> None:
+    relative, configure = prepare_release_project_template(fixture, owned=owned)
+    put(fixture.target, relative, live)
+    before = fixture.snapshot()
+
+    result = fixture.run(configure + "emit(invoke(force_local_modifications=True))")
+
+    assert result.get("code") == "plan_blocked", result
+    assert (fixture.target / relative).read_bytes() == live
+    fixture.assert_no_apply(before)
+
+
+def test_resume_rechecks_saved_release_classification_when_live_path_is_absent(
+    fixture: Harness,
+) -> None:
+    relative, configure = prepare_release_project_template(fixture)
+    result = fixture.run(
+        configure
+        + """
+from contextlib import contextmanager
+from processforge_core.maintenance import project_event_owner as owner
+from processforge_core.maintenance.update import resume_file_update
+
+legacy=target/RELATIVE
+original_unlink=Path.unlink
+def interrupt(path,*args,**kwargs):
+    if path==legacy:
+        raise PermissionError(13,'fixture interruption before guarded unlink')
+    return original_unlink(path,*args,**kwargs)
+Path.unlink=interrupt
+try:
+    assert invoke()['code']=='file_operation_failed'
+finally:
+    Path.unlink=original_unlink
+
+journal=target/'runtime/core-update/in-progress.json'
+prior=json.loads(journal.read_bytes())
+backup=Path(prior['backup_dir'])
+proof_path=backup/'control/recovery-proof.json'
+proof=proof_path.read_bytes()
+saved=backup/prior['backed_up'][RELATIVE]
+preimage=saved.read_bytes()
+legacy.unlink()
+receipt=target/'.pf/maintenance/project-initialization.json'
+real_guard=owner.project_event_binding_writer_guard
+
+@contextmanager
+def guard(root):
+    with real_guard(root):
+        receipt.parent.mkdir(parents=True)
+        receipt.write_bytes(b'pending project receipt')
+        yield
+
+owner.project_event_binding_writer_guard=guard
+try:
+    resume_file_update(target,archive,confirm=True)
+except CoreUpdateError as error:
+    assert error.code=='plan_blocked', error.code
+else:
+    raise AssertionError('resume ignored ownership after preflight')
+assert not legacy.exists()
+assert proof_path.read_bytes()==proof and saved.read_bytes()==preimage
+after=json.loads(journal.read_bytes())
+assert after['update_id']==prior['update_id']
+assert after['pending_operations']==prior['pending_operations']
+assert after['failure_history'][:-1]==prior['failure_history']
+emit({'blocked':True})
+""".replace("RELATIVE", repr(relative)),
+    )
+    assert result == {"blocked": True}
+
+
+def test_absent_legacy_project_template_needs_no_unlink(fixture: Harness) -> None:
+    relative = prepare_legacy_project_template(fixture)
+    (fixture.target / relative).unlink()
+    result = fixture.run(
+        """
+original_unlink=Path.unlink
+def unlink(path,*args,**kwargs):
+    assert path!=target/RELATIVE,'attempted unlink of absent manifest'
+    return original_unlink(path,*args,**kwargs)
+Path.unlink=unlink
+emit(invoke())
+""".replace("RELATIVE", repr(relative))
+    )
+    assert result["ok"], result
+    assert result["result"]["backed_up"][relative] is None
+
+
+def test_apply_refuses_saved_binding_when_live_manifest_disappears(
+    fixture: Harness,
+) -> None:
+    relative = prepare_legacy_project_template(fixture)
+    manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
+    result = fixture.run(
+        """
+legacy=target/RELATIVE
+journal=target/'runtime/core-update/in-progress.json'
+original_replace=file_update.os.replace
+def capture_binding(source,destination):
+    original_replace(source,destination)
+    dest=Path(destination)
+    if dest==journal and not json.loads(dest.read_bytes())['completed_operations']:
+        legacy.write_bytes(BINDING)
+    if dest.name==legacy.name and dest.parent.name=='.pf':
+        assert dest.read_bytes()==BINDING
+        legacy.unlink()
+file_update.os.replace=capture_binding
+emit(invoke(force_local_modifications=True))
+""".replace("RELATIVE", repr(relative)).replace("BINDING", repr(manifest))
+    )
+    assert result["code"] == "plan_blocked", result
+    assert relative in result["message"]
+    assert not (fixture.target / relative).exists()
+    assert (fixture.target / "removed.txt").read_bytes() == OLD["removed.txt"]
+    journal = fixture.target / "runtime/core-update/in-progress.json"
+    progress = json.loads(journal.read_bytes())
+    assert progress["error"]["code"] == "plan_blocked"
+    assert progress["pending_operations"][0] == {"op": "delete", "path": relative}
+    backup = Path(progress["backup_dir"])
+    assert (backup / progress["backed_up"][relative]).read_bytes() == manifest
+    assert (
+        relative in json.loads((backup / "control/plan.json").read_bytes())["removed"]
+    )
+    proof_raw = (backup / "control/recovery-proof.json").read_bytes()
+    assert progress["recovery_evidence"]["sha256"] == sha(proof_raw)
+    assert json.loads(proof_raw)["initial"][relative]["sha256"] == sha(manifest)
+    before = evidence_snapshot(fixture)
+    code, assessment = recovery_cli(fixture)
+    assert code == 0 and assessment["status"] == "safe_to_rollback"
+    assert evidence_snapshot(fixture) == before
+    code, refusal = recovery_cli(
+        fixture, "--resume", "--archive", str(fixture.archive), "--confirm"
+    )
+    assert code == 1 and refusal["error"]["code"] == "plan_blocked", refusal
+    assert relative in refusal["error"]["message"]
+    assert evidence_snapshot(fixture) == before
+
+
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("writer_first", [False, True])
+def test_binding_writer_and_legacy_unlink_are_serialized(
+    fixture: Harness, resume: bool, writer_first: bool
+) -> None:
+    relative = prepare_legacy_project_template(fixture)
+    result = fixture.run(
+        """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from threading import Event, current_thread
+from processforge import write_file
+from processforge_core.maintenance import project_event_owner as owner
+from processforge_core.maintenance.update import resume_file_update
+
+legacy=target/RELATIVE
+enrollment=legacy.with_name('process-forge.local.yaml')
+stub=legacy.read_bytes()
+manifest='schema_version: 1\\nproject:\\n  id: new-owner\\n'
+local='workplace:\\n  manifest: ../workplace/workplace.yaml\\n'
+original_unlink=Path.unlink
+if RESUME:
+    def interrupt(path,*args,**kwargs):
+        if path==legacy:
+            raise PermissionError(13,'stop before guarded unlink')
+        return original_unlink(path,*args,**kwargs)
+    Path.unlink=interrupt
+    try:
+        assert invoke()['code']=='file_operation_failed'
+    finally:
+        Path.unlink=original_unlink
+
+updater=current_thread()
+writer_start,writer_locked,contention=Event(),Event(),Event()
+sequence=[]
+original_lock=owner.registry_file_lock
+original_guard=owner.project_event_binding_writer_guard
+
+def observed_lock(path):
+    assert path==owner.project_event_binding_path(target)
+    return original_lock(path,on_contention=contention.set)
+
+@contextmanager
+def observed_guard(root):
+    if current_thread() is updater and WRITER_FIRST:
+        writer_start.set()
+        assert writer_locked.wait(10)
+    with original_guard(root):
+        yield
+
+def publish():
+    assert writer_start.wait(10)
+    # Use the binding writer guard and the onboarding file writer on the
+    # physical target, with a different spelling of the caller's root.
+    with owner.project_event_binding_writer_guard(target/'..'/target.name):
+        if WRITER_FIRST:
+            writer_locked.set()
+            assert contention.wait(10)
+            assert legacy.read_bytes()==stub
+        else:
+            assert not legacy.exists()
+        write_file(legacy,manifest,force=True)
+        write_file(enrollment,local,force=True)
+        sequence.append('writer_published')
+
+def unlink_at_boundary(path,*args,**kwargs):
+    if path!=legacy:
+        return original_unlink(path,*args,**kwargs)
+    assert not WRITER_FIRST,'updater tried to unlink the winning binding'
+    writer_start.set()
+    assert contention.wait(10)
+    assert legacy.read_bytes()==stub and not enrollment.exists()
+    original_unlink(path,*args,**kwargs)
+    assert not legacy.exists()
+    sequence.append('template_unlinked')
+
+owner.registry_file_lock=observed_lock
+owner.project_event_binding_writer_guard=observed_guard
+Path.unlink=unlink_at_boundary
+try:
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        publication=pool.submit(publish)
+        try:
+            if RESUME:
+                try:
+                    result={'ok':True,'result':resume_file_update(target,archive,confirm=True)}
+                except CoreUpdateError as error:
+                    result={'ok':False,'code':error.code,'message':error.message}
+            else:
+                result=invoke()
+        finally:
+            publication.result(timeout=12)
+finally:
+    Path.unlink=original_unlink
+assert legacy.read_text(encoding='utf-8')==manifest
+assert enrollment.read_text(encoding='utf-8')==local
+emit({'update':result,'sequence':sequence})
+""".replace("RELATIVE", repr(relative))
+        .replace("WRITER_FIRST", repr(writer_first))
+        .replace("RESUME", repr(resume)),
+        timeout=55,
+    )
+    if writer_first:
+        assert result["update"]["code"] == "plan_blocked", result
+        assert result["sequence"] == ["writer_published"]
+        journal = fixture.target / "runtime/core-update/in-progress.json"
+        progress = json.loads(journal.read_bytes())
+        assert progress["pending_operations"][0] == {"op": "delete", "path": relative}
+        assert progress["error"]["code"] == "plan_blocked"
+    else:
+        assert result["update"]["result"]["status"] == "applied", result
+        assert result["sequence"] == ["template_unlinked", "writer_published"]
+
+
+@pytest.mark.parametrize(
+    ("fault", "code"),
+    [
+        ("manifest", "plan_blocked"),
+        ("enrollment", "plan_blocked"),
+        ("guard", "plan_blocked"),
+        ("backup", "file_operation_failed"),
+        ("unlink", "file_operation_failed"),
+    ],
+)
+def test_legacy_binding_inspection_and_file_io_report_distinct_failures(
+    fixture: Harness, fault: str, code: str
+) -> None:
+    relative = prepare_legacy_project_template(fixture)
+    result = fixture.run(
+        """
+from processforge_core.maintenance import project_event_owner as owner
+legacy=target/RELATIVE
+original_guard=owner.project_event_binding_writer_guard
+original_read=native._read_regular
+original_lstat=Path.lstat
+original_unlink=Path.unlink
+original_replace=file_update.os.replace
+at_boundary=False
+def guard(root):
+    global at_boundary
+    at_boundary=True
+    if FAULT=='guard':
+        raise PermissionError(13,'injected guard denial')
+    return original_guard(root)
+def read(root,relative,limit):
+    if at_boundary and FAULT=='manifest' and relative==RELATIVE:
+        raise PermissionError(13,'injected manifest read denial')
+    return original_read(root,relative,limit)
+def lstat(path,*args,**kwargs):
+    if at_boundary and FAULT=='enrollment' and path==legacy.with_name('process-forge.local.yaml'):
+        raise PermissionError(13,'injected enrollment inspection denial')
+    return original_lstat(path,*args,**kwargs)
+def unlink(path,*args,**kwargs):
+    if FAULT=='unlink' and path==legacy:
+        raise PermissionError(13,'injected unlink denial')
+    return original_unlink(path,*args,**kwargs)
+def replace(source,destination):
+    dest=Path(destination)
+    if FAULT=='backup' and dest.name==legacy.name and dest.parent.name=='.pf':
+        raise PermissionError(13,'injected backup denial')
+    return original_replace(source,destination)
+owner.project_event_binding_writer_guard=guard
+native._read_regular=read
+Path.lstat=lstat
+Path.unlink=unlink
+file_update.os.replace=replace
+emit(invoke())
+""".replace("RELATIVE", repr(relative)).replace("FAULT", repr(fault))
+    )
+    assert result["code"] == code, result
+    if code == "plan_blocked":
+        assert relative in result["message"]
+    assert (fixture.target / relative).read_bytes() == b"schema_version: 1\n"
+    progress = json.loads(
+        (fixture.target / "runtime/core-update/in-progress.json").read_bytes()
+    )
+    assert progress["error"]["code"] == code
+    if code == "file_operation_failed":
+        assert progress["error"]["errno"] == 13
 
 
 @pytest.mark.parametrize(

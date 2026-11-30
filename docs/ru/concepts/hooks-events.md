@@ -29,34 +29,50 @@ SQLite хранит уникальные квитанции, данные нез
 `logging.raw_hooks` и `logging.events` наследуются от глобального PFConfig с
 проектными переопределениями. См. [описание миграции](hook-journal-sqlite.md).
 
-## Codex adapter and registration
+## Пример регистрации адаптера Codex
 
-`tools/pf_runtime/codex_hooks.py` — тонкий adapter. Normalized mappings включают
-session lifecycle, compaction и tool facts. Каждый зарегистрированный event
-принимается raw-first. `UserPromptSubmit` записывает user prompt, `Stop` и `SessionEnd`
-записывают переданное поле `last_assistant_message`, а `SubagentStop` — переданное
-итоговое сообщение subagent, когда их Ledger session и project binding валидны.
+Адаптер Codex распознаёт события сессии, сжатия контекста и вызовов инструментов.
+При включённом сборе и действующей привязке `UserPromptSubmit` может записать
+сообщение пользователя. `Stop`, `SessionEnd` и `SubagentStop` могут записать
+переданное итоговое сообщение. Хранение исходных данных регулирует
+`logging.raw_hooks`. Полнота стенограммы зависит от полей, которые доставил хост.
 
-Эта возможность не доказывает, что все Codex hooks зарегистрированы в
-environment. Distribution не устанавливает host `.codex/hooks.json`. Adapter
-acceptance, normalized mapping, conversation mapping и фактическая host
-registration являются разными фактами. Unknown native events могут остаться
-raw-only.
-
-Generic interactive Codex assistant responses и host subagent responses
-captured only where Codex предоставляет `last_assistant_message`; interim
-streaming output и unavailable provider fields остаются raw-only или absent.
-
-Используйте `tools/pf_runtime/codex_integration.py` только как explicit opt-in
-для merge project-local registration. Он не доказывает, что Codex реально
-загрузил или trusted hooks; проверяйте `/hooks` в целевом Codex client. См.
-[Codex Session Read Layer](../../concepts/codex-session-read.md).
+Если режим workplace по умолчанию — `organized`, инициализация проекта готовит
+восемь обработчиков в `.codex/hooks.json`. В Garage оператор может добавить их
+через `tools/pf_runtime/codex_integration.py`. Активацию показывает `/hooks`
+в конкретном клиенте Codex. [Настройка хуков](../guides/forge-init-hooks.md) ·
+[Чтение данных сессии](session-reads.md)
 
 ## Project hooks
 
-Project outbox routing настраивается в `.pf/hooks.yaml`; это отдельно от
-host-native hook registration. Проверить matching project hooks из linked
-project:
+Диспетчер выбирает включённые цели из `.pf/hooks.yaml` по типу события или
+маске `*`. Сухой прогон перечисляет совпадения. В режиме outbox цель типа
+`webhook` может создать локальный файл. Для `command` записывается результат
+`skipped`. [Маршрутизация событий](../../concepts/hooks-and-webhooks.md)
+
+Каждая пара из события и точного ID адресата получает собственный ключ доставки.
+CLI выводит пути к файлу и квитанции. Квитанция содержит ID события, адресата
+и SHA-256 опубликованных байтов. При повторной обработке PF использует исходный
+файл с его временной меткой. Если запись квитанции прервалась, повторная
+обработка события завершает её по тем же байтам. Журнал сохраняет выбранных
+адресатов и их маршруты при приёме события. Смена пути или отключение адресата
+действуют для следующих событий. Уже принятое событие получает подтверждение
+после завершения исходных доставок. Для старой записи очереди, содержащей
+только событие, перед первым повтором восстановите прежнюю конфигурацию хуков.
+Неудачные доставки остаются в очереди. В поле `dispatch_failures` проекта
+команда Runtime tick выводит ID каждого такого события и причину. Runtime
+продолжает обрабатывать остальную часть выборки и при следующих вызовах
+возвращается к оставшимся событиям порциями ограниченного размера.
+
+Прежние пути сохраняются для обычных доставок, когда исходный файл подтверждает
+точного адресата и событие. Если старая версия прервалась до записи квитанции,
+PF завершает её по исходному файлу. Если старая квитанция оборвана или уже
+принадлежит другому адресату с тем же нормализованным именем, точный адресат
+получает собственную квитанцию на исходные байты. Поле `payload_delivery_id`
+содержит прежний ID доставки, а `payload_sha256` позволяет проверить файл
+по пути `outbox`. Старые файлы WTAICC хранят только
+общее имя интеграции. При повторе PF сохраняет такой файл и записывает новую
+доставку с идентификатором конкретного адресата.
 
 ```bash
 python .pf/runtime/bin/pf.py hooks-dispatch --project-root . --event-type assignment.completed --dry-run

@@ -33,9 +33,9 @@ git remote add gitverse https://gitverse.ru/webtolk/process-forge.git
 If the clone came from GitVerse and its only remote is `origin`, rename that
 remote to `gitverse`, then add GitHub as `origin`. Inspect existing remote
 configuration before changing it; do not overwrite a different setup blindly.
-Reuse available GitHub credentials and GitVerse token authentication. Keep tokens
-out of remote URLs, command arguments, logs and files. Missing credentials block
-remote delivery, not local analysis; report the specific missing access.
+Use the credentials configured for each remote. Keep credentials out of remote
+URLs, command arguments, logs and committed files. If a push is refused, report
+which remote needs write access.
 
 ## Branches and delivery
 

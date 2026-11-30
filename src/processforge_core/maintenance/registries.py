@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,16 @@ from ..resources.project_packages import ProjectPackageCatalogReader
 from ..resources.snapshot import WorkspacePathReferenceReader
 from .documents import UpdateDocumentReader
 from .sites import UpdateSitePolicy
-from .source_contracts import UPDATE_SUBJECT_TYPES
+from .source_contracts import UPDATE_SUBJECT_TYPES, UpdateSourceContractPolicy
+from .update import (
+    CoreUpdateError,
+    ensure_inside,
+    installed_manifest,
+    manifest_file_map,
+    sha256_bytes,
+)
+
+_DISTRIBUTION_INDEX = "updates/processforge-update-index.yaml"
 
 
 class UpdateRegistryReader:
@@ -25,7 +35,127 @@ class UpdateRegistryReader:
     def _references(self, workplace_root: Path) -> WorkspacePathReferenceReader:
         return WorkspacePathReferenceReader(workplace_root, workplace_root, inputs=self.documents.inputs)
 
-    def entities(self, workplace_root: Path) -> list[dict[str, Any]]:
+    def _installed_index(
+        self, core_root: Path, manifest: dict[str, Any]
+    ) -> dict[str, Any]:
+        entry = manifest_file_map(manifest).get(_DISTRIBUTION_INDEX)
+        if entry is None:
+            raise ValueError("installed Core does not own its update index")
+        size = entry.get("size")
+        if type(size) is not int or size < 0:
+            raise ValueError("invalid installed Core update index size")
+
+        try:
+            path = ensure_inside(core_root, _DISTRIBUTION_INDEX)
+            # Avoid allocating the declared size for a short or non-regular file.
+            file_stat = path.stat()
+            if not stat.S_ISREG(file_stat.st_mode) or size > file_stat.st_size:
+                raise ValueError(
+                    "installed Core update index differs from its manifest"
+                )
+            with path.open("rb") as stream:
+                contents = stream.read(size + 1)
+        except CoreUpdateError as error:
+            raise ValueError(
+                "installed Core update index is outside its root"
+            ) from error
+        except OSError as error:
+            raise ValueError("cannot read installed Core update index") from error
+
+        if len(contents) != size or sha256_bytes(contents) != entry["sha256"]:
+            raise ValueError("installed Core update index differs from its manifest")
+        return self.documents.text(contents.decode("utf-8"))
+
+    def _distribution_entity(
+        self, workplace: Path, selected_root: Path | None
+    ) -> dict[str, Any] | None:
+        """Use the operator's explicitly scoped bootstrap sites or the Core's own declaration."""
+        core_root = selected_root or self.distribution_root
+        try:
+            manifest = installed_manifest(core_root)
+        except CoreUpdateError as error:
+            raise ValueError("invalid installed Core manifest") from error
+        if selected_root is not None and manifest is None:
+            raise ValueError("selected Core has no installed manifest")
+
+        source_path = self.documents.source_registry(workplace)
+        sites: list[dict[str, Any]] = []
+        default_trust: dict[str, Any] = {}
+        if source_path.is_file():
+            registry = self.documents.yaml(source_path)
+            checks = UpdateSourceContractPolicy().validate_registry(
+                registry, source_path
+            )
+            if any(item.level == "FAIL" for item in checks):
+                raise ValueError("invalid Workplace update source registry")
+            defaults = registry.get("defaults", {})
+            if not isinstance(defaults, dict):
+                raise ValueError("invalid Workplace update source defaults")
+            default_trust = {
+                key: defaults[key]
+                for key in (
+                    "require_https",
+                    "require_sha256_for_install",
+                    "require_signature_for_install",
+                )
+                if key in defaults
+            }
+            for source in registry["sources"]:
+                subjects = source.get("subjects")
+                if isinstance(subjects, list) and any(
+                    isinstance(subject, dict)
+                    and subject.get("type") == "processforge_distribution"
+                    and isinstance(subject.get("ids"), list)
+                    and "processforge" in subject["ids"]
+                    for subject in subjects
+                ):
+                    sites.append(source)
+        if not sites:
+            source_path = core_root / _DISTRIBUTION_INDEX
+            if manifest is None:
+                if not source_path.is_file():
+                    return None
+                index = self.documents.yaml(source_path)
+            else:
+                index = self._installed_index(core_root, manifest)
+            product = index.get("product")
+            if not isinstance(product, dict) or product.get("id") != "processforge":
+                raise ValueError("invalid installed Core update index")
+            sites = index.get("update_sites", [])
+
+        if not isinstance(sites, list):
+            raise ValueError("invalid installed Core update sites")
+        for index_number, source in enumerate(sites):
+            if not isinstance(source, dict) or not isinstance(
+                source.get("trust", {}), dict
+            ):
+                raise ValueError("invalid Core update source trust settings")
+            if default_trust:
+                sites[index_number] = {
+                    **source,
+                    "trust": {**default_trust, **source.get("trust", {})},
+                }
+
+        version: object
+        if manifest is None:
+            # A source distribution has VERSION before release packaging adds its manifest.
+            version = (core_root / "VERSION").read_text(encoding="utf-8").strip()
+        else:
+            version = manifest.get("version")
+        if not isinstance(version, str) or not version:
+            raise ValueError("installed Core version is missing")
+        return {
+            "type": "processforge_distribution",
+            "id": "processforge",
+            "scope": "global",
+            "version": version,
+            "manifest_path": source_path,
+            "data": {"update_sites": sites},
+        }
+
+    def entities(
+        self, workplace_root: Path, *, core_root: Path | None = None
+    ) -> list[dict[str, Any]]:
         manifest = workplace_root / "workplace.yaml"
         records: list[dict[str, Any]] = []
         seen: set[Path] = set()
@@ -147,6 +277,11 @@ class UpdateRegistryReader:
                         "data": entry,
                     }
                 )
+        # Component manifests can declare their own sources, never the installed Core's.
+        records = [record for record in records if not self.sites.core_subject(record)]
+        distribution = self._distribution_entity(workplace_root, core_root)
+        if distribution is not None:
+            records.append(distribution)
         return records
 
     def overrides(self, workplace_root: Path) -> dict[str, dict[str, Any]]:

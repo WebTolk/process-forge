@@ -32,10 +32,12 @@ python bin/pf.py agent-start-prompt --project-root ../my-project
 `pf.search`/`pf.resolve` и `pf.work.start`. Возвращённые Run/assignment/capsule
 используются в `pf.work.state` и `pf.work.transition` до `run_completed`;
 при `process_choice_required` выбирается предложенный процесс.
-`agent-start-prompt` только печатает подсказку, не меняя файлы. См.
-[политику входа](../concepts/agent-entry.md). Generic onboarding не устанавливает host-specific Codex hooks и не
-требует Runtime, MCP или manual Ledger session. Doctor и context refresh
-остаются operator/advanced diagnostics.
+`agent-start-prompt` печатает подсказку. [Политика входа](../concepts/agent-entry.md)
+
+На рабочем месте с режимом `organized` применение плана готовит поддерживаемые
+проектные хуки. Активацией управляет клиент. В Garage сбор событий включается
+по выбору оператора. Для подключения через CLI достаточно локального Core.
+[Поддерживаемые адаптеры и активация](../guides/forge-init-hooks.md)
 
 ## Coordination mode
 

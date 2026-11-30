@@ -147,6 +147,11 @@ class CoreUpdateCommandParser:
         core_update_apply.add_argument("--confirm", action="store_true", help="Required confirmation for file changes.")
         core_update_apply.add_argument("--force-local-modifications", action="store_true", help="Allow replacing locally modified PF-owned files after backup.")
         core_update_apply.set_defaults(func=self._core_update_apply)
+        for parser in (core_update_plan, core_update_apply):
+            parser.add_argument(
+                "--expected-installed-version",
+                help="Refuse if the installed Core manifest version differs from this baseline.",
+            )
         core_update_repair = core_update_sub.add_parser("repair", help="Inspect incomplete core update repair state.")
         core_update_repair.add_argument("--core-root", required=True, help="Installed ProcessForge core root.")
         core_update_repair.add_argument(

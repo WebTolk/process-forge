@@ -63,9 +63,9 @@ own ignored `.pf` state before substantive governed work.
   useful prior failures alongside corrected runs. Starting a reviewer or receiving
   a successful tool exit does not itself prove semantic acceptance.
 - After a permitted merge, mirror the resulting `dev` commit to `gitverse` and
-  read both remote refs back. Use existing token credentials without putting them
-  in URLs, command arguments, logs or committed files. Do not force-push shared
-  branches. Publish issue summaries according to the selected task mode and
+  read both remote refs back. Keep credentials out of URLs, command arguments,
+  logs and committed files. Do not force-push shared branches.
+  Publish issue summaries according to the selected task mode and
   authorized scope; no automatic issue synchronizer is assumed.
 
 More specific `AGENTS.md` files refine source organization and validation; they
