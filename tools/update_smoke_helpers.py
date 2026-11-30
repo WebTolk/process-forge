@@ -52,6 +52,18 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def disable_distribution_updates(workplace: Path) -> None:
+    """Keep package-only fixtures on their local update source."""
+    write_yaml(
+        workplace / "registries" / "update-site-overrides.yaml",
+        """schema_version: 1
+overrides:
+  - site_id: processforge_distribution:processforge:processforge-official
+    enabled: false
+""",
+    )
+
+
 def make_package_zip(artifact: Path, *, subject_id: str, subject_type: str, version: str, body: str = "updated") -> str:
     artifact.parent.mkdir(parents=True, exist_ok=True)
     manifest = f"""id: {subject_id}
@@ -66,16 +78,7 @@ content: {body}
 
 
 def make_update_fixture(workplace: Path, *, subject_id: str = "acme.software-processes", subject_type: str = "process_package", tool: bool = False) -> dict[str, Path | str]:
-    # These fixtures qualify local package and tool updates with no network access.
-    write_yaml(
-        workplace / "registries" / "update-site-overrides.yaml",
-        """
-schema_version: 1
-overrides:
-  - site_id: processforge_distribution:processforge:processforge-official
-    enabled: false
-""",
-    )
+    disable_distribution_updates(workplace)
     packages = workplace / "packages" / subject_id
     packages.mkdir(parents=True, exist_ok=True)
     if tool:
