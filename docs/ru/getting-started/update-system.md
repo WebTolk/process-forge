@@ -31,6 +31,26 @@ python bin/pf.py update rollback --workplace <workplace> --candidate <candidate-
 
 ## Обновите установленное ядро
 
+Для подготовленного кандидата `processforge_core` команда `update verify`
+сверяет SHA-256 архива с записью канала и версию с корневым
+`processforge-core.manifest.json`. Для просмотра плана и установки в
+выбранный каталог используйте один подготовленный архив.
+
+```bash
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm --dry-run
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm
+```
+
+Команда запускает внешний установщик Core из целевого релиза. Если опустить
+`--core-root`, целью будет текущий дистрибутив. Для управляемого Runtime
+добавьте к применению `--manage-runtime`. Для восстановления Core используйте
+`core-update status` и `core-update repair` с исходным архивом. Команда
+`update rollback` обслуживает пакеты Workplace.
+
+Установленный клиент 1.3.1 может отклонить ZIP ядра при проверке канала с
+ошибкой `artifact subject id mismatch`. Сверьте архив целевого релиза с
+опубликованным SHA-256 и выполните описанное ниже обновление из файла.
+
 Не распаковывайте релиз поверх проектной `.pf/`. Сделайте резервные копии
 установки и изменяемых данных. В Garage человек останавливает PF и остальных
 писателей перед заменой и запускает нужную версию после проверки. В Forge этим

@@ -59,6 +59,10 @@ class CliApplication:
         ):
             # Long-lived dispatch owns short startup/request/cycle/final scopes.
             return args.func(args)
+        # Stage selection can run under the normal invocation leases. An external
+        # Core installer needs those leases released before replacing this client.
+        if args.command == "update" and getattr(args, "update_command", "") == "apply":
+            args._deferred_core_update = None
         with ExitStack() as operation:
             from pf_native_control import current_entry
 
@@ -104,7 +108,11 @@ class CliApplication:
                             ),
                         )
                     )
-            return self._run_parsed(parser, args)
+            result = self._run_parsed(parser, args)
+        install_core = getattr(args, "_deferred_core_update", None)
+        if result == 0 and install_core is not None:
+            return install_core()
+        return result
 
     def _run_parsed(
         self, parser: argparse.ArgumentParser, args: argparse.Namespace

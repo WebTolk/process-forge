@@ -28,6 +28,26 @@ of the release source and migration notes. See [requirements](../requirements.md
 
 ## Update the installed Core
 
+For a staged `processforge_core` candidate, `update verify` checks the ZIP
+against the channel digest and the version in its root
+`processforge-core.manifest.json`. To inspect the plan and then apply it to a
+specific installation, use the same staged archive for both commands.
+
+```bash
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm --dry-run
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm
+```
+
+The channel command runs the release's external Core installer. With
+`--core-root` omitted, it targets the current distribution. For a managed
+Runtime, add `--manage-runtime` on apply. Core recovery uses `core-update
+status` and `core-update repair` with the original archive. Package rollback
+applies to Workplace packages.
+
+When the installed client is 1.3.1, its channel verifier can reject the Core ZIP
+with `artifact subject id mismatch`. Check the target archive against the
+official release digest and use the explicit archive procedure below.
+
 Do not unpack a release over a project's `.pf/`. Back up the installation and
 its mutable data. In Garage, the operator stops PF and other writers before
 replacement and restarts the intended version after validation. In Forge,
