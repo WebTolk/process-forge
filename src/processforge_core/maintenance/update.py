@@ -608,6 +608,16 @@ def installed_manifest(core_root: Path) -> dict[str, Any] | None:
     return read_manifest(path) if path.is_file() else None
 
 
+def require_installed_version(
+    manifest: dict[str, Any] | None, expected: str | None
+) -> None:
+    if expected is not None and (not manifest or manifest.get("version") != expected):
+        raise CoreUpdateError(
+            "installed_version_mismatch",
+            "installed Core version differs from the selected update baseline",
+        )
+
+
 def unowned_path_blocker(
     core_root: Path,
     relative_path: str,
@@ -652,7 +662,11 @@ def unowned_path_blocker(
 
 
 def build_plan(
-    core_root: Path, archive_path: Path, *, workplace_root: Path | None = None
+    core_root: Path,
+    archive_path: Path,
+    *,
+    workplace_root: Path | None = None,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     return _build_plan(
         core_root,
@@ -660,6 +674,7 @@ def build_plan(
         workplace_root=workplace_root,
         read_installed=lambda: installed_manifest(core_root.resolve()),
         sha256_owned=sha256_file,
+        expected_installed_version=expected_installed_version,
     )
 
 
@@ -670,12 +685,14 @@ def _build_plan(
     workplace_root: Path | None,
     read_installed: Callable[[], dict[str, Any] | None],
     sha256_owned: Callable[[Path], str],
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     core_root = core_root.resolve()
     archive_path = archive_path.resolve()
     new_manifest = read_archive_manifest(archive_path)
     validate_archive_payload(archive_path, new_manifest)
     old_manifest = read_installed()
+    require_installed_version(old_manifest, expected_installed_version)
     old_files = manifest_file_map(old_manifest) if old_manifest else {}
     new_files = manifest_file_map(new_manifest)
     old_paths = set(old_files)
@@ -839,6 +856,7 @@ def apply_update(
     confirm: bool = False,
     force_local_modifications: bool = False,
     workplace_root: Path | None = None,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     if not confirm:
         raise CoreUpdateError(
@@ -863,6 +881,7 @@ def apply_update(
         archive_path,
         workplace_root=workplace_root,
         force_local_modifications=force_local_modifications,
+        expected_installed_version=expected_installed_version,
     )
 
 

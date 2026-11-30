@@ -318,6 +318,40 @@ assert result.returncode==0,result.stdout+result.stderr
     assert not (fixture.target / "runtime/managed-ingress").exists()
 
 
+@pytest.mark.parametrize("operation", ["plan", "apply"])
+def test_core_update_refuses_stale_channel_baseline(
+    fixture: Harness, operation: str
+) -> None:
+    before = fixture.snapshot()
+    command = [
+        sys.executable,
+        "-I",
+        "-B",
+        str(fixture.manager / "bin/pf.py"),
+        "core-update",
+        operation,
+        "--core-root",
+        str(fixture.target),
+        "--archive",
+        str(fixture.archive),
+        "--expected-installed-version",
+        "0.9.0",
+    ]
+    if operation == "apply":
+        command.append("--confirm")
+    result = subprocess.run(
+        command,
+        cwd=fixture.root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(result.stdout)["error"]["code"] == "installed_version_mismatch"
+    fixture.assert_no_apply(before)
+
+
 @pytest.mark.parametrize("locally_modified", [False, True])
 def test_removed_owned_file_becomes_directory(
     fixture: Harness, sealed: Any, locally_modified: bool

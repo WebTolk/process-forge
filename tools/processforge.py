@@ -16840,6 +16840,7 @@ def command_core_update_plan(args: argparse.Namespace) -> int:
             Path(args.core_root).expanduser().resolve(),
             Path(args.archive).expanduser().resolve(),
             workplace_root=Path(args.workplace_root).expanduser().resolve() if args.workplace_root else None,
+            expected_installed_version=getattr(args, "expected_installed_version", None),
         )
     except CoreUpdateError as exc:
         print(json.dumps({"error": {"code": exc.code, "message": exc.message}}, indent=2, sort_keys=True))
@@ -16864,6 +16865,7 @@ def command_core_update_apply(args: argparse.Namespace) -> int:
             Path(args.archive).expanduser().resolve(),
             confirm=bool(args.confirm),
             force_local_modifications=bool(args.force_local_modifications),
+            expected_installed_version=getattr(args, "expected_installed_version", None),
             workplace_root=Path(args.workplace_root).expanduser().resolve()
             if args.workplace_root
             else None,

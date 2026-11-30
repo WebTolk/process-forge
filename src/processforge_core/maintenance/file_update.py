@@ -186,6 +186,7 @@ def apply_file_update(
     workplace_root: Path | None,
     resume: bool = False,
     force_local_modifications: bool = False,
+    expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
     """Apply a frozen release archive using the existing ownership contract."""
     from pf_native_control import (
@@ -624,6 +625,7 @@ def apply_file_update(
                 workplace_root=workplace_root,
                 read_installed=lambda: json.loads(old_raw),
                 sha256_owned=physical_digest,
+                expected_installed_version=expected_installed_version,
             )
         finally:
             if created:

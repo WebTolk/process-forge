@@ -24,7 +24,13 @@ from pf_native_control import (
     parse_manifest,
 )
 
-from .update import CORE_MANIFEST_NAME, CoreUpdateError
+from .update import (
+    CORE_MANIFEST_NAME,
+    CoreUpdateError,
+    installed_manifest,
+    require_installed_version,
+)
+from .versions import UpdateVersionSelectionPolicy
 
 # The normal bin/pf.py launcher re-execs Python without the isolation flags.
 # Invoke its verified CLI entry with the target's tools as the sole script path.
@@ -38,9 +44,10 @@ _ISOLATED_CLI = (
 
 def _verified_archive(archive: Path, candidate: dict[str, Any]) -> tuple[bytes, Build]:
     subject = candidate.get("subject")
-    if not isinstance(subject, dict) or (subject.get("type"), subject.get("id")) != (
-        "processforge_core",
-        "processforge",
+    if (
+        not isinstance(subject, dict)
+        or subject.get("type") not in ("processforge_core", "processforge_distribution")
+        or subject.get("id") != "processforge"
     ):
         raise CoreUpdateError(
             "core_subject_mismatch", "expected the ProcessForge Core subject"
@@ -125,6 +132,16 @@ def verify_core_candidate(archive: Path, candidate: dict[str, Any]) -> None:
     _verified_archive(archive, candidate)
 
 
+def _check_target_version(core_root: Path, expected_version: str) -> None:
+    try:
+        manifest = installed_manifest(core_root)
+    except (OSError, UnicodeError) as exc:
+        raise CoreUpdateError(
+            "invalid_core_manifest", "cannot read the installed Core manifest"
+        ) from exc
+    require_installed_version(manifest, expected_version)
+
+
 def _prepare_installer(directory: Path, raw: bytes, build: Build) -> None:
     installer = directory / "installer"
     installer.mkdir()
@@ -145,6 +162,7 @@ def _run_installer(
     directory: Path,
     core_root: Path,
     workplace: Path,
+    expected_installed_version: str,
     *,
     dry_run: bool,
     manage_runtime: bool,
@@ -160,6 +178,8 @@ def _run_installer(
         str(installer / "tools" / "processforge.py"),
         "core-update",
         "plan" if dry_run else "apply",
+    ]
+    options = [
         "--core-root",
         str(core_root),
         "--workplace-root",
@@ -168,9 +188,9 @@ def _run_installer(
         str(pinned),
     ]
     if not dry_run:
-        args.append("--confirm")
+        options.append("--confirm")
         if manage_runtime:
-            args.append("--manage-runtime")
+            options.append("--manage-runtime")
         # Publish both locations before replacement, even if the parent is interrupted.
         print(f"CORE_INSTALLER: {installer}\nCORE_ARCHIVE: {pinned}", flush=True)
     environment = {
@@ -180,7 +200,23 @@ def _run_installer(
     }
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PYTHONNOUSERSITE"] = "1"
-    return subprocess.run(args, cwd=installer, env=environment, check=False).returncode
+    help_result = subprocess.run(
+        [*args, "--help"],
+        cwd=installer,
+        env=environment,
+        stdout=subprocess.PIPE,
+        check=False,
+    )
+    if help_result.returncode != 0:
+        return help_result.returncode
+    # Older sealed releases accept the physical preflight only. New writers
+    # compare the same baseline again under their existing file-update lock.
+    if b"--expected-installed-version" in help_result.stdout.split():
+        options.extend(["--expected-installed-version", expected_installed_version])
+    _check_target_version(core_root, expected_installed_version)
+    return subprocess.run(
+        [*args, *options], cwd=installer, env=environment, check=False
+    ).returncode
 
 
 def apply_core_candidate(
@@ -198,6 +234,24 @@ def apply_core_candidate(
 
     target = require_update_target(core_root)
     workplace = require_update_target(workplace)
+    expected = candidate.get("installed_version") or candidate.get("current_version")
+    if not isinstance(expected, str) or not expected:
+        raise CoreUpdateError(
+            "installed_version_missing", "Core candidate has no installed baseline"
+        )
+    if candidate.get("current_version") not in (None, "", expected):
+        raise CoreUpdateError(
+            "installed_version_mismatch", "Core candidate baselines disagree"
+        )
+    _check_target_version(target, expected)
+    newer, _ = UpdateVersionSelectionPolicy().select(
+        [{"version": candidate["available_version"]}], expected
+    )
+    if newer is None:
+        raise CoreUpdateError(
+            "core_update_not_newer",
+            "channel candidate must be newer than installed Core",
+        )
     parent = Path(tempfile.gettempdir()).resolve() if dry_run else workplace
     if parent.is_relative_to(target):
         raise CoreUpdateError(
@@ -213,6 +267,7 @@ def apply_core_candidate(
                 directory,
                 target,
                 workplace,
+                expected,
                 dry_run=dry_run,
                 manage_runtime=manage_runtime,
             )
