@@ -2,7 +2,12 @@
 
 [Русская версия](ru/release-checklist.md)
 
-Run these checks before publishing a ProcessForge release:
+Run these checks before publishing a ProcessForge release.
+
+Set `PF_PYTHON_QA_ROOT` to the registered shared Python QA bundle. A full
+`release-test --public` run on the clean source automatically runs the source
+quality gate. Record its exact revision and results in the release Work's
+code-quality and test reports.
 
 Prepare a clean source candidate containing the repository's root `AGENTS.md`,
 `CONTRIBUTING.md` and `CONTRIBUTING.ru.md`. These are contributor instructions.
