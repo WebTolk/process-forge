@@ -118,24 +118,37 @@ def _checks(directory: Path) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _audit_paths(root: Path, environment: dict[str, str]) -> tuple[str, ...]:
+def _audit_inventory(
+    runner: QualityRunner, root: Path, environment: dict[str, str]
+) -> tuple[tuple[str, ...], dict[str, str]]:
     script = (
-        "import json; from importlib.metadata import distributions; "
-        "print(json.dumps(sorted({str(item.locate_file('')) for item in distributions()})))"
+        "import json,site,sys; from importlib.metadata import distributions; "
+        "site.addsitedir(sys.argv[1]); "
+        "print(json.dumps([(str(item.locate_file('')), item.metadata['Name'], item.version) "
+        "for item in distributions() if item.metadata['Name']]))"
     )
-    # Discover the actual runtime search path of the selected interpreter,
-    # including inherited or user sites. The QA interpreter is separate.
-    locations = json.loads(
+    # Match the additional site initialized by QualityRunner for pytest.
+    shared_site = runner.interpreter_info(runner.python)["site"]
+    inventory = json.loads(
         subprocess.check_output(  # nosec B603
-            [sys.executable, "-B", "-c", script],
+            [sys.executable, "-B", "-c", script, shared_site],
             cwd=root,
             env=os.environ | environment,
             encoding="utf-8",
         )
     )
-    if not locations:
+    if not inventory:
         raise QualityError("The project interpreter exposes no installed distributions")
-    return tuple(argument for path in locations for argument in ("--path", path))
+    locations = list(dict.fromkeys(path for path, _, _ in inventory))
+    arguments = tuple(argument for path in locations for argument in ("--path", path))
+    active: dict[str, str] = {}
+    for _, name, version in inventory:
+        active.setdefault(_distribution_name(name), version)
+    return arguments, active
+
+
+def _distribution_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def _test_evidence(directory: Path) -> dict[str, Any]:
@@ -174,7 +187,9 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
     }
 
 
-def _evidence(operation: str, directory: Path, log: Path) -> dict[str, Any]:
+def _evidence(
+    operation: str, directory: Path, log: Path, expected_audit: dict[str, str]
+) -> dict[str, Any]:
     if operation == "test":
         return _test_evidence(directory)
     output = log.read_text(encoding="utf-8")
@@ -190,8 +205,12 @@ def _evidence(operation: str, directory: Path, log: Path) -> dict[str, Any]:
     if operation == "audit":
         summary = json.loads(output[output.index("{") :])
         found = summary["dependencies"]
+        audited = {
+            (_distribution_name(item["name"]), item.get("version")) for item in found
+        }
         return {
             "dependencies": len(found),
+            "missing_dependencies": len(expected_audit.items() - audited),
             "vulnerabilities": sorted(
                 {entry["id"] for item in found for entry in item.get("vulns", [])}
             ),
@@ -223,9 +242,11 @@ def _check(
 ) -> dict[str, Any]:
     log = directory / f"{operation}.log"
     command_file = directory / f"{operation}.argv.json"
+    expected_audit: dict[str, str] = {}
     try:
         if operation == "audit":
-            arguments += _audit_paths(root, environment)
+            paths, expected_audit = _audit_inventory(runner, root, environment)
+            arguments += paths
         plan = runner.plan(root, operation, arguments, python=sys.executable)
         command_file.write_text(json.dumps(plan.command) + "\n", encoding="utf-8")
         with log.open("wb") as output:
@@ -247,7 +268,7 @@ def _check(
         "log": log.name,
     }
     try:
-        evidence = _evidence(operation, directory, log)
+        evidence = _evidence(operation, directory, log, expected_audit)
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError):
         result["evidence"] = {"status": "unavailable"}
         if status == "passed":
@@ -270,7 +291,7 @@ def _check(
     if (
         status == "passed"
         and operation == "audit"
-        and evidence["unaudited_dependencies"]
+        and (evidence["missing_dependencies"] or evidence["unaudited_dependencies"])
     ):
         result["status"] = "incomplete"
     return result

@@ -143,13 +143,43 @@ class ReleaseQualityTests(unittest.TestCase):
         self.assertEqual(evidence["coverage"]["num_branches"], 31)
 
     def test_audit_includes_all_visible_distribution_locations(self) -> None:
-        """Pass each discovered project dependency location to the audit."""
-        locations = [str(self.source / "project"), str(self.source / "base")]
+        """Detect a package visible only after pytest's shared site initialization."""
+        shared_site = self.source / "shared-site"
+        dist = shared_site / "pf_qa_audit_probe-1.0.dist-info"
+        dist.mkdir(parents=True)
+        (dist / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: pf-qa-audit-probe\nVersion: 1.0\n",
+            encoding="utf-8",
+        )
+        runner = release_quality.QualityRunner(self.source)
         with patch.object(
-            release_quality.subprocess,
-            "check_output",
-            return_value=json.dumps(locations),
-        ) as command:
-            arguments = release_quality._audit_paths(self.source, {})
-        self.assertEqual(arguments, ("--path", locations[0], "--path", locations[1]))
-        self.assertEqual(command.call_args.args[0][0], sys.executable)
+            runner, "interpreter_info", return_value={"site": str(shared_site)}
+        ):
+            arguments, names = release_quality._audit_inventory(runner, self.source, {})
+        self.assertIn(str(shared_site), arguments)
+        self.assertEqual(names["pf-qa-audit-probe"], "1.0")
+
+        log = self.source / "audit.log"
+        log.write_text('{"dependencies":[]}', encoding="utf-8")
+        evidence = release_quality._evidence(
+            "audit", self.source, log, {"pf-qa-audit-probe": "1.0"}
+        )
+        self.assertEqual(evidence["missing_dependencies"], 1)
+
+        log.write_text(
+            '{"dependencies":[{"name":"pf_qa_audit_probe","version":"0.9"}]}',
+            encoding="utf-8",
+        )
+        evidence = release_quality._evidence(
+            "audit", self.source, log, {"pf-qa-audit-probe": "1.0"}
+        )
+        self.assertEqual(evidence["missing_dependencies"], 1)
+
+        log.write_text(
+            '{"dependencies":[{"name":"pf_qa_audit_probe","version":"1.0"}]}',
+            encoding="utf-8",
+        )
+        evidence = release_quality._evidence(
+            "audit", self.source, log, {"pf-qa-audit-probe": "1.0"}
+        )
+        self.assertEqual(evidence["missing_dependencies"], 0)

@@ -36,7 +36,8 @@ publication. Do not preserve an obsolete candidate hash.
 The full `release-test --public` plan in a Git source checkout runs
 `source-python-qa` automatically. It requires Ruff lint, formatting and
 docstring checks, mypy, pytest with branch coverage, Bandit and pip-audit of the
-tested project interpreter, including any inherited sites. The report records
+tested project interpreter, including inherited sites and the QA dependencies
+visible to pytest. The report records
 the commit, tree, environment, tool versions, exit codes, diagnostic counts and
 test and branch-coverage results. Platform-inapplicable cases are recorded
 separately. Unqualified skips or unaudited dependencies block source acceptance.
