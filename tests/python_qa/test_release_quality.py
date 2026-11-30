@@ -112,3 +112,44 @@ class ReleaseQualityTests(unittest.TestCase):
         code, report = self._qualify(step_result="passed")
         self.assertEqual(code, 0)
         self.assertEqual(report["result"], "passed")
+
+    def test_pytest_evidence_distinguishes_platform_and_unqualified_skips(self) -> None:
+        """Keep skipped applicable tests distinct from complementary platform cases."""
+        (self.source / "pytest.xml").write_text(
+            """<testsuites><testsuite>
+            <testcase classname="tests.runtime.test_switch" name="test_success"/>
+            <testcase classname="tests.runtime.test_switch" name="test_linux">
+                <skipped type="pytest.skip" message="Linux procfs identity"/>
+            </testcase>
+            <testcase classname="tests.runtime.test_switch" name="test_required[data]">
+                <skipped type="pytest.skip" message="missing fixture"/>
+            </testcase>
+            </testsuite></testsuites>""",
+            encoding="utf-8",
+        )
+        (self.source / "coverage.json").write_text(
+            '{"meta":{"branch_coverage":true},"totals":{"num_branches":31}}',
+            encoding="utf-8",
+        )
+        with patch.object(release_quality, "system", return_value="Windows"):
+            evidence = release_quality._test_evidence(self.source)
+        self.assertEqual(evidence["passed"], 1)
+        self.assertEqual(evidence["inapplicable"], 1)
+        self.assertEqual(evidence["unqualified_skips"], 1)
+        self.assertEqual(
+            evidence["unqualified_test_ids"],
+            ["tests.runtime.test_switch::test_required"],
+        )
+        self.assertEqual(evidence["coverage"]["num_branches"], 31)
+
+    def test_audit_includes_all_visible_distribution_locations(self) -> None:
+        """Pass each discovered project dependency location to the audit."""
+        locations = [str(self.source / "project"), str(self.source / "base")]
+        with patch.object(
+            release_quality.subprocess,
+            "check_output",
+            return_value=json.dumps(locations),
+        ) as command:
+            arguments = release_quality._audit_paths(self.source, {})
+        self.assertEqual(arguments, ("--path", locations[0], "--path", locations[1]))
+        self.assertEqual(command.call_args.args[0][0], sys.executable)

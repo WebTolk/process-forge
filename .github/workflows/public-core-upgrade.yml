@@ -62,7 +62,7 @@ jobs:
           name: release-source-quality-${{ matrix.os }}
           path: .pf/tmp/release-source-quality/source-*/report.json
           include-hidden-files: true
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   candidate:
     name: Build shared public-upgrade candidate
