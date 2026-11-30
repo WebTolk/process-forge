@@ -16233,17 +16233,35 @@ def _check_core_update_source(
     if any(item.level == "FAIL" for item in checks) or len(matches) != 1:
         raise ValueError("Core update source is missing, invalid or ambiguous")
     site = matches[0]
+    source = site["source"]
     if (
         not site["enabled"]
         or not _update_site_policy.core_subject(site["subject"])
-        or site["source"]["id"] != candidate["source_id"]
-        or site["source"]["manifest_url"] != candidate.get("manifest_url")
+        or source["id"] != candidate["source_id"]
+        or source["manifest_url"] != candidate.get("manifest_url")
     ):
         raise ValueError("Core update source has changed")
-    trust = site["source"].get("trust", {})
+    if source.get("channel") and source["channel"] != candidate.get("channel"):
+        raise ValueError("Core update source channel has changed")
+    installed = _update_registry_reader.installed_subjects(workplace_root)
+    identity = site["subject"]
+    policy = _update_site_policy.policy(source, installed.get((identity["type"], identity["id"])))
+    selected, _, reason = _update_version_selection_policy.select_admissible(
+        [{"version": candidate.get("available_version")}],
+        identity.get("installed_version"),
+        pin_version=policy.get("pin_version"),
+        allow_major=policy.get("allow_major") is not False,
+    )
+    if selected is None:
+        raise ValueError(reason or "Core candidate is no longer newer than the installed version")
+    trust = source.get("trust", {})
     if not isinstance(trust, dict):
         raise ValueError("invalid Core update source trust settings")
-    if trust.get("require_signature_for_install") or trust.get("signature_required") or trust.get("allow_unsigned") is False:
+    if (
+        trust.get("require_signature_for_install")
+        or trust.get("signature_required")
+        or trust.get("allow_unsigned") is False
+    ):
         raise ValueError("Core update source requires signature verification, which is unavailable")
 
 
