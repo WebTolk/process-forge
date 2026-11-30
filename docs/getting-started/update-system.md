@@ -54,8 +54,9 @@ with `artifact subject id mismatch`. Check the target archive against the
 official release digest and use the explicit archive procedure below.
 
 The channel command checks the installed version against the candidate's
-baseline before starting the installer. The installer rechecks the baseline
-under its write lock. Keep other Core writers stopped until the update finishes.
+baseline before starting the installer. Target installers that support
+`--expected-installed-version` recheck the baseline under the write lock.
+Keep other Core writers stopped until the update finishes.
 
 Do not unpack a release over a project's `.pf/`. Back up the installation and
 its mutable data. For file-only replacement, stop PF and other writers before
@@ -66,7 +67,7 @@ workplace Runtime.
 For a ZIP supplied by the operator, the explicit archive procedure runs offline.
 Extract the verified target archive outside the installed Core. Run the
 following commands from that extracted distribution, retaining the original ZIP.
-Inspect conflicts and the reported Workplace compatibility before apply.
+Inspect conflicts and any planned Workplace file changes before apply.
 
 ```bash
 python bin/pf.py core-update plan --core-root <installed-processforge> --archive <release-archive.zip> --workplace-root <workplace>
@@ -76,9 +77,11 @@ python bin/pf.py doctor-workplace --root <workplace>
 ```
 
 The updater validates the archive's managed-file manifest and records backups
-and an operation journal. After Core replacement, apply any required Workplace
-configuration maintenance or project data migration as a separate operation.
-Use `workplace-init` for initial setup. For an interrupted file replacement,
+and an operation journal. After publishing the Core manifest, it applies
+matching archive-declared Workplace file operations in the plan when
+`--workplace-root` is supplied. Run any other Workplace maintenance or project
+journal migration separately. Use `workplace-init` for initial setup.
+For an interrupted file replacement,
 inspect `core-update status` and use the supported `core-update repair` flow.
 [Workplace and project data](../concepts/core-update-manifest.md#workplace-and-project-data)
 

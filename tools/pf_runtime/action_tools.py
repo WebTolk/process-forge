@@ -31,10 +31,13 @@ TOOL_DESCRIPTIONS = {
         "Set apply to true and pass model or reasoning_effort only when supported by that driver."
     ),
     "pf.worker.start": "With apply true, start the exact active Work through its native registered driver and return immediately; no shell/executable override.",
-    "pf.worker.status": "With apply true, observe the exact Work's native worker status; observation may reconcile runtime records and collect completed output.",
+    "pf.worker.status": (
+        "Observe the worker for exact Work selectors with apply set to true. Observation can reconcile state "
+        "and collect completed output. On the SQLite route it may stop the owned tree for a pending stop or timeout."
+    ),
     "pf.worker.collect": (
-        "Collect the current native attempt for exact Work selectors after verifying its required report and hashes. "
-        "Set apply to true to run native collection."
+        "Collect and verify the current attempt for exact Work selectors with apply set to true. "
+        "On the SQLite route, observation before collection can stop the owned tree for a pending stop or timeout."
     ),
     "pf.session.heartbeat": "With apply true, renew only the already bound Ledger session; never register, impersonate or create a session.",
     "pf.chat.record": "With apply true, append an assistant message as the bound Ledger agent to its own PF session transcript; no external messaging.",

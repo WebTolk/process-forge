@@ -95,12 +95,14 @@ loaded Core identity. See the [public upgrade evidence](../audits/issue-19-publi
 
 ## Workplace and project data
 
-The current file-only apply/resume route uses `--workplace-root` to select the
-Runtime exclusion and optional lifecycle. It does not execute Workplace or
-project data migration. Historical archive migration descriptions and a plan's
-compatibility assessment do not make those operations part of file replacement.
-Workplace configuration maintenance remains a separate explicit operation;
-`workplace-init` remains a first-time initialization command.
+The file-only apply/resume route uses `--workplace-root` to select the Runtime
+exclusion and optional lifecycle. With a Workplace root and a plan containing
+matching archive-declared Workplace file operations, it applies those operations
+from the same verified archive after publishing the Core manifest. For example,
+the 1.0.2 to 1.1.0 migration copies a driver and prepares its registry entry.
+Review the planned operations before confirmation. Other Workplace maintenance
+and project journal migration use separate commands. Use `workplace-init` for
+initial setup.
 
 When PF reports `storage_migration_required` for a project, its agent runs the
 documented migration during work on that project. Core replacement does not

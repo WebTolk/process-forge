@@ -145,8 +145,8 @@ TOOLS = {
         "For an exact continuation_id, report waiting conditions and Work readiness separately."
     ),
     "pf.continuation.resume": (
-        "Verify and resume existing Work via continuation_id. Return exact Work selectors for subsequent calls, "
-        "and persist the Work selection when a session is bound."
+        "Resume a verified v2 continuation by ID and return exact Work selectors. Persist selection when a session "
+        "is bound. A legacy v1 record only resumes waiting; create a v2 binding to resume Work."
     ),
     "pf.work.cancel": (
         "Preview cancellation of one exact Work using its capsule checksum and a reason. "
