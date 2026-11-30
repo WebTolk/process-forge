@@ -13,6 +13,7 @@ import yaml
 from pf_runtime import host, service
 
 from processforge_core.documents.parse_cache import YamlParseCache
+from processforge_core.runtime.inspector import InspectorObservations
 from processforge_core.runtime.schedule import RuntimeSchedule
 from processforge_core.work.consistency import RunTaskInputReader
 
@@ -129,6 +130,7 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
     )
     runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
     runtime._scheduler_errors = {}
+    runtime._inspector_observations = InspectorObservations()
     runtime._project_errors = {}
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
@@ -166,6 +168,15 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
         assert sum(row["inspector"] for row in rows) == 6
         assert sum(row["projection"] for row in rows) == 2
         assert not any(row["presence"] for row in rows)
+        observed = [row["inspector_observations"] for row in rows if row["inspector"]]
+        assert observed and all(
+            value is runtime._inspector_observations for value in observed
+        )
+        assert all(
+            row["inspector_observations"] is None
+            for row in rows
+            if not row["inspector"]
+        )
     assert presence == [0, 6, 12, 18, 24, 30]
     roots.append(tmp_path / "new")
     now[0] = 32

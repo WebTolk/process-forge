@@ -604,10 +604,12 @@ class RuntimeProcess:
             )
             self.state_lock = threading.RLock()
             self._project_errors: dict[str, str] = {}
+            from processforge_core.runtime.inspector import InspectorObservations
             from processforge_core.runtime.schedule import RuntimeSchedule
 
             self._schedule = RuntimeSchedule()
             self._scheduler_errors: dict[tuple[str, str], str] = {}
+            self._inspector_observations = InspectorObservations()
             self._temporary_files_last_run: dict[Path, float] = {}
             self._temporary_files_results: dict[Path, dict[str, Any]] = {}
             self._registrations = metrics_core().registrations({})
@@ -1114,6 +1116,9 @@ class RuntimeProcess:
                     inspector=due["inspector"],
                     projection=due["projection"],
                     presence=False,
+                    inspector_observations=(
+                        self._inspector_observations if due["inspector"] else None
+                    ),
                 )
                 projects.extend(item_payload.get("projects", []))
                 # Task failure evidence is distinct from an operational fault.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -65,18 +66,28 @@ def collection_refusal_reason(error: BaseException) -> str | None:
 
 
 @dataclass(frozen=True)
-class _PreparedAttempt:
+class _AttemptReference:
+    run_id: str
+    assignment_id: str
     attempt: int
     directory: str
+    checksum: str
+
+    @property
+    def path(self) -> str:
+        return self.directory + "/prepared-input.json"
+
+
+@dataclass(frozen=True)
+class _PreparedAttempt:
     identity: dict[str, Any]
     inputs: dict[str, Any]
-    reference: dict[str, Any]
     input_fingerprint: str
 
 
-def _attempt_location(
+def _attempt_reference(
     task: dict[str, Any], state: dict[str, Any], run_id: str
-) -> tuple[int, str] | None:
+) -> _AttemptReference | None:
     task_id = task["id"]
     if (
         not isinstance(task_id, str)
@@ -94,27 +105,27 @@ def _attempt_location(
     if type(attempt) is not int or attempt < 1:
         return None
     directory = f".pf/runtime/agent-runs/{run_id}/{task_id}/attempts/{attempt}"
-    return attempt, directory
-
-
-def _prepared_attempt(
-    project: Path, task: dict[str, Any], state: dict[str, Any], run_id: str
-) -> _PreparedAttempt | None:
-    """Read only current metadata identifying an existing prepared attempt."""
-    location = _attempt_location(task, state, run_id)
-    if location is None:
-        return None
-    attempt, directory = location
-    task_id = task["id"]
     reference = state.get("prepared_input")
     if (
         not isinstance(reference, dict)
         or set(reference) != {"path", "checksum"}
         or reference.get("path") != directory + "/prepared-input.json"
+        or not isinstance(reference.get("checksum"), str)
     ):
         return None
-    raw = bounded_read(private_file(project, reference["path"]))
-    if digest(raw) != reference.get("checksum"):
+    return _AttemptReference(run_id, task_id, attempt, directory, reference["checksum"])
+
+
+def _prepared_attempt(
+    project: Path,
+    reference: _AttemptReference,
+    *,
+    read_file: Callable[[Path], bytes],
+    project_id: str | None = None,
+) -> _PreparedAttempt | None:
+    """Read only current metadata identifying an existing prepared attempt."""
+    raw = read_file(private_file(project, reference.path))
+    if digest(raw) != reference.checksum:
         return None
     prepared = _collection_json(raw)
     identity, inputs = prepared.get("identity"), prepared.get("input")
@@ -126,18 +137,21 @@ def _prepared_attempt(
         or not isinstance(identity, dict)
         or not isinstance(inputs, dict)
         or prepared.get("input_fingerprint") != fingerprint(inputs)
-        or identity.get("project_id") != ProjectMetadataReader(project).project_id()
-        or identity.get("run_id") != run_id
-        or identity.get("assignment_id") != task_id
+        or identity.get("project_id")
+        != (
+            project_id
+            if project_id is not None
+            else ProjectMetadataReader(project).project_id()
+        )
+        or identity.get("run_id") != reference.run_id
+        or identity.get("assignment_id") != reference.assignment_id
         or type(identity.get("attempt")) is not int
-        or identity["attempt"] != attempt
+        or identity["attempt"] != reference.attempt
         or inputs.get("identity")
         != {k: v for k, v in identity.items() if k != "attempt"}
     ):
         return None
-    return _PreparedAttempt(
-        attempt, directory, identity, inputs, reference, prepared["input_fingerprint"]
-    )
+    return _PreparedAttempt(identity, inputs, prepared["input_fingerprint"])
 
 
 @dataclass(frozen=True)
@@ -163,7 +177,10 @@ class CollectionRecoveryStore:
         if state.get("status") not in {"completed", "manual_required"}:
             return None
         project = self.project_root.resolve()
-        prepared = _prepared_attempt(project, task, state, run_id)
+        reference = _attempt_reference(task, state, run_id)
+        if reference is None:
+            return None
+        prepared = _prepared_attempt(project, reference, read_file=bounded_read)
         if prepared is None:
             return None
         context_id = prepared.identity.get("context_id")
@@ -192,12 +209,12 @@ class CollectionRecoveryStore:
             "schema_version": 1,
             "kind": "pf.collection-recovery-required",
             "identity": prepared.identity,
-            "prepared_input": prepared.reference,
+            "prepared_input": {"path": reference.path, "checksum": reference.checksum},
             "input_fingerprint": prepared.input_fingerprint,
         }
         progress: dict[str, str | None] = {}
         for name in ("collection-receipt.json", "collection-complete.json"):
-            candidate = private_file(project, prepared.directory + "/" + name)
+            candidate = private_file(project, reference.directory + "/" + name)
             try:
                 candidate.stat()
             except FileNotFoundError:
@@ -212,7 +229,7 @@ class CollectionRecoveryStore:
             + fingerprint(progress).removeprefix("sha256:")[:16]
             + ".json"
         )
-        path = private_file(project, prepared.directory + "/" + name)
+        path = private_file(project, reference.directory + "/" + name)
         return path, document
 
     @staticmethod
@@ -311,48 +328,82 @@ class CapturedAttempt:
 
 
 @dataclass(frozen=True)
+class _CaptureSelection:
+    reference: _AttemptReference
+    capsule_path: str
+    capsule_checksum: str | None
+
+
+def _capture_selection(
+    task: dict[str, Any], state: dict[str, Any], run_id: str
+) -> _CaptureSelection | None:
+    if state.get("status") != "completed":
+        return None
+    reference = _attempt_reference(task, state, run_id)
+    if reference is None:
+        return None
+    capsule_path = (
+        f".pf/contexts/assignment-capsules/{reference.assignment_id}.capsule.yaml"
+    )
+    if state.get("capsule_path") != capsule_path:
+        return None
+    checksum = None
+    if "process_execution" in task:
+        pin = task["process_execution"]
+        checksum = pin.get("assignment_capsule_checksum")
+        if pin.get("assignment_capsule") != capsule_path or not isinstance(
+            checksum, str
+        ):
+            return None
+    return _CaptureSelection(reference, capsule_path, checksum)
+
+
+_CAPTURE_READ_ERRORS = (
+    OSError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    RuntimeError,
+    MemoryError,
+    yaml.YAMLError,
+)
+
+
+@dataclass(frozen=True)
 class CapturedAttemptReader:
     project_root: Path
 
     def read(
         self, task: dict[str, Any], state: dict[str, Any], *, run_id: str
     ) -> CapturedAttempt | None:
-        """Return only a historical fact; unavailable proof requires ordinary collection.
-
-        The caller holds the attempt lifecycle lock. Sources, output bodies,
-        current resource access and lifecycle acceptance are deliberately absent.
-        All metadata is read again on each call; there is no status/mtime cache.
-        """
+        """Read historical capture while the caller holds the attempt lifecycle lock."""
         try:
-            return self._read(task, state, run_id=run_id)
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            KeyError,
-            AttributeError,
-            RuntimeError,
-            MemoryError,
-            yaml.YAMLError,
-        ):
+            selection = _capture_selection(task, state, run_id)
+            if selection is None:
+                return None
+            return self._read(
+                self.project_root.resolve(), selection, read_file=bounded_read
+            )
+        except _CAPTURE_READ_ERRORS:
             return None
 
+    @staticmethod
     def _read(
-        self, task: dict[str, Any], state: dict[str, Any], *, run_id: str
+        project: Path,
+        selection: _CaptureSelection,
+        *,
+        read_file: Callable[[Path], bytes],
+        project_id: str | None = None,
     ) -> CapturedAttempt | None:
-        project = self.project_root.resolve()
-        if state.get("status") != "completed":
-            return None
-        location = _attempt_location(task, state, run_id)
-        if location is None:
-            return None
-        attempt, directory = location
-        task_id = task["id"]
+        """Verify historical metadata, without current source or output acceptance."""
+        reference = selection.reference
+        directory = reference.directory
         completion = _collection_json(
-            bounded_read(private_file(project, directory + "/collection-complete.json"))
+            read_file(private_file(project, directory + "/collection-complete.json"))
         )
         receipt = _collection_json(
-            bounded_read(private_file(project, directory + "/collection-receipt.json"))
+            read_file(private_file(project, directory + "/collection-receipt.json"))
         )
         receipt_id = receipt.get("receipt_id")
         if (
@@ -367,10 +418,13 @@ class CapturedAttemptReader:
             or completion != {"schema_version": 1, "receipt_id": receipt_id}
         ):
             return None
-        prepared = _prepared_attempt(project, task, state, run_id)
-        if prepared is None:
-            return None
-        if receipt.get("prepared_input") != prepared.reference:
+        prepared = _prepared_attempt(
+            project, reference, read_file=read_file, project_id=project_id
+        )
+        if prepared is None or receipt.get("prepared_input") != {
+            "path": reference.path,
+            "checksum": reference.checksum,
+        }:
             return None
         identity, inputs = prepared.identity, prepared.inputs
         receipt_identity = receipt.get("identity")
@@ -380,28 +434,23 @@ class CapturedAttemptReader:
             or receipt_identity != identity
         ):
             return None
-        relative = f".pf/contexts/assignment-capsules/{task_id}.capsule.yaml"
-        capsule_raw = bounded_read(local_file(project, relative))
+        capsule_raw = read_file(local_file(project, selection.capsule_path))
         capsule_pin = inputs["capsule"]
         if (
             set(capsule_pin)
             != {"path", "checksum", "contract_checksum", "intent_checksum"}
-            or capsule_pin.get("path") != relative
+            or capsule_pin.get("path") != selection.capsule_path
             or capsule_pin.get("checksum") != digest(capsule_raw)
-            or state.get("capsule_path") != relative
+            or (
+                selection.capsule_checksum is not None
+                and selection.capsule_checksum != capsule_pin["checksum"]
+            )
         ):
             return None
-        if "process_execution" in task:
-            pin = task["process_execution"]
-            if (
-                pin.get("assignment_capsule") != relative
-                or pin.get("assignment_capsule_checksum") != capsule_pin["checksum"]
-            ):
-                return None
         capsule = safe_load(capsule_raw.decode("utf-8-sig"))
         contract = capsule["execution_contract"]
         if (
-            identity != {**contract["identity"], "attempt": attempt}
+            identity != {**contract["identity"], "attempt": reference.attempt}
             or identity.get("context_id") != capsule["capsule"]["id"]
             or capsule_pin.get("contract_checksum") != contract["contract_checksum"]
             or capsule_pin.get("intent_checksum")
@@ -420,4 +469,4 @@ class CapturedAttemptReader:
         ):
             return None
         _collection_outputs(inputs["outputs"], receipt.get("outputs"))
-        return CapturedAttempt(attempt=attempt, receipt_id=receipt_id)
+        return CapturedAttempt(attempt=reference.attempt, receipt_id=receipt_id)

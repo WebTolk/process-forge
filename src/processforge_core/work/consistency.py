@@ -87,20 +87,35 @@ class RunTaskInputReader:
         )
 
     def active_run_ids(self, project_root: Path) -> list[str]:
-        root = self._context_contract_inputs.locate_flow_root(project_root) / "runs"
+        root = self.run_directory(project_root)
         ids: list[str] = []
         if not root.is_dir():
             return ids
         for path in sorted(root.glob("*/run.yaml")):
-            data = self._yaml_documents.load_fields(
-                path, ("id", "status", "__yaml_error__")
-            )
-            if yaml_error(data):
-                continue
-            status = str(data.get("status", ""))
-            if status in {"draft", "open", "in_progress", "blocked", "review"}:
-                ids.append(str(data.get("id") or path.parent.name))
+            _, run_id = self.read_run_activity(path)
+            if run_id is not None:
+                ids.append(run_id)
         return ids
+
+    def run_directory(self, project_root: Path) -> Path:
+        return self._context_contract_inputs.locate_flow_root(project_root) / "runs"
+
+    def read_run_activity(self, path: Path) -> tuple[str, str | None]:
+        """Return the observed status and the identifier of an active Run."""
+        from ..process_execution import ACTIVE_RUN_STATUSES
+
+        data = self._yaml_documents.load_fields(
+            path, ("id", "status", "__yaml_error__")
+        )
+        if yaml_error(data):
+            return "", None
+        status = str(data.get("status", ""))
+        run_id = (
+            str(data.get("id") or path.parent.name)
+            if status in ACTIVE_RUN_STATUSES
+            else None
+        )
+        return status, run_id
 
     def task_process_id(self, task: dict[str, Any]) -> str:
         value = task.get("process")
