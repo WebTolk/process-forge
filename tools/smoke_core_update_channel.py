@@ -518,6 +518,17 @@ def main() -> None:
     cache = json.loads((workplace / "runtime/update/candidates.json").read_bytes())
     assert cache["candidates"] == [] and cache["conflicts"] == []
     assert retained.read_bytes() == b"keep workplace data"
+    for target in (older_target, direct, channel):
+        diagnostics = run(
+            "doctor-" + target.name, target, "doctor-workplace", "--root", clean
+        )
+        assert "FAIL:" not in diagnostics
+        for check in (
+            "PASS: configuration.yaml valid",
+            "PASS: workplace manifest matches workplace.schema.json",
+            "PASS: path constant PF_DISTRIBUTION resolves",
+        ):
+            assert check in diagnostics, (target.name, check)
     evidence = {
         "os": host_info.platform(),
         "python": sys.version,
