@@ -5,8 +5,9 @@
 These rules apply to people and coding agents developing ProcessForge itself.
 GitHub hosts accepted source, pull requests and review. Task authority follows
 [the collaboration mode](docs/contributors/task-collaboration.md): local PF is
-primary by default for 1.3.0, with GitHub mirroring substantial tasks and results;
-in explicitly selected `github` mode an issue precedes its local Work. GitVerse
+primary by default for development targeting 1.4.0, with GitHub mirroring
+substantial tasks and results. In explicitly selected `github` mode an issue
+precedes its local Work. GitVerse
 mirrors accepted source. No automatic issue synchronizer is assumed.
 
 ## Starting from a fresh clone

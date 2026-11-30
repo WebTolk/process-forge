@@ -9,7 +9,7 @@ creates their own context and Work. A public issue is not a backup of local PF.
 
 ## Select the task source
 
-The [shared profile](collaboration-profile.json) sets `local_pf` for current 1.3.0
+The [shared profile](collaboration-profile.json) sets `local_pf` for current 1.4.0
 development. Record the selected mode in the local project's supplemental fields.
 An explicit maintainer decision can select `github` for repository-led work.
 An issue's existence or temporary network failure never changes the mode.
@@ -52,7 +52,7 @@ project:
     task_source: local_pf
     repository_url: https://github.com/WebTolk/process-forge
     integration_branch_url: https://github.com/WebTolk/process-forge/tree/dev
-    target_version: 1.3.0
+    target_version: 1.4.0
 ```
 
 For a selected Work, place supplemental links at the top level of its local

@@ -100,27 +100,86 @@ def _load_action_tool_api() -> tuple[
 _RUNTIME_BOOTSTRAP: Any | None = None
 
 TOOLS = {
-    "pf.context": "Read Garage context for a ProcessForge project without requiring a Ledger session.",
-    "pf.project_state": "Read the current routed ProcessForge project state.",
-    "pf.project_initialization.status": "Read bounded project initialization status for a ProcessForge project.",
-    "pf.project_initialization.initialize": "With apply: true only, initialize deterministic PF project state for the Ledger-bound project.",
-    "pf.project_initialization.repair": "With apply: true only, repair deterministic PF state or migrate agent entry for the Ledger-bound project.",
-    "pf.work_state": "Compatibility alias for the current declarative work state.",
-    "pf.work.state": "Read the current declarative ProcessForge work state.",
-    "pf.work.start": "Start or continue governed ProcessForge work from a high-level objective.",
-    "pf.work.transition": "Advance governed work using a declared outcome and evidence.",
-    "pf.continuation.create": "Preview or create an exact Work continuation; requires apply true to write.",
-    "pf.continuation.status": "Inspect continuation waiting and Work readiness, or discover candidates without creating Work.",
-    "pf.continuation.resume": "Resume an existing verified Work through its continuation; never create Work or widen scope.",
-    "pf.work.cancel": "Preview or cancel one exact Work with reason and evidence; no process termination or data rollback.",
-    "pf.work.search": "Search verified resources pinned to an explicit Work/context, intersected with current access and stage scope.",
-    "pf.work.resolve": "Resolve a verified resource pinned to an explicit Work/context without widening current access.",
-    "pf.resolve": "Resolve a ProcessForge project or selected knowledge resource.",
-    "pf.search": "Search only fresh snapshot-authorized local resources before using broader search.",
-    "pf.workplace_state": "Read derived workplace ledger state.",
-    "pf.session_context": "Read a bounded current-context projection for the Ledger-bound session.",
-    "pf.session_chat": "Read paginated private transcript messages for the Ledger-bound session.",
-    "pf.session_activity": "Read bounded normalized activity facts for the Ledger-bound session.",
+    "pf.context": (
+        "Read the project mode, context freshness and policy, process choices, and Work summary. "
+        "An explicit project_root can be read without a Ledger session."
+    ),
+    "pf.project_state": (
+        "Read the project state reported by the selected Garage or Forge route. "
+        "Use pf.work.state for the exact Work stage and obligations."
+    ),
+    "pf.project_initialization.status": (
+        "Read initialization readiness and repair recommendations for a project. "
+        "Accepts an explicit project_root without a Ledger session."
+    ),
+    "pf.project_initialization.initialize": (
+        "Initialize project files and context for the project bound to an existing Ledger session. "
+        "Set apply to true to run initialization."
+    ),
+    "pf.project_initialization.repair": (
+        "Apply a supported repair to the Ledger-bound project, including agent entry migration. "
+        "Set apply to true. The default repair_action is refresh_context."
+    ),
+    "pf.work_state": (
+        "Read the legacy project, context, Work and session summary. "
+        "Use pf.work.state with exact selectors for a particular Work."
+    ),
+    "pf.work.state": (
+        "Read the selected Work's stage, context validity, execution readiness, obligations and evidence guidance. "
+        "Supply run_id, assignment_id and context_id to address a known Work."
+    ),
+    "pf.work.start": (
+        "Start governed Work from an objective and optional scope_intent. Supply a returned process_id "
+        "when process choice is required. Use pf.continuation.resume to resume a known Work."
+    ),
+    "pf.work.transition": (
+        "Submit an outcome and required evidence for the selected Work. PF validates the transition "
+        "and determines the next stage or completion."
+    ),
+    "pf.continuation.create": (
+        "Preview a continuation for exact run, assignment and context IDs. "
+        "Set apply to true to persist the reference and its capsule checksum."
+    ),
+    "pf.continuation.status": (
+        "Discover eligible Work candidates when continuation_id is omitted. "
+        "For an exact continuation_id, report waiting conditions and Work readiness separately."
+    ),
+    "pf.continuation.resume": (
+        "Verify and resume existing Work via continuation_id. Return exact Work selectors for subsequent calls, "
+        "and persist the Work selection when a session is bound."
+    ),
+    "pf.work.cancel": (
+        "Preview cancellation of one exact Work using its capsule checksum and a reason. "
+        "Set apply to true to cancel the assignment when no worker or active lease blocks it."
+    ),
+    "pf.work.search": (
+        "Search verified material for exact run, assignment and context IDs. "
+        "Results are limited to resources pinned to Work and allowed by current project and stage access."
+    ),
+    "pf.work.resolve": (
+        "Verify and resolve one resource_id for exact run, assignment and context IDs. "
+        "Requires the pinned resource to be allowed by current project and stage access."
+    ),
+    "pf.resolve": (
+        "Read project identity or resolve a resource_id selected in its fresh snapshot. "
+        "Use pf.work.resolve for access within a specific Work."
+    ),
+    "pf.search": (
+        "Search indexed local resources selected in the project's fresh snapshot. "
+        "Return matches or local index status without refreshing the index. Use pf.work.search for Work scope."
+    ),
+    "pf.workplace_state": "Read derived workplace Ledger state using an existing bound Ledger session.",
+    "pf.session_context": (
+        "Read a bounded view of project context, Work, search readiness and blockers for an existing bound Ledger session."
+    ),
+    "pf.session_chat": (
+        "Read a page of private transcript messages for an existing bound Ledger session. "
+        "Use before or cursor to page backward and roles to filter senders."
+    ),
+    "pf.session_activity": (
+        "Read the latest normalized project activity visible to an existing bound Ledger session. "
+        "Use limit to bound the returned entries."
+    ),
 }
 
 MUTATING_TOOLS = {

@@ -16,9 +16,9 @@ For bounded request logging, privacy, profiles and local exports, see
 host-owned. The client launches Python and owns the input and output streams.
 The server is not registered as a Windows scheduled task or a detached service.
 
-The **pf-app-server** is the workplace Runtime service for scheduling and
-orchestration. Garage context and governed Work do not require a running
-app-server. In Forge, the stdio facade sends requests to that existing service,
+The **pf-app-server** is the workplace Runtime service for coordinated Work
+and configured Director and Inspector passes. Garage context and governed Work
+do not require a running app-server. In Forge, the stdio facade sends requests to that existing service,
 which executes them using its loaded Core. An unavailable Runtime causes a
 backend error and never a local Core fallback. See
 [MCP connections and Core updates](mcp-updates.md),
@@ -42,15 +42,18 @@ including when dispatch fails; an explicit null `id` remains a request.
 
 ## Use the project and Work tools
 
-Project-scoped context reads accept `project_root`. A selected Work can be
-addressed by its run, assignment and context IDs. Session views require an
-existing Ledger binding supplied by `--session`, `PF_MCP_SESSION_ID` or
-`session_id`. These identity rules also apply when the Forge Runtime handles
-the request. [Work selection](work-continuation.md)
+Project-scoped context reads accept `project_root`. Address a known Work by
+passing `run_id`, `assignment_id` and `context_id` together. Use
+`pf.continuation.status` to discover existing Work and `pf.continuation.resume`
+to resume the exact selection. Session views require an existing Ledger binding
+supplied by `--session`, `PF_MCP_SESSION_ID` or `session_id`. The same identity
+rules apply when Forge Runtime handles the request. [Work selection](work-continuation.md)
 
-Project initialization uses the same onboarding service as the CLI. When
-the linked workplace’s default project mode is `organized`, apply prepares
-the supported project hook configuration. [Hook setup and client support](../guides/forge-init-hooks.md)
+Project initialization uses the same onboarding service as the CLI. If the
+workplace's default project mode is `organized`, a project that inherits this
+mode gets the supported hook configuration on apply. The configuration is
+also prepared when the project explicitly selects `organized`.
+[Hook setup and client support](../guides/forge-init-hooks.md)
 
 Available tools are `pf.context`, `pf.project_state`, `pf.project_initialization.status`,
 `pf.project_initialization.initialize`, `pf.project_initialization.repair`,
@@ -61,24 +64,26 @@ Available tools are `pf.context`, `pf.project_state`, `pf.project_initialization
 `pf.workplace_state`, `pf.session_context`, `pf.session_chat`, and
 `pf.session_activity`. The additional `pf.actions.*`, `pf.runtime_driver.*`,
 `pf.worker.*`, `pf.session.heartbeat` and `pf.chat.record` tools are specified in
-[action discovery](action-discovery.md). The complete actual registry is available
-through `pf.actions.list`; support and current permission remain separate facts.
+[action discovery](action-discovery.md). Discover the connected MCP surface with
+`tools/list`. Use `pf.actions.list` and `pf.actions.describe` for action contracts
+and advisory applicability. Native authorization is checked again on execution.
 `pf.context`, `pf.project_state`,
 `pf.project_initialization.status`, `pf.work_state`, `pf.work.state`, `pf.resolve`, and
 `pf.search` are Garage reads and can run from `project_root`. The Work read
 routes additionally require exact `run_id`, `assignment_id`, and `context_id`;
 see [Work-scoped resource reads](work-resources.md). `pf.work.start`
 and `pf.work.transition` are Garage-scoped governed mutations that can also run
-from `project_root`. The
-three `pf.session_*` tools are bounded, Ledger-authorized views; they do not read raw
-provider payloads. `pf.resolve` reads the selected resource metadata from
+from `project_root`. `pf.workplace_state` and the three `pf.session_*` tools
+require an existing Ledger session even when `project_root` is supplied.
+`pf.resolve` reads the selected resource metadata from
 the current project's resolved context rather than asking an agent to search
 the workplace or guess private paths. `pf.search` navigates only a fresh
 snapshot-authorized local corpus; it never falls back to a workspace or web
 scan. The two initialization write operations are governed maintenance actions,
 delegate to the same Core service as CLI onboarding/repair, and require the
 exact JSON value `apply: true`; otherwise they return
-`apply_required`. Their responses contain structured state rather than raw
+`apply_required`. Both require an existing Ledger session bound to the project.
+Their responses contain structured state rather than raw
 private filesystem paths; `pf.search` navigation is described separately
 below.
 
@@ -89,7 +94,8 @@ ambiguous, ProcessForge returns `process_choice_required` candidates and the
 caller must choose one of them; `default` is a recommendation, not an implicit
 selection. ProcessForge validates and pins the process definition, selects its
 declared initial stage, creates or reuses the Run and Assignment, and returns
-the current work state. The agent then uses `pf.work.state` and
+the current work state. For resumption by exact identity, use the continuation
+tools. The agent then uses `pf.work.state` and
 `pf.work.transition(outcome, evidence)`; the next stage is never a caller
 input. A session id may link telemetry, but session availability does not
 change `mode: garage` to `mode: forge`.
@@ -124,9 +130,10 @@ may expose an older set; compare its advertised tools and loaded build before
 claiming source/host parity. Source subprocess tests, installed reconnect tests,
 and checks through an application's actual connected MCP are separate evidence.
 
-`pf.work_state` is retained as a compatibility alias for `pf.work.state`.
-The state is derived from canonical Run and Assignment files plus the pinned
-Process definition; technical projector facts remain declaration-driven.
+`pf.work_state` is a legacy summary with `project`, `work`, `context` and
+`session` fields. Use `pf.work.state` with the exact selectors for the selected
+Work's stage, readiness, obligations and evidence guidance. PF derives that
+state from canonical Run and Assignment records and the pinned process.
 
 MCP is not a raw-ingress API and does not expose raw hook payloads. The
 session-chat view exposes only the trusted, redacted private transcript for the

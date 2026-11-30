@@ -16,7 +16,8 @@
 владеет host (MCP-клиент), который запускает Python и управляет потоками ввода
 и вывода. Сервер не регистрируется как Windows scheduled task или фоновая служба.
 
-**pf-app-server** — служба Runtime для планирования и координации workplace.
+**pf-app-server** — служба Runtime для координации Work и настроенных проходов
+Director и Inspector.
 Контекст Garage и управляемая Work не требуют работающего app-server.
 В Forge stdio-фасад передаёт запросы этой существующей службе, которая исполняет
 их на своём загруженном Core. При недоступном Runtime возвращается ошибка
@@ -42,15 +43,17 @@ backend, без перехода на локальный Core. См.
 
 ## Инструменты проекта и Work
 
-Для чтения контекста проекта можно передать `project_root`. Для выбранной
-Work передаются идентификаторы run, assignment и context. Для чтения данных
-сессии нужна её привязка в Ledger через `--session`, `PF_MCP_SESSION_ID`
-или `session_id`. Эти правила действуют и при обработке запроса Runtime в
-Forge. [Выбор Work](work-continuation.md)
+Для чтения контекста проекта можно передать `project_root`. При обращении к
+известной Work передавайте вместе `run_id`, `assignment_id` и `context_id`.
+Для поиска незавершённой Work используйте `pf.continuation.status`, для её
+точного возобновления — `pf.continuation.resume`. Для чтения данных сессии нужна
+её привязка в Ledger через `--session`, `PF_MCP_SESSION_ID` или `session_id`.
+Те же правила действуют при обработке запроса в Forge. [Выбор Work](work-continuation.md)
 
-Инициализация использует ту же службу ядра, что и CLI. Если режим связанного
-workplace по умолчанию — `organized`, применение плана готовит проектную
-конфигурацию поддерживаемых хуков. [Настройка и поддерживаемые клиенты](../guides/forge-init-hooks.md)
+Инициализация использует ту же службу ядра, что и CLI. Если проект наследует
+режим `organized` от Workplace или явно выбирает его, применение плана
+готовит конфигурацию поддерживаемых хуков.
+[Настройка и поддерживаемые клиенты](../guides/forge-init-hooks.md)
 
 Доступные tools: `pf.context`, `pf.project_state`,
 `pf.project_initialization.status`, `pf.project_initialization.initialize`,
@@ -63,16 +66,18 @@ workplace по умолчанию — `organized`, применение план
 
 Дополнительные `pf.actions.*`, `pf.runtime_driver.*`, `pf.worker.*`,
 `pf.session.heartbeat` и `pf.chat.record` описаны в [карте действий](action-discovery.md).
-Полный фактический реестр доступен через `pf.actions.list`. Наличие операции
-и право её выполнить — разные сведения.
+Фактический список инструментов подключённого MCP возвращает `tools/list`.
+`pf.actions.list` и `pf.actions.describe` показывают контракт действия и
+предварительную применимость. Рабочий маршрут повторно проверяет разрешения
+при выполнении.
 
 `pf.context`, `pf.project_state`, `pf.project_initialization.status`,
 `pf.work_state`, `pf.work.state`, `pf.resolve` и `pf.search` являются Garage
 read-операциями и могут работать от `project_root`. `pf.work.start` и
 `pf.work.transition` являются Garage-scoped governed mutations и также могут
-работать от `project_root`. Три `pf.session_*`
-tools дают ограниченные Ledger-authorized views и не читают raw provider
-payloads.
+работать от `project_root`. Для `pf.workplace_state` и трёх инструментов
+`pf.session_*` нужна существующая Ledger-сессия, даже если передан
+`project_root`. Инструменты сессии возвращают ограниченные представления.
 
 `pf.resolve` читает metadata выбранного ресурса из resolved context текущего
 проекта, а не заставляет агента искать workplace или угадывать приватные пути.
@@ -81,8 +86,9 @@ payloads.
 
 `pf.project_initialization.initialize` и `pf.project_initialization.repair` —
 governed maintenance actions. Они используют тот же Core service, что CLI
-onboarding/repair, и требуют точное JSON-значение `apply: true`; иначе
-возвращается `apply_required`.
+onboarding/repair. Для записи нужна существующая Ledger-сессия, привязанная к
+этому проекту, и точное JSON-значение `apply: true`. При отсутствии этого
+значения возвращается `apply_required`.
 
 `pf.work.start` — предпочтительный переход от Garage-понимания к governed work.
 Агент передаёт непустой `objective` и при необходимости явный `process_id`.
@@ -93,7 +99,8 @@ onboarding/repair, и требуют точное JSON-значение `apply: 
 сохраняет закреплённый процесс; повторный start не переключает его.
 
 ProcessForge закрепляет определение процесса, выбирает начальную стадию и
-создаёт или переиспользует Run и Assignment. Далее агент вызывает
+создаёт или переиспользует Run и Assignment. Для возобновления по точным
+идентификаторам используйте инструменты продолжения. Далее агент вызывает
 `pf.work.state` и `pf.work.transition(outcome, evidence, notes)` до
 `run_completed`. Следующая стадия не является входным параметром агента.
 Session id может связать telemetry, но сам факт session не меняет
@@ -129,9 +136,10 @@ authorized root результата.
 установленным сервером и вызовы через реальное подключение приложения —
 разные уровни свидетельств.
 
-`pf.work_state` сохранён как compatibility alias для `pf.work.state`. Состояние
-выводится из канонических Run и Assignment и закреплённого Process definition;
-technical projectors остаются declaration-driven.
+`pf.work_state` возвращает сводку совместимости с полями `project`, `work`,
+`context` и `session`. `pf.work.state` с точными идентификаторами возвращает
+текущий этап, готовность, обязательства и требования к свидетельствам Work.
+PF выводит это состояние из канонических Run и Assignment и закреплённого процесса.
 
 MCP не является API приёма хуков и не раскрывает их сырые данные.
 `pf.session_chat` показывает только trusted redacted private transcript для той

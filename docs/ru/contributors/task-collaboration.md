@@ -11,7 +11,7 @@
 ## Выбор источника задач
 
 [Общий профиль](../../contributors/collaboration-profile.json) задаёт `local_pf`
-для текущей разработки 1.3.0. Выбранный режим записывается в дополнительные поля
+для текущей разработки 1.4.0. Выбранный режим записывается в дополнительные поля
 локального проекта. Явное решение сопровождающего может задать режим `github`.
 Появление issue или временная недоступность сети сами по себе режим не меняют.
 
@@ -55,7 +55,7 @@ project:
     task_source: local_pf
     repository_url: https://github.com/WebTolk/process-forge
     integration_branch_url: https://github.com/WebTolk/process-forge/tree/dev
-    target_version: 1.3.0
+    target_version: 1.4.0
 ```
 
 В локальном assignment выбранной Work разместите блок на верхнем уровне.

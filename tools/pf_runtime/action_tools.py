@@ -14,14 +14,28 @@ if TYPE_CHECKING:
 
 
 TOOL_DESCRIPTIONS = {
-    "pf.actions.list": "List supported CLI/MCP actions with bounded filtering and truthful native-validation requirements; discovery grants no permissions.",
-    "pf.actions.describe": "Describe one exact supported action, its actual arguments/schema, effects and preconditions; never execute it.",
+    "pf.actions.list": (
+        "Discover supported CLI and MCP actions for the loaded Core, with query, surface and pagination filters. "
+        "Supply all three Work selectors for advisory applicability to that Work."
+    ),
+    "pf.actions.describe": (
+        "Read the argument contract, effects and preconditions of one exact action_id, such as mcp:pf.search. "
+        "Supply all three Work selectors for advisory applicability to that Work."
+    ),
     "pf.runtime_driver.list": "List registered native runtime driver IDs and status for this project/workplace; never launch a worker.",
-    "pf.runtime_driver.describe": "Read safe metadata for one registered driver ID and optionally query its live model catalog.",
-    "pf.worker.prepare": "With apply true, prepare the exact active Work using an explicitly selected registered driver; preserve native scope/input checks.",
+    "pf.runtime_driver.describe": (
+        "Read metadata for one registered driver ID. Set catalog to true to query its live model catalog when supported."
+    ),
+    "pf.worker.prepare": (
+        "Create prepared worker input for the exact active Work using a registered driver. "
+        "Set apply to true and pass model or reasoning_effort only when supported by that driver."
+    ),
     "pf.worker.start": "With apply true, start the exact active Work through its native registered driver and return immediately; no shell/executable override.",
     "pf.worker.status": "With apply true, observe the exact Work's native worker status; observation may reconcile runtime records and collect completed output.",
-    "pf.worker.collect": "With apply true, collect the current native attempt for the exact active Work through existing report/hash validation.",
+    "pf.worker.collect": (
+        "Collect the current native attempt for exact Work selectors after verifying its required report and hashes. "
+        "Set apply to true to run native collection."
+    ),
     "pf.session.heartbeat": "With apply true, renew only the already bound Ledger session; never register, impersonate or create a session.",
     "pf.chat.record": "With apply true, append an assistant message as the bound Ledger agent to its own PF session transcript; no external messaging.",
 }
