@@ -5,6 +5,10 @@ on:
     branches: [dev, main]
   workflow_dispatch:
     inputs:
+      source_quality:
+        description: Run all Python source quality checks on the selected revision
+        type: boolean
+        default: false
       full_archive:
         description: Run the full public suite from the extracted candidate on both platforms
         type: boolean
@@ -15,6 +19,51 @@ permissions:
   actions: read
 
 jobs:
+  source-quality:
+    name: Release source quality (${{ matrix.os }})
+    if: github.base_ref == 'main' || inputs.source_quality == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 135
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Install candidate runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run the public source QA gate
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tools = Path(os.environ["RUNNER_TEMP"]) / "release-python-qa"
+          subprocess.run([sys.executable, "tools/python-qa/install.py",
+                          "--tools-root", str(tools), "--python", sys.executable],
+                         check=True)
+          environment = dict(os.environ, PF_PYTHON_QA_ROOT=str(tools))
+          subprocess.run([sys.executable, "-B", "bin/pf.py", "release-test",
+                          "--public", "--no-clean", "--only", "source-python-qa"],
+                         env=environment, check=True)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-source-quality-${{ matrix.os }}
+          path: .pf/tmp/release-source-quality/source-*/report.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   candidate:
     name: Build shared public-upgrade candidate
     runs-on: ubuntu-22.04

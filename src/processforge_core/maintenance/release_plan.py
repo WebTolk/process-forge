@@ -2353,4 +2353,19 @@ class ReleaseCommandPlanBuilder:
                 )
         if public:
             commands = [item for item in commands if item.public_gate]
+            if (root / ".git").exists():
+                commands.insert(
+                    2 if clean_first else 1,
+                    ReleaseCommand(
+                        "source-python-qa",
+                        [
+                            sys.executable,
+                            str(root / "tools" / "python-qa" / "release.py"),
+                            "--root",
+                            str(root),
+                        ],
+                        7200,
+                        layer="source",
+                    ),
+                )
         return commands

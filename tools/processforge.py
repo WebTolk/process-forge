@@ -3881,6 +3881,10 @@ def command_release_test(args: argparse.Namespace) -> int:
     commands = _release_command_plan.release_test_commands(root, clean_first=clean_first, public=public_requested)
     only = set(getattr(args, "only", []) or [])
     skip = set(getattr(args, "skip", []) or [])
+    if public_requested and not only and {"source-python-qa", "public-gate"} & skip:
+        if any(item.label == "source-python-qa" for item in commands):
+            print("FAIL: the full public source release plan requires source-python-qa")
+            return 1
     if getattr(args, "list", False):
         for item in commands:
             print(f"{item.label}\tlayer={item.layer}\tpublic_gate={str(item.public_gate).lower()}")
