@@ -88,6 +88,20 @@ class DistributionSitesTest(unittest.TestCase):
         (record,) = self.reader.entities(self.workplace)
         self.assertEqual(record["data"]["update_sites"], [self.source])
 
+    def test_distribution_source_inherits_workplace_trust_defaults(self) -> None:
+        registry = {
+            "schema_version": 1,
+            "product": "processforge",
+            "defaults": {"require_signature_for_install": True},
+            "sources": [],
+        }
+        self.registry.write_text(json.dumps(registry), encoding="utf-8")
+        (record,) = self.reader.entities(self.workplace)
+        self.assertIs(
+            record["data"]["update_sites"][0]["trust"]["require_signature_for_install"],
+            True,
+        )
+
     def test_explicit_target_uses_its_distribution_and_requires_manifest(self) -> None:
         other = UpdateRegistryReader(self.core.parent / "another-core")
         (record,) = other.entities(self.workplace, core_root=self.core)

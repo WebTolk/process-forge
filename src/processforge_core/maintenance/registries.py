@@ -40,6 +40,7 @@ class UpdateRegistryReader:
 
         source_path = self.documents.source_registry(workplace)
         sites: list[dict[str, Any]] = []
+        default_trust: dict[str, Any] = {}
         if source_path.is_file():
             registry = self.documents.yaml(source_path)
             checks = UpdateSourceContractPolicy().validate_registry(
@@ -68,11 +69,6 @@ class UpdateRegistryReader:
                     and "processforge" in subject["ids"]
                     for subject in subjects
                 ):
-                    trust = source.get("trust", {})
-                    if not isinstance(trust, dict):
-                        raise ValueError("invalid Core update source trust settings")
-                    if default_trust:
-                        source = {**source, "trust": {**default_trust, **trust}}
                     sites.append(source)
         if not sites:
             source_path = core_root / "updates" / "processforge-update-index.yaml"
@@ -83,6 +79,19 @@ class UpdateRegistryReader:
             if not isinstance(product, dict) or product.get("id") != "processforge":
                 raise ValueError("invalid installed Core update index")
             sites = index.get("update_sites", [])
+
+        if not isinstance(sites, list):
+            raise ValueError("invalid installed Core update sites")
+        for index_number, source in enumerate(sites):
+            if not isinstance(source, dict) or not isinstance(
+                source.get("trust", {}), dict
+            ):
+                raise ValueError("invalid Core update source trust settings")
+            if default_trust:
+                sites[index_number] = {
+                    **source,
+                    "trust": {**default_trust, **source.get("trust", {})},
+                }
 
         version: object
         if manifest is None:
