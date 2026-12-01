@@ -88,6 +88,15 @@ Agents must not ask the requester to repeat this project policy for every task.
    remote refs back. Do not create a separate mirror commit or force-push shared
    branches. Keep branches needed for ongoing work.
 
+The `Public Core upgrade` workflow runs source QA automatically when a PR into
+`dev` or `main` is opened, updated with commits, or reopened. It checks the exact
+PR head commit on Linux and Windows and uploads a report for each platform. The
+checks are Ruff lint, formatting and docstrings, mypy, Bandit, pip-audit and
+pytest with branch coverage. The workflow builds the upgrade candidate archive
+from the same PR head commit in parallel. A failed QA job fails the workflow.
+Public release qualification requires the full `release-test --public` on the
+final candidate.
+
 Product promotion to `main`, tags and release artifacts follow the separate
 [release procedure](docs/maintainers/release-publishing.md). An explicitly requested
 contributor-instruction backport uses a separate reviewed PR to `main`; it must
