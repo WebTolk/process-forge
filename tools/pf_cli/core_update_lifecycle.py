@@ -8,11 +8,12 @@ import io
 import json
 import math
 import subprocess
-import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from processforge_core.common.properties import DistributionMetadataReader
+from processforge_core.maintenance.core_candidate import run_update_python
 from processforge_core.maintenance.update import (
     CoreUpdateError,
     apply_update,
@@ -21,6 +22,8 @@ from processforge_core.maintenance.update import (
     resume_file_update,
     validate_archive_payload,
 )
+
+_RUNTIME_LAUNCH_GRACE = 5.0
 
 
 def managed_core_update(
@@ -115,39 +118,52 @@ def managed_core_update(
         ) from None
 
     # Execute the new installation's existing entry; the updater's loaded Core
-    # never becomes the replacement service. Startup retains its normal timeout.
+    # never becomes the replacement service. The bin shim adds an extra process
+    # on Windows, so launch the target CLI directly to own the startup process.
     lifecycle: dict[str, Any] = {"stop": "stopped", "start": "failed"}
     result["runtime_lifecycle"] = lifecycle
     try:
-        started = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(target / "bin/pf.py"),
-                "runtime",
-                "start",
-                "--workplace",
-                str(workplace),
-                "--timeout",
-                str(timeout),
-                "--json",
-            ],
-            cwd=target,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            status = run_update_python(
+                [
+                    "-B",
+                    str(target / "tools/processforge.py"),
+                    "runtime",
+                    "start",
+                    "--workplace",
+                    str(workplace),
+                    "--timeout",
+                    str(timeout),
+                    "--json",
+                ],
+                cwd=target,
+                stdout=output.fileno(),
+                stderr=errors.fileno(),
+                timeout=timeout + _RUNTIME_LAUNCH_GRACE,
+            )
+            output.seek(0)
+            stdout = output.read().decode("utf-8", errors="replace")
+            errors.seek(0)
+            stderr = errors.read().decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        lifecycle["start"] = "timed_out"
+        lifecycle["required_action"] = "inspect_runtime_status_and_start"
+        return result, 2
+    except CoreUpdateError as error:
+        lifecycle["diagnostic"] = error.code
+        lifecycle["required_action"] = "inspect_runtime_status_and_start"
+        return result, 2
     except OSError as error:
         lifecycle["diagnostic"] = str(error)
         lifecycle["required_action"] = "inspect_runtime_status_and_start"
         return result, 2
-    if started.returncode:
-        lifecycle["exit_code"] = started.returncode
-        lifecycle["diagnostic"] = (started.stdout + started.stderr).strip()
+    if status:
+        lifecycle["exit_code"] = status
+        lifecycle["diagnostic"] = (stdout + stderr).strip()
         lifecycle["required_action"] = "inspect_runtime_status_and_start"
         return result, 2
     try:
-        response = json.loads(started.stdout)
+        response = json.loads(stdout)
     except ValueError:
         response = {}
     if not isinstance(response, dict) or response.get("status") not in {

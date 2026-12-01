@@ -42,6 +42,54 @@ _ISOLATED_CLI = (
     "sys.path.insert(0, str(pathlib.Path(sys.argv[0]).parent)); "
     "runpy.run_path(sys.argv[0], run_name='__main__')"
 )
+_INSTALLER_HELP_TIMEOUT = 30.0
+_INSTALLER_PLAN_TIMEOUT = 120.0
+_INSTALLER_APPLY_TIMEOUT = 600.0
+_PROCESS_EXIT_TIMEOUT = 5.0
+
+
+def run_update_python(
+    args: list[str],
+    *,
+    cwd: Path,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    stdout: int | None = None,
+    stderr: int | None = None,
+) -> int:
+    """Wait for the exact Python process without connecting pipes to descendants."""
+    executable = sys.executable
+    if os.name == "nt" and sys.prefix != sys.base_prefix:
+        # A Windows venv executable redirects to a second process. Start the
+        # interpreter itself with the same venv selector so our handle owns it.
+        base_executable = getattr(sys, "_base_executable", None)
+        if not isinstance(base_executable, str) or not base_executable:
+            raise OSError("cannot locate the interpreter behind the venv launcher")
+        executable = base_executable
+        env = dict(os.environ if env is None else env)
+        env["__PYVENV_LAUNCHER__"] = sys.executable
+    process = subprocess.Popen(
+        [executable, *args],
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=stdout,
+        stderr=stderr,
+    )
+    try:
+        return process.wait(timeout=timeout)
+    except BaseException as error:
+        try:
+            process.kill()
+            process.wait(timeout=_PROCESS_EXIT_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired) as cleanup:
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise CoreUpdateError(
+                    "core_subprocess_exit_unconfirmed",
+                    "cannot confirm that the Core update subprocess exited",
+                ) from cleanup
+            error.add_note("Core update subprocess exit could not be confirmed")
+        raise
 
 
 def _verified_archive(archive: Path, candidate: dict[str, Any]) -> tuple[bytes, Build]:
@@ -164,7 +212,6 @@ def _run_installer(
     installer = directory / "installer"
     pinned = directory / "release.zip"
     args = [
-        sys.executable,
         "-I",
         "-B",
         "-c",
@@ -194,23 +241,43 @@ def _run_installer(
     }
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PYTHONNOUSERSITE"] = "1"
-    help_result = subprocess.run(
-        [*args, "--help"],
-        cwd=installer,
-        env=environment,
-        stdout=subprocess.PIPE,
-        check=False,
-    )
-    if help_result.returncode != 0:
-        return help_result.returncode
+    with tempfile.TemporaryFile() as output:
+        try:
+            status = run_update_python(
+                [*args, "--help"],
+                cwd=installer,
+                env=environment,
+                stdout=output.fileno(),
+                timeout=_INSTALLER_HELP_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise CoreUpdateError(
+                "core_installer_help_timeout", "Core installer help timed out"
+            ) from exc
+        if status != 0:
+            return status
+        output.seek(0)
+        help_options = output.read().split()
     # Older sealed releases accept the physical preflight only. New writers
     # compare the same baseline again under their existing file-update lock.
-    if b"--expected-installed-version" in help_result.stdout.split():
+    if b"--expected-installed-version" in help_options:
         options.extend(["--expected-installed-version", expected_installed_version])
     _check_target_version(core_root, expected_installed_version)
-    return subprocess.run(
-        [*args, *options], cwd=installer, env=environment, check=False
-    ).returncode
+    operation = "plan" if dry_run else "apply"
+    try:
+        return run_update_python(
+            [*args, *options],
+            cwd=installer,
+            env=environment,
+            timeout=_INSTALLER_PLAN_TIMEOUT if dry_run else _INSTALLER_APPLY_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired as exc:
+        message = f"Core installer {operation} timed out"
+        if not dry_run:
+            message += (
+                "; inspect Core repair status using the saved installer and archive"
+            )
+        raise CoreUpdateError(f"core_installer_{operation}_timeout", message) from exc
 
 
 def apply_core_candidate(
