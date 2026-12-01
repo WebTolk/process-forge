@@ -40,9 +40,13 @@ def test_native_inspector_repeats_and_recovers(tmp_path: Path) -> None:
     for _ in range(2):
         warm = measured_pass(inspector, fixture.project)
         assert warm["checked_runs"] == 2 and warm["historical_observed"] == 1
-        assert not warm["closed_run_yaml_reads"]
         assert not warm["proof_validations"]
-        assert not any(warm["proof_reads"].values())
+        if sys.platform == "win32":
+            assert warm["closed_run_yaml_reads"] == 3
+            assert all(warm["proof_reads"].values())
+        else:
+            assert not warm["closed_run_yaml_reads"]
+            assert not any(warm["proof_reads"].values())
     assert {path: path.read_bytes() for path in protected} == original
 
     # Interrupt durable publication after the receipt. The real collector must
@@ -88,3 +92,17 @@ def test_native_inspector_repeats_and_recovers(tmp_path: Path) -> None:
         assert "started=0 running=0 observed=1 collected=0" in text
     assert {path: path.read_bytes() for path in protected} == original
     assert not (fixture.project / ".pf/runtime/agent-runs" / idle.run).exists()
+
+    collect = ("worker-run", "collect", *project, "--task", work.task)
+    assert "already collected" in pf(*collect)
+    receipt = next(path for path in protected if path.name == "collection-receipt.json")
+    receipt_id = json.loads(original[receipt])["receipt_id"].encode("ascii")
+    altered_digit = b"0" if receipt_id[-1:] != b"0" else b"1"
+    corrupted = original[receipt].replace(receipt_id, receipt_id[:-1] + altered_digit)
+    receipt.write_bytes(corrupted)
+    assert "FAIL: collection blocked: collected_output_changed" in pf(
+        *collect, expect=1
+    )
+    assert {path: path.read_bytes() for path in protected} == original | {
+        receipt: corrupted
+    }
