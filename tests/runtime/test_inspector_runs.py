@@ -59,6 +59,19 @@ def _write_run(project: Path, run_id: str, status: str) -> Path:
     return path
 
 
+def _edit_run_in_place(path: Path, status: str) -> None:
+    before = path.stat()
+    path.write_text(f"id: {path.parent.name}\nstatus: {status}\n", encoding="utf-8")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = path.stat()
+    assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_dev,
+        before.st_ino,
+        before.st_size,
+        before.st_mtime_ns,
+    )
+
+
 def _settle_headers() -> None:
     if sys.platform != "win32":
         time.sleep(0.075)
@@ -160,19 +173,26 @@ def test_terminal_observation_expires_even_when_metadata_matches(
     run_reads: Counter[Path],
     reusable_clock: None,
 ) -> None:
-    path = _write_run(tmp_path, "history", "completed")
+    path = _write_run(tmp_path, "history", "failed")
+    sibling = _write_run(tmp_path, "sibling", "open")
+    ttl = inspector_runs._MAX_OBSERVATION_AGE_SECONDS
     now = 0.0
     monkeypatch.setattr(inspector_runs.time, "monotonic", lambda: now)
     discovery = InspectorRunDiscovery()
-    assert discovery.active_run_ids(tmp_path) == []
+    assert discovery.active_run_ids(tmp_path) == ["sibling"]
+    assert run_reads == Counter([path, sibling])
+
+    _edit_run_in_place(path, "review")
+    run_reads.clear()
+    now = ttl / 2
+    assert discovery.active_run_ids(tmp_path) == ["sibling"]
+    assert run_reads == Counter([sibling])
 
     run_reads.clear()
-    now += inspector_runs._MAX_OBSERVATION_AGE_SECONDS / 2
-    assert discovery.active_run_ids(tmp_path) == []
-    assert not run_reads
-    now *= 2
-    assert discovery.active_run_ids(tmp_path) == []
-    assert run_reads == Counter([path])
+    now = ttl
+    active = discovery.active_run_ids(tmp_path)
+    assert run_reads == Counter([path, sibling])
+    assert active == ["history", "sibling"]
 
 
 @pytest.mark.parametrize("clock", ["native", "posix-same-tick", "windows-unchanged"])
@@ -198,16 +218,7 @@ def test_in_place_change_with_restored_mtime_is_seen(
         _settle_headers()
     discovery = InspectorRunDiscovery()
     assert discovery.active_run_ids(tmp_path) == ["sibling"]
-    before = path.stat()
-    path.write_text("id: edited\nstatus: review\n", encoding="utf-8")
-    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-    after = path.stat()
-    assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    )
+    _edit_run_in_place(path, "review")
 
     run_reads.clear()
     assert discovery.active_run_ids(tmp_path) == ["edited", "sibling"]
