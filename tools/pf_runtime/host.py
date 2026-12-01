@@ -12,6 +12,7 @@ import heapq
 import json
 import os
 import re
+import stat
 import threading
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
@@ -37,12 +38,14 @@ if TYPE_CHECKING:
 STATE_LOCK = threading.RLock()
 PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any]]] = {}
 STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
-PENDING_CONVERSATION_CAPTURES: dict[
-    tuple[str, str], dict[str, tuple[dict[str, Any], Any]]
-] = {}
 _HOST_SESSION_LIMIT = 128
 _HOST_SESSION_ROW_BYTES = 4096
 _PENDING_CAPTURES = "pending_conversation_captures"
+_PENDING_CAPTURE_SLOT = "pending_conversation_captures_slot"
+_PENDING_CAPTURE_FILES = (
+    "pending-conversation-captures.json",
+    "pending-conversation-captures-next.json",
+)
 
 
 def event_journal(project_root: Path, workplace_root: Path | None = None):
@@ -678,14 +681,26 @@ def call_quiet(func: Any, args: argparse.Namespace) -> int:
     return int(func(args) or 0)
 
 
-def _empty_host_state(workplace_root: Path) -> dict[str, Any]:
-    # A queue beside a missing state file witnesses an incomplete cache.
-    try:
-        _pending_capture_path(workplace_root).lstat()
-    except FileNotFoundError:
-        pass
-    else:
+def _empty_host_state(workplace_root: Path, budget: Budget) -> dict[str, Any]:
+    from processforge_core.agents.registry import AgentWorkplaceRegistry
+    from processforge_core.runtime.metrics import contained
+
+    # Existing Hosts may predate the registration witness. Their split queue
+    # or Ledger data also rules out a first initialization.
+    if _host_file_exists(_registration_witness_path(workplace_root)):
         raise ValueError("missing host state")
+    for slot in range(len(_PENDING_CAPTURE_FILES)):
+        if _host_file_exists(_pending_capture_path(workplace_root, slot)):
+            raise ValueError("missing host state")
+    registry = AgentWorkplaceRegistry()
+    ledger = registry.workplace_agent_ledger_path(workplace_root)
+    contained(ledger, workplace_root)
+    if _host_file_exists(ledger) and ledger.stat().st_size:
+        raise ValueError("missing host state")
+    presence = registry.workplace_agent_presence_dir(workplace_root)
+    for pattern in (("*.json",), ("*", "*.json")):
+        if next(budget.walk(presence, pattern, workplace_root), None) or budget.issues:
+            raise ValueError("missing host state")
     return {
         "schema_version": 1,
         "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
@@ -696,19 +711,27 @@ def _empty_host_state(workplace_root: Path) -> dict[str, Any]:
 
 
 def load_state(workplace_root: Path) -> dict[str, Any]:
-    from processforge_core.runtime.metrics import Budget, read_registration_cache
+    from processforge_core.runtime.metrics import (
+        Budget,
+        read_registration_cache,
+        registration_routes,
+    )
 
+    budget = Budget()
     try:
         payload, _legacy = read_registration_cache(
-            workplace_root, budget=Budget(), recover_legacy=True
+            workplace_root, budget=budget, recover_legacy=True
         )
     except FileNotFoundError:
-        return _empty_host_state(workplace_root)
+        return _empty_host_state(workplace_root, budget)
     payload.setdefault("schema_version", 1)
     payload.setdefault("runtime_protocol_version", RUNTIME_PROTOCOL_VERSION)
     payload.setdefault("status", "lazy")
     payload.setdefault("projects", [])
     payload.setdefault("sessions", {})
+    _, _, complete = registration_routes(payload, budget=budget)
+    if not complete:
+        raise ValueError("incomplete host project coverage")
     return payload
 
 
@@ -718,23 +741,118 @@ def _session_recency(entry: tuple[str, Any]) -> tuple[str, str]:
     return (seen if isinstance(seen, str) else "", session_id)
 
 
+def _session_row_fits(key: str, row: Any) -> bool:
+    return (
+        len(json.dumps({key: row}, ensure_ascii=False).encode("utf-8"))
+        <= _HOST_SESSION_ROW_BYTES
+    )
+
+
 def _recent_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
     # Entries are advisory. Core's Ledger owns session routing and history.
     recent = heapq.nlargest(_HOST_SESSION_LIMIT, sessions.items(), key=_session_recency)
-    return {
-        key: row
-        for key, row in recent
-        if len(json.dumps({key: row}, ensure_ascii=False).encode("utf-8"))
-        <= _HOST_SESSION_ROW_BYTES
-    }
+    return {key: row for key, row in recent if _session_row_fits(key, row)}
 
 
-def _pending_capture_path(workplace_root: Path) -> Path:
+def _pending_capture_path(workplace_root: Path, slot: int = 0) -> Path:
     from processforge_core.runtime.metrics import contained
 
-    path = state_path(workplace_root).with_name("pending-conversation-captures.json")
+    path = state_path(workplace_root).with_name(_PENDING_CAPTURE_FILES[slot])
     contained(path, workplace_root)
     return path
+
+
+def _host_file_exists(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(mode):
+        raise ValueError("invalid host state file")
+    return True
+
+
+def _registration_witness_path(workplace_root: Path) -> Path:
+    from processforge_core.runtime.metrics import contained
+
+    path = state_path(workplace_root).with_name("registration-established.json")
+    contained(path, workplace_root)
+    return path
+
+
+def _ensure_registration_witness(workplace_root: Path) -> None:
+    path = _registration_witness_path(workplace_root)
+    if not _host_file_exists(path):
+        write_json(path, {"schema_version": 1})
+
+
+def _pending_capture_location(
+    workplace_root: Path, state: dict[str, Any]
+) -> tuple[int, Path, bool]:
+    slot = state.get(_PENDING_CAPTURE_SLOT, 0)
+    if type(slot) is not int or not 0 <= slot < len(_PENDING_CAPTURE_FILES):
+        raise ValueError("invalid pending capture slot")
+    path = _pending_capture_path(workplace_root, slot)
+    exists = _host_file_exists(path)
+    if not exists and (
+        _PENDING_CAPTURE_SLOT in state
+        or _host_file_exists(_pending_capture_path(workplace_root, 1))
+    ):
+        raise ValueError("missing pending conversation captures")
+    return slot, path, exists
+
+
+def _read_pending_capture_file(path: Path) -> dict[str, Any]:
+    from processforge_core.runtime.metrics import unique_host_keys
+
+    try:
+        payload = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=unique_host_keys
+        )
+    except (FileNotFoundError, RecursionError) as error:
+        raise ValueError("unreadable pending conversation captures") from error
+    if not isinstance(payload, dict):
+        raise ValueError("invalid pending conversation captures")
+    return payload
+
+
+def _capture_items(group: Any) -> dict[str, Any]:
+    if not isinstance(group, dict) or not isinstance(group.get("items"), dict):
+        raise ValueError("invalid pending conversation session")
+    return group["items"]
+
+
+def _capture_json(item: Any) -> str:
+    return json.dumps(item, sort_keys=True, allow_nan=False)
+
+
+def _same_capture(left: Any, right: Any) -> bool:
+    return _capture_json(left) == _capture_json(right)
+
+
+def _merge_pending_captures(
+    split: dict[str, Any], inline: dict[str, Any]
+) -> dict[str, Any] | None:
+    merged = dict(split)
+    for key, legacy in inline.items():
+        if key not in split:
+            _capture_items(legacy)
+            merged[key] = legacy
+            continue
+        current = split[key]
+        items = _capture_items(current)
+        legacy_items = _capture_items(legacy)
+        if not _same_capture(
+            {name: value for name, value in current.items() if name != "items"},
+            {name: value for name, value in legacy.items() if name != "items"},
+        ) or any(
+            not _same_capture(items[raw_id], legacy_items[raw_id])
+            for raw_id in items.keys() & legacy_items.keys()
+        ):
+            raise ValueError("conflicting pending conversation captures")
+        if legacy_items.keys() - items.keys():
+            merged[key] = {**current, "items": {**items, **legacy_items}}
+    return merged if merged != split else None
 
 
 def save_state(
@@ -753,6 +871,16 @@ def save_state(
     pending = payload.pop(_PENDING_CAPTURES, None)
     if _PENDING_CAPTURES in state and not isinstance(pending, dict):
         raise ValueError("invalid pending conversation captures")
+    slot, split_path, exists = _pending_capture_location(workplace_root, state)
+    queue = None
+    if not exists and pending is not None:
+        queue = _merge_pending_captures({}, pending) or {}
+    elif pending:
+        queue = _merge_pending_captures(_read_pending_capture_file(split_path), pending)
+        if queue is not None:
+            slot = 1 - slot
+    if exists or queue is not None:
+        payload[_PENDING_CAPTURE_SLOT] = slot
     if "sessions" in payload:
         sessions = payload["sessions"]
         if not isinstance(sessions, dict):
@@ -778,13 +906,22 @@ def save_state(
         raise ValueError("oversize host state")
     if budget is not None:
         budget.check()
-    if pending is not None:
-        # Until state.json is replaced the inline queue is still the accepted
-        # copy. A retry can re-publish it under the same workplace gate.
-        write_json(_pending_capture_path(workplace_root), pending)
+    destination = _pending_capture_path(workplace_root, slot)
+    if queue is not None:
+        # Stage a changed queue at the inactive name. Only state.json selects
+        # it, so a failed replacement leaves both accepted inputs untouched.
+        write_json(destination, queue)
         if budget is not None:
             budget.check()
     RuntimeServiceStateWriter().write_text(state_path(workplace_root), text)
+    # Establish the witness only after publication. A failed first write
+    # leaves a fresh workplace eligible for retry, and no start has run yet.
+    _ensure_registration_witness(workplace_root)
+    if destination != split_path:
+        try:
+            split_path.unlink(missing_ok=True)
+        except OSError:
+            pass  # The inactive name is ignored even if reclamation fails.
     state.clear()
     state.update(payload)
 
@@ -937,6 +1074,18 @@ def remember_project(state: dict[str, Any], handle: dict[str, Any]) -> None:
     )
 
 
+def _initialize_route_if_missing(
+    workplace_root: Path, handle: dict[str, Any], core: Any
+) -> None:
+    if not state_path(workplace_root).is_file():
+        # A first hook may write Ledger data. Publish its route before that
+        # write so an interruption cannot strand valid first-use activity.
+        with state_lock():
+            state = load_state(workplace_root)
+            remember_project(state, handle)
+            save_state(workplace_root, state, core)
+
+
 def register_worker_project(
     workplace_root: Path, project_root: Path, core: Any
 ) -> None:
@@ -965,7 +1114,7 @@ def register_worker_project(
                     workplace_root, budget=budget, recover_legacy=True
                 )
             except FileNotFoundError:
-                state, oversized = _empty_host_state(workplace_root), False
+                state, oversized = _empty_host_state(workplace_root, budget), False
             roots, _registration, complete = registration_routes(state, budget=budget)
             if not complete or (
                 _PENDING_CAPTURES in state
@@ -982,12 +1131,19 @@ def register_worker_project(
             ):
                 raise ExecutionError("execution_activity_unknown")
             known = project_root in roots
+            _, _, split_exists = _pending_capture_location(workplace_root, state)
             needs_conversion = (
                 oversized
                 or len(state["sessions"]) > _HOST_SESSION_LIMIT
                 or _PENDING_CAPTURES in state
+                or (split_exists and _PENDING_CAPTURE_SLOT not in state)
+                or any(
+                    not _session_row_fits(key, row)
+                    for key, row in state["sessions"].items()
+                )
             )
             if known and not needs_conversion:
+                _ensure_registration_witness(workplace_root)
                 return
             if not known:
                 if len(state["projects"]) >= 128:
@@ -1295,6 +1451,7 @@ def _ingest_derived_event(
         duplicate = event_exists(
             project_root, HookDispatchPolicy().event_id_value(event), core
         )
+        _initialize_route_if_missing(workplace_root, handle, core)
         if not duplicate or (
             not presence
             and event_type in {"agent.session.started", "agent.session.resumed"}
@@ -1588,6 +1745,9 @@ def _ensure_hook_session(
     }:
         return ""  # The normal lifecycle registers once through Ledger/Core.
     handle = route_project(str(project_root), workplace_root, core)
+    if not state_path(workplace_root).is_file():
+        with registration_admission(workplace_root, [project_root]):
+            _initialize_route_if_missing(workplace_root, handle, core)
     checkin = {
         "event_type": "agent.session.started",
         "session_id": session_id,
@@ -1607,12 +1767,6 @@ def _ensure_hook_session(
     )
 
 
-def _pending_conversation_key(
-    project_root: Path, session_id: str, core: Any
-) -> tuple[str, str]:
-    return (core.project_id(project_root), session_id)
-
-
 def _pending_conversation_state_key(
     project_root: Path, session_id: str, core: Any
 ) -> str:
@@ -1627,20 +1781,30 @@ def _pending_conversation_state_key(
 
 def _load_pending_captures(
     workplace_root: Path, core: Any, *, initialize: bool = False
-) -> dict[str, Any]:
+) -> tuple[Path, dict[str, Any]]:
     state = load_state(workplace_root)
-    if _PENDING_CAPTURES in state or (
-        initialize and not state_path(workplace_root).is_file()
-    ):
+    _, path, exists = _pending_capture_location(workplace_root, state)
+    if initialize and not exists and _PENDING_CAPTURES not in state:
+        if not state_path(workplace_root).is_file():
+            save_state(workplace_root, state, core)
+        state[_PENDING_CAPTURES] = {}
+    if _PENDING_CAPTURES in state or (exists and _PENDING_CAPTURE_SLOT not in state):
         save_state(workplace_root, state, core)
-    path = _pending_capture_path(workplace_root)
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
-    if not isinstance(payload, dict):
-        raise ValueError("invalid pending conversation captures")
-    return payload
+        _, path, exists = _pending_capture_location(workplace_root, state)
+    return path, _read_pending_capture_file(path) if exists else {}
+
+
+def _capture_fingerprint(item: dict[str, Any]) -> str:
+    return hashlib.sha256(_capture_json(item).encode("utf-8")).hexdigest()
+
+
+def _capture_delivered(previous: dict[str, Any] | None, item: dict[str, Any]) -> bool:
+    if not previous or previous.get("routing_status") != "conversation_flushed":
+        return False
+    fingerprint = previous.get("capture_sha256")
+    if fingerprint is not None and fingerprint != _capture_fingerprint(item):
+        raise ValueError("conflicting delivered conversation capture")
+    return True
 
 
 def _defer_conversation_capture(
@@ -1655,7 +1819,7 @@ def _defer_conversation_capture(
     if not session_id or not raw_id:
         return
     with registration_admission(workplace_root, [project_root]), state_lock():
-        durable = _load_pending_captures(workplace_root, core, initialize=True)
+        path, durable = _load_pending_captures(workplace_root, core, initialize=True)
         session_key = _pending_conversation_state_key(project_root, session_id, core)
         session_pending = durable.setdefault(
             session_key,
@@ -1665,13 +1829,12 @@ def _defer_conversation_capture(
                 "items": {},
             },
         )
-        items = session_pending.setdefault("items", {})
-        items[raw_id] = {"raw_event_id": raw_id, "envelope": dict(envelope)}
-        write_json(_pending_capture_path(workplace_root), durable)
-        pending = PENDING_CONVERSATION_CAPTURES.setdefault(
-            _pending_conversation_key(project_root, session_id, core), {}
-        )
-        pending[raw_id] = (dict(envelope), receipt)
+        items = _capture_items(session_pending)
+        item = {"raw_event_id": raw_id, "envelope": dict(envelope)}
+        if raw_id in items and not _same_capture(items[raw_id], item):
+            raise ValueError("conflicting pending conversation captures")
+        items[raw_id] = item
+        write_json(path, durable)
 
 
 def _flush_deferred_conversation(
@@ -1683,73 +1846,80 @@ def _flush_deferred_conversation(
 ) -> tuple[list[str], dict[str, Any]]:
     if not session_id:
         return [], {}
+    session_key = _pending_conversation_state_key(project_root, session_id, core)
     with registration_admission(workplace_root, [project_root]), state_lock():
-        memory_key = _pending_conversation_key(project_root, session_id, core)
-        queued = dict(PENDING_CONVERSATION_CAPTURES.get(memory_key, {}))
-        durable = _load_pending_captures(workplace_root, core)
-        session_key = _pending_conversation_state_key(project_root, session_id, core)
-        stored = durable.get(session_key, {})
-    stored_items = (
-        stored["items"]
-        if isinstance(stored, dict) and isinstance(stored.get("items"), dict)
-        else {}
-    )
-    for raw_id, item in stored_items.items():
+        _, durable = _load_pending_captures(workplace_root, core)
+    if session_key not in durable:
+        return [], {}
+    stored = durable[session_key]
+    queued = _capture_items(stored)
+    if (
+        stored.get("project_id") != core.project_id(project_root)
+        or stored.get("session_id") != session_id
+    ):
+        raise ValueError("pending conversation session scope mismatch")
+    for raw_id, item in queued.items():
         if (
-            raw_id in queued
-            or not isinstance(item, dict)
+            not isinstance(item, dict)
+            or item.get("raw_event_id") != raw_id
             or not isinstance(item.get("envelope"), dict)
+            or item["envelope"].get("source_session_id") != session_id
         ):
-            continue
-        queued[str(raw_id)] = (
-            dict(item["envelope"]),
-            argparse.Namespace(raw_event_id=str(item.get("raw_event_id") or raw_id)),
-        )
+            raise ValueError("invalid pending conversation capture")
+        project_ref = item["envelope"].get("source_project_ref")
+        if project_ref and resolve_project(project_ref, core) != project_root:
+            raise ValueError("pending conversation project scope mismatch")
     if not queued:
         return [], {}
     identifiers: list[str] = []
     failures: list[dict[str, Any]] = []
     succeeded: list[str] = []
-    for raw_id, (envelope, receipt) in queued.items():
+    kernel = RawIngressKernel(
+        workplace_root, flow_root=core.locate_flow_root(project_root)
+    )
+    for raw_id, item in queued.items():
+        if _capture_delivered(kernel.result(raw_id), item):
+            succeeded.append(raw_id)
+            continue
         chat_ids, capture_diagnostics = _conversation_messages(
-            envelope, receipt, project_root, workplace_root, core, registry=registry
+            item["envelope"],
+            argparse.Namespace(raw_event_id=raw_id),
+            project_root,
+            workplace_root,
+            core,
+            registry=registry,
         )
         identifiers.extend(chat_ids)
         reason = _conversation_reason(capture_diagnostics)
         if reason:
             failures.append({"raw_event_id": raw_id, "reason": reason})
         else:
+            # Commit the delivery receipt before retiring the entry. A retry
+            # before this commit reuses the transcript's deterministic IDs.
+            kernel.finish(
+                raw_id,
+                {
+                    "routing_status": "conversation_flushed",
+                    "capture_sha256": _capture_fingerprint(item),
+                },
+            )
+            if not _capture_delivered(kernel.result(raw_id), item):
+                raise ValueError("missing conversation delivery receipt")
             succeeded.append(raw_id)
     if succeeded:
         with registration_admission(workplace_root, [project_root]), state_lock():
-            durable = _load_pending_captures(workplace_root, core)
-            session_key = _pending_conversation_state_key(
-                project_root, session_id, core
-            )
-            stored = durable.get(session_key, {})
-            stored_items = (
-                stored["items"]
-                if isinstance(stored, dict) and isinstance(stored.get("items"), dict)
-                else {}
-            )
-            for raw_id in succeeded:
-                stored_items.pop(raw_id, None)
-            if isinstance(stored, dict) and stored_items:
-                stored["items"] = stored_items
-                durable[session_key] = stored
-            else:
-                durable.pop(session_key, None)
-            write_json(_pending_capture_path(workplace_root), durable)
-            memory_pending = PENDING_CONVERSATION_CAPTURES.get(memory_key, {})
-            for raw_id in succeeded:
-                memory_pending.pop(raw_id, None)
-            if not memory_pending:
-                PENDING_CONVERSATION_CAPTURES.pop(memory_key, None)
-        kernel = RawIngressKernel(
-            workplace_root, flow_root=core.locate_flow_root(project_root)
-        )
-        for raw_id in succeeded:
-            kernel.finish(raw_id, {"routing_status": "conversation_flushed"})
+            path, durable = _load_pending_captures(workplace_root, core)
+            if session_key in durable:
+                stored_items = _capture_items(durable[session_key])
+                for raw_id in succeeded:
+                    if raw_id not in stored_items:
+                        continue
+                    if not _same_capture(queued[raw_id], stored_items[raw_id]):
+                        raise ValueError("conflicting delivered conversation capture")
+                    del stored_items[raw_id]
+                if not stored_items:
+                    del durable[session_key]
+                write_json(path, durable)
     diagnostics: dict[str, Any] = {
         "deferred_conversation": {
             "flushed": len(queued),
@@ -2262,6 +2432,14 @@ def _ingest_event(
         kernel.finish(str(receipt.raw_event_id), response)
         return response
 
+    previous = (
+        kernel.result(str(receipt.raw_event_id)) if receipt.deduplicated else None
+    )
+    if _capture_delivered(
+        previous, {"raw_event_id": str(receipt.raw_event_id), "envelope": envelope}
+    ):
+        return {**response, "routing_status": "conversation_flushed", "duplicate": True}
+
     reason = _ensure_hook_session(
         envelope, project_root, workplace_root, core, registry
     )
@@ -2272,7 +2450,6 @@ def _ingest_event(
         return response
 
     if receipt.deduplicated:
-        previous = kernel.result(str(receipt.raw_event_id))
         required_ids = (
             list(previous.get("normalized_event_ids", [])) if previous else []
         )

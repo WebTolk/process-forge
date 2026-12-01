@@ -16,6 +16,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from ..common.ids import safe_id
 from ..common.request_scope import safe_load
 
 # Preserve the existing required parser dependency at this module's boundary.
@@ -476,7 +477,7 @@ def project(snapshot, instance_id, *, now):
         return None
 
 
-def _unique_registration_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_host_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ValueError("duplicate host state key")
@@ -508,7 +509,7 @@ def read_registration_cache(
             raise ValueError("host state disappeared") from error
         raise
     try:
-        cache = json.loads(raw, object_pairs_hook=_unique_registration_keys)
+        cache = json.loads(raw, object_pairs_hook=unique_host_keys)
     except RecursionError as error:
         raise ValueError("invalid host state") from error
     budget.check()
@@ -540,6 +541,10 @@ def registration_routes(cache, *, budget):
         roots = []
         project_ids: dict[str, Path] = {}
         root_ids: dict[Path, str] = {}
+        # Route validation has its own file/byte allowance within the same
+        # deadline, so 128 routes can still be followed by worker observations.
+        manifests = Budget(files=len(projects))
+        manifests.deadline = budget.deadline
         complete = True
         for item in projects:
             budget.check()
@@ -549,26 +554,27 @@ def registration_routes(cache, *, budget):
                 ):
                     raise ValueError
                 root = Path(item["project_root"])
+                if not root.is_absolute():
+                    raise ValueError
+                project = manifests.read(root / ".pf/process-forge.yaml", root).get(
+                    "project"
+                )
+                declared = project.get("id") if isinstance(project, dict) else None
+                if declared is None:
+                    declared = safe_id(root.name, "project")  # Legacy manifests.
                 if (
-                    not root.is_absolute()
-                    or not (root / ".pf/process-forge.yaml").is_file()
+                    not isinstance(declared, str)
+                    or not declared.strip()
+                    or item.get("project_id", declared) != declared
+                    or project_ids.get(declared, root) != root
+                    or root_ids.get(root, declared) != declared
                 ):
                     raise ValueError
-                contained(root / ".pf/process-forge.yaml", root)
-                project_id = item.get("project_id")
-                if "project_id" in item:
-                    if (
-                        not isinstance(project_id, str)
-                        or not project_id
-                        or project_ids.get(project_id, root) != root
-                        or root_ids.get(root, project_id) != project_id
-                    ):
-                        raise ValueError
-                    project_ids[project_id] = root
-                    root_ids[root] = project_id
+                project_ids[declared] = root
+                root_ids[root] = declared
                 if root not in roots:
                     roots.append(root)
-            except (ValueError, OSError):
+            except (ValueError, OSError, yaml.YAMLError, RecursionError):
                 complete = False
         budget.check()
         registration = registrations(cache)
