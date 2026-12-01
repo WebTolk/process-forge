@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -28,6 +29,7 @@ from .raw_ingress_kernel import (
 
 if TYPE_CHECKING:
     from processforge_core.runtime.inspector import InspectorObservations
+    from processforge_core.runtime.metrics import Budget
 
 # One Runtime process may serve several concurrent loopback requests.  This
 # lock protects the read-modify-write cache and event-deduplication sequence;
@@ -38,6 +40,9 @@ STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
 PENDING_CONVERSATION_CAPTURES: dict[
     tuple[str, str], dict[str, tuple[dict[str, Any], Any]]
 ] = {}
+_HOST_SESSION_LIMIT = 128
+_HOST_SESSION_ROW_BYTES = 4096
+_PENDING_CAPTURES = "pending_conversation_captures"
 
 
 def event_journal(project_root: Path, workplace_root: Path | None = None):
@@ -673,16 +678,32 @@ def call_quiet(func: Any, args: argparse.Namespace) -> int:
     return int(func(args) or 0)
 
 
+def _empty_host_state(workplace_root: Path) -> dict[str, Any]:
+    # A queue beside a missing state file witnesses an incomplete cache.
+    try:
+        _pending_capture_path(workplace_root).lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("missing host state")
+    return {
+        "schema_version": 1,
+        "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
+        "status": "lazy",
+        "projects": [],
+        "sessions": {},
+    }
+
+
 def load_state(workplace_root: Path) -> dict[str, Any]:
-    payload = read_json(state_path(workplace_root))
-    if not payload:
-        payload = {
-            "schema_version": 1,
-            "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
-            "status": "lazy",
-            "projects": [],
-            "sessions": {},
-        }
+    from processforge_core.runtime.metrics import Budget, read_registration_cache
+
+    try:
+        payload, _legacy = read_registration_cache(
+            workplace_root, budget=Budget(), recover_legacy=True
+        )
+    except FileNotFoundError:
+        return _empty_host_state(workplace_root)
     payload.setdefault("schema_version", 1)
     payload.setdefault("runtime_protocol_version", RUNTIME_PROTOCOL_VERSION)
     payload.setdefault("status", "lazy")
@@ -691,17 +712,81 @@ def load_state(workplace_root: Path) -> dict[str, Any]:
     return payload
 
 
-def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
+def _session_recency(entry: tuple[str, Any]) -> tuple[str, str]:
+    session_id, row = entry
+    seen = row.get("last_seen_at") if isinstance(row, dict) else None
+    return (seen if isinstance(seen, str) else "", session_id)
+
+
+def _recent_sessions(sessions: dict[str, Any]) -> dict[str, Any]:
+    # Entries are advisory. Core's Ledger owns session routing and history.
+    recent = heapq.nlargest(_HOST_SESSION_LIMIT, sessions.items(), key=_session_recency)
+    return {
+        key: row
+        for key, row in recent
+        if len(json.dumps({key: row}, ensure_ascii=False).encode("utf-8"))
+        <= _HOST_SESSION_ROW_BYTES
+    }
+
+
+def _pending_capture_path(workplace_root: Path) -> Path:
+    from processforge_core.runtime.metrics import contained
+
+    path = state_path(workplace_root).with_name("pending-conversation-captures.json")
+    contained(path, workplace_root)
+    return path
+
+
+def save_state(
+    workplace_root: Path,
+    state: dict[str, Any],
+    core: Any,
+    *,
+    budget: Budget | None = None,
+) -> None:
     import processforge_core.common.clock as _core_common_clock
     from processforge_core.composition import build_core_properties
+    from processforge_core.runtime.metrics import HOST_STATE_MAX_BYTES
+    from processforge_core.runtime_service_state import RuntimeServiceStateWriter
 
-    state["updated_at"] = _core_common_clock.now_utc()
-    state["workplace_root"] = str(workplace_root)
+    payload = dict(state)
+    pending = payload.pop(_PENDING_CAPTURES, None)
+    if _PENDING_CAPTURES in state and not isinstance(pending, dict):
+        raise ValueError("invalid pending conversation captures")
+    if "sessions" in payload:
+        sessions = payload["sessions"]
+        if not isinstance(sessions, dict):
+            raise ValueError("invalid host sessions")
+        payload["sessions"] = _recent_sessions(sessions)
+    payload["updated_at"] = _core_common_clock.now_utc()
+    payload["workplace_root"] = str(workplace_root)
     properties = build_core_properties()
-    state["schema_version"] = 2
-    state["processforge_core_version"] = properties.loaded.version
-    state["core_identity"] = properties.report()
-    write_json(state_path(workplace_root), state)
+    payload["schema_version"] = 2
+    payload["processforge_core_version"] = properties.loaded.version
+    payload["core_identity"] = properties.report()
+    text = (
+        json.dumps(
+            payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+        + "\n"
+    )
+    if len(text.encode("utf-8")) + len(os.linesep) - 1 > HOST_STATE_MAX_BYTES:
+        raise ValueError("oversize host state")
+    if budget is not None:
+        budget.check()
+    if pending is not None:
+        # Until state.json is replaced the inline queue is still the accepted
+        # copy. A retry can re-publish it under the same workplace gate.
+        write_json(_pending_capture_path(workplace_root), pending)
+        if budget is not None:
+            budget.check()
+    RuntimeServiceStateWriter().write_text(state_path(workplace_root), text)
+    state.clear()
+    state.update(payload)
 
 
 def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
@@ -865,6 +950,7 @@ def register_worker_project(
     from processforge_core.runtime.execution_admission import ExecutionAdmission
     from processforge_core.runtime.metrics import (
         Budget,
+        read_registration_cache,
         registered_projects,
         registration_routes,
     )
@@ -875,20 +961,16 @@ def register_worker_project(
     try:
         with state_lock():
             try:
-                state = budget.read(
-                    state_path(workplace_root), workplace_root, maximum=4194304
+                state, oversized = read_registration_cache(
+                    workplace_root, budget=budget, recover_legacy=True
                 )
             except FileNotFoundError:
-                # Same lazy state protocol as load_state; no service is needed.
-                state = {
-                    "schema_version": 1,
-                    "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
-                    "status": "lazy",
-                    "projects": [],
-                    "sessions": {},
-                }
+                state, oversized = _empty_host_state(workplace_root), False
             roots, _registration, complete = registration_routes(state, budget=budget)
-            if not complete or not isinstance(state.get("sessions"), dict):
+            if not complete or (
+                _PENDING_CAPTURES in state
+                and not isinstance(state[_PENDING_CAPTURES], dict)
+            ):
                 raise ExecutionError("execution_activity_unknown")
             handle = route_project(str(project_root), workplace_root, core)
             budget.check()
@@ -899,13 +981,19 @@ def register_worker_project(
                 for item in state["projects"]
             ):
                 raise ExecutionError("execution_activity_unknown")
-            if project_root in roots:
+            known = project_root in roots
+            needs_conversion = (
+                oversized
+                or len(state["sessions"]) > _HOST_SESSION_LIMIT
+                or _PENDING_CAPTURES in state
+            )
+            if known and not needs_conversion:
                 return
-            if len(state["projects"]) >= 128:
-                raise ExecutionError("execution_activity_unknown")
-            budget.check()
-            remember_project(state, handle)
-            save_state(workplace_root, state, core)
+            if not known:
+                if len(state["projects"]) >= 128:
+                    raise ExecutionError("execution_activity_unknown")
+                remember_project(state, handle)
+            save_state(workplace_root, state, core, budget=budget)
             published, _registration, complete = registered_projects(
                 workplace_root, budget=budget
             )
@@ -1537,6 +1625,24 @@ def _pending_conversation_state_key(
     return "pending_" + digest[:32]
 
 
+def _load_pending_captures(
+    workplace_root: Path, core: Any, *, initialize: bool = False
+) -> dict[str, Any]:
+    state = load_state(workplace_root)
+    if _PENDING_CAPTURES in state or (
+        initialize and not state_path(workplace_root).is_file()
+    ):
+        save_state(workplace_root, state, core)
+    path = _pending_capture_path(workplace_root)
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(payload, dict):
+        raise ValueError("invalid pending conversation captures")
+    return payload
+
+
 def _defer_conversation_capture(
     envelope: dict[str, Any],
     receipt: Any,
@@ -1548,13 +1654,8 @@ def _defer_conversation_capture(
     raw_id = str(receipt.raw_event_id or "")
     if not session_id or not raw_id:
         return
-    with state_lock():
-        pending = PENDING_CONVERSATION_CAPTURES.setdefault(
-            _pending_conversation_key(project_root, session_id, core), {}
-        )
-        pending[raw_id] = (dict(envelope), receipt)
-        state = load_state(workplace_root)
-        durable = state.setdefault("pending_conversation_captures", {})
+    with registration_admission(workplace_root, [project_root]), state_lock():
+        durable = _load_pending_captures(workplace_root, core, initialize=True)
         session_key = _pending_conversation_state_key(project_root, session_id, core)
         session_pending = durable.setdefault(
             session_key,
@@ -1566,7 +1667,11 @@ def _defer_conversation_capture(
         )
         items = session_pending.setdefault("items", {})
         items[raw_id] = {"raw_event_id": raw_id, "envelope": dict(envelope)}
-        save_state(workplace_root, state, core)
+        write_json(_pending_capture_path(workplace_root), durable)
+        pending = PENDING_CONVERSATION_CAPTURES.setdefault(
+            _pending_conversation_key(project_root, session_id, core), {}
+        )
+        pending[raw_id] = (dict(envelope), receipt)
 
 
 def _flush_deferred_conversation(
@@ -1578,11 +1683,10 @@ def _flush_deferred_conversation(
 ) -> tuple[list[str], dict[str, Any]]:
     if not session_id:
         return [], {}
-    with state_lock():
+    with registration_admission(workplace_root, [project_root]), state_lock():
         memory_key = _pending_conversation_key(project_root, session_id, core)
         queued = dict(PENDING_CONVERSATION_CAPTURES.get(memory_key, {}))
-        state = load_state(workplace_root)
-        durable = state.setdefault("pending_conversation_captures", {})
+        durable = _load_pending_captures(workplace_root, core)
         session_key = _pending_conversation_state_key(project_root, session_id, core)
         stored = durable.get(session_key, {})
     stored_items = (
@@ -1617,18 +1721,8 @@ def _flush_deferred_conversation(
         else:
             succeeded.append(raw_id)
     if succeeded:
-        with state_lock():
-            memory_pending = PENDING_CONVERSATION_CAPTURES.get(
-                _pending_conversation_key(project_root, session_id, core), {}
-            )
-            for raw_id in succeeded:
-                memory_pending.pop(raw_id, None)
-            if not memory_pending:
-                PENDING_CONVERSATION_CAPTURES.pop(
-                    _pending_conversation_key(project_root, session_id, core), None
-                )
-            state = load_state(workplace_root)
-            durable = state.setdefault("pending_conversation_captures", {})
+        with registration_admission(workplace_root, [project_root]), state_lock():
+            durable = _load_pending_captures(workplace_root, core)
             session_key = _pending_conversation_state_key(
                 project_root, session_id, core
             )
@@ -1645,7 +1739,12 @@ def _flush_deferred_conversation(
                 durable[session_key] = stored
             else:
                 durable.pop(session_key, None)
-            save_state(workplace_root, state, core)
+            write_json(_pending_capture_path(workplace_root), durable)
+            memory_pending = PENDING_CONVERSATION_CAPTURES.get(memory_key, {})
+            for raw_id in succeeded:
+                memory_pending.pop(raw_id, None)
+            if not memory_pending:
+                PENDING_CONVERSATION_CAPTURES.pop(memory_key, None)
         kernel = RawIngressKernel(
             workplace_root, flow_root=core.locate_flow_root(project_root)
         )
@@ -2395,6 +2494,8 @@ def status_payload(
         core.update_stale_agent_presence(workplace_root)
         from processforge_core.agents.presence import AgentPresenceReader
 
+        ledger_sessions = len(AgentPresenceReader(workplace_root).records())
+        save_state(workplace_root, state, core)
         payload = {
             "schema_version": 1,
             "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
@@ -2403,9 +2504,8 @@ def status_payload(
             "workplace_root": str(workplace_root),
             "projects": state.get("projects", []),
             "sessions": state.get("sessions", {}),
-            "ledger_sessions": len(AgentPresenceReader(workplace_root).records()),
+            "ledger_sessions": ledger_sessions,
         }
-        save_state(workplace_root, state, core)
         return payload
 
 

@@ -37,6 +37,8 @@ SOURCES = dict(
 )
 ISSUES = {"coverage", "budget", "invalid", "unreadable", "unsafe_path"}
 MAX_AGE = 45
+HOST_STATE_MAX_BYTES = 2 * 1024**2
+_LEGACY_HOST_STATE_MAX_BYTES = 32 * 1024**2
 
 
 def epoch(value: Any) -> float:
@@ -118,7 +120,7 @@ class Budget:
         except OSError:
             self.issues.add("unreadable")
 
-    def read(self, path: Path, base: Path, maximum=131072):
+    def read_bytes(self, path: Path, base: Path, maximum: int) -> bytes:
         self.files -= 1
         self.check()
         contained(path, base)
@@ -135,6 +137,10 @@ class Budget:
         if len(raw) > maximum:
             self.issues.add("budget")
             raise ValueError("oversize record")
+        return raw
+
+    def read(self, path: Path, base: Path, maximum=131072):
+        raw = self.read_bytes(path, base, maximum)
         data = (
             json.loads(raw)
             if path.suffix == ".json"
@@ -470,13 +476,52 @@ def project(snapshot, instance_id, *, now):
         return None
 
 
+def _unique_registration_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate host state key")
+    return result
+
+
+def read_registration_cache(
+    workplace: Path, *, budget: Budget, recover_legacy: bool = False
+) -> tuple[dict[str, Any], bool]:
+    """Use a separate, one-read byte allowance for legacy conversion by a writer."""
+    path = workplace / "runtime/pf-runtime-host/state.json"
+    reader = budget
+    maximum = 4 * 1024**2  # Preserve bounded observation of pre-conversion caches.
+    if recover_legacy:
+        budget.check()
+        contained(path, workplace)
+        maximum = HOST_STATE_MAX_BYTES
+        size = path.stat().st_size
+        if size > _LEGACY_HOST_STATE_MAX_BYTES:
+            raise ValueError("oversize legacy host state")
+        if size > HOST_STATE_MAX_BYTES:
+            maximum = _LEGACY_HOST_STATE_MAX_BYTES
+            reader = Budget(files=1, bytes_=maximum)
+            reader.deadline = budget.deadline
+    try:
+        raw = reader.read_bytes(path, workplace, maximum)
+    except FileNotFoundError as error:
+        if recover_legacy:
+            raise ValueError("host state disappeared") from error
+        raise
+    try:
+        cache = json.loads(raw, object_pairs_hook=_unique_registration_keys)
+    except RecursionError as error:
+        raise ValueError("invalid host state") from error
+    budget.check()
+    if not isinstance(cache, dict):
+        raise ValueError("invalid host state")
+    return cache, reader is not budget
+
+
 def registered_projects(workplace, *, budget=None):
     """Bounded cache routing for observation; no project execution/context build."""
     budget = budget or Budget()
     try:
-        cache = budget.read(
-            workplace / "runtime/pf-runtime-host/state.json", workplace, maximum=4194304
-        )
+        cache, _legacy = read_registration_cache(workplace, budget=budget)
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
     return registration_routes(cache, budget=budget)
@@ -486,9 +531,15 @@ def registration_routes(cache, *, budget):
     """Validate the same bounded routing coverage before and after publication."""
     try:
         projects = cache.get("projects")
-        if not isinstance(projects, list) or len(projects) > 128:
+        if (
+            not isinstance(projects, list)
+            or len(projects) > 128
+            or not isinstance(cache.get("sessions"), dict)
+        ):
             raise ValueError
         roots = []
+        project_ids: dict[str, Path] = {}
+        root_ids: dict[Path, str] = {}
         complete = True
         for item in projects:
             budget.check()
@@ -504,11 +555,28 @@ def registration_routes(cache, *, budget):
                 ):
                     raise ValueError
                 contained(root / ".pf/process-forge.yaml", root)
+                project_id = item.get("project_id")
+                if "project_id" in item:
+                    if (
+                        not isinstance(project_id, str)
+                        or not project_id
+                        or project_ids.get(project_id, root) != root
+                        or root_ids.get(root, project_id) != project_id
+                    ):
+                        raise ValueError
+                    project_ids[project_id] = root
+                    root_ids[root] = project_id
                 if root not in roots:
                     roots.append(root)
             except (ValueError, OSError):
                 complete = False
-        return roots, registrations(cache), complete
+        budget.check()
+        registration = registrations(cache)
+        if not complete:
+            registration = group(
+                "registrations", registration["observed"], {"coverage"}
+            )
+        return roots, registration, complete
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
 
