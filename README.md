@@ -21,6 +21,11 @@ event and hook journals and worker execution state. Domains, toolchains,
 knowledge packages, templates, runtime drivers and platform contracts can be
 attached through versioned definitions. [Runtime model](docs/concepts/runtime-model.md)
 
+- Resume the same Work from its saved stage and recover already collected
+  worker results. [Durable execution](docs/concepts/durable-execution.md)
+- Direct the agent during Work and record operator decisions at required gates.
+  [Human-in-the-loop (HITL)](docs/concepts/human-in-the-loop.md)
+
 To develop ProcessForge itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 Coding agents must also follow [AGENTS.md](AGENTS.md). Contributors use working
 branches and GitHub PRs into `dev`; this repository's local `.pf/` is private
