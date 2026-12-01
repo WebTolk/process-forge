@@ -79,6 +79,8 @@ workplace; репозиторий хранит состояние процесс
 
 - [Workplace vs project](concepts/workplace-vs-project.md)
 - [Модель среды выполнения](concepts/runtime-model.md)
+- [Устойчивое выполнение (durable execution)](concepts/durable-execution.md)
+- [Участие человека (human-in-the-loop)](concepts/human-in-the-loop.md)
 - [Garage и управляемая Work](concepts/garage-core.md)
 - [Declarative process execution](concepts/declarative-process-execution.md)
 - [PF Runtime MCP facade](concepts/runtime-mcp.md)

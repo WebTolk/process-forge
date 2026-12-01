@@ -84,6 +84,8 @@ provides explicit paths and choices.
 - [Hooks and events](concepts/processforge-events.md)
 - [Hooks and events overview](concepts/hooks-events.md)
 - [Runtime model](concepts/runtime-model.md)
+- [Durable execution](concepts/durable-execution.md)
+- [Human-in-the-loop (HITL)](concepts/human-in-the-loop.md)
 - [Garage Core](concepts/garage-core.md)
 - [Declarative process execution](concepts/declarative-process-execution.md)
 - [PF Runtime MCP facade](concepts/runtime-mcp.md)
