@@ -74,6 +74,38 @@ def test_same_size_corruption_with_restored_mtime_is_seen(captured, proof):
     assert observe(memo, captured) is not None
 
 
+def test_windows_unchanged_token_requires_fresh_receipt(captured, monkeypatch):
+    monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(
+        inspector_capture, "file_change_time", lambda *_: 133_444_736_000_123_456
+    )
+    memo = inspector_capture.InspectorCaptureMemo()
+    receipt = captured["receipt_path"]
+    original = receipt.read_bytes()
+    with guarded_history(captured, monkeypatch):
+        first = observe(memo, captured)
+        assert first is not None
+        before = receipt.stat()
+        receipt.write_bytes(b"!" + original[1:])
+        os.utime(receipt, ns=(before.st_atime_ns, before.st_mtime_ns))
+        after = receipt.stat()
+        assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
+            before.st_dev,
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+        )
+
+        fresh = collection.CapturedAttemptReader(captured["project"]).read(
+            captured["task"], captured["state"], run_id="run"
+        )
+        assert fresh is None
+        assert observe(memo, captured) == fresh
+
+        receipt.write_bytes(original)
+        assert observe(memo, captured) == first
+
+
 def test_identical_replacement_requires_verification(captured, verifications):
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)

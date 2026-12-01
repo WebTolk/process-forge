@@ -11,7 +11,8 @@ _POSIX_TIMESTAMP_GUARD_NS = 50_000_000
 
 def settled_file_change_time(change_time: int, observed_ns: int) -> bool:
     if sys.platform == "win32":
-        return True
+        # FILE_BASIC_INFO.ChangeTime can stay unchanged across in-place edits.
+        return False
     # POSIX ctime can reflect a coarse kernel clock. Treat a very recent
     # timestamp as unstable and always read through whole-second timestamps.
     return (

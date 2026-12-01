@@ -35,6 +35,19 @@ def run_reads(monkeypatch: pytest.MonkeyPatch) -> Counter[Path]:
     return reads
 
 
+@pytest.fixture
+def reusable_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Provide a settled POSIX change token for testing the cache itself."""
+    stamp = 1_700_000_000_012_345_678
+    monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(inspector_runs, "file_change_time", lambda *_: stamp)
+    monkeypatch.setattr(
+        inspector_runs,
+        "time",
+        SimpleNamespace(time_ns=lambda: stamp + 100_000_000, monotonic=time.monotonic),
+    )
+
+
 def _run_path(project: Path, run_id: str) -> Path:
     return project / ".pf" / "runs" / run_id / "run.yaml"
 
@@ -51,7 +64,7 @@ def _settle_headers() -> None:
         time.sleep(0.075)
 
 
-def test_warm_discovery_reads_only_active_documents(
+def test_warm_discovery_body_reads_follow_freshness_policy(
     tmp_path: Path, run_reads: Counter[Path]
 ) -> None:
     statuses = ("completed", "cancelled", "failed")
@@ -69,10 +82,11 @@ def test_warm_discovery_reads_only_active_documents(
 
     assert discovery.active_run_ids(tmp_path) == expected
     assert run_reads == Counter([*history, *active])
+    warm_reads = Counter([*history, *active] if sys.platform == "win32" else active)
     for _ in range(3):
         run_reads.clear()
         assert discovery.active_run_ids(tmp_path) == expected
-        assert run_reads == Counter(active)
+        assert run_reads == warm_reads
 
     run_reads.clear()
     assert RunTaskInputReader().active_run_ids(tmp_path) == expected
@@ -80,14 +94,13 @@ def test_warm_discovery_reads_only_active_documents(
 
 
 def test_discovers_atomic_publication_and_status_changes(
-    tmp_path: Path, run_reads: Counter[Path]
+    tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
     changed = _write_run(tmp_path, "changed", "completed  ")
     cancelled = _write_run(tmp_path, "to-cancel", "open")
     published = _run_path(tmp_path, "new-run")
     published.parent.mkdir()
     discovery = InspectorRunDiscovery()
-    _settle_headers()
 
     assert discovery.active_run_ids(tmp_path) == ["to-cancel"]
     run_reads.clear()
@@ -112,8 +125,6 @@ def test_discovers_atomic_publication_and_status_changes(
     after = changed.stat()
     assert after.st_size == before.st_size
     assert after.st_mtime_ns == before.st_mtime_ns
-    _settle_headers()
-
     assert discovery.active_run_ids(tmp_path) == ["changed", "new-directory", "new-run"]
     assert run_reads == Counter([changed, published, new_directory, cancelled])
     run_reads.clear()
@@ -144,64 +155,71 @@ def test_reconciles_invalid_missing_and_legacy_documents(
 
 
 def test_terminal_observation_expires_even_when_metadata_matches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_reads: Counter[Path],
+    reusable_clock: None,
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
-    _settle_headers()
-    stamp = inspector_runs._readable_stamp(path)
-    assert stamp is not None
-    monkeypatch.setattr(inspector_runs, "_readable_stamp", lambda _path: stamp)
     now = 0.0
     monkeypatch.setattr(inspector_runs.time, "monotonic", lambda: now)
     discovery = InspectorRunDiscovery()
     assert discovery.active_run_ids(tmp_path) == []
 
     run_reads.clear()
-    path.write_text("status: open\n", encoding="utf-8")
     now += inspector_runs._MAX_OBSERVATION_AGE_SECONDS / 2
     assert discovery.active_run_ids(tmp_path) == []
     assert not run_reads
     now *= 2
-    assert discovery.active_run_ids(tmp_path) == ["history"]
+    assert discovery.active_run_ids(tmp_path) == []
     assert run_reads == Counter([path])
 
 
-@pytest.mark.parametrize("same_tick", [False, True])
+@pytest.mark.parametrize("clock", ["native", "posix-same-tick", "windows-unchanged"])
 def test_in_place_change_with_restored_mtime_is_seen(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     run_reads: Counter[Path],
-    same_tick: bool,
+    clock: str,
 ) -> None:
     path = _write_run(tmp_path, "edited", "failed")
-    if same_tick:
+    sibling = _write_run(tmp_path, "sibling", "open")
+    if clock == "posix-same-tick":
         stamp = 1_700_000_000_012_345_678
         monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="linux"))
         monkeypatch.setattr(inspector_runs, "file_change_time", lambda *_: stamp)
         monkeypatch.setattr(inspector_runs.time, "time_ns", lambda: stamp + 1_000_000)
+    elif clock == "windows-unchanged":
+        monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(
+            inspector_runs, "file_change_time", lambda *_: 133_444_736_000_123_456
+        )
+    else:
+        _settle_headers()
     discovery = InspectorRunDiscovery()
-    assert discovery.active_run_ids(tmp_path) == []
+    assert discovery.active_run_ids(tmp_path) == ["sibling"]
     before = path.stat()
     path.write_text("id: edited\nstatus: review\n", encoding="utf-8")
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()
-    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (
+    assert (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns) == (
+        before.st_dev,
         before.st_ino,
         before.st_size,
         before.st_mtime_ns,
     )
 
     run_reads.clear()
-    assert discovery.active_run_ids(tmp_path) == ["edited"]
-    assert run_reads == Counter([path])
+    assert discovery.active_run_ids(tmp_path) == ["edited", "sibling"]
+    assert run_reads == Counter([path, sibling])
+    assert RunTaskInputReader().active_run_ids(tmp_path) == ["edited", "sibling"]
 
 
 def test_denied_content_read_is_seen_when_stat_is_accessible(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reusable_clock: None
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
     discovery = InspectorRunDiscovery()
-    _settle_headers()
     assert discovery.active_run_ids(tmp_path) == []
     original_open = Path.open
 
@@ -236,7 +254,10 @@ def test_unresolvable_header_does_not_hide_an_active_sibling(
 
 
 def test_race_with_replacement_does_not_record_a_terminal_observation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_reads: Counter[Path],
+    reusable_clock: None,
 ) -> None:
     path = _write_run(tmp_path, "racing", "completed")
     read_text = Path.read_text
@@ -260,12 +281,14 @@ def test_race_with_replacement_does_not_record_a_terminal_observation(
 
 
 def test_denied_metadata_excludes_only_that_run_and_drops_its_observation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_reads: Counter[Path],
+    reusable_clock: None,
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
     sibling = _write_run(tmp_path, "sibling", "open")
     discovery = InspectorRunDiscovery()
-    _settle_headers()
     assert discovery.active_run_ids(tmp_path) == ["sibling"]
     stat = Path.stat
 
@@ -285,7 +308,10 @@ def test_denied_metadata_excludes_only_that_run_and_drops_its_observation(
 
 
 def test_missing_file_identity_reverts_to_a_live_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_reads: Counter[Path]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    run_reads: Counter[Path],
+    reusable_clock: None,
 ) -> None:
     path = _write_run(tmp_path, "history", "completed")
     discovery = InspectorRunDiscovery()
@@ -306,15 +332,13 @@ def test_missing_file_identity_reverts_to_a_live_read(
 
 
 def test_project_isolation_canonical_root_and_restart(
-    tmp_path: Path, run_reads: Counter[Path]
+    tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
     first, second = (tmp_path / name for name in ("first", "second"))
     history = _write_run(first, "same-id", "completed")
     live = _write_run(second, "same-id", "open")
     other_history = _write_run(second, "other-id", "cancelled")
     discovery = InspectorRunDiscovery(max_projects=2)
-    _settle_headers()
-
     assert discovery.active_run_ids(first) == []
     assert discovery.active_run_ids(second) == ["same-id"]
     assert run_reads == Counter([history, live, other_history])
@@ -332,14 +356,12 @@ def test_project_isolation_canonical_root_and_restart(
 
 
 def test_cache_is_bounded_without_thrashing_on_overflow(
-    tmp_path: Path, run_reads: Counter[Path]
+    tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
     first, second = (tmp_path / name for name in ("first", "second"))
     history = [_write_run(first, f"run-{index}", "completed") for index in range(5)]
     other = _write_run(second, "other", "completed")
     discovery = InspectorRunDiscovery(max_projects=1, max_terminal_runs=2)
-    _settle_headers()
-
     assert discovery.active_run_ids(first) == []
     assert run_reads == Counter(history)
     run_reads.clear()
