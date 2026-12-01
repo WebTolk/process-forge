@@ -521,6 +521,7 @@ def test_channel_help_and_plan_deadlines(
     from pathlib import Path
 
     phase = PHASE
+    assert sys.flags.isolated and sys.flags.dont_write_bytecode
     help_requested = "--help" in sys.argv
     if help_requested and phase != "help":
         print("usage: ProcessForge core-update plan --core-root --archive")
@@ -556,35 +557,76 @@ emit(channel_update(dry_run=True))
     fixture.assert_no_apply(before)
 
 
+@pytest.mark.parametrize("confirmation", ["confirmed", "unconfirmed", "legacy"])
 def test_channel_apply_timeout_stops_writer_before_resume(
-    sealed: Any, fixture: Harness
+    sealed: Any, fixture: Harness, confirmation: str
 ) -> None:
     native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    old_target_manifest = (fixture.target / native.MANIFEST).read_bytes()
     prepare_workplace(fixture)
     payload = {**sealed["manager_build"].payload, **NEW, "VERSION": b"2.0.0\n"}
     cli = "tools/processforge.py"
-    hook = """
+    hook = r"""
+    if LEGACY and "--help" in sys.argv and sys.argv[1:3] == ["core-update", "apply"]:
+        print("usage: ProcessForge core-update apply --core-root --archive --confirm")
+        raise SystemExit(0)
     if sys.argv[1:3] == ["core-update", "apply"] and "--confirm" in sys.argv:
+        import subprocess
         import time
         from pathlib import Path
         from processforge_core.maintenance import file_update as fixture_file_update
 
         writer_target = Path(sys.argv[sys.argv.index("--core-root") + 1])
-        heartbeat = Path(sys.argv[sys.argv.index("--workplace-root") + 1]) / "writer"
+        workplace = Path(sys.argv[sys.argv.index("--workplace-root") + 1])
+        assert sys.flags.isolated and sys.flags.dont_write_bytecode
+        if LEGACY:
+            from contextlib import contextmanager
+            from processforge_core.runtime.execution_admission import registry_file_lock
+
+            @contextmanager
+            def legacy_maintenance(root, **_):
+                lock = root / "runtime/core-update/file-maintenance"
+                with registry_file_lock(lock, timeout_seconds=30, stale_after_seconds=0):
+                    yield
+
+            assert "--expected-installed-version" not in sys.argv
+            fixture_file_update.file_maintenance = legacy_maintenance
         replace_file = fixture_file_update.os.replace
 
         def delayed_replace(source, destination, *args, **kwargs):
             replace_file(source, destination, *args, **kwargs)
             if Path(destination) == writer_target / "changed.txt":
-                for tick in range(150):
-                    heartbeat.write_text(str(tick), encoding="utf-8")
-                    time.sleep(0.1)
+                subprocess.Popen(
+                    [sys.executable, "-I", "-B", "-c", WRITER, str(workplace)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
+                    if (workplace / "exit-parent").exists():
+                        import os
+
+                        os._exit(37)
+                    time.sleep(0.02)
 
         fixture_file_update.os.replace = delayed_replace
     """
+    writer = """
+import sys, time
+from pathlib import Path
+workplace = Path(sys.argv[1])
+deadline = time.monotonic() + 45
+with (workplace / "writer").open("ab", buffering=0) as heartbeat:
+    while time.monotonic() < deadline and not (workplace / "stop-writer").exists():
+        heartbeat.write(b"x")
+        time.sleep(0.03)
+"""
     entry = b'if __name__ == "__main__":'
     assert payload[cli].count(entry) == 1
-    payload[cli] = payload[cli].replace(entry, textwrap.dedent(hook).encode() + entry)
+    hook = textwrap.dedent(hook).replace("LEGACY", repr(confirmation == "legacy"))
+    hook = hook.replace("WRITER", repr(textwrap.dedent(writer)))
+    payload[cli] = payload[cli].replace(entry, hook.encode() + entry)
     build = native.build_publication(
         payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
     )
@@ -593,57 +635,146 @@ def test_channel_apply_timeout_stops_writer_before_resume(
     result = fixture.run(
         CHANNEL_UPDATE
         + """
-from concurrent.futures import ThreadPoolExecutor
-from processforge_core.runtime.execution_admission import registry_file_lock
+import subprocess
+
+from processforge_core.runtime.execution_admission import (
+    _registry_lock_owner_alive, registry_file_lock,
+)
 
 heartbeat = workplace / "writer"
-lock = target / "runtime/core-update/file-maintenance"
-core_candidate._INSTALLER_APPLY_TIMEOUT = 6.0
+state = target / "runtime/core-update"
+lock = state / "file-maintenance"
+marker = state / ".file-maintenance.lock"
+receipt = state / ".file-maintenance.writer.json"
+journal = state / "in-progress.json"
+core_candidate._INSTALLER_APPLY_TIMEOUT = 8.0
+core_candidate._PROCESS_EXIT_TIMEOUT = 12.0
+spawn = getattr(core_candidate, "spawn_owned", None)
+retained_owner = None
+observations = {}
 
-def contender():
-    deadline = time.monotonic() + 10
-    while not heartbeat.exists():
-        assert time.monotonic() < deadline, "installer did not start writing"
-        time.sleep(0.02)
-    try:
-        with registry_file_lock(lock, timeout_seconds=0.2, stale_after_seconds=0):
-            return False
-    except SystemExit as error:
-        assert "registry is locked by another writer" in str(error), error
-        return True
+def size():
+    return heartbeat.stat().st_size
 
-with ThreadPoolExecutor(max_workers=1) as worker:
-    blocked = worker.submit(contender)
-    result = channel_update(dry_run=False)
-    result["blocked_contender"] = blocked.result()
-value = heartbeat.read_bytes()
-with registry_file_lock(lock, timeout_seconds=0.5, stale_after_seconds=0):
-    time.sleep(0.3)
-    result["writer_stopped"] = heartbeat.read_bytes() == value
-emit(result)
-""",
-        timeout=28,
+def contender(label, expected, *, resume=True):
+    (retained,) = workplace.glob("pf-core-release-*")
+    pinned = retained / "release.zip"
+    before = journal.read_bytes()
+    before_size = size()
+    subcommand = ["repair", "--resume"] if resume else ["apply"]
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(manager / "tools/processforge.py"),
+         "core-update", *subcommand, "--core-root", str(target),
+         "--archive", str(pinned), "--confirm", "--workplace-root", str(workplace)],
+        cwd=case, capture_output=True, text=True, timeout=8,
     )
-    assert result["code"] == "core_installer_apply_timeout", result
-    assert result["blocked_contender"] and result["writer_stopped"]
-    assert result["elapsed"] < 13
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == expected, error
+    assert journal.read_bytes() == before and size() > before_size
+    observations[label] = {"refusal": error["code"], "before": before_size, "after": size()}
+
+def observe_spawn(*args, **kwargs):
+    process = spawn(*args, **kwargs)
+    if "apply" not in args[0] or "--help" in args[0]:
+        return process
+    owner = process.native_job
+    stop_tree = owner.stop
+
+    def stop_after_parent_exit(*, deadline):
+        global retained_owner
+        assert size() > 0
+        stale = marker.read_bytes()
+        (workplace / "exit-parent").touch()
+        while _registry_lock_owner_alive(json.loads(stale)) is not False:
+            assert time.monotonic() < deadline, "installer parent did not exit"
+            time.sleep(0.02)
+        assert marker.read_bytes() == stale
+        contender("during_teardown", "plan_blocked")
+        if CONFIRMATION == "unconfirmed":
+            facts = process.native_facts
+            retained_owner = native.reopen_job(facts, pid=facts["pid"], identity=facts["identity"])
+            assert retained_owner is not None and retained_owner.active()
+            return False
+        return stop_tree(deadline=deadline)
+
+    owner.stop = stop_after_parent_exit
+    return process
+
+if spawn is not None:
+    core_candidate.spawn_owned = observe_spawn
+try:
+    result = channel_update(dry_run=False)
+    if retained_owner is not None:
+        assert receipt.is_file() and marker.is_file()
+        contender("after_unconfirmed_exit", "plan_blocked")
+        contender("apply_during_recovery", "plan_blocked", resume=False)
+        facts = receipt.read_bytes()
+        try:
+            receipt.write_bytes(b"invalid receipt")
+            contender("unverifiable_receipt", "core_subprocess_exit_unconfirmed")
+            assert receipt.read_bytes() == b"invalid receipt"
+        finally:
+            receipt.write_bytes(facts)
+        assert retained_owner.stop(deadline=time.monotonic() + 5)
+        assert receipt.read_bytes() == facts
+    # On the checkpoint, the legacy guard is acquirable while the separate
+    # descendant is still writing. Capture growth under the guard in either case.
+    guard = (
+        registry_file_lock(lock, timeout_seconds=1, stale_after_seconds=0)
+        if spawn is None
+        else contextlib.nullcontext()
+    )
+    with guard:
+        before_size = size()
+        time.sleep(0.3)
+        result["writer_stopped"] = size() == before_size
+        result["writer_sizes"] = [before_size, size()]
+    result["observations"] = observations
+    emit(result)
+finally:
+    (workplace / "stop-writer").touch()
+    if retained_owner is not None:
+        retained_owner.close()
+""".replace("CONFIRMATION", repr(confirmation)),
+        timeout=40,
+    )
+    assert result["writer_stopped"], result
+    expected_error = (
+        "core_subprocess_exit_unconfirmed"
+        if confirmation == "unconfirmed"
+        else "core_installer_apply_timeout"
+    )
+    assert result["code"] == expected_error, result
+    refusals = {
+        label: observed["refusal"] for label, observed in result["observations"].items()
+    }
+    assert refusals["during_teardown"] == "plan_blocked"
+    if confirmation == "unconfirmed":
+        assert refusals["after_unconfirmed_exit"] == "plan_blocked"
+        assert refusals["apply_during_recovery"] == "plan_blocked"
+        assert refusals["unverifiable_receipt"] == expected_error
+    assert result["elapsed"] < 25
     assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
     workplace = fixture.root / "workplace"
     (retained,) = workplace.glob("pf-core-release-*")
     pinned = retained / "release.zip"
     assert pinned.read_bytes() == raw
     journal = fixture.target / "runtime/core-update/in-progress.json"
+    receipt = journal.with_name(".file-maintenance.writer.json")
+    assert receipt.exists() == (confirmation == "unconfirmed")
+    assert journal.with_name(".file-maintenance.lock").is_file()
     progress = json.loads(journal.read_bytes())
     assert progress["archive_sha256"] == sha(raw)
     assert {"op": "write", "path": "changed.txt"} in progress["pending_operations"]
-    assert (fixture.target / native.MANIFEST).read_bytes() == old_manifest(OLD)
+    assert (fixture.target / native.MANIFEST).read_bytes() == old_target_manifest
 
     resumed = subprocess.run(
         [
             sys.executable,
             "-I",
             "-B",
-            str(retained / "installer/tools/processforge.py"),
+            str(fixture.manager / "tools/processforge.py"),
             "core-update",
             "repair",
             "--core-root",
@@ -660,14 +791,16 @@ emit(result)
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=25,
+        timeout=40,
         check=False,
     )
     assert resumed.returncode == 0, resumed.stdout + resumed.stderr
     applied = json.loads(resumed.stdout)
     assert applied["status"] == "applied" and applied["resumed"]
     assert applied["update_id"] == progress["update_id"]
+    assert applied["archive_sha256"] == sha(raw)
     assert not journal.exists()
+    assert not receipt.exists()
     for relative, raw in {**NEW, **PRIVATE}.items():
         assert (fixture.target / relative).read_bytes() == raw
 
@@ -701,23 +834,18 @@ def test_managed_update_runtime_start_deadline_and_detach(
     )
     fixture.archive.write_bytes(archive_bytes(build))
     result = fixture.run(
-        """
-import argparse
-import time
+        CHANNEL_UPDATE
+        + """
 from types import SimpleNamespace
 
 from pf_cli import core_update_lifecycle
 from pf_runtime import service
 from processforge_core.common.properties import DistributionMetadataReader
 
-workplace = case / "workplace"
 core = SimpleNamespace(resolve_workplace_root=lambda _: workplace)
-options = argparse.Namespace(
-    core_root=str(target), archive=str(archive), workplace_root=str(workplace),
-    confirm=True, force_local_modifications=False, runtime_timeout=12.0,
-)
+core_candidate._CHANNEL_RUNTIME_TIMEOUT = 12.0
 if STARTUP == "timeout":
-    options.runtime_timeout = 0.5
+    core_candidate._CHANNEL_RUNTIME_TIMEOUT = 0.5
     core_update_lifecycle._RUNTIME_LAUNCH_GRACE = 3.0
 elapsed = None
 launch = core_update_lifecycle.run_update_python
@@ -732,7 +860,14 @@ def timed_launch(*args, **kwargs):
 
 core_update_lifecycle.run_update_python = timed_launch
 try:
-    response, status = core_update_lifecycle.managed_core_update(options, core)
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        status = core_candidate.apply_core_candidate(
+            archive, candidate, target, workplace,
+            dry_run=False, manage_runtime=True,
+        )
+    installer_line, archive_line, response_text = output.getvalue().split("\\n", 2)
+    assert installer_line.startswith("CORE_INSTALLER:") and archive_line.startswith("CORE_ARCHIVE:")
+    response = json.loads(response_text)
     result = {"status": status, "response": response, "elapsed": elapsed}
     if STARTUP == "ready":
         observed = service.inspect_lifecycle(workplace, core)
