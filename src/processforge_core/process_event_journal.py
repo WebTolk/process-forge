@@ -213,6 +213,8 @@ class ProcessEventJournal:
         queue_dispatch=False,
         dispatch_targets=None,
     ) -> bool:
+        from .project_journals import metadata_key
+
         event_id = event_id_value(event)
         if not isinstance(event_id, str) or not event_id:
             raise JournalError("journal_event_id_required")
@@ -261,7 +263,8 @@ class ProcessEventJournal:
                 ),
             )
             connection.execute(
-                "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = 'history_count'"
+                "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = ?",
+                (metadata_key(connection, "events", "history_count"),),
             )
         if "verification_fingerprint" in data:
             connection.execute(
@@ -270,7 +273,9 @@ class ProcessEventJournal:
                 "seq = excluded.seq, record = excluded.record",
                 (assignment_id or subject, event_type, subject, sequence, encoded),
             )
-            set_metadata(connection, "verification_revision", str(sequence))
+            set_metadata(
+                connection, "verification_revision", str(sequence), domain="events"
+            )
         if queue_dispatch:
             pending = (
                 encoded
@@ -337,8 +342,12 @@ class ProcessEventJournal:
             path, writable=True, driver=self.driver, storage_host=self.storage_host
         ) as connection:
             with transaction(connection):
-                after = int(metadata(connection, "dispatch_retry_after") or 0)
-                through = int(metadata(connection, "dispatch_retry_through") or 0)
+                after = int(
+                    metadata(connection, "dispatch_retry_after", domain="events") or 0
+                )
+                through = int(
+                    metadata(connection, "dispatch_retry_through", domain="events") or 0
+                )
                 rows = connection.execute(page, (after, through, limit)).fetchall()
                 if not rows:
                     through = connection.execute(
@@ -347,7 +356,12 @@ class ProcessEventJournal:
                     rows = connection.execute(page, (0, through, limit)).fetchall()
                 if rows:
                     set_metadata(connection, "dispatch_retry_after", str(rows[-1][0]))
-                    set_metadata(connection, "dispatch_retry_through", str(through))
+                    set_metadata(
+                        connection,
+                        "dispatch_retry_through",
+                        str(through),
+                        domain="events",
+                    )
         return [row[1] for row in rows]
 
     def contains(self, path: Path, event_id: str, *, event_id_value=None) -> bool:
@@ -393,7 +407,7 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
-                return int(metadata(connection, "history_count") or 0)
+                return int(metadata(connection, "history_count", domain="events") or 0)
         except FileNotFoundError:
             return 0
 
@@ -402,7 +416,9 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
-                return int(metadata(connection, "verification_revision") or 0)
+                return int(
+                    metadata(connection, "verification_revision", domain="events") or 0
+                )
         except FileNotFoundError:
             return 0
 
@@ -512,5 +528,5 @@ class ProcessEventJournal:
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise JournalError("journal_integrity_check_failed")
             with transaction(connection):
-                set_metadata(connection, "legacy_imported", "1")
-                set_metadata(connection, "migration_state", "ready")
+                set_metadata(connection, "legacy_imported", "1", domain="events")
+                set_metadata(connection, "migration_state", "ready", domain="events")

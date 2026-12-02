@@ -105,7 +105,13 @@ def _main_in_operation(
         parser.add_argument("--workplace-root", type=_absolute)
         parser.add_argument("--device-config", type=_absolute)
         parser.add_argument("--evidence-dir", type=_absolute)
-        parser.add_argument(
+        selectors = parser.add_mutually_exclusive_group()
+        selectors.add_argument(
+            "--project-database",
+            action="store_true",
+            help="Consolidate this project's qualified SQLite journals into project_main.",
+        )
+        selectors.add_argument(
             "--project-events",
             action="store_true",
             help="Select only the enrolled project's SQLite event journal.",
@@ -123,6 +129,8 @@ def _main_in_operation(
         args = parser.parse_args(argv)
         if args.project_root is None and args.workplace_root is None:
             parser.error("--project-root or --workplace-root required")
+        if args.project_database and args.project_root is None:
+            parser.error("--project-database requires --project-root")
         if args.project_events and (
             args.project_root is None or args.workplace_root is None
         ):
@@ -195,7 +203,20 @@ def _main_in_operation(
                     for root in roots
                 ):
                     raise MaintenanceError("storage_evidence_unsafe")
-            if not args.project_events:
+            unified_events: list[dict[str, object]] = (
+                getattr(host.service, "project_journals", lambda _: [])(host.context)
+                if args.project_events
+                else []
+            )
+            if unified_events:
+                result = StorageMigrationService._report("storage-" + operation)
+                result.update(status="ready", phase="ready", targets=unified_events)
+                result["per_target_counts"]["ready"] = len(unified_events)
+            elif args.project_database:
+                from processforge_core.maintenance.project_database import consolidate
+
+                result = consolidate(host, operation)
+            elif not args.project_events:
                 result = run_storage_migration(host, operation=operation)
             elif operation == "inspect":
                 result = run_project_event_migration(

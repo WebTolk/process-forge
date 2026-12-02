@@ -55,4 +55,9 @@ def _ensure_execution_storage_ready(
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise MaintenanceError("project_identity_required")
         raise MaintenanceError("storage_migration_required")
+    from ..project_journals import open_journal
+
+    database = route.repository.database
+    with open_journal(database, writable=False):
+        pass
     return None, pinned

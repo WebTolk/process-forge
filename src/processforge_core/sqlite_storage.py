@@ -46,14 +46,26 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
-def metadata(connection: sqlite3.Connection, key: str) -> str | None:
+def metadata(
+    connection: sqlite3.Connection, key: str, *, domain: str | None = None
+) -> str | None:
+    if domain is not None:
+        from .project_journals import metadata_key
+
+        key = metadata_key(connection, domain, key)
     row = connection.execute(
         "SELECT value FROM journal_metadata WHERE key = ?", (key,)
     ).fetchone()
     return str(row[0]) if row is not None else None
 
 
-def set_metadata(connection: sqlite3.Connection, key: str, value: str) -> None:
+def set_metadata(
+    connection: sqlite3.Connection, key: str, value: str, *, domain: str | None = None
+) -> None:
+    if domain is not None:
+        from .project_journals import metadata_key
+
+        key = metadata_key(connection, domain, key)
     connection.execute(
         "INSERT INTO journal_metadata(key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -389,7 +401,32 @@ def database(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> Iterator[sqlite3.Connection]:
-    """Hold identity admission until the legacy connection is closed."""
+    """Open the host-selected project namespace or an explicit legacy journal."""
+    from .maintenance.contracts import MaintenanceError
+    from .project.configuration_inputs import operation_storage_host
+    from .project_journals import journal_database, open_journal
+
+    path = Path(path)
+    host = storage_host or operation_storage_host(path, writable=writable)
+    if host is not None and not migrating:
+        kind = "events" if legacy_path is not None else "raw"
+        try:
+            main = journal_database(host, path, kind)
+        except MaintenanceError as error:
+            if writable or error.code != "project_identity_required":
+                raise
+            main = None
+        if main is not None:
+            with open_journal(main, writable=writable) as connection:
+                yield connection
+            return
+    if host is None and not migrating and not path.is_file():
+        # A logical alias is never permission to recreate an old physical journal.
+        if len(path.parents) >= 3 and path.parent.parent.name == "runtime":
+            binding = path.parents[2] / "data/execution-storage.json"
+            if binding.is_file():
+                raise JournalError("storage_host_required")
+
     with adapter_identity_access(
         Path(path), storage_host, writable=writable, migrating=migrating
     ) as identity:

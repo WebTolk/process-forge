@@ -60,25 +60,33 @@ def initialize(project, workplace=None):
     )
 
 
+@pytest.fixture
+def released_layout(project):
+    """Model the version-one creation receipt for its supported recovery paths."""
+    receipt = fresh._receipt(project)
+    receipt["schema_version"] = 1
+    (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
+    return project
+
+
 def test_ready_before_first_domain_write_and_lazy_raw(project):
     initialize(project)
     host = host_for(project)
-    events, raw = target_for(host, "events"), target_for(host, "raw")
     receipt = fresh._receipt(project)
     assert receipt["state"] == "ready"
-    assert _slot(project / ".pf", events)["state"] == "ready"
-    assert not raw.target.exists()
-    assert _slot(project / ".pf", raw) is None
-    expected_raw = fresh._domain(receipt, raw)["store_id"]
-    with patch.object(host.service, "safety", side_effect=AssertionError("old proof")):
-        with ProcessEventJournal.connection(
-            events.target, writable=True, storage_host=host
-        ) as db:
-            assert db.execute("SELECT COUNT(*) FROM admissions").fetchone()[0] == 0
-            assert _slot(project / ".pf", events)["state"] == "ready"
-        with RawHookJournal.connection(raw.target, writable=True, storage_host=host):
-            assert _slot(project / ".pf", raw)["state"] == "ready"
-    assert _slot(project / ".pf", raw)["store_id"] == expected_raw
+    main = target_for(host, "main").target
+    for kind, journal in (("events", ProcessEventJournal), ("raw", RawHookJournal)):
+        target = target_for(host, kind)
+        with journal.connection(target.target, writable=True, storage_host=host) as db:
+            assert db.execute("PRAGMA database_list").fetchone()[2] == str(main)
+            assert (
+                db.execute(
+                    "SELECT store_id FROM project_journal_domains WHERE kind=?", (kind,)
+                ).fetchone()[0]
+                == fresh._domain(receipt, target)["store_id"]
+            )
+        assert not target.target.exists()
+    assert not (project / ".pf/runtime/agent-events/raw-archive").exists()
     assert (
         select_execution_storage(project, configuration=provider()).repository
         is not None
@@ -96,6 +104,7 @@ def test_adapter_selects_once_and_refreshes_owner_on_next_access(
     journal = ProcessEventJournal if kind == "events" else RawHookJournal
     with journal.connection(target.target, writable=True, storage_host=host):
         pass
+    main = target_for(host, "main").target
     original_context = type(host).context.fget
     selections = []
 
@@ -108,11 +117,13 @@ def test_adapter_selects_once_and_refreshes_owner_on_next_access(
         with journal.connection(
             target.target, writable=writable, storage_host=host
         ) as db:
-            assert db.execute("SELECT store_id FROM pf_store_meta").fetchone()[0]
+            assert db.execute(
+                "SELECT store_id FROM project_journal_domains WHERE kind=?", (kind,)
+            ).fetchone()[0]
         assert len(selections) == 1
 
         # A finished adapter cannot lend its owner selection to the next one.
-        before = target.target.read_bytes()
+        before = main.read_bytes()
         manifest = project / ".pf/process-forge.yaml"
         manifest.write_text("project:\n  id: another-owner\n", encoding="utf-8")
         with pytest.raises(MaintenanceError, match="storage_.*conflict"):
@@ -121,7 +132,7 @@ def test_adapter_selects_once_and_refreshes_owner_on_next_access(
             ):
                 pytest.fail("changed owner reused the previous adapter context")
         assert len(selections) == 2
-        assert target.target.read_bytes() == before
+        assert main.read_bytes() == before
 
 
 def test_operation_journal_selects_owner_on_open(project):
@@ -152,7 +163,8 @@ def test_operation_journal_rejects_adopted_read_after_owner_removed(project):
 
     initialize(project)
     target = target_for(host_for(project), "events")
-    before = target.target.read_bytes()
+    main = target_for(host_for(project), "main").target
+    before = main.read_bytes()
     with configuration_operation(project, None, configuration=provider()):
         host = journal_operation_host(target.target, project, None)
         assert host is not None
@@ -162,11 +174,12 @@ def test_operation_journal_rejects_adopted_read_after_owner_removed(project):
                 target.target, writable=False, storage_host=host
             ):
                 pytest.fail("read an adopted store without its project owner")
-    assert target.target.read_bytes() == before
+    assert main.read_bytes() == before
 
 
 @pytest.mark.parametrize("boundary", ["before_schema", "after_schema", "before_ready"])
-def test_domain_interruption_preserves_uuid_and_blocks_read(project, boundary):
+def test_domain_interruption_preserves_uuid_and_blocks_read(released_layout, boundary):
+    project = released_layout
     host = host_for(project)
     events = target_for(host, "events")
     real_initialize = fresh._initialize_domain
@@ -212,7 +225,8 @@ def test_execution_interruption_recovers_recorded_binding(project):
 
 
 @pytest.mark.parametrize("kind", ["events", "raw"])
-def test_ready_missing_store_never_reminted(project, kind):
+def test_ready_missing_store_never_reminted(released_layout, kind):
+    project = released_layout
     initialize(project)
     host = host_for(project)
     target = target_for(host, kind)
@@ -227,7 +241,8 @@ def test_ready_missing_store_never_reminted(project, kind):
     assert _slot(project / ".pf", target) == before
 
 
-def test_pending_rejects_foreign_domain_without_relabeling(project):
+def test_pending_rejects_foreign_domain_without_relabeling(released_layout):
+    project = released_layout
     with patch.object(
         fresh, "_initialize_domain", side_effect=RuntimeError("interrupted")
     ):
@@ -424,7 +439,8 @@ def test_existing_and_forced_roots_never_receive_creation_authority(project):
     assert fresh._receipt(project) is None
 
 
-def test_lazy_pending_resume_uses_same_uuid_without_old_writer_proof(project):
+def test_lazy_pending_resume_uses_same_uuid_without_old_writer_proof(released_layout):
+    project = released_layout
     initialize(project)
     host = host_for(project)
     target = target_for(host, "raw")
@@ -491,7 +507,12 @@ def test_cli_initializes_sql_journals_before_first_onboarding_event(
         host = host_for(project)
         target = target_for(host, "events")
         assert fresh._receipt(project)["state"] == "ready"
-        assert _slot(project / ".pf", target)["state"] == "ready"
+        with ProcessEventJournal.connection(target.target, storage_host=host) as db:
+            assert (
+                db.execute("SELECT count(*) FROM project_journal_domains").fetchone()[0]
+                == 2
+            )
+        assert not target.target.exists()
         assert (
             select_execution_storage(project, configuration=provider()).repository
             is not None
@@ -560,8 +581,9 @@ def test_ordinary_domain_requires_project_and_main_ready(
             with pytest.raises(RuntimeError):
                 initialize(project)
     elif boundary == "receipt_pending":
-        with patch.object(
-            fresh, "_initialize_domain", side_effect=RuntimeError("stop")
+        with patch(
+            "processforge_core.project_journals.initialize_fresh_domains",
+            side_effect=RuntimeError("stop"),
         ):
             with pytest.raises(RuntimeError):
                 initialize(project)
@@ -625,7 +647,10 @@ def test_ordinary_domain_requires_project_and_main_ready(
 
 @pytest.mark.parametrize("kind", ["events", "raw", "search"])
 @pytest.mark.parametrize("recovery", [False, True])
-def test_pending_corruption_is_typed_and_preserves_bytes(project, kind, recovery):
+def test_pending_corruption_is_typed_and_preserves_bytes(
+    released_layout, kind, recovery
+):
+    project = released_layout
     from dataclasses import replace
 
     from processforge_core.database import DatabaseError
@@ -708,10 +733,18 @@ def test_main_readiness_uses_exact_alias_and_pinned_configuration(
             else nullcontext()
         )
         with scope:
-            with adapter_identity_access(
-                target.target, None if operation_selected else host, writable=True
-            ):
-                pass
+            selected_host = None if operation_selected else host
+            if kind == "search":
+                with adapter_identity_access(
+                    target.target, selected_host, writable=True
+                ):
+                    pass
+            else:
+                journal = ProcessEventJournal if kind == "events" else RawHookJournal
+                with journal.connection(
+                    target.target, storage_host=selected_host, writable=True
+                ):
+                    pass
 
     before = {
         p.relative_to(project): p.read_bytes()
@@ -734,8 +767,16 @@ def test_main_readiness_uses_exact_alias_and_pinned_configuration(
         access(selected)
     slot = _slot(project / ".pf", target)
     receipt = fresh._receipt(project)
-    assert slot is not None and receipt is not None
-    assert slot["store_id"] == fresh._domain(receipt, target)["store_id"]
+    assert receipt is not None
+    expected = fresh._domain(receipt, target)["store_id"]
+    if kind == "search":
+        assert slot is not None and slot["store_id"] == expected
+    else:
+        assert slot is None and not target.target.exists()
+        with closing(sqlite3.connect(project / ".pf/data/custom.sqlite3")) as db:
+            assert db.execute(
+                "SELECT store_id FROM project_journal_domains WHERE kind=?", (kind,)
+            ).fetchone() == (expected,)
     assert not (project / ".pf/data/processforge.sqlite3").exists()
 
 
@@ -745,8 +786,9 @@ def test_main_readiness_uses_exact_alias_and_pinned_configuration(
 )
 @pytest.mark.parametrize("recovery", [False, True])
 def test_initializer_storage_failures_keep_pending_identity(
-    project, kind, fault, recovery
+    released_layout, kind, fault, recovery
 ):
+    project = released_layout
     from dataclasses import replace
 
     from processforge_core.database import DatabaseError, SQLiteDriver
