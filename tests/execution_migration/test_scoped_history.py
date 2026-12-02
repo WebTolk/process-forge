@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -54,7 +55,9 @@ def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(proje
     writer = ChatTranscriptWriter()
     content = "Первая строка\n" + "Привет 🌎\n" * 8000 + "token=abcDEFG12345678\nКонец"
     expected = content.replace("token=abcDEFG12345678", "<redacted>")
-    args = dict(
+    append = partial(
+        writer.append_chat_message,
+        project,
         session_id="private/session",
         participant_id="operator",
         participant_role="operator",
@@ -68,9 +71,10 @@ def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(proje
         ),
         pytest.raises(OSError),
     ):
-        writer.append_chat_message(project, **args)
-    result, record, _ = writer.append_chat_message(project, **args)
-    assert result == history.database().target.path
+        append()
+    result, record, _ = append()
+    database = history.database()
+    assert database is not None and result == database.target.path
     assert record["message"]["content"] == expected
     assert (
         record["message"]["content_hash"]
@@ -79,6 +83,7 @@ def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(proje
     assert record["message"]["redaction"] == "redacted"
     assert reader.messages("private/session") == [record]
     latest = writer.events.latest_process_event(project)
+    assert latest is not None
     assert latest["data"]["message"]["content_ref"]["message_id"] == "stable"
     assert "content" not in latest["data"]["message"]
     exports = ChatExportService()
@@ -105,6 +110,7 @@ def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project
     a, b = reader.legacy_path(session), reader.path(session)
     first = message(session, "one", "old saved portion", redaction="truncated")
     second = message(session, "two", "second\nline")
+    del second["message"]["redaction"]  # Early transcripts omitted this optional field.
     third = message(session, "three", "third", role="user")
     old = {a: seed(a, first, second), b: seed(b, second, third)}
     other = message("neighbor", "one", "elsewhere")
@@ -126,10 +132,29 @@ def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project
         migrate(history, apply=True)
     with pytest.raises(MaintenanceError, match="history_migration_incomplete"):
         reader.messages(session)
+    backup = (
+        history.directory
+        / "maintenance/history-v1/originals"
+        / hashlib.sha256(old[a]).hexdigest()
+    )
+    backup.write_bytes(b"damaged")
+    with pytest.raises(MaintenanceError, match="history_backup_invalid"):
+        migrate(history, apply=True)
+    with pytest.raises(MaintenanceError, match="history_migration_incomplete"):
+        reader.messages(session)
+    backup.write_bytes(old[a])
     assert migrate(history, apply=True)["records"] == 5
     assert migrate(history, apply=True)["records"] == 5
     assert migrate(history, apply=False)["status"] == "ready"
     assert reader.messages(session) == [first, second, third]
+    exported = ChatExportService().chat_export_messages(
+        reader.messages(session), include_content=True
+    )
+    assert [row["message"]["content_mode"] for row in exported] == [
+        "truncated",
+        "full",
+        "full",
+    ]
     assert reader.messages("neighbor") == [other]
     assert reader.page(session, {"assistant"}, "", 1) == ([second], "two")
     assert reader.page(session, {"assistant"}, "two", 1) == ([first], None)
@@ -148,6 +173,7 @@ def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project
             / hashlib.sha256(data).hexdigest()
         ).read_bytes() == data
     with history.connection() as db:
+        assert db is not None
         assert db.execute("SELECT COUNT(*) FROM history_source_lines").fetchone() == (
             5,
         )
@@ -168,6 +194,16 @@ def test_conflicting_import_rolls_back_without_removing_originals(project):
     seed(b, first)
     migrate(history, apply=True)
     assert reader.messages("test") == [first]
+    late = message("late", "one", "received after publication")
+    seed(reader.path("late"), late)
+    assert any(
+        error == "history_migration_required" for _, _, error in reader.validate_rows()
+    )
+    with pytest.raises(MaintenanceError, match="history_migration_required"):
+        reader.messages("late")
+    migrate(history, apply=True)
+    assert all(error is None for _, _, error in reader.validate_rows())
+    assert reader.messages("late") == [late]
 
 
 def test_binary_runtime_and_worker_output_survives_cutover(project, tmp_path):
@@ -252,6 +288,7 @@ def test_large_session_paging_uses_scoped_sql_indexes(project):
     initialize(project)
     history = History(project, "project")
     with history.connection(write=True) as db:
+        assert db is not None
         row = message("busy", "id", "body")
         db.executemany(
             "INSERT INTO history_records(kind,stream,position,item_id,role,record) VALUES('chat','busy',?,?,'assistant',?)",
@@ -323,19 +360,20 @@ def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
     assert migrate(history, apply=True, host=host)["status"] == "ready"
     assert list(history.entries("ledger")) == [{"event": "agent.checked_in"}]
     history.append("operator", "", {"message": "later"})
-    with history.connection() as store:
-        assert store.execute("PRAGMA database_list").fetchone()[2] == str(
+    with history.connection() as workplace_db:
+        assert workplace_db is not None
+        assert workplace_db.execute("PRAGMA database_list").fetchone()[2] == str(
             HostRegistry(workplace).path
         )
-        assert store.execute(
+        assert workplace_db.execute(
             "SELECT revision,payload FROM source_cursors"
         ).fetchone() == (9, '{"position":700}')
-        assert store.execute("SELECT COUNT(*) FROM receipts").fetchone() == (1,)
+        assert workplace_db.execute("SELECT COUNT(*) FROM receipts").fetchone() == (1,)
         assert (
             "saved-body"
-            not in store.execute("SELECT record FROM raw_events").fetchone()[0]
+            not in workplace_db.execute("SELECT record FROM raw_events").fetchone()[0]
         )
-        assert store.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert workplace_db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     with RawHookJournal.connection(raw, storage_host=host) as store:
         assert (
             Path(store.execute("PRAGMA database_list").fetchone()[2])
@@ -345,7 +383,9 @@ def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
         SQLiteAccountingRepository(legacy)
     with closing(sqlite3.connect(raw)) as store:
         assert store.execute("PRAGMA user_version").fetchone() == (2,)
-    accounting.service(create=False).repository.backup(tmp_path / "usage-copy.sqlite3")
+    service = accounting.service(create=False)
+    assert service is not None
+    service.repository.backup(tmp_path / "usage-copy.sqlite3")
     with closing(sqlite3.connect(tmp_path / "usage-copy.sqlite3")) as copied:
         assert copied.execute("SELECT COUNT(*) FROM source_cursors").fetchone() == (1,)
         assert not copied.execute(

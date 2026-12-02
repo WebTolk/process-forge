@@ -315,17 +315,13 @@ def migrate(owner: History, *, apply: bool, host=None) -> dict[str, Any]:
                     or not re.fullmatch(r"[a-f0-9]{64}", digest)
                 ):
                     raise MaintenanceError("history_backup_invalid")
-                if (
-                    _digest(
-                        _safe(
-                            owner.directory
-                            / "maintenance/history-v1/retired"
-                            / relative
-                        )
-                    )
-                    != digest
+                evidence = owner.directory / "maintenance/history-v1"
+                for copy in (
+                    evidence / "retired" / relative,
+                    evidence / "originals" / digest,
                 ):
-                    raise MaintenanceError("history_backup_invalid")
+                    if not _safe(copy).is_file() or _digest(copy) != digest:
+                        raise MaintenanceError("history_backup_invalid")
             con.execute("UPDATE history_control SET state='ready' WHERE singleton=1")
             report["records"] = con.execute(
                 "SELECT coalesce(sum(records),0) FROM history_sources"

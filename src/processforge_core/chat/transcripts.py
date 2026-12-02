@@ -127,6 +127,8 @@ class ChatTranscriptReader:
     def validate_rows(self) -> Iterator[tuple[str, Any, str | None]]:
         with History(self.project_root, "project").connection() as con:
             if con is not None:
+                if next(self.directory.glob("*.ndjson"), None) is not None:
+                    yield "chat", None, "history_migration_required"
                 for seq, payload in con.execute(
                     "SELECT seq,record FROM history_records WHERE kind='chat' ORDER BY seq"
                 ):
