@@ -86,6 +86,7 @@ _CURRENT: contextvars.ContextVar[Any] = contextvars.ContextVar(
 _IDENTITY: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
     "pf_diagnostic_identity", default={}
 )
+_PROJECT_WRITABLE = contextvars.ContextVar("pf_diagnostic_project_writable", default=True)
 _CACHE: OrderedDict[Any, Any] = OrderedDict()
 _CACHE_LOCK = threading.RLock()
 _IO_LOCK = threading.RLock()
@@ -606,6 +607,7 @@ class Logger:
         config: dict[str, Any] | None = None,
         *,
         root: Path | None = None,
+        project: Path | None = None,
         sinks: list[Callable] | None = None,
         secrets: tuple[str, ...] = (),
     ):
@@ -626,9 +628,16 @@ class Logger:
         self._last_warning = float("-inf")
         self._lock = threading.RLock()
         self.sinks = list(sinks) if sinks is not None else []
+        self._project_sink: Callable | None = None
         if sinks is None:
-            if root is not None and self.values["sink"] in {"jsonl", "both"}:
-                self.sinks.append(JsonlSink(root, self.values))
+            if self.values["sink"] in {"jsonl", "both"}:
+                if project is not None:
+                    from .history.diagnostic import DiagnosticSink
+
+                    self._project_sink = DiagnosticSink(project, self.values)
+                    self.sinks.append(self._project_sink)
+                elif root is not None:
+                    self.sinks.append(JsonlSink(root, self.values))
             if self.values["sink"] in {"stderr", "both"}:
                 self.sinks.append(stderr_sink)
 
@@ -737,6 +746,8 @@ class Logger:
                 self._failure("serialization_failures", level)
                 return None
             for sink in self.sinks:
+                if sink is self._project_sink and not _PROJECT_WRITABLE.get():
+                    continue
                 try:
                     sink(record)
                 except BaseException:
@@ -806,6 +817,12 @@ def current() -> Logger:
 
 def emit(level: str, code: str, context: Any = None, *, component: str = "core") -> Any:
     return current().log(level, code, context, component=component, code=code)
+
+
+def refuse_project_write() -> None:
+    """A refused operation cannot use its project database for optional logging."""
+    if _CURRENT.get() is not None:
+        _PROJECT_WRITABLE.set(False)
 
 
 def annotate(**identity: Any) -> None:
@@ -1076,7 +1093,7 @@ def _for_project(
             )[:256]
             logger = Logger(
                 config,
-                root=project / ".pf" / "runtime" / "diagnostics",
+                project=Path(key[0]),
                 secrets=secrets,
             )
             logger.project, logger.invocation = project, invocation or {}
@@ -1124,12 +1141,21 @@ def operation(
     base.update(identity)
     base.setdefault("request_id", str(uuid.uuid4()))
     base.setdefault("session_id", None)
+    writable_token = _PROJECT_WRITABLE.set(_PROJECT_WRITABLE.get())
     token, identity_token = _CURRENT.set(logger), _IDENTITY.set(base)
     started = time.perf_counter()
     logger.debug("operation.started", component=component, code=code + ".started")
     try:
         yield logger
     except BaseException as exc:
+        if logger._project_sink is not None:
+            from .database import DatabaseError
+            from .executions.model import ExecutionError
+            from .maintenance.contracts import MaintenanceError
+
+            # A refused storage admission cannot authorize writing to the same database.
+            if isinstance(exc, (DatabaseError, ExecutionError, MaintenanceError)):
+                refuse_project_write()
         current().error(
             "operation.failed",
             {
@@ -1150,6 +1176,7 @@ def operation(
     finally:
         _IDENTITY.reset(identity_token)
         _CURRENT.reset(token)
+        _PROJECT_WRITABLE.reset(writable_token)
 
 
 @contextlib.contextmanager
@@ -1211,55 +1238,51 @@ def export_bundle(
     record_times: list[float] = []
     consumed, truncated, rejected, expired = 0, False, 0, 0
     # Current file, then rotations newest to oldest; no unbounded interval search.
-    for path in log_files(root):
-        if not path.exists():
-            continue
-        if any(
-            p.is_symlink() for p in (path, root, root.parent, root.parent.parent)
-        ) or not path.resolve().is_relative_to(root.resolve()):
-            raise ValueError("diagnostic export refuses linked inputs")
-        if path.stat().st_mtime < retention_cutoff:
-            manifest.append({"name": path.name, "excluded": "retention_expired"})
+    from .history.diagnostic import segments
+    from .history.store import History
+
+    for name, modified, handle in segments(History(project, "project"), root):
+        if modified < retention_cutoff:
+            manifest.append({"name": name, "excluded": "retention_expired"})
             continue
         digest, read_bytes = hashlib.sha256(), 0
-        with path.open("rb") as handle:
-            while consumed < 4 * 1024 * 1024 and len(records) < 2000:
-                line = handle.readline(min(16385, 4 * 1024 * 1024 - consumed))
-                if not line:
-                    break
-                consumed += len(line)
-                read_bytes += len(line)
-                digest.update(line)
-                if len(line) > 16384 or not line.endswith(b"\n"):
-                    rejected += 1
-                    truncated = True
-                    break
-                try:
-                    record = json.loads(line)
-                    identity = record.get("identity", {})
-                    if request_id and str(identity.get("request_id")) != str(
-                        request_id
-                    ):
-                        continue
-                    if run_id and identity.get("run_id") != run_id:
-                        continue
-                    record_time = _epoch(record["timestamp"])
-                    if record_time < retention_cutoff:
-                        expired += 1
-                        continue
-                    if not lower <= record_time <= upper:
-                        continue
-                    cleaner._nodes = 0
-                    cleaner.collect(record)
-                    records.append(cleaner.clean(record))
-                    record_times.append(record_time)
-                except (ValueError, TypeError, KeyError, AttributeError):
-                    rejected += 1
-            if handle.read(1):
+        while consumed < 4 * 1024 * 1024 and len(records) < 2000:
+            line = handle.readline(min(16385, 4 * 1024 * 1024 - consumed))
+            if not line:
+                break
+            consumed += len(line)
+            read_bytes += len(line)
+            digest.update(line)
+            if len(line) > 16384 or not line.endswith(b"\n"):
+                rejected += 1
                 truncated = True
+                break
+            try:
+                record = json.loads(line)
+                identity = record.get("identity", {})
+                if request_id and str(identity.get("request_id")) != str(
+                    request_id
+                ):
+                    continue
+                if run_id and identity.get("run_id") != run_id:
+                    continue
+                record_time = _epoch(record["timestamp"])
+                if record_time < retention_cutoff:
+                    expired += 1
+                    continue
+                if not lower <= record_time <= upper:
+                    continue
+                cleaner._nodes = 0
+                cleaner.collect(record)
+                records.append(cleaner.clean(record))
+                record_times.append(record_time)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                rejected += 1
+        if handle.read(1):
+            truncated = True
         manifest.append(
             {
-                "name": path.name,
+                "name": name,
                 "read_bytes": read_bytes,
                 "read_sha256": digest.hexdigest(),
             }

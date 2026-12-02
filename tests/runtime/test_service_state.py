@@ -821,6 +821,11 @@ def test_rejected_authorization_fences_diagnostics(
     handler.rfile = UnreadBody(b"{}")
     replies: list[tuple[int, dict[str, Any]]] = []
     handler.send_json = lambda status, payload: replies.append((status, payload))
+    from processforge_core.history.store import History
+
+    history = History(tmp_path, "workplace")
+    with history.connection(write=True):
+        pass
     before = _status_files(tmp_path)
     paths = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*"))
     control_port: Any = Control()
@@ -842,15 +847,13 @@ def test_rejected_authorization_fences_diagnostics(
         )
     else:
         assert replies == [(401, {"error": "unauthorized"})]
-        log = service.operator_log_path(tmp_path)
-        rows = [
-            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
-        ]
+        rows = list(history.entries("operator"))
         assert len(rows) == 1 and rows[0]["event"] == "auth.failed"
         assert rows[0]["path"] == handler.path
         after = _status_files(tmp_path)
-        del after[log.relative_to(tmp_path).as_posix()]
-        assert after == before
+        database = history.database().target.path.relative_to(tmp_path).as_posix()
+        assert after.keys() == before.keys()
+        assert {k for k in after if after[k] != before[k]} == {database}
 
 
 def test_valid_authorization_keeps_fast_path_without_native_prelease(
@@ -1079,6 +1082,11 @@ def test_malformed_shutdown_retry_fences_error_diagnostics(
     )
     replies: list[tuple[int, dict[str, Any]]] = []
     handler.send_json = lambda status, payload: replies.append((status, payload))
+    from processforge_core.history.store import History
+
+    history = History(tmp_path, "workplace")
+    with history.connection(write=True):
+        pass
     before = _status_files(tmp_path)
     paths = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*"))
     control_port: Any = Control()
@@ -1103,17 +1111,15 @@ def test_malformed_shutdown_retry_fences_error_diagnostics(
         )
     else:
         assert replies[0][0] == (403 if malformed == "permission" else 400)
-        log = service.operator_log_path(tmp_path)
-        entries = [
-            json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
-        ]
+        entries = list(history.entries("operator"))
         assert len(entries) == 1
         assert entries[0]["event"] == (
             "request.forbidden" if malformed == "permission" else "request.error"
         )
         after = _status_files(tmp_path)
-        del after[log.relative_to(tmp_path).as_posix()]
-        assert after == before
+        database = history.database().target.path.relative_to(tmp_path).as_posix()
+        assert after.keys() == before.keys()
+        assert {k for k in after if after[k] != before[k]} == {database}
 
 
 def test_actual_guarded_shutdown_publishes_compact_stopping(tmp_path: Path) -> None:

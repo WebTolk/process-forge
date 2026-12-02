@@ -252,10 +252,13 @@ class SourceConsumerValidation(unittest.TestCase):
                     ) from error
                 self.assertTrue((project / ".pf/data/execution-storage.json").is_file())
                 if check == "events-validate":
-                    transcript = next(
-                        (project / ".pf/runtime/chat/transcripts").glob("*.ndjson")
-                    )
-                    transcript.write_text("{broken\n", encoding="utf8")
+                    import sqlite3
+                    from contextlib import closing
+
+                    database = project / ".pf/data/pf.sqlite3"
+                    with closing(sqlite3.connect(database)) as store, store:
+                        written = store.execute("UPDATE history_records SET record=? WHERE kind=\'chat\' AND stream=?", ("{broken", "release-gate"))
+                        self.assertEqual(written.rowcount, 1)
                 else:
                     (project / ".gitignore").unlink()
                 prepared.append(project)

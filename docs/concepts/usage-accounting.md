@@ -1,7 +1,7 @@
 # Usage accounting
 
 PF records token counters and observed agent execution intervals in one local
-workplace database: `data/accounting/accounting.sqlite3`. The configured
+workplace database: `runtime/pf-runtime-host/registry.sqlite3`. The configured
 workplace is resolved through the project's existing local manifest reference.
 There is no checkout, installation or cache fallback. Collection requires an
 explicit `project.id` from the PF manifest. All projects and future clients use

@@ -6,7 +6,13 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from specialization_smoke_helpers import require_ok, run_pf, write_project, write_workspace
+from smoke_hook_sqlite_support import event_path, history_records
+from specialization_smoke_helpers import (
+    require_ok,
+    run_pf,
+    write_project,
+    write_workspace,
+)
 
 
 def main() -> None:
@@ -18,8 +24,8 @@ def main() -> None:
         output = require_ok(run_pf("session-start", "--project-root", str(project), "--mode", "resume", "--specialization", "fixture.specialization.dev", "--report-only"))
         if "SESSION:" not in output:
             raise AssertionError(output)
-        telemetry_files = sorted((project / ".pf" / "runtime" / "telemetry").glob("*.ndjson"))
-        if not telemetry_files or "specialization_switch" not in telemetry_files[-1].read_text(encoding="utf-8"):
+        events = history_records(event_path(project), "telemetry")
+        if not any(row["event"] == "specialization_switch" for row in events):
             raise AssertionError("specialization switch telemetry missing")
     print("PASS: smoke_specialization_garage_mode_switch")
 

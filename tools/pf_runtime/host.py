@@ -1797,7 +1797,7 @@ def _is_session_end_fallback_duplicate(
         return False
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
-    for existing in ChatTranscriptReader(project_root).messages(session_id):
+    for existing in ChatTranscriptReader(project_root).assistant_candidates(session_id, turn_id, content):
         body = existing["message"] if isinstance(existing.get("message"), dict) else {}
         participant = (
             existing["participant"]

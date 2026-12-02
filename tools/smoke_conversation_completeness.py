@@ -17,6 +17,7 @@ from codex_exec_worker import capture_worker_input, prompt_payload
 from pf_runtime.codex_hooks import native_envelope
 from pf_runtime.provider_adapters import worker_input_summary
 from processforge_subprocess import diagnostic_text, run_command
+from smoke_hook_sqlite_support import event_path, history_records
 from smoke_hook_sqlite_support import events as sqlite_events
 from smoke_hook_sqlite_support import remove_event as sqlite_remove_event
 
@@ -42,18 +43,7 @@ def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, 
 
 
 def transcript(project: Path, session: str) -> list[dict[str, object]]:
-    root = project / ".pf" / "runtime" / "chat" / "transcripts"
-    if not root.is_dir():
-        return []
-    rows: list[dict[str, object]] = []
-    for path in sorted(root.glob("*.ndjson")):
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line:
-                continue
-            row = json.loads(line)
-            if row.get("session_id") == session:
-                rows.append(row)
-    return rows
+    return history_records(event_path(project), "chat", session)
 
 
 def events(project: Path) -> list[dict[str, object]]:

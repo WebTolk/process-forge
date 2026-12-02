@@ -22,7 +22,7 @@ execution receipts и доказательств владения OS process/tre
 поведение исходников само по себе не подтверждает регистрацию или пригодность
 конкретного устройства.
 
-События пишутся в `runtime/agent-ledger/sessions.ndjson`. Текущее состояние
+События Agent Ledger записываются в таблицу `history_records` базы рабочего места `runtime/pf-runtime-host/registry.sqlite3` с `kind='ledger'`. Текущее состояние
 хранится по сессиям:
 `runtime/agent-presence/<agent-id>/<session-id>.json`, поэтому один `agent_id`
 может иметь несколько активных sessions в разных проектах или окнах терминала.

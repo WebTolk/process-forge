@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 from pathlib import Path
 from typing import Any, cast
@@ -11,6 +10,7 @@ from processforge_core.agents.telemetry import TelemetryEventService
 from processforge_core.common.clock import now_utc
 from processforge_core.common.ids import safe_id
 from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.history.store import History
 
 
 class WorkplaceResourceEventJournal:
@@ -60,18 +60,10 @@ class WorkplaceResourceEventJournal:
     def append_workplace_event(
         self, root: Path, event_type: str, *, payload: dict[str, Any] | None = None
     ) -> Path:
-        events_path = root / "runtime" / "events" / "events.ndjson"
-        events_path.parent.mkdir(parents=True, exist_ok=True)
-        with events_path.open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    self.workplace_event(root, event_type, payload=payload),
-                    ensure_ascii=False,
-                    sort_keys=True,
-                )
-                + "\n"
-            )
-        return events_path
+        history = History(root, "workplace")
+        event = self.workplace_event(root, event_type, payload=payload)
+        history.append("resource", "", event, item_id=event["event_id"])
+        return root / "runtime/pf-runtime-host/registry.sqlite3"
 
     def resource_management_event(
         self,
@@ -98,40 +90,12 @@ class WorkplaceResourceEventJournal:
     def append_workplace_resource_event(
         self, workplace_root: Path, event: dict[str, Any]
     ) -> Path:
-        target = workplace_root / "runtime" / "events" / "events.ndjson"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        event_id = str(event.get("event_id") or "")
-        if event_id and target.is_file():
-            for line in target.read_text(
-                encoding="utf-8", errors="replace"
-            ).splitlines():
-                try:
-                    existing = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
-                if (
-                    isinstance(existing, dict)
-                    and str(existing.get("event_id") or "") == event_id
-                ):
-                    # An earlier append may have failed its required
-                    # invalidation. Replaying the audit must deliver it before
-                    # reporting success, without duplicating the event row.
-                    self.mark_search_index_dirty_after_resource_event(
-                        workplace_root, existing
-                    )
-                    return target
-        target.write_text(
-            (target.read_text(encoding="utf-8") if target.is_file() else "")
-            + json.dumps(
-                self._telemetry.redact_telemetry_value(event),
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
+        history = History(workplace_root, "workplace")
+        saved = history.append(
+            "resource", "", self._telemetry.redact_telemetry_value(event), item_id=event.get("event_id") or None
         )
-        self.mark_search_index_dirty_after_resource_event(workplace_root, event)
-        return target
+        self.mark_search_index_dirty_after_resource_event(workplace_root, saved)
+        return workplace_root / "runtime/pf-runtime-host/registry.sqlite3"
 
     def mark_search_index_dirty_after_resource_event(
         self, workplace_root: Path, event: dict[str, Any]

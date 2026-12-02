@@ -79,7 +79,7 @@ def main() -> int:
             "registries/knowledge-roots.yaml",
             "registries/tools.yaml",
             "registries/mcp.yaml",
-            "runtime/events/events.ndjson",
+            "runtime/pf-runtime-host/registry.sqlite3",
         ]:
             assert_file(workplace / rel_path)
         run_command("doctor-workplace", "--root", str(workplace))

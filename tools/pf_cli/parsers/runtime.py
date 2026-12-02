@@ -56,6 +56,7 @@ class RuntimeCommandParser:
         runtime_serve.add_argument("--workplace", required=True, help="Workplace root path or workplace.yaml.")
         runtime_serve.add_argument("--port", type=int, default=0, help="Loopback TCP port, or 0 for an ephemeral port.")
         runtime_serve.add_argument("--interval", type=float, default=2.0, help="Scheduler tick interval in seconds.")
+        runtime_serve.add_argument("--journal-output", action="store_true", help=argparse.SUPPRESS)
         runtime_serve.set_defaults(func=self._runtime_serve)
 
         runtime_start = runtime_sub.add_parser("start", help="Start PF Runtime in the background for one workplace.")

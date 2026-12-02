@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import json
 import subprocess
@@ -39,12 +38,10 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     return result
 
 
-def fingerprint(root: Path) -> dict[str, str]:
-    return {
-        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in sorted(root.rglob("*"))
-        if path.is_file() and "authoring-transactions" not in path.parts
-    }
+def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
+    from smoke_hook_sqlite_support import authoring_fingerprint
+
+    return authoring_fingerprint(root, root / ".pf/data/pf.sqlite3", include_transactions=include_transactions)
 
 
 def hash_difference(before: dict[str, str], after: dict[str, str]) -> dict[str, object]:
@@ -161,7 +158,13 @@ def main() -> int:
         project = root / "project"
         workplace = root / "workplace"
         init_project(project, workplace)
+        importlib.import_module("processforge")
+        from processforge_core.history.store import History
+
+        with History(project, "project").connection(write=True):
+            pass
         before = fingerprint(project)
+        rollback_baseline = fingerprint(project, include_transactions=False)
         previous = before
         missing_mode = run(
             "process-create",
@@ -215,7 +218,7 @@ def main() -> int:
             ".pf/authoring/processes/atomic-process/draft.process.yaml",
             ".pf/authoring/processes/atomic-process/questions.md",
             ".pf/authoring/processes/atomic-process/logic-review.md",
-            ".pf/authoring/processes/atomic-process/authoring-log.md",
+            "project database / authoring history",
             ".pf/authoring/processes/atomic-process/apply-report.md",
             "processes/user/atomic-process.yaml",
             "prompts/atomic-process-agent.md",
@@ -282,9 +285,9 @@ def main() -> int:
                     failures.append("injected process-create returned success")
             finally:
                 processforge.AUTHORING_FAILURE_INJECTOR = None
-            current = fingerprint(project)
-            phases.append(phase_evidence("rollback", previous, current, before))
-            if fingerprint(project) != before:
+            current = fingerprint(project, include_transactions=False)
+            phases.append(phase_evidence("rollback", rollback_baseline, current, rollback_baseline))
+            if current != rollback_baseline:
                 failures.append(
                     "process-create rollback did not restore exact authoritative/audit state"
                 )

@@ -47,26 +47,23 @@ existing transcript owner stores conversation bodies; event history refers to
 them. These settings do not erase earlier data or promise physical secure erasure.
 See [configuration](../authoring/workplace-configuration.md#project-history-and-raw-hooks).
 
-## Other project and workplace storage
+## Ownership and migration of other journals
 
-Work stages, assignments and capsules remain in project
-files. The default diagnostic sink writes rotating JSONL in
-`.pf/runtime/diagnostics/`. [Execution storage](execution-storage.md) ·
-[Diagnostics](diagnostics.md)
-
-The following streams use NDJSON.
-
-| Scope | File | Purpose |
+| Owner | Database | Journals |
 | --- | --- | --- |
-| Workplace | `runtime/events/events.ndjson` | Resource and authoring events |
-| Workplace | `runtime/agent-ledger/sessions.ndjson` | Agent Ledger session history |
-| Project | `.pf/runtime/telemetry/<session-id>.ndjson` | Session telemetry |
-| Project | `.pf/runtime/chat/transcripts/session-<identity-digest>.ndjson` | Private conversation messages |
+| Project | Selected project database, normally `.pf/data/pf.sqlite3` | Executions, process events, hook receipts, complete chat messages, session telemetry, authoring, diagnostic segments and completed worker output |
+| Workplace | `runtime/pf-runtime-host/registry.sqlite3` | Project and session registry, Agent Ledger, resource events, usage accounting, unrouted hook receipts, learning exports, authoring, operator events and detached Runtime output |
 
-Transcript reads also support the legacy session-named files. Do not feed
-these independent streams into the project journal migrator or rename them to
-SQLite. See [session telemetry](session-telemetry.md), [chat relay](chat-relay.md)
-and [workplace resources](workplace-resources.md).
+Ordered records are in `history_records`. The columns `kind`, `stream` and `position` select one journal in order. Native usage, event and receipt tables retain their individual schemas. The `history_output` table stores byte streams by offset. Worker attempt attachments also retain the paths referenced by their execution receipts. Explicit exports and optional raw provider archives use private files.
+
+For an existing installation, complete the enrolled database migrations below as applicable, stop writers, then inspect and apply for each owner. Pass absolute paths. The selected owner keeps verified backups and recovery evidence under `maintenance/history-v1` inside its storage root. Use `--resume` after an interrupted apply.
+
+```bash
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --apply --offline-confirmed --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --apply --offline-confirmed --json
+```
 
 ## Upgrade an enrolled project
 

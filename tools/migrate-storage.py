@@ -106,6 +106,7 @@ def _main_in_operation(
         parser.add_argument("--device-config", type=_absolute)
         parser.add_argument("--evidence-dir", type=_absolute)
         selectors = parser.add_mutually_exclusive_group()
+        selectors.add_argument("--history", choices=("project", "workplace"), help="Import complete journals into the selected owner's database.")
         selectors.add_argument(
             "--project-database",
             action="store_true",
@@ -129,6 +130,8 @@ def _main_in_operation(
         args = parser.parse_args(argv)
         if args.project_root is None and args.workplace_root is None:
             parser.error("--project-root or --workplace-root required")
+        if args.history and getattr(args, args.history + "_root") is None:
+            parser.error("--history requires the root of the selected owner")
         if args.project_database and args.project_root is None:
             parser.error("--project-database requires --project-root")
         if args.project_events and (
@@ -212,6 +215,18 @@ def _main_in_operation(
                 result = StorageMigrationService._report("storage-" + operation)
                 result.update(status="ready", phase="ready", targets=unified_events)
                 result["per_target_counts"]["ready"] = len(unified_events)
+            elif args.history:
+                from processforge_core.history.migration import migrate
+                from processforge_core.history.store import History
+
+                owner = History(getattr(args, args.history + "_root"), args.history, args.workplace_root, pinned)
+                if operation == "inspect":
+                    result = migrate(owner, apply=False)
+                else:
+                    with host.service._admitted_gate(host.context, owner.directory, None):
+                        if host.service.safety(host.context).state != "proven":
+                            raise MaintenanceError("storage_offline_confirmation_required")
+                        result = migrate(owner, apply=True, host=host)
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
 

@@ -961,6 +961,10 @@ def windows_owner_recovery(root):
 
 def mcp_project_binding(root):
     from pf_runtime import mcp_server, session_read
+    from smoke_hook_sqlite_support import event_path, history_records
+
+    from processforge_core.configuration import ConfigurationProvider, PFConfig
+    from processforge_core.maintenance import fresh_project
 
     # Keep host credentials out of this fixture and exercise a known collision.
     # Environment secrets are redacted even inside diagnostic request identities.
@@ -991,12 +995,15 @@ def mcp_project_binding(root):
     for label, selector, configured, requested, expected_logging in cases:
         base = root / label
         projects = {}
+
         for name in ("bound", "foreign", "different"):
             project = base / name
-            (project / ".pf").mkdir(parents=True)
+            project.mkdir(parents=True)
+            assert fresh_project.create_project_storage_root(project)
             project_id = "different" if name == "different" else "same-id"
             (project / ".pf/process-forge.yaml").write_text(
                 f"schema_version: 1\nproject:\n  id: {project_id}\n", encoding="utf-8")
+            assert fresh_project.initialize_project_storage(project, None, configuration=ConfigurationProvider.pinned(PFConfig()))
             projects[name] = project
         (projects["bound"] / "child").mkdir()
         projects["normalized"] = projects["bound"] / "child" / ".."
@@ -1031,12 +1038,10 @@ def mcp_project_binding(root):
         assert actual == expected, (label, actual, expected)
         written, records = [], []
         for name in ("bound", "foreign", "different"):
-            directory = projects[name] / ".pf/runtime/diagnostics"
-            if directory.exists():
+            rows = history_records(event_path(projects[name]), "diagnostics")
+            if rows:
                 written.append(name)
-                for file in d.log_files(directory):
-                    if file.is_file():
-                        records.extend(json.loads(line) for line in file.read_text(encoding="utf-8").splitlines())
+                records.extend(rows)
         assert bool(written) == expected_logging, (label, written)
         if written:
             assert written == ["foreign" if label == "garage-no-session" else "bound"], (label, written)

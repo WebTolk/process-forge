@@ -22,12 +22,9 @@ EVIDENCE_BYTES = b"stable process-invariance evidence\n"
 
 
 def read_records(project: Path) -> list[dict]:
-    root = project / ".pf" / "runtime" / "diagnostics"
-    records = []
-    for path in (root / "diagnostics.jsonl", *(root / f"diagnostics.{i}.jsonl" for i in range(1, 8))):
-        if path.is_file():
-            records.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
-    return records
+    from smoke_hook_sqlite_support import event_path, history_records
+
+    return history_records(event_path(project), "diagnostics")
 
 
 def normalized_history(task: dict) -> list[dict]:

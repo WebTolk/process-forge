@@ -808,6 +808,9 @@ def main() -> int:
             "SELECT attempt,phase,outcome FROM execution_attempts WHERE run_id=? AND task_id=?",
             (work["run_id"], work["assignment_id"]),
         ).fetchall() == [(2, "prepared", None)]
+    for scope in ("project", "workplace"):
+        _, history = run(f"15-history-{scope}", core / "tools/migrate-storage.py", *migration_args, "--history", scope, "--apply")
+        assert history["status"] == "ready", history
     run(
         "16-context-refresh",
         old_cli,

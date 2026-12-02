@@ -8,8 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
-
+from processforge_subprocess import CommandResult, diagnostic_text
+from processforge_subprocess import run_command as run_processforge_command
+from smoke_hook_sqlite_support import workplace_records
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -42,8 +43,7 @@ def main() -> int:
         pf("agent-lease-release", "--workplace", str(workplace), "--lease", "lease-decomposer")
         pf("agent-checkout", "--workplace", str(workplace), "--agent", "decomposer-local", "--session", "sess-decomposer-001")
         pf("agent-ledger-doctor", "--workplace", str(workplace))
-        ledger = workplace / "runtime" / "agent-ledger" / "sessions.ndjson"
-        if "agent.checked_in" not in ledger.read_text(encoding="utf-8"):
+        if "agent.checked_in" not in json.dumps(workplace_records(workplace, "ledger")):
             raise AssertionError("ledger did not store check-in event")
     print("PASS: agent ledger smoke")
     return 0

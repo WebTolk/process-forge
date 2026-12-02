@@ -11,8 +11,7 @@ Default paths for new projects:
 
 ```text
 .pf/runtime/sessions/<session-id>.yaml
-.pf/runtime/telemetry/<session-id>.ndjson
-.pf/runtime/events/events.sqlite3
+.pf/data/pf.sqlite3
 .pf/runtime/hooks/
 .pf/runtime/chat/
 ```
@@ -22,7 +21,7 @@ results, but they must not copy private telemetry, hook outbox, or chat payloads
 
 ## Minimum Events
 
-Session telemetry uses NDJSON. The required event vocabulary is:
+Session telemetry uses ordered SQLite rows keyed by the exact session ID. The required event vocabulary is:
 
 - `session_start`
 - `session_end`
@@ -48,17 +47,12 @@ must stay sanitized.
 
 Telemetry describes what the agent did inside one session. Process events
 describe flow-level facts that hooks or future consumers can observe. Chat relay
-records conversation messages separately under `.pf/runtime/chat/transcripts/`
+records conversation messages in the project database
 and emits `chat.message.recorded` with metadata-only content by default.
 
-## Project journals are separate
+## Project and workplace history
 
-Project events now use transactional SQLite in
-`.pf/runtime/events/events.sqlite3`. Unique SQL admissions and pending dispatch
-replace the old NDJSON append/lock model for that journal. Raw hook input has
-its own `.pf/runtime/agent-events/hooks.sqlite3`. Session telemetry remains
-NDJSON, as do workplace events, Agent Ledger history and private transcripts.
-See [journal ownership and migration](hook-journal-sqlite.md).
+Project events, session telemetry and private chats share the project SQLite database. The workplace database holds its own journals, including Agent Ledger. [Ownership and migration](hook-journal-sqlite.md)
 
 Do not apply line or byte-offset repairs to a SQLite database. Preserve the
 original evidence and use a reviewed operator backup/recovery procedure for
