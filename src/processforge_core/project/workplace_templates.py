@@ -251,7 +251,7 @@ created
 - artifacts/
 - reviews/
 - handoffs/
-- runtime/events/events.ndjson
+- runtime/pf-runtime-host/registry.sqlite3 (workplace history)
 
 ## Next Required Check
 

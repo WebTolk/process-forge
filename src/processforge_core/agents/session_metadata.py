@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from processforge_core.agents.telemetry import TelemetryEventService
 from processforge_core.common.clock import now_utc
 from processforge_core.common.paths import rel
 from processforge_core.common.text import ensure_trailing_newline
@@ -67,7 +68,7 @@ class SessionMetadataWriter:
                 "snapshot": rel(snapshot_yaml, project_root),
                 "snapshot_status": snapshot_status,
             },
-            "telemetry": {"events": rel(telemetry_path, project_root)},
+            "telemetry": {"events": TelemetryEventService.reference(telemetry_path.stem)},
         }
         session_path.parent.mkdir(parents=True, exist_ok=True)
         session_path.write_text(ensure_trailing_newline(dump_yaml(payload)), encoding="utf-8")

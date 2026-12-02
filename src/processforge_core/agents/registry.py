@@ -1,15 +1,18 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from processforge_core.common.clock import now_utc
-from processforge_core.common.yaml_io import _parse_simple_yaml
-from processforge_core.documents.reader import YamlDocumentReader
 from processforge_core.agents.presence import AgentPresenceReader
-from processforge_core.common.yaml_io import write_yaml_file, yaml_error
+from processforge_core.common.clock import now_utc
+from processforge_core.common.yaml_io import (
+    _parse_simple_yaml,
+    write_yaml_file,
+    yaml_error,
+)
+from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.history.store import History
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,4 @@ class AgentWorkplaceRegistry:
         self.ensure_agent_workplace_dirs(workplace_root)
         payload.setdefault("schema_version", 1)
         payload.setdefault("recorded_at", now_utc())
-        path = self.workplace_agent_ledger_path(workplace_root)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+        History(workplace_root, "workplace").append("ledger", "", payload)

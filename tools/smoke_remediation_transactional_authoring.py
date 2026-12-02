@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import json
 import subprocess
@@ -31,16 +30,10 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def fingerprint(root: Path, *, exclude_transactions: bool = True) -> dict[str, str]:
-    result: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(root).as_posix()
-        if exclude_transactions and "/authoring-transactions/" in f"/{relative}":
-            continue
-        result[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return result
+def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
+    from smoke_hook_sqlite_support import authoring_fingerprint
+
+    return authoring_fingerprint(root, root / "runtime/pf-runtime-host/registry.sqlite3", include_transactions=include_transactions)
 
 
 def init_workplace(path: Path) -> None:
@@ -162,7 +155,7 @@ def test_injected_platform_rollback(root: Path) -> None:
     assert hasattr(processforge, "AUTHORING_FAILURE_INJECTOR")
     workplace = root / "platform-workplace"
     init_workplace(workplace)
-    before = fingerprint(workplace)
+    before = fingerprint(workplace, include_transactions=False)
 
     def inject(phase: str, _plan: object, _write: object | None = None) -> None:
         if phase == "after_entity_publish:1":
@@ -190,7 +183,7 @@ def test_injected_platform_rollback(root: Path) -> None:
             raise AssertionError("injected platform failure returned success")
     finally:
         processforge.AUTHORING_FAILURE_INJECTOR = None
-    assert fingerprint(workplace) == before, "platform rollback did not restore exact state"
+    assert fingerprint(workplace, include_transactions=False) == before, "platform rollback did not restore exact state"
     registry = yaml.safe_load((workplace / "registries" / "platforms.yaml").read_text(encoding="utf-8"))
     assert not any(item.get("id") == "rollback" for item in registry.get("platforms", []))
 
@@ -303,16 +296,16 @@ def test_post_commit_replay(root: Path) -> None:
 
         WorkplaceResourceEventJournal.append_workplace_resource_event = original_append
     journal_path = workplace / "runtime" / "authoring-transactions" / transaction_id / "journal.yaml"
-    journal = yaml.safe_load(journal_path.read_text(encoding="utf-8"))
+    from smoke_hook_sqlite_support import workplace_records
+
+    from processforge_core.authoring.journals import AuthoringJournalStore
+
+    journal = AuthoringJournalStore().read(journal_path)
     assert journal["state"] == "committed_audit_pending"
     state = processforge.recover_authoring_transaction(journal_path, apply=True)
     assert state == "committed_audit_complete"
-    events_path = workplace / "runtime" / "events" / "events.ndjson"
-    event_ids = [
-        json.loads(line)["event_id"]
-        for line in events_path.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    event_ids = [record["event_id"] for record in workplace_records(workplace, "resource")]
+    assert event_ids
     assert len(event_ids) == len(set(event_ids)), "post-commit replay duplicated event ids"
 
 

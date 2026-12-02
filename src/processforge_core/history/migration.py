@@ -1,0 +1,333 @@
+"""Offline, replayable import of the previous history streams."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tempfile
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..common.ids import opaque_identity_digest, safe_id
+from ..maintenance.contracts import MaintenanceError
+from ..maintenance.project_event_publication import _publish_staged, _sync_parent
+from ..maintenance.storage_migration import _safe
+from .store import History, encode
+
+
+@dataclass(frozen=True)
+class Source:
+    path: Path
+    kind: str
+    stream: str = ""
+
+
+def _files(base: Path, folder: str, pattern: str) -> Iterator[Path]:
+    directory = _safe(base / folder)
+    if directory.exists():
+        for path in sorted(directory.glob(pattern)):
+            if not _safe(path).is_file():
+                raise MaintenanceError("history_source_invalid")
+            yield path
+
+
+def sources(owner: History) -> Iterator[Source]:
+    base = owner.directory
+    for path in _files(base, "runtime/authoring-transactions", "*/journal.yaml"):
+        yield Source(path, "authoring_transaction", path.parent.name)
+    if owner.scope == "workplace":
+        for name, kind in (
+            ("runtime/events/events.ndjson", "resource"),
+            ("runtime/agent-ledger/sessions.ndjson", "ledger"),
+            ("runtime/pf-runtime/logs/operator.log", "operator"),
+            ("learning/exports.ndjson", "learning"),
+        ):
+            path = _safe(base / name)
+            if path.exists():
+                if not path.is_file():
+                    raise MaintenanceError("history_source_invalid")
+                yield Source(path, kind)
+        for stream in ("stdout", "stderr"):
+            path = _safe(base / f"runtime/pf-runtime/logs/runtime.{stream}.log")
+            if path.exists():
+                yield Source(path, "output", "runtime/" + stream)
+        return
+    paths = _files(base, "runtime/chat/transcripts", "*.ndjson")
+    for path in sorted(
+        paths,
+        key=lambda p: (bool(re.fullmatch(r"session-[0-9a-f]{64}", p.stem)), p.name),
+    ):
+        yield Source(path, "chat")
+    for path in _files(base, "runtime/telemetry", "*.ndjson"):
+        yield Source(path, "telemetry", path.stem)
+    for path in _files(base, "authoring/processes", "*/authoring-log.md"):
+        yield Source(path, "authoring", path.parent.name)
+    from ..diagnostics import log_files
+
+    for path in reversed(log_files(base / "runtime/diagnostics")):
+        if _safe(path).is_file():
+            yield Source(path, "diagnostics")
+
+
+def _digest(path: Path) -> str:
+    with _safe(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _backup(source: Path, directory: Path) -> tuple[Path, str, int]:
+    directory = _safe(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    size = 0
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as copy:
+        staged = Path(copy.name)
+    try:
+        with _safe(source).open("rb") as original, staged.open("wb") as target:
+            for chunk in iter(lambda: original.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+                target.write(chunk)
+            target.flush()
+            os.fsync(target.fileno())
+        final = _safe(directory / digest.hexdigest())
+        if not final.exists():
+            _publish_staged(staged, final)
+            staged.unlink(missing_ok=True)
+            _sync_parent(final)
+        if _digest(final) != digest.hexdigest():
+            raise MaintenanceError("history_backup_invalid")
+        return final, digest.hexdigest(), size
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def _entry(source: Source, line: bytes) -> tuple[str, str | None, dict[str, Any]]:
+    if source.kind == "authoring":
+        return source.stream, None, {"text": line.decode("utf-8")}
+    record = json.loads(line.decode("utf-8-sig"))
+    if not isinstance(record, dict):
+        raise ValueError("history object required")
+    if source.kind == "chat":
+        session = record.get("session_id")
+        key = record.get("message_id")
+        if (
+            not isinstance(session, str)
+            or not session
+            or not isinstance(key, str)
+            or not key
+        ):
+            raise ValueError("missing chat identity")
+        if source.path.stem not in {
+            safe_id(session, "session"),
+            "session-" + opaque_identity_digest(session),
+        }:
+            raise ValueError("chat source identity mismatch")
+        if not isinstance(record.get("message"), dict) or not isinstance(
+            record["message"].get("content"), str
+        ):
+            raise ValueError("missing chat body")
+        return session, key, record
+    key = record.get("event_id") if source.kind == "resource" else None
+    if key is not None and not isinstance(key, str):
+        raise ValueError("invalid event identity")
+    return source.stream, key or None, record
+
+
+def _import(
+    con: sqlite3.Connection, owner: History, source: Source, directory: Path
+) -> tuple[str, int]:
+    path = source.path.relative_to(owner.directory).as_posix()
+    backup, digest, size = _backup(source.path, directory)
+    existing = con.execute(
+        "SELECT digest,records FROM history_sources WHERE path=?", (path,)
+    ).fetchone()
+    if existing is not None:
+        if existing[0] != digest:
+            raise MaintenanceError("history_source_changed")
+        return digest, existing[1]
+    count = 0
+    if source.kind == "output":
+        from .output import CHUNK, append_bytes, end_offset
+
+        position = end_offset(con, source.stream)
+        with backup.open("rb") as data:
+            for block in iter(lambda: data.read(CHUNK), b""):
+                position = append_bytes(con, source.stream, position, block)
+                count += 1
+        con.execute(
+            "INSERT INTO history_sources VALUES(?,?,?,?)", (path, digest, size, count)
+        )
+        return digest, count
+    if source.kind == "authoring_transaction":
+        from ..authoring.journals import store_snapshot
+        from ..common.yaml_io import load_yaml_document
+
+        record = load_yaml_document(backup)
+        seq = store_snapshot(con, owner, source.stream, record)
+        con.execute("INSERT INTO history_source_lines VALUES(?,?,?)", (path, 1, seq))
+        con.execute("INSERT INTO history_sources VALUES(?,?,?,1)", (path, digest, size))
+        return digest, 1
+    group: int | None = None
+    with backup.open("rb") as data:
+        for index, line in enumerate(data, 1):
+            if not line.strip() and source.kind != "authoring":
+                continue
+            try:
+                stream, key, record = _entry(source, line)
+            except (ValueError, UnicodeError) as error:
+                raise MaintenanceError("history_source_invalid") from error
+            if source.kind == "diagnostics":
+                from ..diagnostics import _epoch
+                from .diagnostic import add, segment
+
+                stamp = source.path.stat().st_mtime
+                if group is None:
+                    group = segment(con, _epoch(record["timestamp"]), stamp)
+                seq = add(con, owner, group, record, len(line), stamp)
+                con.execute(
+                    "INSERT INTO history_source_lines VALUES(?,?,?)", (path, index, seq)
+                )
+                count += 1
+                continue
+            prior = None
+            if key is not None:
+                prior = con.execute(
+                    "SELECT seq,record FROM history_records WHERE kind=? AND stream=? AND item_id=?",
+                    (source.kind, stream, key),
+                ).fetchone()
+            if prior is None:
+                seq = owner.insert(con, source.kind, stream, record, item_id=key)
+            elif encode(record) == prior[1]:
+                seq = prior[0]
+            else:
+                raise MaintenanceError("history_identity_conflict")
+            con.execute(
+                "INSERT INTO history_source_lines VALUES(?,?,?)", (path, index, seq)
+            )
+            count += 1
+    con.execute(
+        "INSERT INTO history_sources VALUES(?,?,?,?)", (path, digest, size, count)
+    )
+    return digest, count
+
+
+def migrate(owner: History, *, apply: bool, host=None) -> dict[str, Any]:
+    files = list(sources(owner))
+    report: dict[str, Any] = {
+        "scope": owner.scope,
+        "files": len(files),
+        "status": "ready",
+        "records": 0,
+    }
+    with owner.connection(write=apply, migrate=True) as con:
+        if con is None:
+            return {**report, "status": "migration_required"}
+        if apply:
+            con.execute(
+                "UPDATE history_control SET state='importing' WHERE singleton=1"
+            )
+        elif (
+            con.execute(
+                "SELECT state FROM history_control WHERE singleton=1"
+            ).fetchone()[0]
+            != "ready"
+        ):
+            report["status"] = "resume_required"
+        if apply and owner.scope == "workplace":
+            from .workplace import import_databases
+
+            if host is None:
+                raise MaintenanceError("storage_host_required")
+            report["native_records"] = import_databases(con, owner, host)
+        if apply and owner.scope == "project":
+            from .output import import_worker_outputs
+
+            report["worker_streams"] = import_worker_outputs(con, owner)
+        registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+        signatures = {}
+        for source in files:
+            path = source.path.relative_to(owner.directory).as_posix()
+            if apply:
+                digest, count = _import(
+                    con,
+                    owner,
+                    source,
+                    owner.directory / "maintenance/history-v1/originals",
+                )
+                signatures[path] = digest
+                report["records"] += count
+            elif path not in registered:
+                report["status"] = "migration_required"
+            elif _digest(source.path) != registered[path]:
+                raise MaintenanceError("history_source_changed")
+        if apply and (
+            [item.path for item in sources(owner)] != [item.path for item in files]
+            or any(
+                _digest(owner.directory / path) != digest
+                for path, digest in signatures.items()
+            )
+        ):
+            raise MaintenanceError("history_source_changed")
+        if not apply:
+            report["records"] = con.execute(
+                "SELECT coalesce(sum(records),0) FROM history_sources"
+            ).fetchone()[0]
+    if apply:
+        # Keep the byte-identical originals outside the active journal paths.
+        # Each rename can be resumed independently after the SQL transaction.
+        retired = _safe(owner.directory / "maintenance/history-v1/retired")
+        for source in files:
+            relative = source.path.relative_to(owner.directory)
+            old = _safe(source.path)
+            target = _safe(retired / relative)
+            digest = signatures[relative.as_posix()]
+            if (
+                _digest(old) != digest
+                or _digest(
+                    owner.directory / "maintenance/history-v1/originals" / digest
+                )
+                != digest
+            ):
+                raise MaintenanceError("history_source_changed")
+            if target.exists():
+                raise MaintenanceError("history_retirement_conflict")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            old.rename(target)
+            _sync_parent(target)
+            _sync_parent(old)
+    if apply and owner.scope == "workplace":
+        from .workplace import freeze_imports
+
+        freeze_imports(owner, host)
+    if apply:
+        with owner.connection(write=True, migrate=True) as con:
+            assert con is not None
+            for path, digest in con.execute("SELECT path,digest FROM history_sources"):
+                relative = Path(path)
+                if (
+                    relative.is_absolute()
+                    or ".." in relative.parts
+                    or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                ):
+                    raise MaintenanceError("history_backup_invalid")
+                if (
+                    _digest(
+                        _safe(
+                            owner.directory
+                            / "maintenance/history-v1/retired"
+                            / relative
+                        )
+                    )
+                    != digest
+                ):
+                    raise MaintenanceError("history_backup_invalid")
+            con.execute("UPDATE history_control SET state='ready' WHERE singleton=1")
+            report["records"] = con.execute(
+                "SELECT coalesce(sum(records),0) FROM history_sources"
+            ).fetchone()[0]
+    return report

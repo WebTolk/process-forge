@@ -11,7 +11,7 @@ class ChatExportService:
     """Own the existing chat projection algorithms."""
 
     def redact_chat_content(
-        self, content: str, max_chars: int = 20000
+        self, content: str, max_chars: int | None = None
     ) -> tuple[str, str]:
         redacted = content
         redaction = "none"
@@ -19,7 +19,7 @@ class ChatExportService:
             redacted, count = pattern.subn("<redacted>", redacted)
             if count:
                 redaction = "redacted"
-        if len(redacted) > max_chars:
+        if max_chars is not None and len(redacted) > max_chars:
             redacted = redacted[:max_chars]
             redaction = "truncated" if redaction == "none" else "redacted_truncated"
         return redacted, redaction

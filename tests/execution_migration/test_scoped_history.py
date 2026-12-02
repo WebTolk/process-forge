@@ -1,0 +1,354 @@
+"""Exercise scoped history through the real writers, readers and migration."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from processforge_core.accounting.composition import WorkplaceAccounting
+from processforge_core.accounting.storage import (
+    SchemaVersionError,
+    SQLiteAccountingRepository,
+)
+from processforge_core.chat.export import ChatExportService
+from processforge_core.chat.transcripts import ChatTranscriptReader
+from processforge_core.chat.writer import ChatTranscriptWriter
+from processforge_core.history.migration import migrate
+from processforge_core.history.store import History
+from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.raw_hook_journal import RawHookJournal
+from processforge_core.runtime.host_registry import HostRegistry
+
+from .test_fresh_project_domains import host_for, initialize, target_for
+from .test_fresh_project_domains import project as project
+
+
+def message(session, key, text, role="assistant", redaction="none"):
+    return {
+        "session_id": session,
+        "message_id": key,
+        "turn_id": "turn",
+        "message": {"content": text, "role": role, "redaction": redaction},
+    }
+
+
+def seed(path, *records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = b"".join(
+        (json.dumps(row, ensure_ascii=False) + "\r\n").encode() for row in records
+    )
+    path.write_bytes(data)
+    return data
+
+
+def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(project):
+    initialize(project)
+    history = History(project, "project")
+    reader = ChatTranscriptReader(project)
+    writer = ChatTranscriptWriter()
+    content = "Первая строка\n" + "Привет 🌎\n" * 8000 + "token=abcDEFG12345678\nКонец"
+    expected = content.replace("token=abcDEFG12345678", "<redacted>")
+    args = dict(
+        session_id="private/session",
+        participant_id="operator",
+        participant_role="operator",
+        message_role="user",
+        message_id="stable",
+        content=content,
+    )
+    with (
+        patch.object(
+            writer.events, "emit_process_event", side_effect=OSError("interrupted")
+        ),
+        pytest.raises(OSError),
+    ):
+        writer.append_chat_message(project, **args)
+    result, record, _ = writer.append_chat_message(project, **args)
+    assert result == history.database().target.path
+    assert record["message"]["content"] == expected
+    assert (
+        record["message"]["content_hash"]
+        == "sha256:" + hashlib.sha256(expected.encode()).hexdigest()
+    )
+    assert record["message"]["redaction"] == "redacted"
+    assert reader.messages("private/session") == [record]
+    latest = writer.events.latest_process_event(project)
+    assert latest["data"]["message"]["content_ref"]["message_id"] == "stable"
+    assert "content" not in latest["data"]["message"]
+    exports = ChatExportService()
+    assert (
+        "content"
+        not in exports.chat_export_messages([record], include_content=False)[0][
+            "message"
+        ]
+    )
+    assert (
+        exports.chat_export_messages([record], include_content=True)[0]["message"][
+            "content"
+        ]
+        == expected
+    )
+    assert not reader.path("private/session").exists()
+
+
+def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project):
+    initialize(project)
+    history = History(project, "project")
+    reader = ChatTranscriptReader(project)
+    session = "сложная/session"
+    a, b = reader.legacy_path(session), reader.path(session)
+    first = message(session, "one", "old saved portion", redaction="truncated")
+    second = message(session, "two", "second\nline")
+    third = message(session, "three", "third", role="user")
+    old = {a: seed(a, first, second), b: seed(b, second, third)}
+    other = message("neighbor", "one", "elsewhere")
+    seed(reader.path("neighbor"), other)
+    assert migrate(history, apply=False)["status"] == "migration_required"
+    with pytest.raises(MaintenanceError, match="history_migration_required"):
+        history.append("telemetry", "s", {"message": "new"})
+    original_rename = Path.rename
+
+    def interrupt(path, target):
+        if path == b:
+            raise OSError("offline interruption")
+        return original_rename(path, target)
+
+    with (
+        patch.object(Path, "rename", interrupt),
+        pytest.raises(OSError, match="offline interruption"),
+    ):
+        migrate(history, apply=True)
+    with pytest.raises(MaintenanceError, match="history_migration_incomplete"):
+        reader.messages(session)
+    assert migrate(history, apply=True)["records"] == 5
+    assert migrate(history, apply=True)["records"] == 5
+    assert migrate(history, apply=False)["status"] == "ready"
+    assert reader.messages(session) == [first, second, third]
+    assert reader.messages("neighbor") == [other]
+    assert reader.page(session, {"assistant"}, "", 1) == ([second], "two")
+    assert reader.page(session, {"assistant"}, "two", 1) == ([first], None)
+    with pytest.raises(KeyError):
+        reader.page(session, {"assistant"}, "three", 10)
+    for path, data in old.items():
+        retired = (
+            history.directory
+            / "maintenance/history-v1/retired"
+            / path.relative_to(history.directory)
+        )
+        assert not path.exists() and retired.read_bytes() == data
+        assert (
+            history.directory
+            / "maintenance/history-v1/originals"
+            / hashlib.sha256(data).hexdigest()
+        ).read_bytes() == data
+    with history.connection() as db:
+        assert db.execute("SELECT COUNT(*) FROM history_source_lines").fetchone() == (
+            5,
+        )
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_conflicting_import_rolls_back_without_removing_originals(project):
+    initialize(project)
+    history = History(project, "project")
+    reader = ChatTranscriptReader(project)
+    a, b = reader.legacy_path("test"), reader.path("test")
+    first = message("test", "same", "original")
+    seed(a, first)
+    seed(b, message("test", "same", "different"))
+    with pytest.raises(MaintenanceError, match="history_identity_conflict"):
+        migrate(history, apply=True)
+    assert a.is_file() and b.is_file()
+    seed(b, first)
+    migrate(history, apply=True)
+    assert reader.messages("test") == [first]
+
+
+def test_binary_runtime_and_worker_output_survives_cutover(project, tmp_path):
+    import sys
+
+    from processforge_core.history.output import archive_attempt, detached_output, tail
+
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace:\n  id: stable-workplace\n", encoding="utf-8"
+    )
+    initialize(project, workplace)
+    source = workplace / "runtime/pf-runtime/logs/runtime.stderr.log"
+    source.parent.mkdir(parents=True)
+    data = b"\x00\xff" * 80000
+    source.write_bytes(data)
+    local = History(workplace, "workplace")
+    migrate(local, apply=True, host=host_for(project, workplace))
+    with detached_output(local):
+        sys.stderr.buffer.write(b"more\n")
+        print("ответ", flush=True)
+    assert tail(local, "runtime/stderr", len(data) + 10) == data + b"more\n"
+    assert tail(local, "runtime/stdout", 100) == "ответ\n".encode()
+    assert not source.exists()
+    history = History(project, "project")
+    attempt = history.directory / "runtime/agent-runs/run/task/attempts/2"
+    attempt.mkdir(parents=True)
+    fixture = attempt / "stdout.log"
+    fixture.write_bytes(data)
+    archive_attempt(history, "run", "task", 2)
+    archive_attempt(history, "run", "task", 2)
+    stream = fixture.relative_to(history.directory).as_posix()
+    assert tail(history, stream, 1000000) == data
+    assert fixture.read_bytes() == data
+    assert tail(local, stream, 1000000) == b""
+
+
+def test_project_diagnostics_survive_migration_and_use_the_configured_quota(
+    project, tmp_path, monkeypatch
+):
+    from processforge_core import diagnostics
+    from processforge_core.history.diagnostic import DiagnosticSink
+
+    initialize(project)
+    history = History(project, "project")
+    old = history.directory / "runtime/diagnostics/diagnostics.jsonl"
+    record = {
+        "timestamp": "2026-01-01T00:00:00Z",
+        "identity": {"run_id": "test-run"},
+        "code": "old",
+    }
+    clock = diagnostics._epoch(record["timestamp"])
+    monkeypatch.setattr(diagnostics.time, "time", lambda: clock)
+    seed(old, record)
+    migrate(history, apply=True)
+    assert not old.exists()
+    limits = {
+        **diagnostics.DEFAULTS,
+        "file_bytes": len(diagnostics.encode(record)) + 1,
+        "files": 2,
+    }
+    sink = DiagnosticSink(project, limits)
+    sink({**record, "code": "A"})
+    bundle = tmp_path / "first.json"
+    diagnostics.export_bundle(project, bundle, run_id="test-run")
+    assert {row["code"] for row in json.loads(bundle.read_bytes())["records"]} == {
+        "old",
+        "A",
+    }
+    sink({**record, "code": "B"})
+    bundle = tmp_path / "second.json"
+    diagnostics.export_bundle(project, bundle, run_id="test-run")
+    assert {row["code"] for row in json.loads(bundle.read_bytes())["records"]} == {
+        "A",
+        "B",
+    }
+    assert not old.exists()
+
+
+def test_large_session_paging_uses_scoped_sql_indexes(project):
+    initialize(project)
+    history = History(project, "project")
+    with history.connection(write=True) as db:
+        row = message("busy", "id", "body")
+        db.executemany(
+            "INSERT INTO history_records(kind,stream,position,item_id,role,record) VALUES('chat','busy',?,?,'assistant',?)",
+            (
+                (i, str(i), json.dumps({**row, "message_id": str(i)}))
+                for i in range(1, 100001)
+            ),
+        )
+        plan = list(
+            db.execute(
+                "EXPLAIN QUERY PLAN SELECT record FROM history_records WHERE kind='chat' AND stream=? AND role=? ORDER BY position DESC LIMIT 3",
+                ("busy", "assistant"),
+            )
+        )
+        assert any("history_roles" in part[-1] for part in plan)
+    reader = ChatTranscriptReader(project)
+    rows, cursor = reader.page("busy", {"assistant"}, "90000", 2)
+    assert [r["message_id"] for r in rows] == ["89998", "89999"] and cursor == "89998"
+
+
+def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
+    project, tmp_path
+):
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace:\n  id: stable-workplace\n", encoding="utf-8"
+    )
+    initialize(project, workplace)
+    history = History(workplace, "workplace")
+    accounting = WorkplaceAccounting.discover(project, workplace)
+    origin = accounting.ensure_identity()
+    legacy = accounting.legacy_database
+    SQLiteAccountingRepository(legacy)
+    with closing(sqlite3.connect(legacy)) as store, store:
+        store.execute(
+            "INSERT INTO source_cursors VALUES(?,?,?,?)",
+            (origin, "fixture", 9, '{"position":700}'),
+        )
+    host = host_for(project, workplace)
+    raw = target_for(host, "raw", "workplace").target
+    with RawHookJournal.connection(raw, writable=True) as store:
+        RawHookJournal._accept(
+            store,
+            raw,
+            {
+                "raw_event_id": "local1",
+                "raw_payload_hash": "hash",
+                "provider": "codex",
+                "adapter": "fixture",
+                "received_at": "2026-01-01",
+                "payload": "saved-body",
+            },
+            retain_raw=True,
+        )
+    registry = HostRegistry(workplace)
+    registry.selector.parent.mkdir(parents=True, exist_ok=True)
+    registry.selector.write_text(
+        json.dumps({"sessions": {}, "projects": []}), encoding="utf-8"
+    )
+    seed(
+        workplace / "runtime/agent-ledger/sessions.ndjson",
+        {"event": "agent.checked_in"},
+    )
+    seed(workplace / "runtime/events/events.ndjson", {"event_id": "workplace-resource"})
+    with pytest.raises(MaintenanceError, match="history_migration_required"):
+        history.append("operator", "", {"message": "later"})
+    assert migrate(history, apply=True, host=host)["native_records"] >= 3
+    assert migrate(history, apply=True, host=host)["status"] == "ready"
+    assert list(history.entries("ledger")) == [{"event": "agent.checked_in"}]
+    history.append("operator", "", {"message": "later"})
+    with history.connection() as store:
+        assert store.execute("PRAGMA database_list").fetchone()[2] == str(
+            HostRegistry(workplace).path
+        )
+        assert store.execute(
+            "SELECT revision,payload FROM source_cursors"
+        ).fetchone() == (9, '{"position":700}')
+        assert store.execute("SELECT COUNT(*) FROM receipts").fetchone() == (1,)
+        assert (
+            "saved-body"
+            not in store.execute("SELECT record FROM raw_events").fetchone()[0]
+        )
+        assert store.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    with RawHookJournal.connection(raw, storage_host=host) as store:
+        assert (
+            Path(store.execute("PRAGMA database_list").fetchone()[2])
+            == accounting.database
+        )
+    with pytest.raises(SchemaVersionError):
+        SQLiteAccountingRepository(legacy)
+    with closing(sqlite3.connect(raw)) as store:
+        assert store.execute("PRAGMA user_version").fetchone() == (2,)
+    accounting.service(create=False).repository.backup(tmp_path / "usage-copy.sqlite3")
+    with closing(sqlite3.connect(tmp_path / "usage-copy.sqlite3")) as copied:
+        assert copied.execute("SELECT COUNT(*) FROM source_cursors").fetchone() == (1,)
+        assert not copied.execute(
+            "SELECT name FROM sqlite_schema WHERE name IN ('receipts','history_records','host_projects')"
+        ).fetchall()
+    assert not list(History(project, "project").entries("ledger"))

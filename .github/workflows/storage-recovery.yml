@@ -72,6 +72,7 @@ jobs:
               'tests/execution_migration/test_fresh_native_sql.py',
               'tests/execution_migration/test_fresh_project_domains.py',
               'tests/execution_migration/test_project_database.py',
+              'tests/execution_migration/test_scoped_history.py',
               'tests/executions/test_host_registry.py',
               'tests/execution_migration/test_fresh_bootstrap_preflight.py',
               'tests/project_initialization',

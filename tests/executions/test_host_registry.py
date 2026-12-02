@@ -222,15 +222,18 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
     from processforge_core.agents.presence import AgentPresenceReader
     from processforge_core.chat.transcripts import ChatTranscriptReader
     from processforge_core.configuration import ConfigurationProvider, PFConfig
+    from processforge_core.history.migration import migrate
+    from processforge_core.history.store import History
     from processforge_core.project.configuration_inputs import configuration_operation
 
-    from .test_configuration_access import _qualified_transport_stores
+    from .test_configuration_access import _qualified_transport_stores, _sql_project
 
     driver, project, workplace = first_start_project
     other = project.parent / "neighbor"
     write_yaml_file(other / ".pf/process-forge.yaml", {"project": {"id": "neighbor"}})
     settings = ConfigurationProvider.pinned(PFConfig())
     storage = _qualified_transport_stores(project, workplace, settings)
+    _sql_project(project)
     session = "shared-provider-session"
     payload = {
         "hook_event_name": "UserPromptSubmit",
@@ -288,6 +291,7 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
     )
     with driver._worker_start_admission(project):
         pass
+    migrate(History(workplace, "workplace"), apply=True, host=storage)
     host.write_json(
         AgentPresenceReader(workplace).path("codex", session),
         {
@@ -317,20 +321,20 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
             flush()
     proof = kernel.result(raw_id)
     assert proof["routing_status"] == "conversation_flushed" and proof["capture_sha256"]
-    transcript = ChatTranscriptReader(project).path(session)
-    first = transcript.read_bytes()
-    assert json.loads(first)["message"]["content"] == payload["prompt"]
+    transcript = ChatTranscriptReader(project)
+    first = transcript.messages(session)
+    assert len(first) == 1 and first[0]["message"]["content"] == payload["prompt"]
 
     def unexpected(*args, **kwargs):
         pytest.fail("acknowledged message reached delivery")
 
     monkeypatch.setattr(host, "_conversation_messages", unexpected)
     assert flush()[0] == []
-    assert transcript.read_bytes() == first
+    assert transcript.messages(session) == first
     with ExecutionAdmission().workplace(workplace):
         assert registry.pending(key) == {}
         assert registry.pending(other_key) == queue[other_key]
-    assert not ChatTranscriptReader(other).path(session).exists()
+    assert ChatTranscriptReader(other).messages(session) == []
 
 
 def test_concurrent_processes_add_sessions_without_losing_registrations(

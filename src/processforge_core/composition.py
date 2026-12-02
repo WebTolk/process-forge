@@ -579,7 +579,9 @@ def build_storage_migration_host(
             from .executions.model import ExecutionError
 
             try:
-                journals = self.project_journals(context)
+                from .history.workplace import native_inventory
+
+                journals = self.project_journals(context) + native_inventory(context)
             except (
                 MaintenanceError,
                 DatabaseError,
@@ -593,7 +595,7 @@ def build_storage_migration_host(
             others = tuple(
                 t
                 for t in context.targets
-                if t.scope != "project" or t.kind not in {"events", "raw"}
+                if (t.scope, t.kind) not in {(row["scope"], row["kind"]) for row in journals}
             )
             report = super().inspect(replace(context, targets=others))
             report["targets"].extend(journals)
@@ -644,6 +646,12 @@ def build_storage_migration_host(
             from .maintenance.fresh_project import identity_access, owns_target
             from .maintenance.storage_migration import _slot, storage_owner_root
 
+            if target.scope == "workplace" and target.kind in {"raw","accounting"}:
+                from .history.workplace import native_inventory
+
+                for journal in native_inventory(context):
+                    if journal["kind"] == target.kind:
+                        return journal
             if target.scope == "project" and target.kind in {"events", "raw"}:
                 for journal in self.project_journals(context):
                     if journal["kind"] == target.kind:

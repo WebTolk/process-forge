@@ -10,9 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
-
+from processforge_subprocess import CommandResult, diagnostic_text
+from processforge_subprocess import run_command as run_processforge_command
+from smoke_hook_sqlite_support import workplace_records
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -42,8 +42,7 @@ def lease_files(workplace: Path) -> list[Path]:
 
 
 def ledger_text(workplace: Path) -> str:
-    path = workplace / "runtime" / "agent-ledger" / "sessions.ndjson"
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+    return json.dumps(workplace_records(workplace, "ledger"))
 
 
 def assert_no_agent_runs(project: Path, message: str) -> None:

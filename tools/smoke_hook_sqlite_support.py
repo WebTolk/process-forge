@@ -45,6 +45,55 @@ def events(project: Path) -> list[Any]:
         ]
 
 
+def history_records(database: Path, kind: str, stream: str | None = None) -> list[Any]:
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+        if not sql.execute("SELECT 1 FROM sqlite_schema WHERE name='history_records'").fetchone():
+            return []
+        rows = sql.execute(
+            "SELECT record FROM history_records WHERE kind=?" + (" AND stream=?" if stream is not None else "") + " ORDER BY seq",
+            (kind, stream) if stream is not None else (kind,),
+        )
+        return [json.loads(row[0]) for row in rows]
+
+
+def workplace_records(workplace: Path, kind: str) -> list[Any]:
+    return history_records(workplace / "runtime/pf-runtime-host/registry.sqlite3", kind)
+
+
+def authoring_fingerprint(root: Path, database: Path, *, include_transactions: bool = True) -> dict[str, str]:
+    """Compare all durable rows, including WAL commits; exclude only permitted rollback evidence."""
+    result = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or "authoring-transactions" in path.parts:
+            continue
+        if path in (Path(str(database) + "-wal"), Path(str(database) + "-shm")):
+            continue
+        key = path.relative_to(root).as_posix()
+        if path != database:
+            result[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+            continue
+        digest = hashlib.sha256()
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+            sql.execute("BEGIN")
+            for name, kind, definition in sql.execute("SELECT name,type,sql FROM sqlite_schema ORDER BY name"):
+                digest.update(repr((name, kind, definition)).encode())
+                if kind != "table":
+                    continue
+                predicate = ""
+                if not include_transactions:
+                    if name == "history_authoring_heads":
+                        continue
+                    if name == "history_records":
+                        predicate = " WHERE kind!='authoring_transaction'"
+                    elif name == "sqlite_sequence":
+                        predicate = " WHERE name!='history_records'"
+                quoted = '"' + name.replace('"','""') + '"'
+                for row in sql.execute("SELECT * FROM " + quoted + predicate):
+                    digest.update(repr(row).encode())
+        result[key] = digest.hexdigest()
+    return result
+
+
 def remove_event(project: Path, event_id: str) -> None:
     path = event_path(project)
     with closing(

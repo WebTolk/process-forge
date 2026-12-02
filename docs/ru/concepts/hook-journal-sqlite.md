@@ -49,26 +49,23 @@
 обещают физическое безопасное удаление. См.
 [настройки журналов](../../authoring/workplace-configuration.md#project-history-and-raw-hooks).
 
-## Другие хранилища проекта и workplace
+## Владельцы журналов и перенос истории
 
-Стадии Work, назначения и капсулы сохраняются в файлах
-проекта. Стандартный приёмник диагностики пишет в ротируемые JSONL-файлы в
-`.pf/runtime/diagnostics/`. [Хранилище исполнений](execution-storage.md) ·
-[Диагностика](diagnostics.md)
-
-Следующие потоки используют NDJSON.
-
-| Область | Файл | Назначение |
+| Владелец | База | Журналы |
 | --- | --- | --- |
-| Workplace | `runtime/events/events.ndjson` | События ресурсов и подготовки материалов |
-| Workplace | `runtime/agent-ledger/sessions.ndjson` | История сессий Agent Ledger |
-| Проект | `.pf/runtime/telemetry/<session-id>.ndjson` | Телеметрия сессии |
-| Проект | `.pf/runtime/chat/transcripts/session-<identity-digest>.ndjson` | Приватные сообщения разговора |
+| Проект | Выбранная проектная база, обычно `.pf/data/pf.sqlite3` | Запуски, события процесса, квитанции хуков, полные сообщения чата, телеметрия сессий, история авторинга, диагностика и вывод завершённых воркеров |
+| Рабочее место | `runtime/pf-runtime-host/registry.sqlite3` | Реестр проектов и сессий, Agent Ledger, события ресурсов, учёт использования, квитанции хуков без проекта, экспорт обучения, история авторинга, события оператора и вывод фонового Runtime |
 
-Чтение стенограмм поддерживает и прежние файлы с именем сессии. Не передавайте
-эти независимые потоки мигратору проектных журналов и не переименовывайте их
-в SQLite. См. [телеметрию](session-telemetry.md), [чат](chat-relay.md) и
-[ресурсы workplace](workplace-resources.md).
+В `history_records` поля `kind`, `stream` и `position` выбирают журнал в порядке записи. Учёт, события и квитанции используют свои таблицы. В `history_output` байты вывода упорядочены по смещению. Файлы попытки воркера остаются доступны по ссылкам в квитанции. Отдельно хранятся результаты явного экспорта и разрешённые PFConfig исходные тела провайдера.
+
+На действующей установке сначала выполните применимые миграции зарегистрированных баз, описанные ниже. Остановите запись и отдельно проверьте каждый уровень. Передайте абсолютные пути. Мигратор сохраняет проверенные копии и сведения для восстановления в `maintenance/history-v1` своего уровня. После прерывания используйте `--resume`.
+
+```bash
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --apply --offline-confirmed --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --apply --offline-confirmed --json
+```
 
 ## Обновление подключённого проекта
 

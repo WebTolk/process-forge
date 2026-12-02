@@ -99,9 +99,9 @@ def unified_layout(project: Path) -> bool:
 
 
 def journal_database(
-    host: StorageMigrationHost, path: Path, kind: str
+    host: StorageMigrationHost, path: Path, kind: str, *, context: StorageMigrationContext | None = None
 ) -> tuple[Database, str] | None:
-    context = host.context
+    context = context if context is not None else host.context
     selected = next((t for t in context.targets if t.target == path), None)
     if selected is None or selected.scope != "project" or selected.kind != kind:
         return None

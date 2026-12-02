@@ -189,9 +189,10 @@ def main():
             put(worker, {"status": "running"})
             assert post("/shutdown", guarded)[0] == 409 and not runtime.stop_event.is_set()
             put(worker, {"status": "completed"})
+            saved_selector = cache_path.read_bytes()
             cache_path.write_text("invalid")
             assert post("/shutdown", guarded)[0] == 409
-            put(cache_path, {"projects": [{"project_root": str(project)}], "sessions": {}})
+            cache_path.write_bytes(saved_selector)
             entered, release = threading.Event(), threading.Event()
             def slow_event(*args, **kwargs):
                 entered.set()
