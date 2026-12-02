@@ -404,7 +404,7 @@ def database(
     """Open the host-selected project namespace or an explicit legacy journal."""
     from .maintenance.contracts import MaintenanceError
     from .project.configuration_inputs import operation_storage_host
-    from .project_journals import journal_database, open_journal
+    from .project_journals import journal_database, open_journal, unified_layout
 
     path = Path(path)
     host = storage_host or operation_storage_host(path, writable=writable)
@@ -417,14 +417,19 @@ def database(
                 raise
             main = None
         if main is not None:
-            with open_journal(main, writable=writable) as connection:
+            db, store_id = main
+            with open_journal(
+                db, writable=writable, expected=(kind, store_id)
+            ) as connection:
                 yield connection
             return
     if host is None and not migrating and not path.is_file():
         # A logical alias is never permission to recreate an old physical journal.
         if len(path.parents) >= 3 and path.parent.parent.name == "runtime":
-            binding = path.parents[2] / "data/execution-storage.json"
-            if binding.is_file():
+            flow = path.parents[2]
+            if (flow / "data/execution-storage.json").is_file() and unified_layout(
+                flow.parent
+            ):
                 raise JournalError("storage_host_required")
 
     with adapter_identity_access(

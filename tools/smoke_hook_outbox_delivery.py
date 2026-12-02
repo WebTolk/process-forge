@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import yaml
 from processforge_subprocess import diagnostic_text, run_command
+from smoke_hook_sqlite_support import event_path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -126,7 +127,7 @@ def replay_gap(workplace: Path, project: Path) -> None:
     other = "Disabled Gap"
     configure(project, target, other)
     results = project / ".pf/runtime/hooks/results"
-    database = project / ".pf/runtime/events/events.sqlite3"
+    database = event_path(project)
     # Remove only the receipt volume from this disposable consumer. Reading a
     # missing receipt returns ENOENT; publishing it after the envelope fails.
     saved = results.with_name("saved-results")

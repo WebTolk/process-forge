@@ -65,6 +65,38 @@ class RawHookJournal:
         self.driver = driver
         self.storage_host = storage_host
 
+    def check_ingress_history(
+        self, path: Path, *, project_root: Path | None, workplace_root: Path
+    ) -> None:
+        from .project_journals import unified_layout
+
+        if (
+            project_root is not None
+            and (project_root / ".pf/data/execution-storage.json").is_file()
+            and unified_layout(project_root)
+        ):
+            if not any(
+                (root / "raw/v1").exists()
+                for root in (path.parent, workplace_root / "runtime/agent-events")
+            ):
+                return
+            with self.connection(
+                path, storage_host=self.storage_host, driver=self.driver
+            ) as db:
+                from .project_journals import is_project_database
+
+                if (
+                    is_project_database(db)
+                    and db.execute(
+                        "SELECT EXISTS(SELECT 1 FROM receipts) OR "
+                        "EXISTS(SELECT 1 FROM project_journal_imports WHERE table_name='plan')"
+                    ).fetchone()[0]
+                ):
+                    return
+        self.require_legacy_migration(
+            path, project_root=project_root, workplace_root=workplace_root
+        )
+
     @staticmethod
     def require_legacy_migration(
         path: Path, *, project_root: Path | None, workplace_root: Path

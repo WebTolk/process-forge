@@ -259,3 +259,14 @@ def test_native_ingress_uses_project_raw_override(project):
         "text": "second"
     }
     assert not (workplace / "runtime/agent-events/hooks.sqlite3").exists()
+
+
+def test_released_writers_remain_available_until_explicit_consolidation(project):
+    host = released_project(project, raw=False)
+    journal = ProcessEventJournal(storage_host=host)
+    path = target_for(host, "events").target
+    assert journal.count(path) == 260
+    assert journal.append(path, {"event_id": "before-cutover"})
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.get(path, "before-cutover") == {"event_id": "before-cutover"}
+    assert journal.count(path) == 261

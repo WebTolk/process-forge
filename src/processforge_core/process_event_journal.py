@@ -355,7 +355,12 @@ class ProcessEventJournal:
                     ).fetchone()[0]
                     rows = connection.execute(page, (0, through, limit)).fetchall()
                 if rows:
-                    set_metadata(connection, "dispatch_retry_after", str(rows[-1][0]))
+                    set_metadata(
+                        connection,
+                        "dispatch_retry_after",
+                        str(rows[-1][0]),
+                        domain="events",
+                    )
                     set_metadata(
                         connection,
                         "dispatch_retry_through",

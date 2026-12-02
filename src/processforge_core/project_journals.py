@@ -81,9 +81,26 @@ def bound_database(
     return host.service.execution_factory(context, main).database
 
 
+def unified_layout(project: Path) -> bool:
+    """A fresh receipt or a published migration selects the new write authority."""
+    from .maintenance.fresh_project import _receipt
+    from .project.metadata import ProjectMetadataReader
+
+    receipt = _receipt(project)
+    if receipt is not None and receipt["schema_version"] == 2:
+        return True
+    directory = (
+        ProjectMetadataReader(project).flow_root() / "maintenance/project-database-v1"
+    )
+    return (
+        _safe(directory / "plan.json").is_file()
+        or _safe(directory / "verified.json").is_file()
+    )
+
+
 def journal_database(
     host: StorageMigrationHost, path: Path, kind: str
-) -> Database | None:
+) -> tuple[Database, str] | None:
     context = host.context
     selected = next((t for t in context.targets if t.target == path), None)
     if selected is None or selected.scope != "project" or selected.kind != kind:
@@ -94,14 +111,30 @@ def journal_database(
     from .maintenance.fresh_project import _domain, _receipt
 
     assert context.project_root is not None
+    if not unified_layout(context.project_root):
+        return None
     receipt = _receipt(context.project_root)
     if receipt is not None:
         if receipt["state"] != "ready":
             raise MaintenanceError("execution_storage_not_ready")
         if receipt["workplace"] != str(context.workplace_root or ""):
             raise MaintenanceError("storage_fresh_target_conflict")
-        _domain(receipt, selected)
-    return bound_database(host, context, main)
+        expected = _domain(receipt, selected)["store_id"]
+    else:
+        from .project.metadata import ProjectMetadataReader
+
+        flow = ProjectMetadataReader(context.project_root).flow_root()
+        plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
+        if (
+            plan.get("project") != selected.owner_id
+            or plan.get("namespace") != PROJECT_JOURNALS.checksum
+        ):
+            raise MaintenanceError("project_journal_plan_conflict")
+        expected = _uuid(plan["sources"][kind]["store_id"])
+    database = bound_database(host, context, main)
+    if database is None:
+        raise MaintenanceError("execution_storage_not_ready")
+    return database, expected
 
 
 def inventory(
@@ -114,6 +147,8 @@ def inventory(
     from .project.metadata import ProjectMetadataReader
 
     assert context.project_root is not None
+    if not unified_layout(context.project_root):
+        return []
     flow = ProjectMetadataReader(context.project_root).flow_root()
     if (
         not (flow / "data/execution-storage.json").is_file()
@@ -161,7 +196,9 @@ def require_execution(connection: sqlite3.Connection, database: Database) -> Non
         raise MaintenanceError("execution_storage_not_ready")
 
 
-def require_domains(connection: sqlite3.Connection) -> None:
+def require_domains(
+    connection: sqlite3.Connection, expected: tuple[str, str] | None = None
+) -> None:
     rows = connection.execute(
         "SELECT kind,store_id FROM project_journal_domains ORDER BY kind"
     ).fetchall()
@@ -169,10 +206,14 @@ def require_domains(connection: sqlite3.Connection) -> None:
         raise MaintenanceError("project_journal_migration_required")
     for row in rows:
         _uuid(row[1])
+    if expected is not None and dict(rows).get(expected[0]) != expected[1]:
+        raise MaintenanceError("storage_identity_conflict")
 
 
 @contextmanager
-def open_journal(database: Database, *, writable: bool) -> Iterator[sqlite3.Connection]:
+def open_journal(
+    database: Database, *, writable: bool, expected: tuple[str, str] | None = None
+) -> Iterator[sqlite3.Connection]:
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
     with driver._admin(database.target, mode=mode, timeout_ms=10000) as db:
@@ -180,7 +221,7 @@ def open_journal(database: Database, *, writable: bool) -> Iterator[sqlite3.Conn
         state = _status(db, database.target.identity, (PROJECT_JOURNALS,))
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
-        require_domains(db)
+        require_domains(db, expected)
         db.row_factory = sqlite3.Row
         yield db
 

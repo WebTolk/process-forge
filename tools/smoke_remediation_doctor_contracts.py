@@ -207,7 +207,8 @@ def main() -> int:
             "Audit Process",
             "--apply",
         )
-        project_events = project / ".pf" / "runtime" / "events" / "events.sqlite3"
+        from smoke_hook_sqlite_support import event_path
+        project_events = event_path(project)
         events_before = bytes_if_exists(project_events)
         require_success(
             "process-doctor",

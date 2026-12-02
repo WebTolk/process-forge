@@ -70,7 +70,7 @@ and [workplace resources](workplace-resources.md).
 
 ## Upgrade an enrolled project
 
-Fresh onboarding creates the journal tables in the selected database. For an
+Fresh onboarding creates the journal tables in the selected database. A released project continues using its enrolled journal stores until the consolidation plan is published. For an
 existing project with UUID-bound event and hook stores, inspect the layout,
 quiesce its writers using the installation's normal procedure, then apply the
 offline migration. Supply the project's enrolled workplace if it has one.
