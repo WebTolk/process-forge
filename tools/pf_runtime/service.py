@@ -2063,6 +2063,9 @@ def command_status(args: argparse.Namespace, core: Any) -> int:
 
 def command_doctor(args: argparse.Namespace, core: Any) -> int:
     from processforge_core.composition import build_core_properties
+    from processforge_core.database import DatabaseError
+    from processforge_core.history.store import History
+    from processforge_core.maintenance.contracts import MaintenanceError
 
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     active, state = active_service(workplace_root, core)
@@ -2134,18 +2137,16 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
             "project handle cache readable",
         )
     )
-    from processforge_core.agents.registry import AgentWorkplaceRegistry
-
-    checks.append(
-        core.check(
-            "PASS"
-            if AgentWorkplaceRegistry()
-            .workplace_agent_ledger_path(workplace_root)
-            .parent.is_dir()
-            else "FAIL",
-            "Agent Ledger path accessible",
-        )
-    )
+    ledger = History(workplace_root, "workplace")
+    try:
+        with ledger.connection() as con:
+            if con is None:
+                checks.append(core.check("WARN", "Agent Ledger awaits database initialization"))
+            else:
+                ledger.next_position(con, "ledger", "")
+                checks.append(core.check("PASS", "Agent Ledger readable in workplace database"))
+    except (DatabaseError, MaintenanceError, ValueError, OSError):
+        checks.append(core.check("FAIL", "Agent Ledger unavailable in workplace database"))
     payload = status_payload(workplace_root, core)
     checks.append(
         core.check(

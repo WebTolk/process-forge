@@ -9,6 +9,7 @@ from typing import Any
 from processforge_core.common.ids import opaque_identity_digest, safe_id
 from processforge_core.common.ndjson import NdjsonReader
 from processforge_core.history.store import History
+from processforge_core.maintenance.contracts import MaintenanceError
 
 
 @dataclass(frozen=True)
@@ -28,9 +29,14 @@ class ChatTranscriptReader:
     def legacy_path(self, session_id: str) -> Path:
         return self.directory / f"{safe_id(session_id, 'session')}.ndjson"
 
+    def require_imported(self, session_id: str) -> None:
+        if self.path(session_id).exists() or self.legacy_path(session_id).exists():
+            raise MaintenanceError("history_migration_required")
+
     def messages(self, session_id: str) -> list[dict[str, Any]]:
         with History(self.project_root, "project").connection() as con:
             if con is not None:
+                self.require_imported(session_id)
                 rows = con.execute(
                     "SELECT record FROM history_records WHERE kind='chat' AND stream=? ORDER BY position",
                     (session_id,),
@@ -43,6 +49,7 @@ class ChatTranscriptReader:
     ) -> Iterator[dict[str, Any]]:
         with History(self.project_root, "project").connection() as con:
             if con is not None:
+                self.require_imported(session_id)
                 query = "SELECT record FROM history_records WHERE kind='chat' AND stream=? AND role='assistant' AND content_hash=?"
                 params = (session_id, opaque_identity_digest(content))
                 for row in con.execute(
@@ -77,6 +84,7 @@ class ChatTranscriptReader:
     ) -> tuple[list[dict[str, Any]], str | None]:
         with History(self.project_root, "project").connection() as con:
             if con is not None:
+                self.require_imported(session_id)
                 condition = "kind='chat' AND stream=?"
                 params: list[Any] = [session_id]
                 if roles:

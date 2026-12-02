@@ -222,12 +222,10 @@ def check_native_action_streams(workplace: Path, project: Path) -> None:
         json.loads(line) for line in failure.stderr.splitlines() if line.startswith("{")
     ]
     assert any(record["code"] == "runtime-driver.failed" for record in records), failure
-    logs = processforge.diagnostics.log_files(project / ".pf/runtime/diagnostics")
-    assert any(
-        json.loads(line).get("code") == "runtime-driver.failed"
-        for path in logs
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ), logs
+    from smoke_hook_sqlite_support import event_path, history_records
+
+    logged = history_records(event_path(project), "diagnostics")
+    assert any(row["code"] == "runtime-driver.failed" for row in logged), logged
     print("PASS: native actions retain separate values and the process streams", flush=True)
 
 

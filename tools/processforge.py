@@ -11714,6 +11714,7 @@ def _worker_storage_errors(
             MaintenanceError,
             ExecutorError,
         ) as error:
+            diagnostics.refuse_project_write()
             command_output(args).write("FAIL: " + error.code)
             return 1
 
@@ -11995,6 +11996,7 @@ def _finalize_worker_scratch(
         return True
     except (OSError, ValueError, KeyError, TypeError) as error:
         # Keep durable attempt evidence and never obscure its original exit outcome.
+        diagnostics.refuse_project_write()
         output.write("FAIL: temporary_cleanup_blocked:" + type(error).__name__)
         return False
 
@@ -12675,6 +12677,7 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
                 continue
         raise ExecutionError("execution_identity_conflict")
     except (ExecutionError, DatabaseError, ExecutorError, MaintenanceError) as exc:
+        diagnostics.refuse_project_write()
         output.write("FAIL: " + exc.code)
         return 1
 

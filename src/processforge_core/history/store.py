@@ -38,6 +38,7 @@ _DDL = (
     "CREATE TABLE history_output_files(path TEXT PRIMARY KEY, digest TEXT NOT NULL, bytes INTEGER NOT NULL)",
     "CREATE TABLE history_sources(path TEXT PRIMARY KEY, digest TEXT NOT NULL, bytes INTEGER NOT NULL, records INTEGER NOT NULL)",
     "CREATE TABLE history_source_lines(path TEXT NOT NULL, line INTEGER NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(path,line))",
+    "CREATE INDEX history_source_entry ON history_source_lines(seq)",
 )
 SCHEMA = SchemaDefinition(
     "scoped_history",
@@ -80,7 +81,8 @@ class History:
                     if registry.witness.exists() or registry.path.exists():
                         raise MaintenanceError("history_workplace_registry_incomplete")
                     return None
-                identity = registry.ensure()
+                with ExecutionAdmission().workplace(self.root):
+                    identity = registry.ensure()
             for suffix in ("-wal", "-shm", "-journal"):
                 registry._safe(Path(str(registry.path) + suffix))
             selected = registry._database(registry.path, identity)

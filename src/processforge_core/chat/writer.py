@@ -13,6 +13,7 @@ from ..common.ids import opaque_identity_digest
 from ..common.paths import rel
 from ..history.store import History
 from .export import ChatExportService
+from .transcripts import ChatTranscriptReader
 
 
 class ChatTranscriptWriter:
@@ -50,6 +51,7 @@ class ChatTranscriptWriter:
         text, redaction = self.exports.redact_chat_content(content)
         with history.connection(write=True) as con:
             assert con is not None
+            ChatTranscriptReader(project_root).require_imported(session_id)
             database = Path(con.execute("PRAGMA database_list").fetchone()[2])
             path = rel(database, project_root)
             existing = history.find(con, "chat", session_id, key)
@@ -85,20 +87,29 @@ class ChatTranscriptWriter:
                 )
             else:
                 position, record = existing
+                if (
+                    event_id is None
+                    and con.execute(
+                        "SELECT 1 FROM history_records r JOIN history_source_lines s ON s.seq=r.seq "
+                        "WHERE r.kind='chat' AND r.stream=? AND r.item_id=? LIMIT 1",
+                        (session_id, key),
+                    ).fetchone()
+                ):
+                    return database, record, {}
         body = record["message"]
+        redaction = body.get("redaction", "none")
         message = {
             "role": body["role"],
-            "content_hash": body["content_hash"],
-            "redaction": body["redaction"],
+            "content_hash": body.get("content_hash")
+            or "sha256:" + opaque_identity_digest(body["content"]),
+            "redaction": redaction,
             "content_ref": {"path": path, "line": position, "message_id": key},
             "content_mode": "metadata_only",
         }
         if include_event_content:
             message.update(
                 content=body["content"],
-                content_mode="full"
-                if body["redaction"] == "none"
-                else body["redaction"],
+                content_mode="full" if redaction == "none" else redaction,
             )
         event = self.events.emit_process_event(
             project_root,
@@ -113,7 +124,10 @@ class ChatTranscriptWriter:
             data={
                 "session_id": session_id,
                 "message_id": key,
-                "participant": record["participant"],
+                "participant": record.get("participant")
+                or self.exports.chat_participant(
+                    participant_id, participant_role, participant_type
+                ),
                 "message": message,
             },
             event_id=event_id

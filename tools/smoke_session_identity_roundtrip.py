@@ -307,6 +307,11 @@ def main() -> int:
         old_record = {"message_id": "legacy-message", "session_id": "Legacy/Session", "message": {"role": "assistant", "content": "legacy content"}}
         foreign_record = {"message_id": "foreign-message", "session_id": "legacy-session", "message": {"role": "assistant", "content": "foreign content"}}
         old_chat.write_text(json.dumps(old_record)+"\n"+json.dumps(foreign_record)+"\n", encoding="utf-8")
+        from processforge_core.history.migration import migrate
+        from processforge_core.history.store import History
+
+        migrate(History(project, "project", workplace), apply=True)
+        assert core.load_chat_messages(project, "legacy-session") == [foreign_record]
         ChatTranscriptWriter().append_chat_message(project, session_id="Legacy/Session", participant_id="fixture", participant_role="worker", message_role="assistant", content="new content")
         history = core.load_chat_messages(project, "Legacy/Session")
         assert [item["message"]["content"] for item in history] == ["legacy content", "new content"], history
