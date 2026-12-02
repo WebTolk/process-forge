@@ -639,7 +639,8 @@ class StdioBridgeTest(unittest.TestCase):
         state = json.loads(state_path.read_bytes())
         work = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(work["action"], "created_new", work)
-        journal = project / ".pf/runtime/events/events.sqlite3"
+        storage = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
+        journal = project / ".pf" / storage["target_relative_path"]
         started_events = self.assert_work_started(journal, work["run_id"])
         repeated = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(repeated["run_id"], work["run_id"])

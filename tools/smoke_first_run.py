@@ -107,7 +107,7 @@ def main() -> int:
             ".pf/artifacts/project-onboarding-report.md",
             ".pf/reviews/project-onboarding-review.md",
             ".pf/handoffs/project-ready-handoff.md",
-            ".pf/runtime/events/events.sqlite3",
+            ".pf/data/pf.sqlite3",
         ]:
             assert_file(project / rel_path)
         assert_no_public_absolute_paths(project)

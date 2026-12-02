@@ -20,6 +20,7 @@ import pytest
 import smoke_long_lived_runtime as runtime
 import smoke_worker_run_shell as worker
 from pf_runtime.service import http_json
+from smoke_hook_sqlite_support import event_path
 
 from processforge_core.agents.hook_outbox import delivery_key
 from processforge_core.agents.process_events import ProcessEventRecorder
@@ -282,13 +283,12 @@ def onboard(project: Path, workplace: Path) -> None:
 
 
 @pytest.mark.parametrize("busy_resource", ["journal", "main"])
-def test_event_waits_for_project_reader_outside_workplace_admission(
+def test_event_coexists_with_wal_reader_and_waits_outside_workplace_for_exclusive_lock(
     tmp_path, monkeypatch, busy_resource
 ):
     from pf_runtime import host
 
     from processforge_core.database import SQLiteDriver
-    from processforge_core.maintenance import project_event_maintenance
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     project, workplace = tmp_path / "fresh", tmp_path / "workplace"
@@ -319,7 +319,6 @@ def test_event_waits_for_project_reader_outside_workplace_admission(
         threading.Event(),
     )
     original_derive = host._ingest_derived_event
-    original_lock = project_event_maintenance.registry_file_lock
     original_connect = SQLiteDriver._connect
     main_path = project / ".pf/data/pf.sqlite3"
 
@@ -333,22 +332,12 @@ def test_event_waits_for_project_reader_outside_workplace_admission(
         assert reading.wait(10)
         return original_derive(*args, **kwargs)
 
-    def observe_lock(path, *, on_contention=None, **kwargs):
-        def observe():
-            contended.set()
-            if on_contention is not None:
-                on_contention()
-
-        return original_lock(path, on_contention=observe, **kwargs)
-
     monkeypatch.setattr(host, "_ingest_derived_event", derive)
-    if busy_resource == "journal":
-        monkeypatch.setattr(
-            project_event_maintenance, "registry_file_lock", observe_lock
-        )
-    else:
-        monkeypatch.setattr(SQLiteDriver, "_connect", observe_connect)
-    pin = slot(project)
+    monkeypatch.setattr(SQLiteDriver, "_connect", observe_connect)
+    with closing(sqlite3.connect(main_path)) as db:
+        pin = db.execute(
+            "SELECT store_id FROM project_journal_domains WHERE kind='events'"
+        ).fetchone()
     with ThreadPoolExecutor(max_workers=1) as pool:
         result = pool.submit(
             host.ingest_event,
@@ -359,10 +348,15 @@ def test_event_waits_for_project_reader_outside_workplace_admission(
         assert before_write.wait(10)
         with ExitStack() as held:
             if busy_resource == "journal":
-                held.enter_context(
-                    journal.connection(
-                        path, driver=journal.driver, storage_host=journal.storage_host
-                    )
+                db = held.enter_context(
+                    journal.connection(path, storage_host=journal.storage_host)
+                )
+                db.execute("BEGIN")
+                count = db.execute("SELECT COUNT(*) FROM admissions").fetchone()[0]
+                reading.set()
+                assert result.result(timeout=10)["duplicate"] is False
+                assert (
+                    db.execute("SELECT COUNT(*) FROM admissions").fetchone()[0] == count
                 )
             else:
                 db = held.enter_context(closing(sqlite3.connect(main_path)))
@@ -370,14 +364,20 @@ def test_event_waits_for_project_reader_outside_workplace_admission(
                     "exclusive",
                 )
                 db.execute("BEGIN EXCLUSIVE")
-            reading.set()
-            assert contended.wait(10)
-            with ExecutionAdmission().workplace(
-                workplace, deadline=time.monotonic() + 5
-            ):
-                assert not result.done()
+                reading.set()
+                assert contended.wait(10)
+                with ExecutionAdmission().workplace(
+                    workplace, deadline=time.monotonic() + 5
+                ):
+                    assert not result.done()
         assert result.result(timeout=10)["duplicate"] is False
-    assert slot(project) == pin
+    with closing(sqlite3.connect(main_path)) as db:
+        assert (
+            db.execute(
+                "SELECT store_id FROM project_journal_domains WHERE kind='events'"
+            ).fetchone()
+            == pin
+        )
     assert journal.get(path, "evt_contended") is not None
     assert (
         host.ingest_event(
@@ -724,7 +724,9 @@ def test_project_migration_preserves_running_runtime_and_sibling_work(tmp_path: 
             (project, {**original, after_ready: reopened}),
             (sibling, observed),
         ):
-            with closing(sqlite3.connect(root / EVENT_PATH)) as sql:
+            with closing(
+                sqlite3.connect(event_path(root).as_uri() + "?mode=ro", uri=True)
+            ) as sql:
                 rows = sql.execute(
                     "SELECT event_id, record FROM events WHERE event_type IN (?, ?)",
                     ("fixture.old", EVENT_TYPE),

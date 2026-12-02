@@ -315,9 +315,12 @@ search_inode = targets['search'].target.stat().st_ino if phase != 'create' else 
 local_search.rebuild_index(project, {}, storage_host=host)
 if search_inode is not None:
     assert targets['search'].target.stat().st_ino == search_inode
-for kind in ('events', 'raw', 'search'):
-    slot = _slot(project / '.pf', targets[kind])
-    assert slot['state'] == 'ready' and slot['store_id'] == expected[kind]
+for kind, journal in (('events', ProcessEventJournal), ('raw', RawHookJournal)):
+    assert not targets[kind].target.exists()
+    with journal.connection(targets[kind].target, storage_host=host) as db:
+        assert db.execute('SELECT store_id FROM project_journal_domains WHERE kind=?', (kind,)).fetchone()[0] == expected[kind]
+slot = _slot(project / '.pf', targets['search'])
+assert slot['state'] == 'ready' and slot['store_id'] == expected['search']
 assert (project / '.pf/data/execution-storage.json').read_bytes() == binding
 assert fresh._receipt(project) == receipt
 print(json.dumps({'domains': expected, 'binding': json.loads(binding)}, sort_keys=True))

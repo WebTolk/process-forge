@@ -354,12 +354,12 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         assert summary["project_id"] == admitted[1]["project_id"]
         assert set(summary) == {"project_id", "event_id", "event_type", "time"}
         bad = projects[0]
-        pin = bad / ".pf/data/storage-identities.json"
+        pin = bad / ".pf/maintenance/project-initialization.json"
         pins = json.loads(pin.read_text(encoding="utf-8"))
-        event_slot = next(slot for slot in pins["slots"] if slot["kind"] == "events")
+        event_slot = next(slot for slot in pins["domains"] if slot["kind"] == "events")
         event_slot["store_id"] = "f" * 32
         pin.write_text(json.dumps(pins), encoding="utf-8")
-        journal = bad / ".pf/runtime/events/events.sqlite3"
+        journal = bad / ".pf/data/pf.sqlite3"
         before = (journal.read_bytes(), pin.read_bytes())
         refused = json.loads(
             pf("runtime", "status", "--workplace", str(workplace), "--json")

@@ -270,7 +270,18 @@ class JournalMaintenanceService:
         _safe_path(flow)
         event_path = flow / "runtime/events/events.sqlite3"
         raw_path = flow / "runtime/agent-events/hooks.sqlite3"
-        for path in (event_path, raw_path):
+        from ..project_journals import journal_database, unified_layout
+
+        physical = {event_path: event_path, raw_path: raw_path}
+        if unified_layout(project):
+            if self.storage_host is None:
+                raise MaintenanceError("storage_host_required")
+            for kind, path in (("events", event_path), ("raw", raw_path)):
+                selected = journal_database(self.storage_host, path, kind)
+                if selected is None:
+                    raise MaintenanceError("storage_target_invalid")
+                physical[path] = selected[0].target.path
+        for path in physical.values():
             _database_identity(path)
         operation: Path | None = None
         if apply:
@@ -322,16 +333,18 @@ class JournalMaintenanceService:
                 _evidence(operation, "result", report)
                 return report
 
-            destinations = self._backups(event_path, raw_path, operation, report)
+            destinations = self._backups(
+                physical[event_path], physical[raw_path], operation, report
+            )
             _evidence(operation, "backups", report)
             # Backup waits may have allowed a legacy writer to change a source.
             self._unchanged(project, workplace, flow, sources, report)
             self._same_destinations(destinations)
             for owner, path in ((events, event_path), (raw, raw_path)):
-                if _database_identity(path) != destinations[path]:
+                if _database_identity(physical[path]) != destinations[physical[path]]:
                     raise MaintenanceError("migration_destination_changed")
                 # Initialization may commit a barrier before context exit fails.
-                barriers.append((owner, path, destinations[path]))
+                barriers.append((owner, path, destinations[physical[path]]))
                 with owner.connection(
                     path,
                     writable=True,
@@ -339,10 +352,15 @@ class JournalMaintenanceService:
                     driver=owner.driver,
                     storage_host=owner.storage_host,
                 ) as connection:
-                    destinations[path] = _database_identity(path)
-                    barriers[-1] = (owner, path, destinations[path])
+                    destinations[physical[path]] = _database_identity(physical[path])
+                    barriers[-1] = (owner, path, destinations[physical[path]])
                     with transaction(connection):
-                        set_metadata(connection, "migration_state", "importing")
+                        set_metadata(
+                            connection,
+                            "migration_state",
+                            "importing",
+                            domain="events" if owner is events else "raw",
+                        )
             report["migration_state"] = "importing"
             before = self._statistics(events, raw, event_path, raw_path)
             report["before_counts"] = before
@@ -391,7 +409,7 @@ class JournalMaintenanceService:
                         if kind == "events":
                             self._verify_event(connection, record)
                         else:
-                            self._verify_raw(connection, record)
+                            self._verify_raw(connection, record, raw_path)
             self._same_scan(report, replay)
             self._same_destinations(destinations)
             after = self._statistics(events, raw, event_path, raw_path)
@@ -415,6 +433,7 @@ class JournalMaintenanceService:
                             connection,
                             "legacy_source_manifest",
                             json.dumps(report["sources"], sort_keys=True),
+                            domain="events" if owner is events else "raw",
                         )
             report["stored_counts"] = after
             report["verification"] = {
@@ -439,8 +458,18 @@ class JournalMaintenanceService:
                     path, driver=owner.driver, storage_host=owner.storage_host
                 ) as connection:
                     if (
-                        metadata(connection, "migration_state") != "ready"
-                        or metadata(connection, "legacy_imported") != "1"
+                        metadata(
+                            connection,
+                            "migration_state",
+                            domain="events" if owner is events else "raw",
+                        )
+                        != "ready"
+                        or metadata(
+                            connection,
+                            "legacy_imported",
+                            domain="events" if owner is events else "raw",
+                        )
+                        != "1"
                     ):
                         raise MaintenanceError("migration_state_mismatch")
             self._unchanged(project, workplace, flow, sources, report)
@@ -461,7 +490,7 @@ class JournalMaintenanceService:
             states: JsonObject = {}
             for owner, path, identity in barriers:
                 try:
-                    current = _database_identity(path)
+                    current = _database_identity(physical[path])
                     if current is None:
                         states[path.name] = "missing"
                         continue
@@ -475,7 +504,12 @@ class JournalMaintenanceService:
                         storage_host=owner.storage_host,
                     ) as connection:
                         with transaction(connection):
-                            set_metadata(connection, "migration_state", "importing")
+                            set_metadata(
+                                connection,
+                                "migration_state",
+                                "importing",
+                                domain="events" if owner is events else "raw",
+                            )
                     states[path.name] = "importing"
                 except (
                     MaintenanceError,
@@ -516,7 +550,12 @@ class JournalMaintenanceService:
             raise MaintenanceError("migration_evidence_required")
         (operation / "backups").mkdir()
         identities = {}
-        for kind, path in (("events", event_path), ("raw", raw_path)):
+        stores = (
+            (("project_main", event_path),)
+            if event_path == raw_path
+            else (("events", event_path), ("raw", raw_path))
+        )
+        for kind, path in stores:
             identities[path] = _database_identity(path)
             if identities[path] is None:
                 report["backups"].append(
@@ -693,7 +732,9 @@ class JournalMaintenanceService:
             raise MaintenanceError("migration_record_mismatch")
 
     @staticmethod
-    def _verify_raw(connection: sqlite3.Connection, record: JsonObject) -> None:
+    def _verify_raw(
+        connection: sqlite3.Connection, record: JsonObject, path: Path
+    ) -> None:
         from pf_runtime.raw_ingress_kernel import raw_payload_hash
 
         row = connection.execute(
@@ -704,7 +745,9 @@ class JournalMaintenanceService:
         ).fetchone()
         if row is None or row["raw_payload_hash"] != record["raw_payload_hash"]:
             raise MaintenanceError("migration_record_mismatch")
-        stored = json.loads(row["record"])
+        from ..project_journals import read_payload
+
+        stored = json.loads(read_payload(path, row["record"]))
         # Dedup is based on ID/payload, not received_at or other observation data.
         if (
             not isinstance(stored, dict)
@@ -751,10 +794,11 @@ class JournalMaintenanceService:
                 count, unique = connection.execute(query).fetchone()
                 if (
                     count != unique
-                    or int(metadata(connection, "history_count") or 0) != count
+                    or int(metadata(connection, "history_count", domain=kind) or 0)
+                    != count
                 ):
                     raise MaintenanceError("migration_count_mismatch")
-                if metadata(connection, "migration_state") != "importing":
+                if metadata(connection, "migration_state", domain=kind) != "importing":
                     raise MaintenanceError("migration_state_mismatch")
                 counts[kind] = count
         return counts

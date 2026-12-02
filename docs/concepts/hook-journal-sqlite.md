@@ -4,12 +4,17 @@ Project journals preserve hook acceptance and the facts used by Work checks.
 They are private operational data, separate from public artifacts and reports.
 Use the [requirements](../requirements.md) for supported SQLite and storage.
 
-The project’s event and hook journals occupy two private SQLite files.
+The `project_main` profile selects the accounting database, normally
+`.pf/data/pf.sqlite3`. Worker executions, normalized events, dispatch queues and
+native hook receipts share that database. The events and raw journals keep
+distinct logical UUIDs, history counters and public cursor sequences.
 
-| File | Owner and purpose |
-| --- | --- |
-| `.pf/runtime/events/events.sqlite3` | `ProcessEventJournal`: unique admissions, optional normalized history, pending hook dispatch, latest verification facts |
-| `.pf/runtime/agent-events/hooks.sqlite3` | `RawHookJournal`: native identities, optional raw payloads, pending native input, processing result and quarantine |
+With effective `logging.raw_hooks: true`, retained provider envelopes and
+quarantine bodies are stored by SHA-256 under
+`.pf/runtime/agent-events/raw-archive/`. Include this directory when backing
+up a project with archived hooks. With archiving disabled, admission keeps the
+input required for replay until processing completes. An explicit project
+setting overrides the workplace setting.
 
 Connections are operation-local, use WAL, explicit write transactions,
 `synchronous=FULL` and a bounded busy timeout. SQLite serializes writers; this
@@ -44,8 +49,7 @@ See [configuration](../authoring/workplace-configuration.md#project-history-and-
 
 ## Other project and workplace storage
 
-Worker execution state has a separate SQL store, by default
-`.pf/data/pf.sqlite3`. Work stages, assignments and capsules remain in project
+Work stages, assignments and capsules remain in project
 files. The default diagnostic sink writes rotating JSONL in
 `.pf/runtime/diagnostics/`. [Execution storage](execution-storage.md) ·
 [Diagnostics](diagnostics.md)
@@ -63,6 +67,24 @@ Transcript reads also support the legacy session-named files. Do not feed
 these independent streams into the project journal migrator or rename them to
 SQLite. See [session telemetry](session-telemetry.md), [chat relay](chat-relay.md)
 and [workplace resources](workplace-resources.md).
+
+## Upgrade an enrolled project
+
+Fresh onboarding creates the journal tables in the selected database. A released project continues using its enrolled journal stores until the consolidation plan is published. For an
+existing project with UUID-bound event and hook stores, inspect the layout,
+quiesce its writers using the installation's normal procedure, then apply the
+offline migration. Supply the project's enrolled workplace if it has one.
+
+```sh
+python -B tools/migrate-storage.py --project-database --inspect --project-root <project> --workplace-root <workplace> --json
+python -B tools/migrate-storage.py --project-database --apply --offline-confirmed --project-root <project> --workplace-root <workplace> --json
+```
+
+An interrupted import resumes with `--resume --offline-confirmed`. The command
+verifies backups, source rows, sequence floors and archived bodies before
+publishing both journals together. Originals and migration evidence are kept
+under the project's private state. For older file journals, import and qualify
+the historical stores before consolidating them.
 
 ## Temporary file migrator
 

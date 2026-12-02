@@ -58,7 +58,7 @@ def create_project_storage_root(project: Path) -> bool:
         (
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "creation_id": uuid4().hex,
                     "root_identity": _physical(flow),
                     "state": "pending",
@@ -92,7 +92,7 @@ def _receipt(project: Path) -> dict[str, Any] | None:
             "domains",
         }
         or type(value["schema_version"]) is not int
-        or value["schema_version"] != 1
+        or value["schema_version"] not in (1, 2)
         or not isinstance(value["state"], str)
         or value["state"] not in {"pending", "ready"}
         or not isinstance(value["root_identity"], list)
@@ -335,6 +335,8 @@ def _domain_identity(
     root = ProjectMetadataReader(context.project_root).flow_root()
     if _selected(host, target) != document:
         raise MaintenanceError("storage_fresh_target_conflict")
+    if document["schema_version"] == 2 and target.kind in {"events", "raw"}:
+        raise MaintenanceError("project_journal_unified")
     item = _domain(document, target)
     store_id = item["store_id"]
     checksum = _hash({"creation_id": document["creation_id"], "domain": item})
@@ -409,7 +411,7 @@ def ordinary_identity_access(
 def initialize_project_storage(
     project: Path, workplace: Path | None, *, configuration: ConfigurationProvider
 ) -> bool:
-    """Complete only an explicitly created project; raw/search remain lazy."""
+    """Complete the receipt's SQL layout and leave the search cache lazy."""
     from ..composition import build_storage_migration_host
     from ..executions.composition import (
         _fresh_initialization,
@@ -486,10 +488,22 @@ def initialize_project_storage(
             is None
         ):
             raise MaintenanceError("execution_storage_not_ready")
-        for target in targets:
-            if target.kind == "events":
-                with identity_access(host, target):
-                    pass
+        if document["schema_version"] == 2:
+            from ..project_journals import initialize_fresh_domains
+
+            if any(t.target.exists() for t in targets if t.kind in {"events", "raw"}):
+                raise MaintenanceError("storage_existing_target")
+            ids: dict[str, str] = {
+                t.kind: _domain(document, t)["store_id"]
+                for t in targets
+                if t.kind in {"events", "raw"}
+            }
+            initialize_fresh_domains(host, ids, create=document["state"] == "pending")
+        elif document["state"] != "ready":
+            for target in targets:
+                if target.kind == "events":
+                    with identity_access(host, target):
+                        pass
         if document["state"] != "ready":
             document["state"] = "ready"
             _atomic(flow / RECEIPT, document)

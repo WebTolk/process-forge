@@ -55,4 +55,9 @@ def _ensure_execution_storage_ready(
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise MaintenanceError("project_identity_required")
         raise MaintenanceError("storage_migration_required")
+    from ..project_journals import open_journal, unified_layout
+
+    if unified_layout(project_root):
+        with open_journal(route.repository.database, writable=False):
+            pass
     return None, pinned

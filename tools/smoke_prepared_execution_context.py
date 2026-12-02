@@ -245,8 +245,6 @@ def event_rows(project: Path, workplace: Path) -> list[dict[str, Any]]:
     from processforge_core.work.consistency import RunTaskInputReader
 
     path = RunTaskInputReader().event_runtime_paths(project)[0]
-    if not path.is_file():
-        return []
     with configuration_operation(project, workplace):
         return [row for _sequence, row, _error in core.iter_process_events(path)]
 

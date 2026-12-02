@@ -29,6 +29,22 @@ jobs:
           python-version: '3.11'
       - name: Install runtime and pinned test dependencies
         run: python -m pip install -r requirements.txt pytest==9.1.1
+      - name: Upgrade a published project database
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          scratch = Path(".pf/tmp/released-project-database").resolve()
+          scratch.mkdir(parents=True)
+          archive = scratch / "processforge-1.3.1.zip"
+          subprocess.run(["gh", "release", "download", "v1.3.1", "--repo", "WebTolk/process-forge",
+                          "--pattern", archive.name, "--dir", str(scratch)], check=True, timeout=90)
+          subprocess.run([sys.executable, "-B", "tests/execution_migration/qualify_project_database.py",
+                          "--archive", str(archive), "--scratch", str(scratch / "qualification")], check=True)
       - name: Qualify supported storage paths and recovery
         shell: python
         run: |
@@ -55,6 +71,7 @@ jobs:
               'tests/execution_migration/test_physical_storage_paths.py',
               'tests/execution_migration/test_fresh_native_sql.py',
               'tests/execution_migration/test_fresh_project_domains.py',
+              'tests/execution_migration/test_project_database.py',
               'tests/execution_migration/test_fresh_bootstrap_preflight.py',
               'tests/project_initialization',
               'tests/execution_migration/test_required_write_readiness.py',
