@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,6 +24,7 @@ from processforge_core.prepared import input as prepared_input
 from processforge_core.runtime.drivers import RuntimeDriverDefinitionPolicy
 from processforge_core.runtime.execution_admission import ExecutionAdmission
 
+from .test_admission import measure_host_reads, seed_legacy_host_state
 from .test_lifecycle import _forbid_legacy_effects
 from .test_lifecycle import sql_cli_fixture as sql_cli_fixture
 from .test_repository import isolated_path as isolated_path
@@ -302,3 +304,57 @@ def test_actual_start_waits_for_heavy_planner_without_holding_workplace_gate(
     assert not failures, failures
     assert start_results == ([1] if stopping else [0])
     assert len(registered) == (0 if stopping else 1)
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["known", "new"])
+def test_native_worker_start_recovers_large_legacy_host_state(
+    sql_cli_fixture: Any, known: bool
+) -> None:
+    root, repository, args, _driver = sql_cli_fixture
+    workplace = root / "wp"
+    manifest = workplace / "workplace.yaml"
+    write_yaml_file(manifest, {"schema_version": 1})
+    write_yaml_file(
+        root / ".pf/process-forge.local.yaml",
+        {"workplace": {"manifest": str(manifest)}},
+    )
+    assert core.command_worker_run_prepare(args) == 0
+    path, routes = seed_legacy_host_state(
+        core, root, workplace, 6 * 1024**2, known=known
+    )
+    initial_size = path.stat().st_size
+    assert initial_size > 4 * 1024**2
+    started = time.perf_counter()
+    with measure_host_reads(path, root, workplace) as reads:
+        result = core.command_worker_run_start(args)
+    print(
+        f"native worker known={known} input={initial_size} result={result} "
+        f"locked_reads={[count for count, _elapsed in reads]} "
+        f"read_ms={sum(elapsed for _count, elapsed in reads) * 1000:.2f} "
+        f"worker_ms={(time.perf_counter() - started) * 1000:.2f}"
+    )
+    assert result == 0
+    assert 0 < sum(count for count, _elapsed in reads) <= initial_size + 256 * 1024
+    finished = repository.load_latest("run", "task")
+    assert finished.phase == "absent" and finished.outcome == "completed"
+    assert (root / ".pf/artifacts/report.md").read_text() == "# fixture result"
+    state = core.load_agent_run_state(root, "run", "task")
+    attempt = (root / state["prepared_input"]["path"]).parent
+    native = json.loads((attempt / "native-tree.json").read_bytes())
+    assert native["pid"] > 0 and native["birth_id"]
+    assert native["identity"] == {"run_id": "run", "task_id": "task", "attempt": 1}
+    published = host.load_state(workplace)
+    assert all(route in published["projects"] for route in routes)
+    assert len(published["projects"]) == 2 and len(published["sessions"]) == 128
+    compact = path.read_bytes()
+    started = time.perf_counter()
+    with measure_host_reads(path, root, workplace) as repeated:
+        with core._worker_start_admission(root):
+            assert ExecutionAdmission.held(root, workplace)
+    assert [count for count, _elapsed in repeated] == [len(compact)]
+    assert path.read_bytes() == compact
+    print(
+        f"native repeat known={known} locked_bytes={len(compact)} "
+        f"read_ms={repeated[0][1] * 1000:.2f} "
+        f"admission_ms={(time.perf_counter() - started) * 1000:.2f}"
+    )

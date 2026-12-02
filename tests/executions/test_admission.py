@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import errno
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -14,7 +16,7 @@ from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import mock_open
+from unittest.mock import mock_open, patch
 
 import pytest
 
@@ -862,6 +864,564 @@ def first_start_project(
     return core, project, workplace
 
 
+def seed_legacy_host_state(
+    core: ModuleType, project: Path, workplace: Path, size: int, *, known: bool
+) -> tuple[Path, list[dict[str, Any]]]:
+    from pf_runtime import host
+
+    from processforge_core.common.yaml_io import write_yaml_file
+
+    other = workplace.parent / "other"
+    write_yaml_file(other / ".pf/process-forge.yaml", {"project": {"id": "other"}})
+    routes = [host.route_project(str(other), workplace, core)]
+    if known:
+        routes.append(host.route_project(str(project), workplace, core))
+    entry = {
+        "cache_only": True,
+        "agent_id": "fixture",
+        "project_id": "other",
+        "project_root": str(other),
+        "last_seen_at": "2026-11-27T12:16:07+00:00",
+    }
+    sample = {"session-000000": {**entry, "session_id": "session-000000"}}
+    row_bytes = len(json.dumps(sample, separators=(",", ":")).encode("utf-8")) - 1
+    names = (f"session-{index:06d}" for index in range(size // row_bytes or 8))
+    document = {
+        "schema_version": 2,
+        "runtime_protocol_version": host.RUNTIME_PROTOCOL_VERSION,
+        "status": "lazy",
+        "projects": routes,
+        "sessions": {name: {**entry, "session_id": name} for name in names},
+    }
+    path = host.state_path(workplace)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(json.dumps(document, separators=(",", ":")).encode("utf-8"))
+    return path, routes
+
+
+@contextmanager
+def measure_host_reads(
+    path: Path, project: Path, workplace: Path
+) -> Iterator[list[tuple[int, float]]]:
+    reads: list[tuple[int, float]] = []
+    original_open = Path.open
+
+    @contextmanager
+    def measured(stream: Any) -> Iterator[Any]:
+        with stream:
+            started = time.perf_counter()
+            try:
+                yield stream
+            finally:
+                reads.append((stream.tell(), time.perf_counter() - started))
+
+    def read(record: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        stream = original_open(record, mode, *args, **kwargs)
+        if (
+            record == path
+            and mode == "rb"
+            and ExecutionAdmission.held(project, workplace)
+        ):
+            return measured(stream)
+        return stream
+
+    with patch.object(Path, "open", read):
+        yield reads
+
+
+@pytest.mark.parametrize(
+    "size",
+    [0, 4 * 1024**2 - 16 * 1024, 6 * 1024**2],
+    ids=["small", "near-4mib", "over-4mib"],
+)
+@pytest.mark.parametrize("known", [True, False], ids=["known", "new"])
+def test_host_registration_budget_with_legacy_sessions(
+    first_start_project: tuple[ModuleType, Path, Path], size: int, known: bool
+) -> None:
+    from processforge_core.runtime import metrics
+
+    core, project, workplace = first_start_project
+    path, routes = seed_legacy_host_state(core, project, workplace, size, known=known)
+    initial_size = path.stat().st_size
+    if size:
+        assert abs(initial_size - size) < 1024
+    entered = False
+    with measure_host_reads(path, project, workplace) as reads:
+        started = time.perf_counter()
+        try:
+            with core._worker_start_admission(project):
+                entered = True
+        finally:
+            print(
+                f"host start known={known} input={initial_size} "
+                f"locked_reads={[count for count, _elapsed in reads]} "
+                f"read_ms={sum(elapsed for _count, elapsed in reads) * 1000:.2f} "
+                f"admission_ms={(time.perf_counter() - started) * 1000:.2f} entered={entered}"
+            )
+    assert reads
+    assert sum(count for count, _elapsed in reads) <= initial_size + 256 * 1024
+    compact = path.read_bytes()
+    assert len(compact) < 256 * 1024
+    started = time.perf_counter()
+    with measure_host_reads(path, project, workplace) as repeated:
+        with core._worker_start_admission(project):
+            assert ExecutionAdmission.held(project, workplace)
+    assert [count for count, _elapsed in repeated] == [len(compact)]
+    print(
+        f"host repeat locked_bytes={len(compact)} read_ms={repeated[0][1] * 1000:.2f} "
+        f"admission_ms={(time.perf_counter() - started) * 1000:.2f}"
+    )
+    assert path.read_bytes() == compact
+    observed, registration, complete = metrics.registered_projects(workplace)
+    assert complete and set(observed) == {project, workplace.parent / "other"}
+    state = json.loads(compact)
+    assert all(route in state["projects"] for route in routes)
+    assert registration["counts"] == {"projects": 2, "sessions": len(state["sessions"])}
+
+
+_RESTART_REGISTRATION = """
+import os
+import sys
+from pathlib import Path
+import processforge as core
+from processforge_core.configuration import DeviceConfigurationSource
+from processforge_core.executions.model import ExecutionError
+from processforge_core.runtime.execution_admission import ExecutionAdmission
+from processforge_core.runtime_service_state import RuntimeServiceStateWriter
+
+project = Path(sys.argv[1])
+DeviceConfigurationSource.default_path = staticmethod(lambda: project.parent / "device.yaml")
+if len(sys.argv) > 2:
+    workplace = Path(sys.argv[2])
+    target = workplace / "runtime/pf-runtime-host/state.json"
+    replace = RuntimeServiceStateWriter._replace
+    def crash_before_commit(temporary, destination):
+        if destination == target:
+            assert ExecutionAdmission.held(project, workplace)
+            os._exit(79)
+        replace(temporary, destination)
+    RuntimeServiceStateWriter._replace = staticmethod(crash_before_commit)
+try:
+    with core._worker_start_admission(project, _nonblocking=True):
+        pass
+except ExecutionError as error:
+    if error.code != "execution_activity_unknown":
+        raise
+    sys.exit(23)
+"""
+
+
+def _restart_registration(
+    project: Path, *, crash_workplace: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    environment = dict(os.environ)
+    environment["PYTHONPATH"] = os.pathsep.join(
+        [str(_CLI.parents[1] / "src"), str(_CLI.parent)]
+    )
+    command = [sys.executable, "-B", "-c", _RESTART_REGISTRATION, str(project)]
+    if crash_workplace is not None:
+        command.append(str(crash_workplace))
+    return subprocess.run(
+        command,
+        capture_output=True,
+        encoding="utf-8",
+        env=environment,
+        timeout=15,
+    )
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["known", "new"])
+def test_interrupted_host_conversion_preserves_routes_queue_and_ledger(
+    first_start_project: tuple[ModuleType, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    known: bool,
+) -> None:
+    from pf_runtime import host
+
+    from processforge_core.agents.presence import AgentPresenceReader
+    from processforge_core.agents.registry import AgentWorkplaceRegistry
+    from processforge_core.runtime import metrics
+    from processforge_core.runtime_service_state import RuntimeServiceStateWriter
+
+    core, project, workplace = first_start_project
+    path, routes = seed_legacy_host_state(
+        core, project, workplace, 6 * 1024**2, known=known
+    )
+    state = json.loads(path.read_bytes())
+    queue = {"pending_fixture": {"session_id": "session-000000", "items": {}}}
+    state["pending_conversation_captures"] = queue
+    before = json.dumps(state, separators=(",", ":")).encode("utf-8")
+    path.write_bytes(before)
+    ledger_registry = AgentWorkplaceRegistry()
+    session = {
+        "agent_id": "fixture",
+        "session_id": "session-000000",
+        "project_id": "other",
+        "project_root": routes[0]["project_root"],
+        "status": "checked_out",
+        "last_seen_at": "2026-11-27T12:16:07+00:00",
+        "finished_at": "2026-11-27T12:16:07+00:00",
+        "heartbeat_ttl_seconds": 30,
+    }
+    presence = AgentPresenceReader(workplace).path("fixture", "session-000000")
+    host.write_json(presence, session)
+    ledger_registry.append_agent_ledger_event(
+        workplace, {**session, "event": "checkout"}
+    )
+    ledger = ledger_registry.workplace_agent_ledger_path(workplace)
+    ledger_before, presence_before = ledger.read_bytes(), presence.read_bytes()
+    replace = RuntimeServiceStateWriter._replace
+    refused = []
+
+    def interrupt(temporary: Path, destination: Path) -> None:
+        if destination == path:
+            assert ExecutionAdmission.held(project, workplace)
+            expected = (
+                routes
+                if known
+                else [
+                    *routes,
+                    host.route_project(str(project), workplace, core),
+                ]
+            )
+            assert json.loads(temporary.read_bytes())["projects"] == expected
+            blocked = _restart_registration(project)
+            refused.append(blocked.returncode)
+            assert blocked.returncode == 23, blocked.stdout + blocked.stderr
+            raise PermissionError("fixture interrupted atomic replacement")
+        replace(temporary, destination)
+
+    with monkeypatch.context() as inject:
+        inject.setattr(RuntimeServiceStateWriter, "_replace", staticmethod(interrupt))
+        with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+            with core._worker_start_admission(project):
+                pytest.fail("worker entered before routing publication")
+    assert refused == [23]
+    assert path.read_bytes() == before
+    assert not list(path.parent.glob(".*.tmp"))
+    assert not ExecutionAdmission.held(project, workplace)
+    restarted = _restart_registration(project)
+    assert restarted.returncode == 0, restarted.stdout + restarted.stderr
+    assert path.stat().st_size < 256 * 1024
+    assert "pending_conversation_captures" not in host.load_state(workplace)
+    with host.registration_admission(workplace, [project]), host.state_lock():
+        assert host._load_pending_captures(workplace, core)[1] == queue
+    status = host.status_payload(workplace, [], core)
+    assert status["schema_version"] == 1
+    assert status["projects"][0] == routes[0]
+    assert "session-000000" not in status["sessions"]
+    assert status["ledger_sessions"] == 1
+    assert ledger_before == ledger.read_bytes()
+    assert presence_before == presence.read_bytes()
+    assert host.project_for_session(
+        argparse.Namespace(session="session-000000"), workplace, core
+    ) == Path(routes[0]["project_root"])
+    roots, registrations, complete = metrics.registered_projects(workplace)
+    assert complete and set(roots) == {project, Path(routes[0]["project_root"])}
+    assert registrations["counts"] == {
+        "projects": 2,
+        "sessions": len(status["sessions"]),
+    }
+
+
+_CAPTURE_SESSION = "fixture-session"
+
+
+def _capture_entry(project: Path, raw_id: str, label: str) -> dict[str, Any]:
+    return {
+        "raw_event_id": raw_id,
+        "envelope": {
+            "source_session_id": _CAPTURE_SESSION,
+            "source_project_ref": str(project),
+            "raw_payload": {"label": label},
+        },
+    }
+
+
+def _capture_group(
+    core: ModuleType, project: Path, *items: dict[str, Any]
+) -> dict[str, Any]:
+    from pf_runtime import host
+
+    return {
+        host._pending_conversation_state_key(project, _CAPTURE_SESSION, core): {
+            "project_id": core.project_id(project),
+            "session_id": _CAPTURE_SESSION,
+            "items": {item["raw_event_id"]: item for item in items},
+        },
+    }
+
+
+def _legacy_capture_write(path: Path, queue: dict[str, Any]) -> bytes:
+    """Preserve the fields of the state read by an inline-queue Host."""
+    state = json.loads(path.read_bytes())
+    state["pending_conversation_captures"] = queue
+    path.write_text(json.dumps(state), encoding="utf-8")
+    return path.read_bytes()
+
+
+def _pending_snapshot(path: Path) -> dict[str, Any]:
+    slot = json.loads(path.read_bytes()).get("pending_conversation_captures_slot", 0)
+    names = (
+        "pending-conversation-captures.json",
+        "pending-conversation-captures-next.json",
+    )
+    return json.loads(path.with_name(names[slot]).read_bytes())
+
+
+@pytest.mark.parametrize("interruption", ["none", "failure", "crash", "conflict"])
+def test_legacy_and_split_capture_merge_is_lossless(
+    first_start_project: tuple[ModuleType, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    interruption: str,
+) -> None:
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.runtime_service_state import RuntimeServiceStateWriter
+
+    core, project, workplace = first_start_project
+    path, routes = seed_legacy_host_state(core, project, workplace, 0, known=True)
+    other = workplace.parent / "other"
+    write_yaml_file(
+        other / ".pf/process-forge.local.yaml",
+        {"workplace": {"manifest": str(workplace / "workplace.yaml")}},
+    )
+    a = _capture_entry(project, "raw_a", "first")
+    b = _capture_entry(
+        project, "raw_a" if interruption == "conflict" else "raw_b", "second"
+    )
+    _legacy_capture_write(path, _capture_group(core, project, a))
+    with core._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    assert _pending_snapshot(path) == _capture_group(core, project, a)
+    split = path.with_name("pending-conversation-captures.json")
+    initial_split = split.read_bytes()
+    initial_state = _legacy_capture_write(path, _capture_group(core, project, b))
+
+    replace = RuntimeServiceStateWriter._replace
+    blocked = []
+
+    def interrupt(temporary: Path, destination: Path) -> None:
+        if destination == path:
+            assert ExecutionAdmission.held(project, workplace)
+            contender = _restart_registration(other)
+            assert contender.returncode == 23, contender.stdout + contender.stderr
+            blocked.append(contender.returncode)
+            raise PermissionError("fixture refused registry publication")
+        replace(temporary, destination)
+
+    if interruption == "failure":
+        with monkeypatch.context() as inject:
+            inject.setattr(
+                RuntimeServiceStateWriter, "_replace", staticmethod(interrupt)
+            )
+            with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+                with core._worker_start_admission(project):
+                    pytest.fail("start entered before the queue commit")
+        assert blocked == [23]
+    elif interruption == "crash":
+        stopped = _restart_registration(project, crash_workplace=workplace)
+        assert stopped.returncode == 79, stopped.stdout + stopped.stderr
+
+    if interruption != "none":
+        if interruption == "conflict":
+            refused = _restart_registration(project)
+            assert refused.returncode == 23, refused.stdout + refused.stderr
+        assert path.read_bytes() == initial_state
+        assert split.read_bytes() == initial_split
+    if interruption == "conflict":
+        return
+
+    restarted = _restart_registration(project)
+    assert restarted.returncode == 0, restarted.stdout + restarted.stderr
+    published = json.loads(path.read_bytes())
+    assert "pending_conversation_captures" not in published
+    assert all(route in published["projects"] for route in routes)
+    assert _pending_snapshot(path) == _capture_group(core, project, a, b)
+
+
+def test_missing_split_capture_is_distinct_from_empty_initial_queue(
+    first_start_project: tuple[ModuleType, Path, Path],
+) -> None:
+    from pf_runtime import host
+
+    core, project, workplace = first_start_project
+    assert host._flush_deferred_conversation(
+        project, workplace, _CAPTURE_SESSION, core
+    ) == ([], {})
+    assert not host.state_path(workplace).exists()
+
+    path, _ = seed_legacy_host_state(core, project, workplace, 0, known=True)
+    a = _capture_entry(project, "raw_a", "first")
+    _legacy_capture_write(path, _capture_group(core, project, a))
+    with core._worker_start_admission(project):
+        pass
+    path.with_name("pending-conversation-captures.json").rename(
+        path.with_name("isolated-queue.json")
+    )
+    migrated = path.read_bytes()
+    with pytest.raises(ValueError, match="missing pending conversation captures"):
+        host._flush_deferred_conversation(project, workplace, _CAPTURE_SESSION, core)
+    b = _capture_entry(project, "raw_b", "second")
+    inline = _legacy_capture_write(path, _capture_group(core, project, b))
+    refused = _restart_registration(project)
+    assert migrated != inline
+    assert refused.returncode == 23, refused.stdout + refused.stderr
+    assert path.read_bytes() == inline
+
+
+def test_deferred_capture_retry_uses_persisted_delivery_and_project_scope(
+    first_start_project: tuple[ModuleType, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pf_runtime import host
+    from pf_runtime.codex_hooks import native_envelope
+    from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
+
+    from processforge_core.agents.presence import AgentPresenceReader
+    from processforge_core.chat.transcripts import ChatTranscriptReader
+    from processforge_core.configuration import ConfigurationProvider, PFConfig
+    from processforge_core.project.configuration_inputs import configuration_operation
+
+    from .test_configuration_access import _qualified_transport_stores
+
+    core, project, workplace = first_start_project
+    pinned = ConfigurationProvider.pinned(PFConfig())
+    storage = _qualified_transport_stores(project, workplace, pinned)
+    path, _ = seed_legacy_host_state(core, project, workplace, 0, known=True)
+    other = workplace.parent / "other"
+    kernel = RawIngressKernel(
+        workplace, flow_root=project / ".pf", storage_host=storage, configuration=pinned
+    )
+    payload = {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": _CAPTURE_SESSION,
+        "cwd": str(project),
+        "prompt": "Fixture prompt",
+    }
+    envelope = native_envelope(payload)
+    assert envelope is not None
+    raw = kernel.ingest(
+        NativeAgentEvent(
+            "codex",
+            "codex-hooks",
+            "UserPromptSubmit",
+            payload,
+            payload_version="codex-hooks.v1",
+            native_id_scope="session",
+            native_event_id_stable=False,
+            source_session_id=_CAPTURE_SESSION,
+            source_project_ref=str(project),
+        )
+    )
+    assert raw.accepted and raw.raw_event_id
+    a = {"raw_event_id": raw.raw_event_id, "envelope": envelope}
+    b = _capture_entry(other, "raw_b", "still queued for another project")
+    other_queue = _capture_group(core, other, b)
+    queue = {**_capture_group(core, project, a), **other_queue}
+    _legacy_capture_write(path, queue)
+    with core._worker_start_admission(project):
+        pass
+    host.write_json(
+        AgentPresenceReader(workplace).path("codex", _CAPTURE_SESSION),
+        {
+            "agent_id": "codex",
+            "session_id": _CAPTURE_SESSION,
+            "project_id": "project",
+            "project_root": str(project),
+            "last_seen_at": "2026-11-27T12:16:07+00:00",
+            "status": "online",
+        },
+    )
+
+    def refuse_dequeue(target: Path, payload: dict[str, Any]) -> None:
+        assert ExecutionAdmission.held(project, workplace)
+        assert payload == other_queue
+        raise PermissionError("fixture interrupted after durable delivery")
+
+    def flush() -> tuple[list[str], dict[str, Any]]:
+        with configuration_operation(project, workplace, configuration=pinned):
+            return host._flush_deferred_conversation(
+                project, workplace, _CAPTURE_SESSION, core
+            )
+
+    with monkeypatch.context() as inject:
+        inject.setattr(host, "write_json", refuse_dequeue)
+        with pytest.raises(PermissionError, match="interrupted after durable delivery"):
+            flush()
+    proof = kernel.result(raw.raw_event_id)
+    assert proof is not None and proof["routing_status"] == "conversation_flushed"
+    assert proof["capture_sha256"]
+    assert _pending_snapshot(path) == queue
+    transcript = ChatTranscriptReader(project).path(_CAPTURE_SESSION)
+    delivered = transcript.read_bytes()
+    message = json.loads(delivered)
+    assert message["message"]["content"] == payload["prompt"]
+
+    def replay_effect(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("an acknowledged capture reached the delivery path")
+
+    monkeypatch.setattr(host, "_conversation_messages", replay_effect)
+    for queue_is_split in (True, False):
+        if not queue_is_split:
+            _legacy_capture_write(path, _capture_group(core, project, a))
+        ids, _ = flush()
+        assert not ids
+        assert transcript.read_bytes() == delivered
+        assert not ChatTranscriptReader(other).path(_CAPTURE_SESSION).exists()
+        assert _pending_snapshot(path) == other_queue
+
+
+def test_known_host_route_compacts_oversize_rows_below_aggregate_limits(
+    first_start_project: tuple[ModuleType, Path, Path],
+) -> None:
+    from processforge_core.runtime import metrics
+
+    core, project, workplace = first_start_project
+    path, routes = seed_legacy_host_state(core, project, workplace, 0, known=True)
+    with core._worker_start_admission(project):
+        pass  # Initialize the known route before injecting oversized rows.
+    state = json.loads(path.read_bytes())
+    kept = {"cache_only": True, "agent_id": "fixture"}
+    state["sessions"] = {
+        **{f"oversize-{i:03d}": {"detail": "é" * 3550} for i in range(100)},
+        "kept": kept,
+    }
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    legacy_bytes = path.stat().st_size
+    assert 400 * 1024 < legacy_bytes < metrics.HOST_STATE_MAX_BYTES
+    with measure_host_reads(path, project, workplace) as first:
+        with core._worker_start_admission(project):
+            assert ExecutionAdmission.held(project, workplace)
+    compact = path.read_bytes()
+    assert [count for count, _ in first] == [legacy_bytes, len(compact)]
+    assert json.loads(compact)["projects"] == routes
+    assert json.loads(compact)["sessions"] == {"kept": kept}
+    with measure_host_reads(path, project, workplace) as repeated:
+        with core._worker_start_admission(project):
+            assert ExecutionAdmission.held(project, workplace)
+    assert path.read_bytes() == compact
+    assert [count for count, _ in repeated] == [len(compact)]
+    print(
+        f"oversize rows input={legacy_bytes} locked_reads={[count for count, _ in first]} "
+        f"read_ms={sum(elapsed for _, elapsed in first) * 1000:.2f} "
+        f"repeat_bytes={len(compact)} repeat_read_ms={repeated[0][1] * 1000:.2f}"
+    )
+
+
+def test_corrupt_legacy_host_state_refuses_even_known_routes(
+    first_start_project: tuple[ModuleType, Path, Path],
+) -> None:
+    core, project, workplace = first_start_project
+    path, _routes = seed_legacy_host_state(
+        core, project, workplace, 6 * 1024**2, known=True
+    )
+    broken = path.read_bytes()[:-1]
+    path.write_bytes(broken)
+    with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+        with core._worker_start_admission(project):
+            pytest.fail("truncated legacy registration admitted start")
+    assert path.read_bytes() == broken
+
+
 @pytest.mark.parametrize("storage", ["legacy", "sql"])
 @pytest.mark.parametrize("existing", [False, True])
 def test_first_start_publishes_route_for_shutdown_and_global_count(
@@ -927,6 +1487,91 @@ def test_first_start_publishes_route_for_shutdown_and_global_count(
         )
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] is None
     assert runtime.active_worker_count(runtime.known_project_roots()) is None
+
+
+@pytest.mark.parametrize("damage", ["legacy-missing", "published-missing", "stale-id"])
+def test_unproven_two_project_coverage_blocks_start_and_shutdown(
+    first_start_project: tuple[ModuleType, Path, Path], damage: str
+) -> None:
+    from pf_runtime import host
+
+    from processforge_core.agents.presence import AgentPresenceReader
+    from processforge_core.runtime import metrics
+
+    core, project, workplace = first_start_project
+    runtime, service = native_runtime_fixture(workplace)
+    runtime.core = core
+    cache, routes = seed_legacy_host_state(core, project, workplace, 0, known=True)
+    other = workplace.parent / "other"
+    worker = other / ".pf/runtime/agent-runs/run/task/status.json"
+    host.write_json(worker, {"status": "running"})
+    active = worker.read_bytes()
+    if damage == "published-missing":
+        with core._worker_start_admission(project):
+            pass
+    elif damage == "legacy-missing":
+        # Older Hosts did not leave a split-queue witness. The other project
+        # still has a durable presence record even after the routes disappear.
+        presence = AgentPresenceReader(workplace).path("fixture", _CAPTURE_SESSION)
+        host.write_json(presence, {"project_id": "other", "project_root": str(other)})
+    before = metrics.shutdown_workers(workplace, core)
+    assert before["coverage"] == "complete" and before["counts"]["running"] == 1
+    if damage == "stale-id":
+        state = json.loads(cache.read_bytes())
+        state["projects"] = [{**routes[0], "project_id": "stale"}, routes[1]]
+        host.write_json(cache, state)
+        damaged = cache.read_bytes()
+    else:
+        cache.rename(cache.with_name("isolated-state.json"))
+        damaged = None
+
+    with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+        with core._worker_start_admission(project):
+            pytest.fail("worker entered with incomplete prior coverage")
+    assert not ExecutionAdmission.held(project, workplace)
+    after = metrics.shutdown_workers(workplace, core)
+    assert after["coverage"] == "partial" and after["counts"]["running"] is None
+    assert runtime.active_worker_count(runtime.known_project_roots()) is None
+    assert (
+        runtime.request_shutdown(guarded=True, expected_instance_id=runtime.instance_id)
+        == "runtime_busy_or_activity_unknown"
+    )
+    assert runtime.state["status"] == "ready" and not runtime.shutdown_check
+    assert not service.service_path(workplace).exists()
+    assert worker.read_bytes() == active
+    assert (cache.read_bytes() if cache.exists() else None) == damaged
+
+
+def test_fresh_registry_can_retry_failed_first_publication(
+    first_start_project: tuple[ModuleType, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pf_runtime import host
+
+    from processforge_core.runtime import metrics
+    from processforge_core.runtime_service_state import RuntimeServiceStateWriter
+
+    core, project, workplace = first_start_project
+    path = host.state_path(workplace)
+    operations: list[Path] = []
+
+    def refuse_write(temporary: Path, destination: Path) -> None:
+        assert ExecutionAdmission.held(project, workplace)
+        operations.append(destination)
+        raise PermissionError("fixture refused first publication")
+
+    with monkeypatch.context() as inject:
+        inject.setattr(
+            RuntimeServiceStateWriter, "_replace", staticmethod(refuse_write)
+        )
+        with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+            with core._worker_start_admission(project):
+                pytest.fail("start entered before the first publication")
+    assert operations == [path]
+    assert not list(path.parent.iterdir())
+    with core._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    roots, _, complete = metrics.registered_projects(workplace)
+    assert complete and roots == [project]
 
 
 @pytest.mark.parametrize(
