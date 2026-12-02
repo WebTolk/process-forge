@@ -73,7 +73,8 @@ the monitor read routes and a transactional count. The explicit `runtime-host st
 command can enumerate the full registration history. Agent Ledger supplies live
 session identity and each project database supplies its execution state.
 
-The first admitted Host write imports the legacy `state.json` and the selected
+Fresh workplace initialization creates the registry before independent Ledger use.
+For an existing workplace, the first admitted Host write imports the legacy `state.json` and the selected
 pending-capture file. During a coordinated Core update, `runtime-host init
 --workplace <workplace>` can perform this step before the first worker. Stop users of the old Host binary during the update. Original bytes are retained beside the
 registry with a SHA-256 in each backup name. After verification, `state.json`

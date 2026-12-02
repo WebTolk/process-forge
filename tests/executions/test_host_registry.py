@@ -160,7 +160,12 @@ def test_prepared_database_resumes_with_verified_sources_and_preserves_queues(
             registry.put_capture(key, meta, "b", {"different": True})
         registry.acknowledge(key, {"b": b})
         assert registry.pending(key) == {}
+    before = {p.name: p.stat().st_mtime_ns for p in registry.directory.iterdir()}
     assert metrics.registered_projects(workplace)[1]["counts"]["sessions"] == 20
+    assert {
+        p.name: p.stat().st_mtime_ns for p in registry.directory.iterdir()
+    } == before
+    assert not list(registry.directory.glob("registry.sqlite3-*"))
     saved = registry.selector.read_bytes()
     registry.selector.unlink()
     assert not metrics.registered_projects(workplace)[2]
@@ -168,6 +173,17 @@ def test_prepared_database_resumes_with_verified_sources_and_preserves_queues(
         registry.ensure()
     registry.selector.write_bytes(saved)
     assert metrics.registered_projects(workplace)[2]
+    # Restoring a legacy JSON file alone cannot bypass a lost established database.
+    parked = registry.path.with_name("parked.sqlite3")
+    registry.path.rename(parked)
+    registry.selector.write_bytes(original)
+    assert not metrics.registered_projects(workplace)[2]
+    with (
+        ExecutionAdmission().workplace(workplace),
+        pytest.raises(ValueError, match="established host registry missing"),
+    ):
+        registry.ensure()
+    assert not registry.path.exists()
 
 
 def test_conflicting_legacy_queue_keeps_original_authority(first_start_project):

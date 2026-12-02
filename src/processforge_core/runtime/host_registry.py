@@ -196,6 +196,28 @@ class HostRegistry:
             raise ValueError("invalid pending captures")
         return state, (split, inline), sources
 
+    def initialize_new_workplace(self) -> None:
+        """Establish empty routing before independent Ledger use on a new workplace."""
+        from .execution_admission import ExecutionAdmission
+
+        manifest = self._safe(self.workplace / "workplace.yaml")
+        if manifest.exists() or self._safe(self.directory).exists():
+            return
+        # Setup can be repeated or used to repair an existing installation.
+        # Its existing Runtime or Ledger state never grants fresh Host authority.
+        if any(
+            self._safe(self.workplace / "runtime/pf-runtime" / name).exists()
+            for name in ("service.json", "runtime.lock")
+        ):
+            return
+        try:
+            self.require_fresh()
+        except ValueError:
+            return
+        with ExecutionAdmission().workplace(self.workplace):
+            if not manifest.exists() and not self.directory.exists():
+                self.ensure()
+
     def require_fresh(self):
         from ..agents.registry import AgentWorkplaceRegistry
 
@@ -291,6 +313,14 @@ class HostRegistry:
                 with self._open(found, write=True) as con:
                     con.execute("UPDATE host_control SET published=1 WHERE singleton=1")
             return found
+        if self._safe(self.witness).exists() and not self._safe(self.path).is_file():
+            raise ValueError("established host registry missing")
+        if self._safe(self.path).is_file():
+            with self._open(None) as con:
+                if con.execute(
+                    "SELECT published FROM host_control WHERE singleton=1"
+                ).fetchone() != (0,):
+                    raise ValueError("established host registry selector missing")
         state, queues, sources = self._sources()
         routes = list(state["projects"])
         if route is not None and not any(
@@ -345,7 +375,17 @@ class HostRegistry:
                         len(state["sessions"]),
                     ) or con.execute("PRAGMA integrity_check").fetchone() != ("ok",):
                         raise ValueError("host registry import failed")
-                # Closing the last connection checkpoints WAL before linking the main file.
+                # Host writers already serialize on workplace admission. Rollback mode
+                # also lets a read-only monitor open a stopped Host without creating WAL sidecars.
+                with SchemaManager._driver(db)._admin(
+                    db.target, mode="rw", timeout_ms=5000
+                ) as con:
+                    if con.execute("PRAGMA journal_mode=DELETE").fetchone() != (
+                        "delete",
+                    ):
+                        raise ValueError(
+                            "host registry read-only observation unavailable"
+                        )
                 os.chmod(path, 0o600)
                 _publish_staged(path, self.path)
                 _sync_parent(self.path)
@@ -374,7 +414,7 @@ class HostRegistry:
         budget = budget or Budget()
         identity = self._marker()
         if identity is None:
-            if self._safe(self.path).exists():
+            if self._safe(self.path).exists() or self._safe(self.witness).exists():
                 raise ValueError("host registry publication incomplete")
             value = budget.read(self.selector, self.workplace, maximum=4 * 1024**2)
             if not isinstance(value.get("sessions"), dict) or not isinstance(
@@ -399,12 +439,15 @@ class HostRegistry:
                 fields = con.execute("SELECT key,record FROM host_properties")
             else:
                 fields = con.execute(
-                    "SELECT key,substr(record,1,8193) FROM host_properties WHERE key IN (?,?,?,?)",
+                    "SELECT key,substr(record,1,131073) FROM host_properties WHERE key IN (?,?,?,?,?,?,?)",
                     (
                         "updated_at",
                         "status",
                         "schema_version",
                         "runtime_protocol_version",
+                        "processforge_core_version",
+                        "workplace_root",
+                        "core_identity",
                     ),
                 )
             state = {key: json.loads(value) for key, value in fields}
@@ -438,11 +481,11 @@ class HostRegistry:
     def merge(self, state: dict[str, Any]) -> None:
         identity = self.ensure()
         with self._open(identity, write=True) as con:
-            for item in state["projects"]:
+            for item in state.get("projects", []):
                 self._project(con, item)
             if con.execute("SELECT COUNT(*) FROM host_projects").fetchone()[0] > 128:
                 raise ValueError("too many host routes")
-            self._sessions(con, state["sessions"])
+            self._sessions(con, state.get("sessions", {}))
             self._properties(con, state)
 
     def put_capture(self, key: str, group: dict, raw_id: str, item: dict) -> None:

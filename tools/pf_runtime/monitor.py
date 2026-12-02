@@ -246,7 +246,7 @@ def collect_snapshot(
     from processforge_core.runtime.host_registry import HostRegistry
 
     registry = HostRegistry(workplace)
-    if registry.path.exists():
+    if registry.path.exists() or registry.witness.exists():
         try:
             cache, cache_reason = registry.snapshot(), "ok"
         except (OSError, ValueError, TypeError):

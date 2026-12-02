@@ -686,7 +686,7 @@ def load_state(
         payload = registry.snapshot(sessions=sessions)
     except FileNotFoundError:
         registry.require_fresh()
-        payload = {"projects": [], "sessions": {}}
+        payload = {"projects": [], "sessions": {}, "session_count": 0}
     payload.setdefault("schema_version", 1)
     payload.setdefault("runtime_protocol_version", RUNTIME_PROTOCOL_VERSION)
     payload.setdefault("status", "lazy")
