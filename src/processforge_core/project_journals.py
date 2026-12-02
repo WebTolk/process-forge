@@ -212,7 +212,11 @@ def require_domains(
 
 @contextmanager
 def open_journal(
-    database: Database, *, writable: bool, expected: tuple[str, str] | None = None
+    database: Database,
+    *,
+    writable: bool,
+    expected: tuple[str, str] | None = None,
+    migrating: bool = False,
 ) -> Iterator[sqlite3.Connection]:
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
@@ -222,6 +226,15 @@ def open_journal(
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
         require_domains(db, expected)
+        if (
+            not migrating
+            and db.execute(
+                "SELECT count(*) FROM journal_metadata WHERE key IN "
+                "('events.migration_state','raw.migration_state') AND value='ready'"
+            ).fetchone()[0]
+            != 2
+        ):
+            raise MaintenanceError("journal_migration_incomplete")
         db.row_factory = sqlite3.Row
         yield db
 

@@ -20,6 +20,7 @@ import pytest
 import smoke_long_lived_runtime as runtime
 import smoke_worker_run_shell as worker
 from pf_runtime.service import http_json
+from smoke_hook_sqlite_support import event_path
 
 from processforge_core.agents.hook_outbox import delivery_key
 from processforge_core.agents.process_events import ProcessEventRecorder
@@ -723,7 +724,9 @@ def test_project_migration_preserves_running_runtime_and_sibling_work(tmp_path: 
             (project, {**original, after_ready: reopened}),
             (sibling, observed),
         ):
-            with closing(sqlite3.connect(root / EVENT_PATH)) as sql:
+            with closing(
+                sqlite3.connect(event_path(root).as_uri() + "?mode=ro", uri=True)
+            ) as sql:
                 rows = sql.execute(
                     "SELECT event_id, record FROM events WHERE event_type IN (?, ?)",
                     ("fixture.old", EVENT_TYPE),

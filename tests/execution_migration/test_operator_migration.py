@@ -182,6 +182,20 @@ def test_public_journals_import_before_and_after_storage_identity(tmp_path: Path
     assert repeated["counts"]["imported"] == 0
     assert repeated["counts"]["already_present"] >= 2
     assert identities.read_bytes() == before
+    child, result = invoke(
+        project,
+        "--workplace-root",
+        str(workplace),
+        "--project-database",
+        "--apply",
+        "--offline-confirmed",
+    )
+    assert child.returncode == 0 and result["state"] == "ready", result
+    after_cutover = _cli(tmp_path, *args)
+    assert after_cutover["migration_state"] == "ready", after_cutover
+    assert after_cutover["counts"]["imported"] == 0
+    assert after_cutover["counts"]["already_present"] >= 2
+    assert [bundle["kind"] for bundle in after_cutover["backups"]] == ["project_main"]
     assert all(path.read_bytes() == content for path, content in originals.items())
 
 

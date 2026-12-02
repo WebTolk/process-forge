@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
@@ -408,7 +408,7 @@ def database(
 
     path = Path(path)
     host = storage_host or operation_storage_host(path, writable=writable)
-    if host is not None and not migrating:
+    if host is not None:
         kind = "events" if legacy_path is not None else "raw"
         try:
             main = journal_database(host, path, kind)
@@ -418,12 +418,26 @@ def database(
             main = None
         if main is not None:
             db, store_id = main
-            with open_journal(
-                db, writable=writable, expected=(kind, store_id)
-            ) as connection:
-                yield connection
+            context = host.context if migrating else None
+            with (
+                host.service._admit(context, None)
+                if context is not None
+                else nullcontext()
+            ):
+                if (
+                    context is not None
+                    and host.service.safety(context).state != "proven"
+                ):
+                    raise MaintenanceError("storage_offline_confirmation_required")
+                with open_journal(
+                    db,
+                    writable=writable,
+                    expected=(kind, store_id),
+                    migrating=migrating,
+                ) as connection:
+                    yield connection
             return
-    if host is None and not migrating and not path.is_file():
+    if host is None and not path.is_file():
         # A logical alias is never permission to recreate an old physical journal.
         if len(path.parents) >= 3 and path.parent.parent.name == "runtime":
             flow = path.parents[2]
