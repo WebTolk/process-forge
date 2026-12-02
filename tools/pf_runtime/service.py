@@ -677,7 +677,11 @@ class RuntimeProcess:
                 self.state["health"] = "degraded"
             return []
         projects = state.get("projects", [])
-        self._registrations = metrics_core().registrations(state)
+        routes, self._registrations, complete = metrics_core().registration_routes(
+            state, budget=metrics_core().Budget()
+        )
+        if not complete:
+            errors["host_cache"] = "incomplete registered project coverage"
         if not isinstance(projects, list):
             errors["host_cache"] = "project cache field is not a list"
             projects = []
@@ -686,7 +690,13 @@ class RuntimeProcess:
             if isinstance(item, dict) and item.get("project_root"):
                 project_ref = str(item["project_root"])
                 try:
-                    roots.append(host.resolve_project(project_ref, self.core))
+                    root = host.resolve_project(project_ref, self.core)
+                    if root in routes:
+                        roots.append(root)
+                    else:
+                        errors[project_ref] = (
+                            "registered project identity could not be verified"
+                        )
                 except SystemExit as exc:
                     errors[project_ref] = (
                         str(exc) or "project routing rejected the cached project"
@@ -1471,7 +1481,9 @@ class RuntimeProcess:
                                 ),
                                 host.state_lock(),
                             ):
-                                state = host.load_state(runtime.workplace_root)
+                                state = host.load_state(
+                                    runtime.workplace_root, prepare=True
+                                )
                                 host.remember_project(state, handle)
                                 host.remember_session(
                                     state, session, handle, agent, runtime.core

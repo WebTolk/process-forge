@@ -1763,6 +1763,9 @@ def command_init_workplace(args: argparse.Namespace) -> int:
     if not args.apply:
         print_plan("workplace init dry run", list(files) + planned_dirs, root)
         return 0
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    HostRegistry(root).initialize_new_workplace()
     _workplace_resource_events.append_workplace_event(root, "workplace.initialization.started", payload={"command": getattr(args, "command", "init-workplace")})
     for directory in planned_dirs:
         directory.mkdir(parents=True, exist_ok=True)
