@@ -80,7 +80,9 @@ def runtime_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         rel=lambda path, _root: str(path),
     )
     monkeypatch.setattr(host, "route_project", route)
-    monkeypatch.setattr(host, "load_state", lambda *_: {"projects": []})
+    monkeypatch.setattr(
+        host, "load_state", lambda workplace, *, prepare=False: {"projects": []}
+    )
     monkeypatch.setattr(host, "save_state", lambda *_: commit("save"))
     monkeypatch.setattr(host, "refresh_stage_obligations", lambda *_: project / "ui.md")
     return project, workplace, core, events

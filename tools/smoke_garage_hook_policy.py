@@ -186,8 +186,9 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(len(first["chat_message_ids"]), 1)
         self.assertEqual(first["chat_message_ids"], repeated["chat_message_ids"])
         self.assertEqual(len(transcript(self.project, self.session)), 1)
-        pending = self.host.load_state(self.workplace).get("pending_conversation_captures", {})
-        self.assertFalse(any(item.get("session_id") == self.session for item in pending.values()))
+        key = self.host._pending_conversation_state_key(self.project, self.session, self.core)
+        with self.host.registration_admission(self.workplace, [self.project]):
+            self.assertFalse(self.host.host_registry(self.workplace).pending(key))
 
     def test_existing_foreign_or_ambiguous_session_is_not_rebound(self):
         self.device.update({"runtime.garage_hooks": True})

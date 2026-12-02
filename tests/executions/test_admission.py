@@ -867,8 +867,6 @@ def first_start_project(
 def test_first_start_publishes_route_for_shutdown_and_global_count(
     first_start_project: tuple[ModuleType, Path, Path], storage: str, existing: bool
 ) -> None:
-    import json
-
     from pf_runtime import host
 
     from processforge_core.common.yaml_io import write_yaml_file
@@ -910,7 +908,9 @@ def test_first_start_publishes_route_for_shutdown_and_global_count(
     with core._worker_start_admission(project):
         assert cache.read_bytes() == published
     if existing:
-        assert json.loads(published)["sessions"] == {"kept": {"cache_only": True}}
+        assert host.load_state(workplace, sessions=True)["sessions"] == {
+            "kept": {"cache_only": True}
+        }
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] == 1
     assert runtime.active_worker_count(runtime.known_project_roots()) == 1
     assert (
@@ -1182,7 +1182,6 @@ def test_host_routing_collision_preserves_worker_and_shutdown_coverage(
     entry: str,
 ) -> None:
     import argparse
-    import json
 
     from pf_runtime import host
 
@@ -1199,9 +1198,9 @@ def test_host_routing_collision_preserves_worker_and_shutdown_coverage(
             project / ".pf/runtime/agent-runs/run/task/status.json",
             {"status": "running"},
         )
-    state = json.loads(cache.read_bytes())
+    state = host.load_state(workplace, sessions=True)
     state["sessions"] = {"kept": {"cache_only": True}}
-    host.write_json(cache, state)
+    host.save_state(workplace, state, core)
     before = cache.read_bytes()
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] == 1
     other = project.parent / "same-id"
@@ -1284,7 +1283,7 @@ def test_same_root_host_refresh_preserves_sessions_and_is_idempotent(
         pass
     state = host.load_state(workplace)
     state["sessions"] = {"kept": {"cache_only": True}}
-    host.write_json(host.state_path(workplace), state)
+    host.save_state(workplace, state, core)
     first = host.status_payload(workplace, [project], core)
     second = host.status_payload(workplace, [project], core)
     assert first["projects"] == second["projects"]

@@ -16,6 +16,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from ..common.ids import safe_id
 from ..common.request_scope import safe_load
 
 # Preserve the existing required parser dependency at this module's boundary.
@@ -166,7 +167,9 @@ def registrations(cache):
         "registrations",
         {
             "projects": len(cache["projects"]) if valid else 0,
-            "sessions": len(cache["sessions"]) if valid else 0,
+            "sessions": cache.get("session_count", len(cache["sessions"]))
+            if valid
+            else 0,
         },
         () if valid else ("coverage",),
     )
@@ -471,12 +474,12 @@ def project(snapshot, instance_id, *, now):
 
 
 def registered_projects(workplace, *, budget=None):
-    """Bounded cache routing for observation; no project execution/context build."""
+    """Read routing coverage without inspecting historical sessions or deliveries."""
+    from .host_registry import HostRegistry
+
     budget = budget or Budget()
     try:
-        cache = budget.read(
-            workplace / "runtime/pf-runtime-host/state.json", workplace, maximum=4194304
-        )
+        cache = HostRegistry(workplace).snapshot(budget=budget)
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
     return registration_routes(cache, budget=budget)
@@ -486,9 +489,19 @@ def registration_routes(cache, *, budget):
     """Validate the same bounded routing coverage before and after publication."""
     try:
         projects = cache.get("projects")
-        if not isinstance(projects, list) or len(projects) > 128:
+        if (
+            not isinstance(projects, list)
+            or len(projects) > 128
+            or not isinstance(cache.get("sessions"), dict)
+        ):
             raise ValueError
         roots = []
+        project_ids: dict[str, Path] = {}
+        root_ids: dict[Path, str] = {}
+        # Route validation has its own file/byte allowance within the same
+        # deadline, so 128 routes can still be followed by worker observations.
+        manifests = Budget(files=len(projects))
+        manifests.deadline = budget.deadline
         complete = True
         for item in projects:
             budget.check()
@@ -498,17 +511,35 @@ def registration_routes(cache, *, budget):
                 ):
                     raise ValueError
                 root = Path(item["project_root"])
+                if not root.is_absolute():
+                    raise ValueError
+                project = manifests.read(root / ".pf/process-forge.yaml", root).get(
+                    "project"
+                )
+                declared = project.get("id") if isinstance(project, dict) else None
+                if declared is None:
+                    declared = safe_id(root.name, "project")  # Legacy manifests.
                 if (
-                    not root.is_absolute()
-                    or not (root / ".pf/process-forge.yaml").is_file()
+                    not isinstance(declared, str)
+                    or not declared.strip()
+                    or item.get("project_id", declared) != declared
+                    or project_ids.get(declared, root) != root
+                    or root_ids.get(root, declared) != declared
                 ):
                     raise ValueError
-                contained(root / ".pf/process-forge.yaml", root)
+                project_ids[declared] = root
+                root_ids[root] = declared
                 if root not in roots:
                     roots.append(root)
-            except (ValueError, OSError):
+            except (ValueError, OSError, yaml.YAMLError, RecursionError):
                 complete = False
-        return roots, registrations(cache), complete
+        budget.check()
+        registration = registrations(cache)
+        if not complete:
+            registration = group(
+                "registrations", registration["observed"], {"coverage"}
+            )
+        return roots, registration, complete
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
 
