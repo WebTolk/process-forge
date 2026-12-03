@@ -14,7 +14,29 @@ The update lifecycle is explicit and operator-controlled:
    a backup, applies the local-file update for supported subject types, updates
    installed-subject metadata in the registry, and writes an apply record.
 7. `update rollback --candidate <id>` uses the recorded application and associated local backup to restore the package and its installed-subject metadata. The same ID works after candidate refresh and when the update source is unavailable.
-8. `update doctor` validates update runtime caches.
+8. `update doctor` validates update caches and shows local recovery actions.
+
+### Interrupted package updates
+
+Apply unpacks and verifies the candidate away from the installed path. A
+preparation failure leaves the installed files and registry entry usable. The
+same candidate can be retried. After its preimage has been recorded, it can also
+be cancelled with `update rollback --candidate <id>`.
+
+During a switch, ProcessForge publishes the complete prepared file or directory.
+Package and process readers can report `package_temporarily_unavailable` if
+their read overlaps a switch. This also covers a process exit between the two
+directory renames. Run `update doctor` to obtain the retained candidate ID,
+then `update rollback --candidate <id>` to restore the previous files, permissions
+and installed-subject entry. Recovery uses local history and works after the
+discovery cache or update source becomes unavailable. It is safe to repeat.
+
+The private `runtime/update/package-publication.json` record contains an opaque
+generation and a pending candidate ID. Consumers reading multiple files directly
+can accept their result when the generation is the same before and after the
+read and the pending ID is empty at both points. Use PF readers for older
+installations with interrupted version-one histories. Apply reports success
+after publishing the installed entry, snapshot/index invalidation and receipt.
 
 `apply` never runs automatically. Tool updates with `custom_command_requires_confirmation` are blocked by default; ProcessForge does not execute arbitrary remote postinstall scripts.
 

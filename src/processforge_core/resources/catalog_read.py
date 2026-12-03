@@ -11,6 +11,7 @@ from typing import Any
 from ..common import yaml_error
 from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
+from ..maintenance.package_publication import package_read
 from ..process_catalog.official_read import OfficialProcessPackReader
 from ..work.context_documents import ContextContractInputs
 from .snapshot import WorkspacePathReferenceReader, snapshot_with_resolved_search_roots
@@ -157,6 +158,10 @@ class WorkplaceSearchCatalogReader:
         return index
 
     def runtime_snapshot(self) -> dict[str, Any]:
+        with package_read(self.workplace_root):
+            return self._runtime_snapshot()
+
+    def _runtime_snapshot(self) -> dict[str, Any]:
         manifest = self.workplace_root / "workplace.yaml"
         package_index = self.package_manifest_index()
         resources: list[dict[str, Any]] = []

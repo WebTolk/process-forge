@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +8,7 @@ from processforge_core.common import rel, safe_id, yaml_error
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
 
+from ..maintenance.package_publication import package_read
 from .models import ProcessCatalogContext, ProcessDefinitionRef
 
 _documents = YamlDocumentReader(fallback=_parse_simple_yaml)
@@ -208,7 +210,12 @@ def _process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
         [
             path
             for path in root.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}
+            if path.is_file()
+            and path.suffix.lower() in {".yaml", ".yml"}
+            and not any(
+                re.fullmatch(r"\.pf-package-[0-9a-f]{32}", part)
+                for part in path.relative_to(root).parts
+            )
         ]
     )
 
@@ -218,6 +225,20 @@ def process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
 
 
 def process_catalog_entries(
+    context: ProcessCatalogContext,
+    *,
+    strict: bool = False,
+    include_available_official: bool = False,
+) -> list[ProcessDefinitionRef]:
+    with package_read(context.workplace_root, context.package_generation):
+        return _process_catalog_entries(
+            context,
+            strict=strict,
+            include_available_official=include_available_official,
+        )
+
+
+def _process_catalog_entries(
     context: ProcessCatalogContext,
     *,
     strict: bool = False,
@@ -283,6 +304,20 @@ def process_catalog_entries(
 
 
 def resolve_process_definition(
+    context: ProcessCatalogContext,
+    process_or_path: str,
+    *,
+    include_available_official: bool = False,
+) -> ProcessDefinitionRef:
+    with package_read(context.workplace_root, context.package_generation):
+        return _resolve_process_definition(
+            context,
+            process_or_path,
+            include_available_official=include_available_official,
+        )
+
+
+def _resolve_process_definition(
     context: ProcessCatalogContext,
     process_or_path: str,
     *,

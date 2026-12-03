@@ -10,6 +10,7 @@ from ..common.ids import safe_id
 from ..resources.project_packages import ProjectPackageCatalogReader
 from ..resources.snapshot import WorkspacePathReferenceReader
 from .documents import UpdateDocumentReader
+from .package_publication import package_read
 from .sites import UpdateSitePolicy
 from .source_contracts import UPDATE_SUBJECT_TYPES, UpdateSourceContractPolicy
 from .update import (
@@ -156,6 +157,10 @@ class UpdateRegistryReader:
     def entities(
         self, workplace_root: Path, *, core_root: Path | None = None
     ) -> list[dict[str, Any]]:
+        with package_read(workplace_root):
+            return self._entities(workplace_root, core_root=core_root)
+
+    def _entities(self, workplace_root: Path, *, core_root: Path | None) -> list[dict[str, Any]]:
         manifest = workplace_root / "workplace.yaml"
         records: list[dict[str, Any]] = []
         seen: set[Path] = set()

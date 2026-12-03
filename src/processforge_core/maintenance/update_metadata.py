@@ -133,6 +133,7 @@ class SubjectMetadataBackup:
         installed_path_value: str,
         *,
         payload_kind: Literal["file", "tree"] | None = None,
+        package_publication: bool = False,
     ) -> SubjectMetadataBackup:
         subject = candidate.get("subject", {})
         before = copy.deepcopy(_selected(_read(registry), subject))
@@ -149,6 +150,8 @@ class SubjectMetadataBackup:
         }
         if payload_kind is not None:
             data["payload_kind"] = payload_kind
+        if package_publication:
+            data["package_publication"] = 1
         _write(path, data)
         return cls(registry, path, data)
 
@@ -214,6 +217,11 @@ class SubjectMetadataBackup:
     def phase(self, value: str) -> None:
         self.data["phase"] = value
         _write(self.path, self.data)
+
+    def original_is_installed(self) -> bool:
+        return (
+            _selected(_read(self.registry), self.data["subject"]) == self.data["before"]
+        )
 
     def publish(self) -> None:
         _replace(
