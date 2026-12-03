@@ -42,7 +42,10 @@ approved runtime drivers when configured, checks process/heartbeat/exit proof,
 verifies required outputs and expected reports, and marks tasks done or failed.
 
 Automatic Runtime ticks can reuse bounded observations of unchanged terminal
-Runs and verified worker capture records. Explicit Inspector commands read
+Runs and verified worker capture records. Each pass enumerates the Run directories
+and opens each readable regular Run header once. Windows rereads the contents
+on every pass. A trusted, unchanged POSIX file observation can avoid that read
+while still checking current read access. Explicit Inspector commands read
 current files. [Inspector proof reads](prepared-input.md)
 
 Worker Agent performs one assigned capsule task and writes the expected outputs

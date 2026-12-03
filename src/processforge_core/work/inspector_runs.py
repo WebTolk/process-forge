@@ -9,7 +9,11 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 
-from ..common.file_change_time import file_change_time, settled_file_change_time
+from ..common.file_change_time import (
+    file_change_time,
+    settled_file_change_time,
+    supports_file_change_time_reuse,
+)
 from ..process_execution import TERMINAL_RUN_STATUSES
 from .consistency import RunTaskInputReader
 
@@ -19,41 +23,24 @@ _TerminalRun = tuple[_RunStamp, float]
 _MAX_OBSERVATION_AGE_SECONDS = 60.0
 
 
-class _RunMetadataDenied(Exception):
-    """The canonical discovery would skip this inaccessible candidate."""
-
-
 def _file_stamp(info: os.stat_result) -> _FileStamp | None:
     if not stat.S_ISREG(info.st_mode) or not info.st_ino:
         return None
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def _readable_stamp(path: Path) -> _RunStamp | None:
+def _opened_stamp(fd: int, expected: _FileStamp) -> _RunStamp | None:
     observed_ns = time.time_ns()
     try:
-        stamp = _file_stamp(path.stat())
-    except PermissionError as exc:
-        # Path.glob ignores a candidate denied at its existence check.
-        raise _RunMetadataDenied from exc
-    except OSError:
-        return None
-    if stamp is None:
-        return None
-    try:
-        # A successful open checks read access even if file metadata is public.
-        with path.open("rb") as stream:
-            fd = stream.fileno()
-            opened = os.fstat(fd)
-            if _file_stamp(opened) != stamp:
-                return None
-            changed = file_change_time(fd, opened)
-            if changed is not None and settled_file_change_time(changed, observed_ns):
-                return stamp, changed
+        opened = os.fstat(fd)
+        if _file_stamp(opened) != expected:
             return None
+        changed = file_change_time(fd, opened)
+        if changed is not None and settled_file_change_time(changed, observed_ns):
+            return expected, changed
     except OSError:
-        # Use the same read and error behavior as explicit discovery.
-        return None
+        pass
+    return None
 
 
 class InspectorRunDiscovery:
@@ -87,14 +74,55 @@ class InspectorRunDiscovery:
                 self._terminal[project_root] = terminal
         return active
 
+    def _observe(
+        self, path: Path, cached: _TerminalRun | None, track: bool, now: float
+    ) -> tuple[str | None, _TerminalRun | None]:
+        try:
+            info = path.stat()
+        except PermissionError:
+            # Canonical glob discovery skips entries denied at the metadata check.
+            return None, None
+        except OSError:
+            # Preserve the canonical reader's handling of missing and invalid paths.
+            return self._inputs.read_run_activity(path)[1], None
+        if not stat.S_ISREG(info.st_mode):
+            return None, None
+
+        expected = _file_stamp(info) if track else None
+        # A fresh open checks read access even when a terminal observation is reused.
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            stamp = (
+                _opened_stamp(stream.fileno(), expected)
+                if expected is not None
+                else None
+            )
+            if (
+                cached is not None
+                and stamp == cached[0]
+                and now - cached[1] < _MAX_OBSERVATION_AGE_SECONDS
+            ):
+                return None, cached
+            text = stream.read()
+            if stamp is not None and _opened_stamp(stream.fileno(), stamp[0]) != stamp:
+                stamp = None
+
+        status, run_id = self._inputs.read_run_activity(path, text=text)
+        if stamp is not None and status in TERMINAL_RUN_STATUSES:
+            try:
+                if _file_stamp(path.stat()) == stamp[0]:
+                    return None, (stamp, now)
+            except OSError:
+                pass
+        return run_id, None
+
     def _scan(
         self, project_root: Path, previous: dict[str, _TerminalRun]
     ) -> tuple[list[str], dict[str, _TerminalRun]]:
         active: list[tuple[Path, str]] = []
         terminal: dict[str, _TerminalRun] = {}
         now = time.monotonic()
+        reuse = supports_file_change_time_reuse()
         # Reserve room for observed entries even in an overflowing history.
-        # An evicted or untracked Run is always read on discovery.
         new_slots = self._max_terminal_runs - len(previous)
         root = self._inputs.run_directory(project_root)
         if not root.is_dir():
@@ -115,31 +143,21 @@ class InspectorRunDiscovery:
                 except OSError:
                     if not path.parent.is_dir():
                         continue
+                cached = previous.get(entry.name)
                 try:
-                    cached = previous.get(entry.name)
-                    stamp = _readable_stamp(path)
-                    if (
-                        cached is not None
-                        and stamp == cached[0]
-                        and now - cached[1] < _MAX_OBSERVATION_AGE_SECONDS
-                    ):
-                        terminal[entry.name] = cached
-                        continue
-                    status, run_id = self._inputs.read_run_activity(path)
-                    if run_id is not None:
-                        active.append((path, run_id))
-                    elif (
-                        status in TERMINAL_RUN_STATUSES
-                        and stamp is not None
-                        and (cached is not None or new_slots > 0)
-                        and stamp == _readable_stamp(path)
-                    ):
-                        # Pair the terminal status with a stable file observation.
-                        terminal[entry.name] = (stamp, now)
-                        if cached is None:
-                            new_slots -= 1
-                except (FileNotFoundError, NotADirectoryError, _RunMetadataDenied):
-                    # Publication and removal can race the scan. A later pass
-                    # observes the current directory and never reuses this entry.
+                    run_id, observation = self._observe(
+                        path,
+                        cached,
+                        reuse and (cached is not None or new_slots > 0),
+                        now,
+                    )
+                except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
+                    # Publication or removal can race directory discovery.
                     continue
+                if run_id is not None:
+                    active.append((path, run_id))
+                elif observation is not None:
+                    terminal[entry.name] = observation
+                    if cached is None:
+                        new_slots -= 1
         return [run_id for _, run_id in sorted(active)], terminal
