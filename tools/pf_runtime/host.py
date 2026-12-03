@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 # lock protects the read-modify-write cache and event-deduplication sequence;
 # durable authority still belongs to the existing PF Core files.
 STATE_LOCK = threading.RLock()
-PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any]]] = {}
+PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any], str]] = {}
 STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
 
 
@@ -151,55 +151,53 @@ def resolved_process(
     project_root: Path, process_id: str, core: Any
 ) -> dict[str, Any] | None:
     """Resolve a process once, then invalidate only when its declaration changes."""
-    resolved_project_root = project_root.resolve()
-    key = (str(resolved_project_root), process_id)
-    cached = PROCESS_DEFINITION_CACHE.get(key)
-    if cached is not None:
-        path, modified_ns, process = cached
-        try:
-            if path.is_file() and path.stat().st_mtime_ns == modified_ns:
-                return process
-        except OSError:
-            pass
-    try:
-        from processforge_core.process_catalog import (
-            ProcessCatalogContext,
-        )
-        from processforge_core.process_catalog import (
-            resolve_process_definition as resolve_process_definition_core,
-        )
-        from processforge_core.process_catalog.official_read import (
-            OfficialProcessPackReader,
-        )
-        from processforge_core.project.coordination_state import (
-            ProjectCoordinationStateService,
+    from processforge_core.maintenance.package_publication import package_read
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+
+    root = project_root.resolve()
+    manifest = ProjectCoordinationStateService().resolve_project_workplace_manifest(
+        root
+    )
+    workplace = manifest.parent if manifest is not None else None
+    with package_read(workplace) as generation:
+        key = (str(root), process_id)
+        cached = PROCESS_DEFINITION_CACHE.get(key)
+        if cached is not None:
+            path, modified_ns, process, cached_generation = cached
+            try:
+                if (
+                    cached_generation == generation
+                    and path.is_file()
+                    and path.stat().st_mtime_ns == modified_ns
+                ):
+                    return process
+            except OSError:
+                pass
+
+        from processforge_core.process_catalog.catalog_read import (
+            ProcessCatalogReadService,
         )
 
-        workplace_manifest = (
-            ProjectCoordinationStateService().resolve_project_workplace_manifest(
-                resolved_project_root
-            )
+        catalog = ProcessCatalogReadService(
+            root, distribution_root=core.ROOT, workplace_manifest=manifest
         )
-        context = ProcessCatalogContext(
-            project_root=resolved_project_root,
-            flow_root=core.locate_flow_root(resolved_project_root),
-            distribution_root=core.ROOT.resolve(),
-            active_official_pack_ids=frozenset(
-                OfficialProcessPackReader(
-                    workplace_manifest, distribution_root=core.ROOT
-                ).active_ids()
-            ),
+        try:
+            definition = catalog.resolve_definition(process_id)
+        except SystemExit:
+            return None
+        try:
+            modified_ns = definition.path.stat().st_mtime_ns
+        except OSError:
+            modified_ns = -1
+        PROCESS_DEFINITION_CACHE[key] = (
+            definition.path,
+            modified_ns,
+            definition.process,
+            generation,
         )
-        definition = resolve_process_definition_core(context, process_id)
-    except SystemExit:
-        return None
-    try:
-        modified_ns = definition.path.stat().st_mtime_ns
-    except OSError:
-        modified_ns = -1
-    process = definition.process
-    PROCESS_DEFINITION_CACHE[key] = (definition.path, modified_ns, process)
-    return process
+        return definition.process
 
 
 def declared_stage_obligations(

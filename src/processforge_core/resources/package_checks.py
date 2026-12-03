@@ -11,6 +11,7 @@ from ..common.privacy import is_public_path_safe
 from ..common.text import check_with_hint
 from ..common.yaml_io import yaml_error
 from ..maintenance.documents import UpdateDocumentReader
+from ..maintenance.package_publication import package_read
 from ..work.context_documents import ContextContractInputs
 from .index_checks import KnowledgeResourceIndexService
 from .project_packages import ProjectPackageCatalogReader
@@ -30,6 +31,12 @@ class KnowledgePackageValidationService:
 
     def doctor(
         self, workplace_root: Path, package_id: str, package_root_id: str | None = None
+    ) -> list[Check]:
+        with package_read(workplace_root):
+            return self._checks(workplace_root, package_id, package_root_id)
+
+    def _checks(
+        self, workplace_root: Path, package_id: str, package_root_id: str | None
     ) -> list[Check]:
         manifest_path, manifest, package_root = self.packages.load_manifest(
             workplace_root, package_id, package_root_id, mode="read"

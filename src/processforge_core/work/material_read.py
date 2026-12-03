@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
+from ..maintenance.package_publication import PackageUnavailable, package_read
+
 if TYPE_CHECKING:
     from .resource_context import WorkResourceErrorFactory
     from .resource_declarations import ResourceDeclarationPolicy
@@ -73,6 +75,19 @@ class WorkMaterialReadService:
                 raise self.error()(
                     "resource_generation_changed", resource_id=identifier
                 )
+        try:
+            with package_read(self.workplace_root()):
+                return self._read_material(operation, bindings, rows, identity)
+        except PackageUnavailable as error:
+            raise self.error()(error.code) from error
+
+    def _read_material(
+        self,
+        operation: str,
+        bindings: list[dict[str, Any]],
+        rows: dict[str, dict[str, Any]],
+        identity: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         documents: list[dict[str, Any]] = []
         provenances: list[dict[str, Any]] = []
         verified: list[dict[str, Any]] = []
