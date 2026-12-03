@@ -19,6 +19,7 @@ from typing import Any, BinaryIO, Callable, Iterable
 import processforge_core.common.clock as _core_common_clock
 
 from ..common.digests import FileDigestReader
+from ..common.release_identity import release_key
 
 _file_digests = FileDigestReader()
 CORE_MANIFEST_NAME = "processforge-core.manifest.json"
@@ -225,6 +226,10 @@ def read_archive_manifest(archive_path: Path | BinaryIO) -> dict[str, Any]:
         raise CoreUpdateError(
             "invalid_core_manifest", "archive core manifest must be an object"
         )
+    if release_key(data.get("version")) is None:
+        raise CoreUpdateError(
+            "invalid_core_manifest", "archive version must follow SemVer 2.0.0"
+        )
     manifest_file_map(data)
     return data
 
@@ -236,12 +241,12 @@ def require_core_release_version(
     if raw_version is None:
         raise CoreUpdateError("core_version_mismatch", "Core release has no VERSION")
     try:
-        version = raw_version.decode("utf-8").strip()
+        version = raw_version.decode("utf-8").removesuffix("\n").removesuffix("\r")
     except UnicodeDecodeError as error:
         raise CoreUpdateError(
             "core_version_mismatch", "Core VERSION is not UTF-8"
         ) from error
-    if not version or version != manifest_version:
+    if release_key(version) is None or version != manifest_version:
         raise CoreUpdateError(
             "core_version_mismatch", "Core VERSION and manifest differ"
         )
@@ -663,6 +668,10 @@ def installed_manifest(core_root: Path) -> dict[str, Any] | None:
 def require_installed_version(
     manifest: dict[str, Any] | None, expected: str | None
 ) -> None:
+    if manifest is not None and release_key(manifest.get("version")) is None:
+        raise CoreUpdateError(
+            "invalid_core_manifest", "installed version must follow SemVer 2.0.0"
+        )
     if expected is not None and (not manifest or manifest.get("version") != expected):
         raise CoreUpdateError(
             "installed_version_mismatch",

@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..common.release_identity import release_key
+
 
 class UpdateAssessmentRenderer:
     """Render update assessment text without reading project state."""
@@ -25,7 +27,10 @@ class UpdateAssessmentRenderer:
                     output.append(f"- {item}")
             return "\n".join(output)
 
-        result = "safe" if available_version in {"none", current_version} else ("requires_migration" if migration.get("required") else "requires_approval")
+        current_key = release_key(current_version)
+        available_key = release_key(available_version)
+        newer = current_key is not None and available_key is not None and available_key > current_key
+        result = ("requires_migration" if migration.get("required") else "requires_approval") if newer else "safe"
         return f"""# ProcessForge Update Assessment
 
 ## Status

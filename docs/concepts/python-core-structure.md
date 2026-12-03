@@ -538,8 +538,9 @@ resolution, snapshot assembly and publication retain their existing owners.
 `project.resolved_comparison.ProjectSnapshotResolvedComparison` owns the existing
 classification and resolved-resource comparison of two supplied snapshots. It
 uses the concrete stateless `resources.versioning.ResourceVersionPolicy`, which
-also owns the shared numeric/lexical version algorithm used by selection,
-constraints and update candidates. All known callers use these owners; obsolete
+owns the numeric/lexical comparison for resource constraints. Core release identity
+and update candidates use strict SemVer precedence from `common.release_identity`.
+All known callers use these owners; obsolete
 internal key/index/version helpers are removed. Construction performs no I/O,
 and comparisons retain ordering, duplicates, warnings and native failures.
 Collection, snapshot assembly and publication retain their existing owners.

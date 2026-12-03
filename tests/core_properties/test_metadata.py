@@ -87,6 +87,8 @@ def test_same_label_new_metadata_build_and_no_payload_integrity_claim(
         b"",
         b"wrong",
         b"v1.2.3",
+        b"1.2.3-rc.01",
+        b" 1.2.3\n",
         b"01.2.3",
         b"1.2",
         b"1.2.3\nPRIVATE_CANARY",

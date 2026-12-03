@@ -15872,14 +15872,21 @@ def command_self_update_check(args: argparse.Namespace) -> int:
     if not update_index:
         print(f"FAIL: update index not found under {distribution_root / 'updates'}")
         return 1
-    latest = _update_version_selection_policy.latest(update_index, channel)
+    try:
+        latest = _update_version_selection_policy.latest(update_index, channel)
+    except ValueError as error:
+        print(f"FAIL: {error}")
+        return 1
     product = update_index.get("product", {}) if isinstance(update_index.get("product"), dict) else {}
     current = str(args.current_version or product.get("current_version") or "1.0.0")
     print(f"PRODUCT: {product.get('id', 'processforge')}")
     print(f"CURRENT: {current}")
     print(f"CHANNEL: {channel}")
     print(f"LATEST: {latest.get('version') if latest else 'none'}")
-    if latest and str(latest.get("version")) != current:
+    if _core_common_release_identity.release_key(current) is None:
+        print("FAIL: current version is not valid SemVer 2.0.0")
+        return 1
+    if latest and _update_version_selection_policy.select([latest], current)[0] is not None:
         migration = latest.get("migration", {}) if isinstance(latest.get("migration"), dict) else {}
         print(f"UPDATE: available")
         print(f"MIGRATION_REQUIRED: {bool(migration.get('required', False))}")
@@ -15908,7 +15915,14 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     if not update_index:
         print(f"FAIL: update index not found under {distribution_root / 'updates'}")
         return 1
-    latest = _update_version_selection_policy.latest(update_index, args.channel)
+    if _core_common_release_identity.release_key(current) is None:
+        print("FAIL: current version is not valid SemVer 2.0.0")
+        return 1
+    try:
+        latest = _update_version_selection_policy.latest(update_index, args.channel)
+    except ValueError as error:
+        print(f"FAIL: {error}")
+        return 1
     report = _update_assessment_renderer.render(project_root, current, args.channel, latest)
     target = flow_root / "artifacts" / "processforge-update-assessment.md"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -15954,7 +15968,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         selected, compare_warnings, conflict_reason = _update_version_selection_policy.select_admissible(
             versions,
             installed_version or None,
-            pin_version=pinned if isinstance(pinned, str) else None,
+            pin_version=pinned,
             allow_major=(source_policy.get("allow_major") is not False),
         )
         warnings.extend(compare_warnings)
@@ -16217,6 +16231,10 @@ def command_update_stage(args: argparse.Namespace) -> int:
     if candidate.get("status") != "available" or not candidate.get("installable"):
         print(f"FAIL: candidate is not installable: {candidate.get('status')}")
         return 1
+    reason = _update_version_selection_policy.cached_candidate_error(candidate)
+    if reason:
+        print(f"FAIL: {reason}")
+        return 1
     stage_dir = _update_document_reader.runtime_root(workplace_root) / "staged" / str(candidate["id"])
     if args.dry_run:
         print(f"DRY_RUN: would stage {candidate['id']} into {rel(stage_dir, workplace_root)}")
@@ -16308,13 +16326,18 @@ def _verify_staged_update(
     workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any],
     *, persist_record: bool, core_root: Path | None,
 ) -> int:
+    reason = _update_version_selection_policy.cached_candidate_error(candidate)
+    if reason:
+        print(f"FAIL: {reason}")
+        return 1
     artifact_value = record.get("artifact")
     artifact_info = artifact_value if isinstance(artifact_value, dict) else {}
     artifact_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(artifact_info.get("path") or "")))
     if not artifact_path.is_file():
         print(f"FAIL: staged artifact missing: {artifact_path}")
         return 1
-    subject = candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
+    subject_value = candidate.get("subject")
+    subject = subject_value if isinstance(subject_value, dict) else {}
     if _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate):
         from processforge_core.maintenance.core_candidate import verify_core_candidate
         from processforge_core.maintenance.update import CoreUpdateError
@@ -16330,6 +16353,11 @@ def _verify_staged_update(
             return 1
         identity = "pass"
     else:
+        installed = _update_registry_reader.installed_subjects(workplace_root)
+        current = installed.get((str(subject.get("type")), str(subject.get("id"))))
+        if current is not None and _core_common_release_identity.release_key(current.get("version")) is None:
+            print("FAIL: installed version is not valid SemVer 2.0.0")
+            return 1
         expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
         actual_sha = sha256_file(artifact_path).lower()
         staged_sha = str(artifact_info.get("sha256") or "")

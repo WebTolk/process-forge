@@ -1,5 +1,7 @@
 # Update Sites For Packages
 
+Publish each release with a full SemVer 2.0.0 version such as `1.4.0-rc.2`. Supply the same version in the artifact and update manifest. [Release versions](../concepts/update-sites.md#release-versions)
+
 Package, knowledge, template, tool, platform, process, and MCP manifests can declare `update_sites`. A public package update that changes behavior should include both `manifest_url` and `changelog_url`.
 
 Use `file:///` URLs for local mirrors and public smokes:
