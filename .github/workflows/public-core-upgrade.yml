@@ -21,7 +21,7 @@ permissions:
 jobs:
   source-quality:
     name: Release source quality (${{ matrix.os }})
-    if: github.base_ref == 'main' || inputs.source_quality == true
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.source_quality == true)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 135
     strategy:
