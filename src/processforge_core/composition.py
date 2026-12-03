@@ -548,6 +548,60 @@ def build_storage_migration_host(
     # The closed default is SQLite; the resolved full snapshot is bound when
     # context is first requested, before any service operation connects.
     class FreshAwareStorageService(StorageMigrationService):
+        def project_journals(
+            self, context: StorageMigrationContext
+        ) -> list[dict[str, Any]]:
+            from .project_journals import inventory
+
+            if context.project_root is None:
+                return []
+            journals = [
+                target
+                for target in context.targets
+                if target.scope == "project" and target.kind in {"events", "raw"}
+            ]
+            if not journals:
+                return []
+            relative = _execution_profile(configuration.current().database)[1]
+            flow = ProjectMetadataReader(context.project_root).flow_root()
+            main = StoreTarget(
+                "main", flow / relative, relative, "project", journals[0].owner_id
+            )
+            return inventory(
+                StorageMigrationHost(context, self), context, main, journals
+            )
+
+        def inspect(self, context: StorageMigrationContext) -> dict[str, Any]:
+            import sqlite3
+            from dataclasses import replace
+
+            from .database import DatabaseError
+            from .executions.model import ExecutionError
+
+            try:
+                from .history.workplace import native_inventory
+
+                journals = self.project_journals(context) + native_inventory(context)
+            except (
+                MaintenanceError,
+                DatabaseError,
+                ExecutionError,
+                OSError,
+                sqlite3.Error,
+            ) as error:
+                return self._failure(self._report("storage-inspect"), error)
+            if not journals:
+                return super().inspect(context)
+            others = tuple(
+                t
+                for t in context.targets
+                if (t.scope, t.kind) not in {(row["scope"], row["kind"]) for row in journals}
+            )
+            report = super().inspect(replace(context, targets=others))
+            report["targets"].extend(journals)
+            report["per_target_counts"]["ready"] += len(journals)
+            return report
+
         def _proof(
             self, context: StorageMigrationContext, expected: str | None = None
         ) -> MigrationSafety:
@@ -591,6 +645,17 @@ def build_storage_migration_host(
         ) -> dict[str, Any]:
             from .maintenance.fresh_project import identity_access, owns_target
             from .maintenance.storage_migration import _slot, storage_owner_root
+
+            if target.scope == "workplace" and target.kind in {"raw","accounting"}:
+                from .history.workplace import native_inventory
+
+                for journal in native_inventory(context):
+                    if journal["kind"] == target.kind:
+                        return journal
+            if target.scope == "project" and target.kind in {"events", "raw"}:
+                for journal in self.project_journals(context):
+                    if journal["kind"] == target.kind:
+                        return journal
 
             # Fresh receipts are distinct from immutable migration plans.
             # Resume a pinned lazy initializer; leave unused stores absent.

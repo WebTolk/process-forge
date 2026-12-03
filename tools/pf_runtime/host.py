@@ -33,11 +33,8 @@ if TYPE_CHECKING:
 # lock protects the read-modify-write cache and event-deduplication sequence;
 # durable authority still belongs to the existing PF Core files.
 STATE_LOCK = threading.RLock()
-PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any]]] = {}
+PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any], str]] = {}
 STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
-PENDING_CONVERSATION_CAPTURES: dict[
-    tuple[str, str], dict[str, tuple[dict[str, Any], Any]]
-] = {}
 
 
 def event_journal(project_root: Path, workplace_root: Path | None = None):
@@ -154,55 +151,53 @@ def resolved_process(
     project_root: Path, process_id: str, core: Any
 ) -> dict[str, Any] | None:
     """Resolve a process once, then invalidate only when its declaration changes."""
-    resolved_project_root = project_root.resolve()
-    key = (str(resolved_project_root), process_id)
-    cached = PROCESS_DEFINITION_CACHE.get(key)
-    if cached is not None:
-        path, modified_ns, process = cached
-        try:
-            if path.is_file() and path.stat().st_mtime_ns == modified_ns:
-                return process
-        except OSError:
-            pass
-    try:
-        from processforge_core.process_catalog import (
-            ProcessCatalogContext,
-        )
-        from processforge_core.process_catalog import (
-            resolve_process_definition as resolve_process_definition_core,
-        )
-        from processforge_core.process_catalog.official_read import (
-            OfficialProcessPackReader,
-        )
-        from processforge_core.project.coordination_state import (
-            ProjectCoordinationStateService,
+    from processforge_core.maintenance.package_publication import package_read
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+
+    root = project_root.resolve()
+    manifest = ProjectCoordinationStateService().resolve_project_workplace_manifest(
+        root
+    )
+    workplace = manifest.parent if manifest is not None else None
+    with package_read(workplace) as generation:
+        key = (str(root), process_id)
+        cached = PROCESS_DEFINITION_CACHE.get(key)
+        if cached is not None:
+            path, modified_ns, process, cached_generation = cached
+            try:
+                if (
+                    cached_generation == generation
+                    and path.is_file()
+                    and path.stat().st_mtime_ns == modified_ns
+                ):
+                    return process
+            except OSError:
+                pass
+
+        from processforge_core.process_catalog.catalog_read import (
+            ProcessCatalogReadService,
         )
 
-        workplace_manifest = (
-            ProjectCoordinationStateService().resolve_project_workplace_manifest(
-                resolved_project_root
-            )
+        catalog = ProcessCatalogReadService(
+            root, distribution_root=core.ROOT, workplace_manifest=manifest
         )
-        context = ProcessCatalogContext(
-            project_root=resolved_project_root,
-            flow_root=core.locate_flow_root(resolved_project_root),
-            distribution_root=core.ROOT.resolve(),
-            active_official_pack_ids=frozenset(
-                OfficialProcessPackReader(
-                    workplace_manifest, distribution_root=core.ROOT
-                ).active_ids()
-            ),
+        try:
+            definition = catalog.resolve_definition(process_id)
+        except SystemExit:
+            return None
+        try:
+            modified_ns = definition.path.stat().st_mtime_ns
+        except OSError:
+            modified_ns = -1
+        PROCESS_DEFINITION_CACHE[key] = (
+            definition.path,
+            modified_ns,
+            definition.process,
+            generation,
         )
-        definition = resolve_process_definition_core(context, process_id)
-    except SystemExit:
-        return None
-    try:
-        modified_ns = definition.path.stat().st_mtime_ns
-    except OSError:
-        modified_ns = -1
-    process = definition.process
-    PROCESS_DEFINITION_CACHE[key] = (definition.path, modified_ns, process)
-    return process
+        return definition.process
 
 
 def declared_stage_obligations(
@@ -673,35 +668,44 @@ def call_quiet(func: Any, args: argparse.Namespace) -> int:
     return int(func(args) or 0)
 
 
-def load_state(workplace_root: Path) -> dict[str, Any]:
-    payload = read_json(state_path(workplace_root))
-    if not payload:
-        payload = {
-            "schema_version": 1,
-            "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
-            "status": "lazy",
-            "projects": [],
-            "sessions": {},
-        }
+def host_registry(workplace_root: Path):
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    return HostRegistry(workplace_root)
+
+
+def load_state(
+    workplace_root: Path, *, sessions: bool = False, prepare: bool = False
+) -> dict[str, Any]:
+    registry = host_registry(workplace_root)
+    if prepare:
+        registry.ensure()
+    try:
+        payload = registry.snapshot(sessions=sessions)
+    except FileNotFoundError:
+        registry.require_fresh()
+        payload = {"projects": [], "sessions": {}, "session_count": 0}
     payload.setdefault("schema_version", 1)
     payload.setdefault("runtime_protocol_version", RUNTIME_PROTOCOL_VERSION)
     payload.setdefault("status", "lazy")
-    payload.setdefault("projects", [])
-    payload.setdefault("sessions", {})
     return payload
 
 
 def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
-    import processforge_core.common.clock as _core_common_clock
+    from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
 
-    state["updated_at"] = _core_common_clock.now_utc()
-    state["workplace_root"] = str(workplace_root)
     properties = build_core_properties()
-    state["schema_version"] = 2
-    state["processforge_core_version"] = properties.loaded.version
-    state["core_identity"] = properties.report()
-    write_json(state_path(workplace_root), state)
+    state.update(
+        updated_at=now_utc(),
+        workplace_root=str(workplace_root),
+        schema_version=2,
+        processforge_core_version=properties.loaded.version,
+        core_identity=properties.report(),
+    )
+    with ExecutionAdmission().workplace(workplace_root):
+        host_registry(workplace_root).merge(state)
 
 
 def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
@@ -871,26 +875,16 @@ def register_worker_project(
 
     if not ExecutionAdmission.held(project_root, workplace_root):
         raise ExecutionError("execution_activity_unknown")
-    budget = Budget()
     try:
         with state_lock():
-            try:
-                state = budget.read(
-                    state_path(workplace_root), workplace_root, maximum=4194304
-                )
-            except FileNotFoundError:
-                # Same lazy state protocol as load_state; no service is needed.
-                state = {
-                    "schema_version": 1,
-                    "runtime_protocol_version": RUNTIME_PROTOCOL_VERSION,
-                    "status": "lazy",
-                    "projects": [],
-                    "sessions": {},
-                }
+            registry = host_registry(workplace_root)
+            handle = route_project(str(project_root), workplace_root, core)
+            registry.ensure(handle)
+            budget = Budget()
+            state = registry.snapshot(budget=budget)
             roots, _registration, complete = registration_routes(state, budget=budget)
             if not complete or not isinstance(state.get("sessions"), dict):
                 raise ExecutionError("execution_activity_unknown")
-            handle = route_project(str(project_root), workplace_root, core)
             budget.check()
             # remember_project keys by id: never evict a different root sharing it.
             if any(
@@ -1125,7 +1119,7 @@ def command_init(args: argparse.Namespace, core: Any) -> int:
         args, project_roots[0] if project_roots else None, core
     )
     with registration_admission(workplace_root, project_roots), state_lock():
-        state = load_state(workplace_root)
+        state = load_state(workplace_root, prepare=True)
         for project_root in project_roots:
             remember_project(
                 state, route_project(str(project_root), workplace_root, core)
@@ -1204,6 +1198,7 @@ def _ingest_derived_event(
         from processforge_core.agents.hook_policy import HookDispatchPolicy
         from processforge_core.work.consistency import RunTaskInputReader
 
+        host_registry(workplace_root).ensure()
         duplicate = event_exists(
             project_root, HookDispatchPolicy().event_id_value(event), core
         )
@@ -1505,7 +1500,9 @@ def _ensure_hook_session(
         "session_id": session_id,
         "source": {"agent": policy.provider, "session_id": session_id},
     }
-    ledger_from_event(checkin, project_root, workplace_root, handle, core)
+    with registration_admission(workplace_root, [project_root]):
+        host_registry(workplace_root).ensure()
+        ledger_from_event(checkin, project_root, workplace_root, handle, core)
     presence = ledger_session(session_id, workplace_root, core)
     return (
         ""
@@ -1517,12 +1514,6 @@ def _ensure_hook_session(
         and presence.get("status") != "checked_out"
         else "session_registration_failed"
     )
-
-
-def _pending_conversation_key(
-    project_root: Path, session_id: str, core: Any
-) -> tuple[str, str]:
-    return (core.project_id(project_root), session_id)
 
 
 def _pending_conversation_state_key(
@@ -1537,6 +1528,21 @@ def _pending_conversation_state_key(
     return "pending_" + digest[:32]
 
 
+def _capture_fingerprint(item: dict[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(item, sort_keys=True, allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+
+def _capture_delivered(previous: dict[str, Any] | None, item: dict[str, Any]) -> bool:
+    if not previous or previous.get("routing_status") != "conversation_flushed":
+        return False
+    fingerprint = previous.get("capture_sha256")
+    if fingerprint is not None and fingerprint != _capture_fingerprint(item):
+        raise ValueError("conflicting delivered conversation capture")
+    return True
+
+
 def _defer_conversation_capture(
     envelope: dict[str, Any],
     receipt: Any,
@@ -1548,25 +1554,11 @@ def _defer_conversation_capture(
     raw_id = str(receipt.raw_event_id or "")
     if not session_id or not raw_id:
         return
-    with state_lock():
-        pending = PENDING_CONVERSATION_CAPTURES.setdefault(
-            _pending_conversation_key(project_root, session_id, core), {}
-        )
-        pending[raw_id] = (dict(envelope), receipt)
-        state = load_state(workplace_root)
-        durable = state.setdefault("pending_conversation_captures", {})
-        session_key = _pending_conversation_state_key(project_root, session_id, core)
-        session_pending = durable.setdefault(
-            session_key,
-            {
-                "project_id": core.project_id(project_root),
-                "session_id": session_id,
-                "items": {},
-            },
-        )
-        items = session_pending.setdefault("items", {})
-        items[raw_id] = {"raw_event_id": raw_id, "envelope": dict(envelope)}
-        save_state(workplace_root, state, core)
+    with registration_admission(workplace_root, [project_root]), state_lock():
+        key = _pending_conversation_state_key(project_root, session_id, core)
+        group = {"project_id": core.project_id(project_root), "session_id": session_id}
+        item = {"raw_event_id": raw_id, "envelope": dict(envelope)}
+        host_registry(workplace_root).put_capture(key, group, raw_id, item)
 
 
 def _flush_deferred_conversation(
@@ -1578,79 +1570,70 @@ def _flush_deferred_conversation(
 ) -> tuple[list[str], dict[str, Any]]:
     if not session_id:
         return [], {}
-    with state_lock():
-        memory_key = _pending_conversation_key(project_root, session_id, core)
-        queued = dict(PENDING_CONVERSATION_CAPTURES.get(memory_key, {}))
-        state = load_state(workplace_root)
-        durable = state.setdefault("pending_conversation_captures", {})
-        session_key = _pending_conversation_state_key(project_root, session_id, core)
-        stored = durable.get(session_key, {})
-    stored_items = (
-        stored["items"]
-        if isinstance(stored, dict) and isinstance(stored.get("items"), dict)
-        else {}
-    )
-    for raw_id, item in stored_items.items():
+    session_key = _pending_conversation_state_key(project_root, session_id, core)
+    with registration_admission(workplace_root, [project_root]), state_lock():
+        stored = host_registry(workplace_root).pending(session_key)
+    if not stored:
+        return [], {}
+    queued = stored["items"]
+    if (
+        stored.get("project_id") != core.project_id(project_root)
+        or stored.get("session_id") != session_id
+    ):
+        raise ValueError("pending conversation session scope mismatch")
+    for raw_id, item in queued.items():
         if (
-            raw_id in queued
-            or not isinstance(item, dict)
+            not isinstance(item, dict)
+            or item.get("raw_event_id") != raw_id
             or not isinstance(item.get("envelope"), dict)
+            or item["envelope"].get("source_session_id") != session_id
         ):
-            continue
-        queued[str(raw_id)] = (
-            dict(item["envelope"]),
-            argparse.Namespace(raw_event_id=str(item.get("raw_event_id") or raw_id)),
-        )
+            raise ValueError("invalid pending conversation capture")
+        project_ref = item["envelope"].get("source_project_ref")
+        if project_ref and resolve_project(project_ref, core) != project_root:
+            raise ValueError("pending conversation project scope mismatch")
     if not queued:
         return [], {}
     identifiers: list[str] = []
     failures: list[dict[str, Any]] = []
     succeeded: list[str] = []
-    for raw_id, (envelope, receipt) in queued.items():
+    kernel = RawIngressKernel(
+        workplace_root, flow_root=core.locate_flow_root(project_root)
+    )
+    for raw_id, item in queued.items():
+        if _capture_delivered(kernel.result(raw_id), item):
+            succeeded.append(raw_id)
+            continue
         chat_ids, capture_diagnostics = _conversation_messages(
-            envelope, receipt, project_root, workplace_root, core, registry=registry
+            item["envelope"],
+            argparse.Namespace(raw_event_id=raw_id),
+            project_root,
+            workplace_root,
+            core,
+            registry=registry,
         )
         identifiers.extend(chat_ids)
         reason = _conversation_reason(capture_diagnostics)
         if reason:
             failures.append({"raw_event_id": raw_id, "reason": reason})
         else:
+            # Commit the delivery receipt before retiring the entry. A retry
+            # before this commit reuses the transcript's deterministic IDs.
+            kernel.finish(
+                raw_id,
+                {
+                    "routing_status": "conversation_flushed",
+                    "capture_sha256": _capture_fingerprint(item),
+                },
+            )
+            if not _capture_delivered(kernel.result(raw_id), item):
+                raise ValueError("missing conversation delivery receipt")
             succeeded.append(raw_id)
     if succeeded:
-        with state_lock():
-            memory_pending = PENDING_CONVERSATION_CAPTURES.get(
-                _pending_conversation_key(project_root, session_id, core), {}
+        with registration_admission(workplace_root, [project_root]), state_lock():
+            host_registry(workplace_root).acknowledge(
+                session_key, {raw_id: queued[raw_id] for raw_id in succeeded}
             )
-            for raw_id in succeeded:
-                memory_pending.pop(raw_id, None)
-            if not memory_pending:
-                PENDING_CONVERSATION_CAPTURES.pop(
-                    _pending_conversation_key(project_root, session_id, core), None
-                )
-            state = load_state(workplace_root)
-            durable = state.setdefault("pending_conversation_captures", {})
-            session_key = _pending_conversation_state_key(
-                project_root, session_id, core
-            )
-            stored = durable.get(session_key, {})
-            stored_items = (
-                stored["items"]
-                if isinstance(stored, dict) and isinstance(stored.get("items"), dict)
-                else {}
-            )
-            for raw_id in succeeded:
-                stored_items.pop(raw_id, None)
-            if isinstance(stored, dict) and stored_items:
-                stored["items"] = stored_items
-                durable[session_key] = stored
-            else:
-                durable.pop(session_key, None)
-            save_state(workplace_root, state, core)
-        kernel = RawIngressKernel(
-            workplace_root, flow_root=core.locate_flow_root(project_root)
-        )
-        for raw_id in succeeded:
-            kernel.finish(raw_id, {"routing_status": "conversation_flushed"})
     diagnostics: dict[str, Any] = {
         "deferred_conversation": {
             "flushed": len(queued),
@@ -1812,7 +1795,7 @@ def _is_session_end_fallback_duplicate(
         return False
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
-    for existing in ChatTranscriptReader(project_root).messages(session_id):
+    for existing in ChatTranscriptReader(project_root).assistant_candidates(session_id, turn_id, content):
         body = existing["message"] if isinstance(existing.get("message"), dict) else {}
         participant = (
             existing["participant"]
@@ -2387,7 +2370,7 @@ def status_payload(
     workplace_root: Path, project_roots: list[Path], core: Any
 ) -> dict[str, Any]:
     with registration_admission(workplace_root, project_roots), state_lock():
-        state = load_state(workplace_root)
+        state = load_state(workplace_root, prepare=True)
         for project_root in project_roots:
             remember_project(
                 state, route_project(str(project_root), workplace_root, core)
@@ -2402,7 +2385,9 @@ def status_payload(
             "pid": os.getpid(),
             "workplace_root": str(workplace_root),
             "projects": state.get("projects", []),
-            "sessions": state.get("sessions", {}),
+            "sessions": host_registry(workplace_root).snapshot(sessions=True)[
+                "sessions"
+            ],
             "ledger_sessions": len(AgentPresenceReader(workplace_root).records()),
         }
         save_state(workplace_root, state, core)
@@ -2901,7 +2886,7 @@ def tick_payload(
                 route_project(str(root), workplace_root, core) for root in project_roots
             ]
             with state_lock():
-                state = load_state(workplace_root)
+                state = load_state(workplace_root, prepare=True)
                 for handle in handles:
                     remember_project(state, handle)
                 save_state(workplace_root, state, core)

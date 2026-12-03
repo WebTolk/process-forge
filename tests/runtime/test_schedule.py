@@ -206,7 +206,7 @@ def test_host_skips_optional_jobs_without_skipping_routing_admission(
         return {"project_id": "test", "effective_mode": "simple"}
 
     monkeypatch.setattr(host, "route_project", route)
-    monkeypatch.setattr(host, "load_state", lambda *_: {})
+    monkeypatch.setattr(host, "load_state", lambda workplace, *, prepare=False: {})
     monkeypatch.setattr(host, "remember_project", lambda *_: None)
     monkeypatch.setattr(host, "save_state", lambda *_: None)
     monkeypatch.setattr(

@@ -8,8 +8,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
-
+from processforge_subprocess import CommandResult, diagnostic_text
+from processforge_subprocess import run_command as run_processforge_command
+from smoke_hook_sqlite_support import workplace_records
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -66,7 +67,7 @@ def main() -> int:
             raise AssertionError("exact session presence record missing or duplicated")
         if read_json(project / ".pf" / "runtime" / "current-session.json").get("session_id") != session_id:
             raise AssertionError("project current-session reference missing")
-        if "agent.checked_in" not in (workplace / "runtime" / "agent-ledger" / "sessions.ndjson").read_text(encoding="utf-8"):
+        if "agent.checked_in" not in json.dumps(workplace_records(workplace, "ledger")):
             raise AssertionError("ledger check-in event missing")
 
         run_id = "single-agent-run"
@@ -89,7 +90,7 @@ def main() -> int:
         ]
         if len(presence_records) != 1 or presence_records[0].get("status") != "checked_out":
             raise AssertionError("session presence was not checked out exactly once")
-        ledger_text = (workplace / "runtime" / "agent-ledger" / "sessions.ndjson").read_text(encoding="utf-8")
+        ledger_text = json.dumps(workplace_records(workplace, "ledger"))
         if "agent.checked_out" not in ledger_text:
             raise AssertionError("ledger checkout event missing")
         agent_runs = project / ".pf" / "runtime" / "agent-runs"

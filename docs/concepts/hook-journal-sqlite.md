@@ -4,12 +4,17 @@ Project journals preserve hook acceptance and the facts used by Work checks.
 They are private operational data, separate from public artifacts and reports.
 Use the [requirements](../requirements.md) for supported SQLite and storage.
 
-The project’s event and hook journals occupy two private SQLite files.
+The `project_main` profile selects the accounting database, normally
+`.pf/data/pf.sqlite3`. Worker executions, normalized events, dispatch queues and
+native hook receipts share that database. The events and raw journals keep
+distinct logical UUIDs, history counters and public cursor sequences.
 
-| File | Owner and purpose |
-| --- | --- |
-| `.pf/runtime/events/events.sqlite3` | `ProcessEventJournal`: unique admissions, optional normalized history, pending hook dispatch, latest verification facts |
-| `.pf/runtime/agent-events/hooks.sqlite3` | `RawHookJournal`: native identities, optional raw payloads, pending native input, processing result and quarantine |
+With effective `logging.raw_hooks: true`, retained provider envelopes and
+quarantine bodies are stored by SHA-256 under
+`.pf/runtime/agent-events/raw-archive/`. Include this directory when backing
+up a project with archived hooks. With archiving disabled, admission keeps the
+input required for replay until processing completes. An explicit project
+setting overrides the workplace setting.
 
 Connections are operation-local, use WAL, explicit write transactions,
 `synchronous=FULL` and a bounded busy timeout. SQLite serializes writers; this
@@ -42,27 +47,41 @@ existing transcript owner stores conversation bodies; event history refers to
 them. These settings do not erase earlier data or promise physical secure erasure.
 See [configuration](../authoring/workplace-configuration.md#project-history-and-raw-hooks).
 
-## Other project and workplace storage
+## Ownership and migration of other journals
 
-Worker execution state has a separate SQL store, by default
-`.pf/data/pf.sqlite3`. Work stages, assignments and capsules remain in project
-files. The default diagnostic sink writes rotating JSONL in
-`.pf/runtime/diagnostics/`. [Execution storage](execution-storage.md) ·
-[Diagnostics](diagnostics.md)
-
-The following streams use NDJSON.
-
-| Scope | File | Purpose |
+| Owner | Database | Journals |
 | --- | --- | --- |
-| Workplace | `runtime/events/events.ndjson` | Resource and authoring events |
-| Workplace | `runtime/agent-ledger/sessions.ndjson` | Agent Ledger session history |
-| Project | `.pf/runtime/telemetry/<session-id>.ndjson` | Session telemetry |
-| Project | `.pf/runtime/chat/transcripts/session-<identity-digest>.ndjson` | Private conversation messages |
+| Project | Selected project database, normally `.pf/data/pf.sqlite3` | Executions, process events, hook receipts, complete chat messages, session telemetry, authoring, diagnostic segments and completed worker output |
+| Workplace | `runtime/pf-runtime-host/registry.sqlite3` | Project and session registry, Agent Ledger, resource events, usage accounting, unrouted hook receipts, learning exports, authoring, operator events and detached Runtime output |
 
-Transcript reads also support the legacy session-named files. Do not feed
-these independent streams into the project journal migrator or rename them to
-SQLite. See [session telemetry](session-telemetry.md), [chat relay](chat-relay.md)
-and [workplace resources](workplace-resources.md).
+Ordered records are in `history_records`. The columns `kind`, `stream` and `position` select one journal in order. Native usage, event and receipt tables retain their individual schemas. The `history_output` table stores byte streams by offset. Worker attempt attachments also retain the paths referenced by their execution receipts. Explicit exports and optional raw provider archives use private files.
+
+For an existing installation, complete the enrolled database migrations below as applicable, stop writers, then inspect and apply for each owner. Pass absolute paths. The selected owner keeps verified backups and recovery evidence under `maintenance/history-v1` inside its storage root. Use `--resume` after an interrupted apply.
+
+```bash
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history project --project-root <project> --workplace-root <workplace> --apply --offline-confirmed --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --inspect --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --apply --offline-confirmed --json
+```
+
+## Upgrade an enrolled project
+
+Fresh onboarding creates the journal tables in the selected database. A released project continues using its enrolled journal stores until the consolidation plan is published. For an
+existing project with UUID-bound event and hook stores, inspect the layout,
+quiesce its writers using the installation's normal procedure, then apply the
+offline migration. Supply the project's enrolled workplace if it has one.
+
+```sh
+python -B tools/migrate-storage.py --project-database --inspect --project-root <project> --workplace-root <workplace> --json
+python -B tools/migrate-storage.py --project-database --apply --offline-confirmed --project-root <project> --workplace-root <workplace> --json
+```
+
+An interrupted import resumes with `--resume --offline-confirmed`. The command
+verifies backups, source rows, sequence floors and archived bodies before
+publishing both journals together. Originals and migration evidence are kept
+under the project's private state. For older file journals, import and qualify
+the historical stores before consolidating them.
 
 ## Temporary file migrator
 

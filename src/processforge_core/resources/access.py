@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
+from ..maintenance.package_publication import PackageUnavailable, package_read
 from ..ports import ProjectSnapshotReadPort
 from ..project.context_read import ProjectContextCheck
 from .index_observation import IndexObservationService
@@ -327,6 +328,18 @@ class ResourceResolveService:
             "application": selected.get("application")
             or {"package_id": selected.get("package_id"), "kind": selected.get("kind")},
         }
+        try:
+            with package_read(self.workplace_root):
+                self._resolve_path(selected, resource)
+        except PackageUnavailable as error:
+            resource = {
+                "id": resource_id,
+                "status": "unavailable",
+                "reason": error.code,
+            }
+        return {**payload, "resource": resource}
+
+    def _resolve_path(self, selected: dict[str, Any], resource: dict[str, Any]) -> None:
         if isinstance(selected.get("path_ref"), dict):
             resolution = cast(ResourceResolveReadPort, self.reads).path_ref_resolver()(
                 selected["path_ref"]
@@ -336,4 +349,3 @@ class ResourceResolveService:
                 resource["navigation"] = "private_runtime_authorized"
             else:
                 resource["resolution_status"] = resolution.get("status") or "unresolved"
-        return {**payload, "resource": resource}

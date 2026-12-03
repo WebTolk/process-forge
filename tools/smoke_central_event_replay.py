@@ -19,7 +19,7 @@ from pf_runtime.codex_hooks import runtime_bootstrap
 from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
 from pf_runtime.session_replay import checkpoint_path, replay_session_raw_records
 from processforge_subprocess import diagnostic_text, run_command
-from smoke_hook_sqlite_support import events, remove_event
+from smoke_hook_sqlite_support import events, journal_path, remove_event
 
 from processforge_core.composition import build_configuration_provider
 from processforge_core.sqlite_storage import transaction
@@ -65,11 +65,6 @@ def existing_runtime_event_id(event_id: str) -> str:
 
 def project_event_ids(project: Path, core: object) -> set[str]:
     from processforge_core.agents.hook_policy import HookDispatchPolicy
-    from processforge_core.work.consistency import RunTaskInputReader
-
-    events_path, _outbox = RunTaskInputReader().event_runtime_paths(project)
-    if not events_path.is_file():
-        return set()
     rows = events(project)
     return {str(HookDispatchPolicy().event_id_value(row)) for row in rows}
 
@@ -83,10 +78,10 @@ def read_checkpoint(workplace: Path, session: str, project: Path) -> dict[str, o
 
 
 def append_malformed_raw_line(workplace: Path, project: Path, session: str) -> str:
-    kernel = RawIngressKernel(workplace, flow_root=project / ".pf")
+    database = journal_path(project, "runtime/agent-events/hooks.sqlite3")
     # Deliberate fixture corruption, outside ordinary admitted journal writes.
     with closing(
-        sqlite3.connect(kernel.database.as_uri() + "?mode=rw", uri=True)
+        sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)
     ) as connection:
         with transaction(connection):
             cursor = connection.execute(
@@ -95,7 +90,7 @@ def append_malformed_raw_line(workplace: Path, project: Path, session: str) -> s
                 "FROM receipts WHERE session_id=? ORDER BY seq DESC LIMIT 1", (session,))
             row = connection.execute("SELECT raw_event_id FROM receipts WHERE seq=?", (cursor.lastrowid,)).fetchone()
             connection.execute("INSERT INTO raw_events VALUES (?,?)", (row[0], '{"malformed":'))
-            connection.execute("UPDATE journal_metadata SET value=CAST(value AS INTEGER)+1 WHERE key='history_count'")
+            connection.execute("UPDATE journal_metadata SET value=CAST(value AS INTEGER)+1 WHERE key IN ('raw.history_count','history_count')")
             return f"hooks.sqlite3:{cursor.lastrowid}"
 
 

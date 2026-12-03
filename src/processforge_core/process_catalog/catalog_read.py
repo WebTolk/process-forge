@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
+from ..maintenance.package_publication import package_read
 from ..project.metadata import ProjectMetadataReader
 from ..work.context_documents import ContextContractInputs
 from . import service
@@ -127,12 +128,16 @@ class ProcessCatalogReadService:
         manifest = self.workplace_manifest
         if manifest is None:
             manifest = workplace.manifest(metadata)
-        return ProcessCatalogContext(
-            project_root=root,
-            flow_root=metadata.flow_root(),
-            distribution_root=self.distribution_root.resolve(),
-            active_official_pack_ids=workplace.active_pack_ids(manifest),
-        )
+        workplace_root = manifest.parent if manifest is not None else None
+        with package_read(workplace_root) as generation:
+            return ProcessCatalogContext(
+                project_root=root,
+                flow_root=metadata.flow_root(),
+                distribution_root=self.distribution_root.resolve(),
+                active_official_pack_ids=workplace.active_pack_ids(manifest),
+                workplace_root=workplace_root,
+                package_generation=generation,
+            )
 
     def entries(
         self,

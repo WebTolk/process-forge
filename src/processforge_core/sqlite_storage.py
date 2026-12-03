@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
@@ -46,14 +46,26 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
-def metadata(connection: sqlite3.Connection, key: str) -> str | None:
+def metadata(
+    connection: sqlite3.Connection, key: str, *, domain: str | None = None
+) -> str | None:
+    if domain is not None:
+        from .project_journals import metadata_key
+
+        key = metadata_key(connection, domain, key)
     row = connection.execute(
         "SELECT value FROM journal_metadata WHERE key = ?", (key,)
     ).fetchone()
     return str(row[0]) if row is not None else None
 
 
-def set_metadata(connection: sqlite3.Connection, key: str, value: str) -> None:
+def set_metadata(
+    connection: sqlite3.Connection, key: str, value: str, *, domain: str | None = None
+) -> None:
+    if domain is not None:
+        from .project_journals import metadata_key
+
+        key = metadata_key(connection, domain, key)
     connection.execute(
         "INSERT INTO journal_metadata(key, value) VALUES (?, ?) "
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -389,7 +401,79 @@ def database(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> Iterator[sqlite3.Connection]:
-    """Hold identity admission until the legacy connection is closed."""
+    """Open the host-selected project namespace or an explicit legacy journal."""
+    from .maintenance.contracts import MaintenanceError
+    from .project.configuration_inputs import operation_storage_host
+    from .project_journals import journal_database, open_journal, unified_layout
+
+    path = Path(path)
+    host = storage_host or operation_storage_host(path, writable=writable)
+    if host is not None:
+        kind = "events" if legacy_path is not None else "raw"
+        try:
+            context = host.context
+        except MaintenanceError as error:
+            if writable or error.code != "project_identity_required":
+                raise
+            context = None
+        if context is not None and kind == "raw" and context.workplace_root is not None and path == context.workplace_root / "runtime/agent-events/hooks.sqlite3":
+            from .history.store import History
+            from .history.workplace import initialize_raw
+
+            selected = next((t for t in context.targets if t.target == path and t.scope == "workplace" and t.kind == "raw"), None)
+            if selected is None:
+                raise MaintenanceError("storage_enrollment_conflict")
+            if migrating and host.service.safety(context).state != "proven":
+                raise MaintenanceError("storage_offline_confirmation_required")
+            owner = History(context.workplace_root, "workplace", driver=driver or host.service.driver)
+            with owner.connection(write=writable, caller_transaction=True) as workplace_connection:
+                if workplace_connection is not None:
+                    if writable:
+                        initialize_raw(workplace_connection, owner)
+                    identity = workplace_connection.execute("SELECT owner_id FROM workplace_journal_domains WHERE kind=\'raw\'").fetchone()
+                    if identity is None or identity[0] != selected.owner_id:
+                        raise MaintenanceError("storage_identity_conflict")
+                    workplace_connection.row_factory = sqlite3.Row
+                    yield workplace_connection
+                    return
+        try:
+            main = journal_database(host, path, kind, context=context) if context is not None else None
+        except MaintenanceError as error:
+            if writable or error.code != "project_identity_required":
+                raise
+            main = None
+        if main is not None:
+            db, store_id = main
+            context = context if migrating else None
+            with (
+                host.service._admit(context, None)
+                if context is not None
+                else nullcontext()
+            ):
+                if (
+                    context is not None
+                    and host.service.safety(context).state != "proven"
+                ):
+                    raise MaintenanceError("storage_offline_confirmation_required")
+                with open_journal(
+                    db,
+                    writable=writable,
+                    expected=(kind, store_id),
+                    migrating=migrating,
+                ) as connection:
+                    yield connection
+            return
+    if host is None and not path.is_file():
+        # A logical alias is never permission to recreate an old physical journal.
+        if len(path.parents) >= 3 and path.parent.parent.name == "runtime":
+            flow = path.parents[2]
+            if (flow / "runtime/pf-runtime-host/registry-identity").exists() and (flow / "workplace.yaml").is_file():
+                raise JournalError("storage_host_required")
+            if (flow / "data/execution-storage.json").is_file() and unified_layout(
+                flow.parent
+            ):
+                raise JournalError("storage_host_required")
+
     with adapter_identity_access(
         Path(path), storage_host, writable=writable, migrating=migrating
     ) as identity:

@@ -243,9 +243,16 @@ def collect_snapshot(
     now = now or datetime.now(timezone.utc)
     state, state_reason = read_record(service.service_path(workplace))
     lock, lock_reason = read_record(service.lock_path(workplace), LOCK_LIMIT)
-    cache, cache_reason = read_record(
-        workplace / "runtime" / "pf-runtime-host" / "state.json"
-    )
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    registry = HostRegistry(workplace)
+    if registry.path.exists() or registry.witness.exists():
+        try:
+            cache, cache_reason = registry.snapshot(), "ok"
+        except (OSError, ValueError, TypeError):
+            cache, cache_reason = {}, "unreadable"
+    else:
+        cache, cache_reason = read_record(registry.selector)
     issues = []
     for label, reason in [
         ("state", state_reason),
@@ -372,7 +379,7 @@ def collect_snapshot(
         "projects": len(cache["projects"])
         if isinstance(cache.get("projects"), list)
         else None,
-        "sessions": len(cache["sessions"])
+        "sessions": cache.get("session_count", len(cache["sessions"]))
         if isinstance(cache.get("sessions"), dict)
         else None,
         "freshness": cache_age,

@@ -1095,6 +1095,13 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
             event_id=f"evt_{safe_id(effect_id, 'effect')}",
         )
         return
+    if kind == "authoring_history":
+        from processforge_core.history.store import History
+
+        history = History(Path(payload["project_root"]), "project")
+        for index, note in enumerate(payload["notes"]):
+            history.append("authoring", payload["process_id"], {"text": f"- {payload['timestamp']}: {note}\n"}, item_id=f"{effect_id}/{index}")
+        return
     if kind == "knowledge_audit":
         workplace_root = Path(str(payload["workplace_root"])).expanduser().resolve()
         slug = safe_id(effect_id, "effect")
@@ -1236,8 +1243,8 @@ def validate_authoring_recovery_journal(journal_path: Path, data: dict[str, Any]
 
 
 def recover_authoring_transaction(journal_path: Path, *, apply: bool = True) -> str:
-    data = load_yaml_document(journal_path)
-    if not isinstance(data, dict):
+    data = _authoring_journal_store.read(journal_path)
+    if not data:
         raise SystemExit(f"FAIL: authoring journal is invalid: {journal_path}")
     state = str(data.get("state") or "")
     if state in {"rolled_back", "committed_audit_complete"}:
@@ -1274,8 +1281,8 @@ def command_authoring_transaction_recover(args: argparse.Namespace) -> int:
     runtime_root = Path(args.runtime_root).expanduser().resolve()
     transaction_id = _resource_identity_policy.validate_resource_id(str(args.transaction), "authoring transaction")
     journal_path = runtime_root / "authoring-transactions" / transaction_id / "journal.yaml"
-    if not journal_path.is_file():
-        raise SystemExit(f"FAIL: authoring transaction journal not found: {journal_path}")
+    if not _authoring_journal_store.read(journal_path):
+        raise SystemExit(f"FAIL: authoring transaction journal not found: {transaction_id}")
     mode = _authoring_input_service.mode(args)
     state = recover_authoring_transaction(journal_path, apply=mode == "apply")
     print(f"TRANSACTION: {transaction_id}")
@@ -1763,6 +1770,9 @@ def command_init_workplace(args: argparse.Namespace) -> int:
     if not args.apply:
         print_plan("workplace init dry run", list(files) + planned_dirs, root)
         return 0
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    HostRegistry(root).initialize_new_workplace()
     _workplace_resource_events.append_workplace_event(root, "workplace.initialization.started", payload={"command": getattr(args, "command", "init-workplace")})
     for directory in planned_dirs:
         directory.mkdir(parents=True, exist_ok=True)
@@ -6103,7 +6113,7 @@ def command_session_start(args: argparse.Namespace) -> int:
     _telemetry_event_service.append_telemetry_event(telemetry_path, "session_end", status="completed")
     _process_event_recorder.emit_process_event(project_root, "session.ended", session_id=session_id, payload={"mode": args.mode, "status": "completed"}, correlation_id=session_id)
     print(f"SESSION: {rel(session_path, project_root)}")
-    print(f"TELEMETRY: {rel(telemetry_path, project_root)}")
+    print(f"TELEMETRY: {_telemetry_event_service.reference(session_id)}")
     return 0
 
 
@@ -6465,7 +6475,7 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
             _process_event_recorder.emit_process_event(project_root, "capability.missing", severity="error", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"capability": capability})
         raise SystemExit("FAIL: required capabilities missing: " + ", ".join(missing_required))
     flow_root = locate_flow_root(project_root)
-    telemetry_rel = rel(flow_root / "runtime" / "telemetry" / f"{assn_id}.ndjson", project_root)
+    telemetry_rel = _telemetry_event_service.reference(assn_id)
     snapshot_yaml, _snapshot_md = project_context_snapshot_paths(project_root)
     snapshot_sha = "sha256:" + sha256_file(snapshot_yaml)
     snapshot_meta = snapshot.get("snapshot", {}) if isinstance(snapshot.get("snapshot"), dict) else {}
@@ -7034,10 +7044,10 @@ def as_list(value: Any) -> list[Any]:
 
 
 def append_authoring_log(paths: dict[str, Path], message: str) -> None:
-    paths["root"].mkdir(parents=True, exist_ok=True)
-    line = f"- {_core_common_clock.now_utc()}: {message}\n"
-    with paths["log"].open("a", encoding="utf-8") as handle:
-        handle.write(line)
+    from processforge_core.history.store import History
+
+    root = paths["root"]
+    History(root.parents[3], "project").append("authoring", root.name, {"text": f"- {_core_common_clock.now_utc()}: {message}\n"})
 
 
 def command_process_authoring_start(args: argparse.Namespace) -> int:
@@ -7219,21 +7229,13 @@ def build_process_create_plan(
     ]
     report_lines.extend(f"- `{rel(path, project_root)}`" for path, _content in example_documents)
     timestamp = _core_common_clock.now_utc()
-    if existing_session and paths["log"].is_file():
-        prior_log = paths["log"].read_text(encoding="utf-8")
-        log_text = ensure_trailing_newline(prior_log) + f"- {timestamp}: authoring session applied\n"
-    else:
-        log_text = (
-            f"- {timestamp}: authoring session created by process-create\n"
-            f"- {timestamp}: authoring session applied\n"
-        )
 
     session_documents = [
         (paths["answers"], process_yaml_content(answers)),
         (paths["draft"], process_yaml_content(draft)),
         (paths["questions"], _process_authoring_renderer.questions(answers).encode("utf-8")),
         (paths["logic_review"], review_text.encode("utf-8")),
-        (paths["log"], log_text.encode("utf-8")),
+        # The authoring journal is published by a recoverable post-commit effect.
         (paths["apply_report"], ("\n".join(report_lines) + "\n").encode("utf-8")),
     ]
     public_documents = [
@@ -7289,7 +7291,11 @@ def build_process_create_plan(
             ("process_authoring.completed", {"report": rel(paths["apply_report"], project_root)}),
         ]
     )
-    effects: list[AuthoringEffect] = []
+    notes = ["authoring session applied"] if existing_session else ["authoring session created by process-create", "authoring session applied"]
+    effects: list[AuthoringEffect] = [
+        AuthoringEffect(label="authoring-history", destination="project database / authoring history", kind="authoring_history",
+                        payload={"project_root": str(project_root), "process_id": process_id, "timestamp": timestamp, "notes": notes})
+    ]
     for event_type, payload in events:
         effects.append(process_authoring_event_effect(project_root, process_id, event_type, payload))
         effects.append(
@@ -7733,10 +7739,6 @@ def ensure_learning_layout(workplace: Path) -> Path:
     index = root / "index.yaml"
     if not index.is_file():
         _core_common_yaml_io.write_yaml_file(index, {"schema_version": 1, "kind": "processforge.learning_queue", "candidates": []})
-    exports = root / "exports.ndjson"
-    exports.parent.mkdir(parents=True, exist_ok=True)
-    if not exports.is_file():
-        exports.write_text("", encoding="utf-8")
     return root
 
 
@@ -7865,8 +7867,11 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
     bundle_copy = root / "bundles" / output.name
     if output.resolve() != bundle_copy.resolve():
         shutil.copyfile(output, bundle_copy)
-    with (root / "exports.ndjson").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"bundle": output.name, "target": target_package, "exported_at": _core_common_clock.now_utc(), "count": len(selected)}, sort_keys=True) + "\n")
+    from processforge_core.history.store import History
+
+    History(root.parent, "workplace").append(
+        "learning", "", {"bundle": output.name, "target": target_package, "exported_at": manifest["exported_at"], "count": len(selected)}
+    )
     print(f"EXPORTED: {output}")
     return 0
 
@@ -8773,19 +8778,28 @@ def command_agent_ledger_doctor(args: argparse.Namespace) -> int:
     update_stale_agent_presence(workplace_root)
     checks: list[Check] = []
     registry = _agent_workplace_registry.workplace_agent_registry_path(workplace_root)
-    ledger = _agent_workplace_registry.workplace_agent_ledger_path(workplace_root)
+    from processforge_core.history.store import History
+
     checks.append(check("PASS" if registry.is_file() else "FAIL", "agent registry exists"))
-    checks.append(check("PASS" if ledger.is_file() else "FAIL", "agent session ledger exists"))
-    if ledger.is_file():
-        for index, line in enumerate(ledger.read_text(encoding="utf-8").splitlines(), start=1):
-            if not line.strip():
-                continue
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError as exc:
-                checks.append(check("FAIL", f"ledger line {index} invalid JSON: {exc}"))
-                continue
-            checks.append(check("PASS" if event.get("event") in {"agent.checked_in", "agent.heartbeat", "agent.checked_out", "agent.session_expired", "agent.session_recovered"} else "FAIL", f"ledger line {index} event valid"))
+    history = History(workplace_root, "workplace")
+    with history.connection() as con:
+        if con is None:
+            checks.append(check("FAIL", "agent session ledger requires migration"))
+        else:
+            allowed = {"agent.checked_in", "agent.heartbeat", "agent.checked_out", "agent.session_expired", "agent.session_recovered"}
+            count = 0
+            invalid = 0
+            for position, raw in con.execute("SELECT position,record FROM history_records WHERE kind='ledger' ORDER BY position"):
+                count += 1
+                try:
+                    valid = json.loads(raw).get("event") in allowed
+                except (ValueError, AttributeError):
+                    valid = False
+                if not valid:
+                    invalid += 1
+                    if invalid <= 20:
+                        checks.append(check("FAIL", f"ledger entry {position} invalid"))
+            checks.append(check("FAIL" if invalid else "PASS", f"agent session ledger validated: {count} entries, {invalid} invalid"))
     return print_checks(checks)
 
 
@@ -11700,6 +11714,7 @@ def _worker_storage_errors(
             MaintenanceError,
             ExecutorError,
         ) as error:
+            diagnostics.refuse_project_write()
             command_output(args).write("FAIL: " + error.code)
             return 1
 
@@ -11981,6 +11996,7 @@ def _finalize_worker_scratch(
         return True
     except (OSError, ValueError, KeyError, TypeError) as error:
         # Keep durable attempt evidence and never obscure its original exit outcome.
+        diagnostics.refuse_project_write()
         output.write("FAIL: temporary_cleanup_blocked:" + type(error).__name__)
         return False
 
@@ -12385,6 +12401,8 @@ def _observe_sql_locked(
         canonical_json,
         projected_payload,
     )
+    from processforge_core.history.output import archive_attempt
+    from processforge_core.history.store import History
 
     token = record.launch_token
     if token is None:
@@ -12420,6 +12438,7 @@ def _observe_sql_locked(
                 generation=record.generation,
             )
     if record.phase == "absent":
+        archive_attempt(History(project_root, "project"), record.key.run_id, record.key.task_id, record.key.attempt)
         _publish_sql_locked(
             project_root, repository, record.key.run_id, record.key.task_id
         )
@@ -12525,6 +12544,7 @@ def _observe_sql_locked(
             exit_code=int(str(code)) if timed_out else None,
             tree_absent=True,
         )
+        archive_attempt(History(project_root, "project"), record.key.run_id, record.key.task_id, record.key.attempt)
         record = repository.apply_observation(
             observation, expected_revision=record.revision, generation=record.generation
         )
@@ -12657,6 +12677,7 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
                 continue
         raise ExecutionError("execution_identity_conflict")
     except (ExecutionError, DatabaseError, ExecutorError, MaintenanceError) as exc:
+        diagnostics.refuse_project_write()
         output.write("FAIL: " + exc.code)
         return 1
 
@@ -15102,7 +15123,6 @@ def command_hooks_dispatch(args: argparse.Namespace) -> int:
 def command_events_validate(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    flow_root = locate_flow_root(project_root)
     failures: list[str] = []
     events_path = _run_task_inputs.event_runtime_paths(project_root)[0]
     for line_number, data, error in iter_process_events(events_path):
@@ -15112,15 +15132,11 @@ def command_events_validate(args: argparse.Namespace) -> int:
         else:
             failures.extend(_record_validation_policy.event(data, label))
 
-    transcript_root = flow_root / "runtime" / "chat" / "transcripts"
-    if transcript_root.is_dir():
-        for transcript in sorted(transcript_root.glob("*.ndjson")):
-            for line_number, data, error in iter_ndjson(transcript):
-                label = f"{rel(transcript, project_root)}:{line_number}"
-                if error:
-                    failures.append(f"{label}: invalid NDJSON: {error}")
-                else:
-                    failures.extend(_record_validation_policy.chat(data, label))
+    for label, data, error in ChatTranscriptReader(project_root).validate_rows():
+        if error:
+            failures.append(f"{label}: invalid chat record: {error}")
+        else:
+            failures.extend(_record_validation_policy.chat(data, label))
 
     if failures:
         for failure in failures:
@@ -16292,7 +16308,8 @@ def _verify_staged_update(
     workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any],
     *, persist_record: bool, core_root: Path | None,
 ) -> int:
-    artifact_info = record.get("artifact") if isinstance(record.get("artifact"), dict) else {}
+    artifact_value = record.get("artifact")
+    artifact_info = artifact_value if isinstance(artifact_value, dict) else {}
     artifact_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(artifact_info.get("path") or "")))
     if not artifact_path.is_file():
         print(f"FAIL: staged artifact missing: {artifact_path}")
@@ -16314,9 +16331,12 @@ def _verify_staged_update(
         identity = "pass"
     else:
         expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
-        if expected_sha and sha256_file(artifact_path).lower() != expected_sha.lower():
+        actual_sha = sha256_file(artifact_path).lower()
+        staged_sha = str(artifact_info.get("sha256") or "")
+        if any(value and actual_sha != value.lower() for value in (expected_sha, staged_sha)):
             print("FAIL: sha256 mismatch")
             return 1
+        artifact_info["sha256"] = actual_sha
         try:
             manifest = artifact_manifest_from_zip(artifact_path) if artifact_path.suffix.lower() == ".zip" else {}
         except (ValueError, zipfile.BadZipFile) as error:
@@ -16340,8 +16360,8 @@ def _verify_staged_update(
             "sha256": "pass",
             "subject_identity": identity,
         }
-        _update_document_reader.staged_path(workplace_root, candidate["id"]).write_text(
-            dump_yaml(record), encoding="utf-8"
+        write_yaml_file_atomic(
+            _update_document_reader.staged_path(workplace_root, candidate["id"]), record
         )
     print(f"VERIFIED: {candidate['id']}")
     return 0
@@ -16432,14 +16452,22 @@ def command_update_apply(args: argparse.Namespace) -> int:
                 return 0
             return result()
         return result
-    except (ValueError, OSError) as error:
+    except zipfile.BadZipFile:
+        print("FAIL: package update: package_archive_invalid")
+        return 1
+    except OSError as error:
+        print(
+            f"FAIL: package update: package_io_error errno={error.errno} winerror={getattr(error, 'winerror', None)}"
+        )
+        return 1
+    except ValueError as error:
         print(f"FAIL: package update: {error}")
         return 1
 
 
 def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path) -> int | Callable[[], int]:
+    from processforge_core.maintenance.package_activation import PackageActivation
     from processforge_core.maintenance.package_rollback import package_file_mode
-    from processforge_core.maintenance.update_metadata import SubjectMetadataBackup
 
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     record = _update_document_reader.staged_record(workplace_root, args.candidate)
@@ -16451,6 +16479,9 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
     )
     core_candidate = _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate)
     if not core_candidate:
+        activation = PackageActivation(workplace_root, args.candidate)
+        if not args.dry_run:
+            activation.admit(rollback=False)
         verify_status = _verify_staged_update(
             workplace_root, candidate, record, persist_record=not args.dry_run, core_root=None
         )
@@ -16469,9 +16500,8 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
             "FAIL: custom command update policy requires explicit --allow-custom-command and is not executed by default"
         )
         return 1
-    artifact_info = (
-        record.get("artifact") if isinstance(record.get("artifact"), dict) else {}
-    )
+    artifact_value = record.get("artifact")
+    artifact_info = artifact_value if isinstance(artifact_value, dict) else {}
     artifact_path = path_resolution_to_path(
         workplace_path_resolution(workplace_root, str(artifact_info.get("path") or ""))
     )
@@ -16518,42 +16548,22 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
     if args.dry_run:
         print(f"DRY_RUN: would apply {args.candidate}")
         return 0
-    registry = _update_document_reader.installed_registry(workplace_root)
-    metadata_path = backup_dir / "installed-subject.yaml"
-    if backup_dir.exists():
-        previous = SubjectMetadataBackup.load(
-            registry, metadata_path, candidate, install_path
-        )
-        if previous.data["phase"] != "rolled_back":
-            print("FAIL: package backup requires rollback before reapply")
-            return 1
-        shutil.rmtree(backup_dir)
-    metadata = SubjectMetadataBackup.capture(
-        registry,
-        metadata_path,
-        candidate,
+    scratch, metadata = activation.prepare_update(
         install_path,
+        candidate,
+        artifact_path,
+        _update_document_reader.installed_registry(workplace_root),
         rel(install_path, workplace_root),
-        payload_kind="file" if file_mode else "tree",
+        file_mode=file_mode,
+        extract=safe_extract_zip,
+        verified_sha256=str(
+            candidate.get("sha256")
+            or candidate.get("artifact_sha256")
+            or artifact_info.get("sha256")
+            or ""
+        ),
     )
-    if file_mode:
-        if install_path.exists():
-            shutil.copy2(install_path, backup_dir / "previous-file")
-        metadata.phase("backup_ready")
-        install_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(artifact_path, install_path)
-    else:
-        if install_path.exists():
-            shutil.copytree(install_path, backup_dir / "previous")
-        metadata.phase("backup_ready")
-        if install_path.exists():
-            shutil.rmtree(install_path)
-        install_path.parent.mkdir(parents=True, exist_ok=True)
-        if artifact_path.suffix.lower() == ".zip":
-            safe_extract_zip(artifact_path, install_path)
-        else:
-            install_path.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(artifact_path, install_path / artifact_path.name)
+    activation.switch(install_path, scratch, present=True)
     metadata.publish()
     apply_record = {
         "schema_version": 1,
@@ -16568,9 +16578,16 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
         "backup_path": rel(backup_dir, workplace_root),
         "post_update_doctor": candidate.get("post_update_doctor", []),
     }
-    write_yaml_file_atomic(apply_path, apply_record)
     marked = mark_impacted_project_contexts_after_update(
         workplace_root, candidate, reason="update-applied"
+    )
+
+    def finish_apply() -> None:
+        write_yaml_file_atomic(apply_path, apply_record)
+        activation.finish(install_path)
+
+    index = defer_search_index_maintenance(
+        workplace_root, reason="update-apply", after_invalidation=finish_apply
     )
     print(f"APPLIED: {args.candidate}")
     print(f"INSTALL_PATH: {rel(install_path, workplace_root)}")
@@ -16580,9 +16597,7 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
             "SNAPSHOTS_MARKED_STALE: "
             + ", ".join(rel(path, workplace_root) for path in marked)
         )
-    print_search_index_maintenance_summary(
-        defer_search_index_maintenance(workplace_root, reason="update-apply")
-    )
+    print_search_index_maintenance_summary(index)
     return 0
 
 
@@ -16594,7 +16609,12 @@ def command_update_rollback(args: argparse.Namespace) -> int:
             stale_after_seconds=0,
         ):
             return _command_update_rollback_locked(args, workplace_root)
-    except (ValueError, OSError) as error:
+    except OSError as error:
+        print(
+            f"FAIL: package rollback: package_io_error errno={error.errno} winerror={getattr(error, 'winerror', None)}"
+        )
+        return 1
+    except ValueError as error:
         print(f"FAIL: package rollback: {error}")
         return 1
 
@@ -16602,10 +16622,13 @@ def command_update_rollback(args: argparse.Namespace) -> int:
 def _command_update_rollback_locked(
     args: argparse.Namespace, workplace_root: Path
 ) -> int:
+    from processforge_core.maintenance.package_activation import PackageActivation
     from processforge_core.maintenance.package_rollback import PackageRollback
 
+    activation = PackageActivation(workplace_root, args.candidate)
+    activation.admit(rollback=True)
     rollback = PackageRollback.load(_update_document_reader, workplace_root, args.candidate)
-    rollback.restore()
+    rollback.restore(activation)
     restore_path = rollback.destination
     record = {
         "schema_version": 1,
@@ -16619,9 +16642,16 @@ def _command_update_rollback_locked(
         / "rollbacks"
         / args.candidate
     )
-    write_yaml_file_atomic(rollback_dir / "rollback-record.yaml", record)
     marked = mark_impacted_project_contexts_after_update(
         workplace_root, rollback.metadata.data, reason="update-rollback"
+    )
+
+    def finish_rollback() -> None:
+        write_yaml_file_atomic(rollback_dir / "rollback-record.yaml", record)
+        activation.finish(restore_path)
+
+    index = defer_search_index_maintenance(
+        workplace_root, reason="update-rollback", after_invalidation=finish_rollback
     )
     print(f"ROLLED_BACK: {args.candidate}")
     print(f"RESTORE_PATH: {rel(restore_path, workplace_root)}")
@@ -16630,15 +16660,17 @@ def _command_update_rollback_locked(
             "SNAPSHOTS_MARKED_STALE: "
             + ", ".join(rel(path, workplace_root) for path in marked)
         )
-    print_search_index_maintenance_summary(
-        defer_search_index_maintenance(workplace_root, reason="update-rollback")
-    )
+    print_search_index_maintenance_summary(index)
     return 0
 
 
 def command_update_doctor(args: argparse.Namespace) -> int:
+    from processforge_core.maintenance.package_activation import recovery_actions
+
     workplace_root = update_workplace_root(args.workplace)
-    checks: list[Check] = []
+    checks: list[Check] = [
+        check(level, message) for level, message in recovery_actions(workplace_root)
+    ]
     candidates = _update_candidate_reader.read(workplace_root)
     _update_schema_checks.append(checks, candidates, "update-candidates.schema.json", str(_update_document_reader.candidates_path(workplace_root)))
     notifications = {}
@@ -16770,9 +16802,9 @@ def observe_search_index_for_project(
 
 
 def defer_search_index_maintenance(
-    workplace_root: Path, *, reason: str
+    workplace_root: Path, *, reason: str, after_invalidation: Callable[[], None] | None = None
 ) -> dict[str, Any]:
-    """Publish lossless invalidation without scanning or waiting for an active writer."""
+    """Invalidate, complete any dependent publication, then observe the index."""
     from processforge_core.resources.index_maintenance import IndexMaintenanceError
 
     error = None
@@ -16781,7 +16813,11 @@ def defer_search_index_maintenance(
             workplace_root, distribution_root=ROOT
         ).mark_dirty(reason=reason)
     except IndexMaintenanceError as failure:
+        if after_invalidation is not None:
+            raise
         error = failure.code
+    if after_invalidation is not None:
+        after_invalidation()
     payload = observe_search_index_for_project(workplace_root, reason=reason)
     if error:
         payload["results"][0].update({"status": "error", "error": error})
@@ -19274,6 +19310,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
     from processforge_core.database import DatabaseError
     from processforge_core.executions.model import ExecutionError
     from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.maintenance.package_publication import PackageUnavailable
     from processforge_core.resources.index_maintenance import IndexMaintenanceError
 
     try:
@@ -19282,7 +19319,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
             project_id_resolver=project_id,
             entry_file=__file__,
         ).run(argv, output=output)
-    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError) as error:
+    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable) as error:
         (output or CommandOutput(sys.stdout)).write(f"FAIL: {error.code}")
         return 1
     except OSError as error:

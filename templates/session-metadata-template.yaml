@@ -10,4 +10,4 @@ context:
   snapshot: ".pf/contexts/project-context.snapshot.yaml"
   snapshot_status: fresh
 telemetry:
-  events: ".pf/runtime/telemetry/session-20260101T120000z.ndjson"
+  events: "pf-history:telemetry/session-20260101T120000z"

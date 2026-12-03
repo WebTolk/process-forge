@@ -97,7 +97,7 @@ def test_runtime_host_and_console_preserve_loaded_identity(
     }
     a.host.save_state(a.workplace, host_state, object())
     a.factory.assert_called_once_with()
-    written = json.loads(a.host.state_path(a.workplace).read_bytes())
+    written = a.host.load_state(a.workplace)
     assert written["processforge_core_version"] == a.properties.loaded.version
     assert written["schema_version"] == 2
     assert written["core_identity"]["loaded"] == a.properties.loaded.record()
@@ -364,7 +364,7 @@ def test_unknown_loaded_identity_uses_existing_adapter_fields(
     assert state["processforge_core_version"] == "unknown"
     assert state["installed_pf"] == {"version": "unknown"}
     a.host.save_state(a.workplace, {}, object())
-    saved = json.loads(a.host.state_path(a.workplace).read_bytes())
+    saved = a.host.load_state(a.workplace)
     assert saved["processforge_core_version"] == "unknown"
     catalogue = a.mcp.tool_result(
         "pf.actions.list",

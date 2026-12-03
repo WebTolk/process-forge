@@ -310,25 +310,10 @@ def session_chat_payload(
             raise SessionReadError("invalid_roles")
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
-    messages = ChatTranscriptReader(project_root).messages(session_id)
-    if role_filter:
-        messages = [
-            item
-            for item in messages
-            if str((item.get("message") or {}).get("role") or "") in role_filter
-        ]
-    end = len(messages)
-    if boundary:
-        matching = [
-            index
-            for index, item in enumerate(messages)
-            if str(item.get("message_id") or "") == boundary
-        ]
-        if not matching:
-            raise SessionReadError("invalid_cursor")
-        end = matching[0]
-    start = max(0, end - page_limit)
-    page = messages[start:end]
+    try:
+        page, next_before = ChatTranscriptReader(project_root).page(session_id, role_filter, boundary, page_limit)
+    except KeyError as error:
+        raise SessionReadError("invalid_cursor") from error
     from processforge_core.chat.export import ChatExportService
 
     return {
@@ -341,9 +326,7 @@ def session_chat_payload(
         "page": {
             "limit": page_limit,
             "before": boundary or None,
-            "next_before": str(messages[start].get("message_id") or "")
-            if start > 0 and page
-            else None,
+            "next_before": next_before,
         },
     }
 

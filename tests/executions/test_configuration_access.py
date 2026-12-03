@@ -812,6 +812,10 @@ def test_full_pinned_consumers_do_not_read_yaml(workspace, monkeypatch):
     pinned = _pinned()
     project = workspace / "project"
     host = _qualified_transport_stores(project, workspace / "workplace", pinned)
+    from processforge_core.history.migration import migrate
+    from processforge_core.history.store import History
+
+    migrate(History(workspace / "workplace", "workplace"), apply=True, host=host)
     driver = RecordingDriver()
     seen = []
 

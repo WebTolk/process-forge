@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common.paths import rel
+from ..maintenance.package_publication import package_read
 from ..project.metadata import ProjectMetadataReader
 from ..work.context_documents import ContextContractInputs
 from .identity import search_root_id
@@ -230,6 +231,19 @@ class WorkspacePathReferenceReader(WorkplaceCatalogReader):
         return manifests
 
     def load_workplace_package_manifest(
+        self,
+        workplace_root: Path,
+        package_id: str,
+        package_root_id: str | None = None,
+        *,
+        mode: str = "read",
+    ) -> tuple[Path, dict[str, Any], _PackageRootResolution]:
+        with package_read(workplace_root):
+            return self._load_package_manifest(
+                workplace_root, package_id, package_root_id, mode=mode
+            )
+
+    def _load_package_manifest(
         self,
         workplace_root: Path,
         package_id: str,

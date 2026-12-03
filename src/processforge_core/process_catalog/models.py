@@ -11,6 +11,8 @@ class ProcessCatalogContext:
     flow_root: Path
     distribution_root: Path
     active_official_pack_ids: frozenset[str]
+    workplace_root: Path | None = None
+    package_generation: str | None = None
 
 
 @dataclass

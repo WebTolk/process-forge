@@ -54,13 +54,16 @@ def main() -> int:
         pf("runtime-host", "event", "--workplace", str(workplace), "--input", str(event(root / "a.json", first, "sess-a", "codex")))
         pf("runtime-host", "event", "--workplace", str(workplace), "--input", str(event(root / "b.json", second, "sess-b", "codex")))
 
-        (workplace / "runtime" / "pf-runtime-host" / "state.json").unlink()
+        selector = workplace / "runtime" / "pf-runtime-host" / "state.json"
+        saved_selector = selector.read_bytes()
+        selector.unlink()
         routed = json.loads(pf("runtime-host", "project-state", "--workplace", str(workplace), "--session", "sess-a", "--json"))
         if routed["project"]["project_id"] == "second":
             raise AssertionError("Ledger routing recovered the wrong project")
         denied = pf("runtime-host", "event", "--workplace", str(workplace), "--input", str(event(root / "wrong.json", second, "sess-a", "codex", "agent.command.completed")), expect=1)
         if "not authorized" not in denied:
             raise AssertionError("cross-project event was not denied")
+        selector.write_bytes(saved_selector)
 
         hook = {"hook_event_name": "PostToolUse", "cwd": str(first), "session_id": "sess-a", "turn_id": "turn-1", "tool_name": "Bash", "tool_use_id": "tool-1"}
         adapter_env = dict(os.environ)

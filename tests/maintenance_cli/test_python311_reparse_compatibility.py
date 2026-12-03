@@ -22,6 +22,7 @@ ACCOUNTING_PATHS = (
     "/workplace/data",
     "/workplace/data/accounting",
     DATABASE,
+    "/workplace/runtime/pf-runtime-host/registry.sqlite3",
     "/workplace/data/accounting/identity.json",
     "/workplace/data/accounting/projects",
 )

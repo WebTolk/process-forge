@@ -1,16 +1,20 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from processforge_core.common.ids import opaque_identity_digest, safe_id
 from processforge_core.common.ndjson import NdjsonReader
+from processforge_core.history.store import History
+from processforge_core.maintenance.contracts import MaintenanceError
 
 
 @dataclass(frozen=True)
 class ChatTranscriptReader:
-    """Own transcript paths and exact-session reads of current file records."""
+    """Read exact-session history and its supported legacy formats."""
 
     project_root: Path
     documents: NdjsonReader = field(default_factory=NdjsonReader)
@@ -25,13 +29,48 @@ class ChatTranscriptReader:
     def legacy_path(self, session_id: str) -> Path:
         return self.directory / f"{safe_id(session_id, 'session')}.ndjson"
 
+    def require_imported(self, session_id: str) -> None:
+        if self.path(session_id).exists() or self.legacy_path(session_id).exists():
+            raise MaintenanceError("history_migration_required")
+
     def messages(self, session_id: str) -> list[dict[str, Any]]:
+        with History(self.project_root, "project").connection() as con:
+            if con is not None:
+                self.require_imported(session_id)
+                rows = con.execute(
+                    "SELECT record FROM history_records WHERE kind='chat' AND stream=? ORDER BY position",
+                    (session_id,),
+                )
+                return [json.loads(row[0]) for row in rows]
+        return self._legacy_messages(session_id)
+
+    def assistant_candidates(
+        self, session_id: str, turn: str, content: str
+    ) -> Iterator[dict[str, Any]]:
+        with History(self.project_root, "project").connection() as con:
+            if con is not None:
+                self.require_imported(session_id)
+                query = "SELECT record FROM history_records WHERE kind='chat' AND stream=? AND role='assistant' AND content_hash=?"
+                params = (session_id, opaque_identity_digest(content))
+                for row in con.execute(
+                    query + (" AND turn=?" if turn else ""),
+                    (*params, turn) if turn else params,
+                ):
+                    yield json.loads(row[0])
+                return
+        yield from self._legacy_messages(session_id)
+
+    def _legacy_messages(self, session_id: str) -> list[dict[str, Any]]:
         transcript = self.path(session_id)
         messages: list[dict[str, Any]] = []
         seen: set[str] = set()
         for path in (self.legacy_path(session_id), transcript):
             for _line_number, data, error in self.documents.read(path):
-                if error is None and isinstance(data, dict) and data.get("session_id") == session_id:
+                if (
+                    error is None
+                    and isinstance(data, dict)
+                    and data.get("session_id") == session_id
+                ):
                     message_id = str(data.get("message_id") or "")
                     if message_id and message_id in seen:
                         continue
@@ -39,3 +78,71 @@ class ChatTranscriptReader:
                         seen.add(message_id)
                     messages.append(data)
         return messages
+
+    def page(
+        self, session_id: str, roles: set[str], boundary: str, limit: int
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        with History(self.project_root, "project").connection() as con:
+            if con is not None:
+                self.require_imported(session_id)
+                condition = "kind='chat' AND stream=?"
+                params: list[Any] = [session_id]
+                if roles:
+                    condition += " AND role IN (" + ",".join("?" for _ in roles) + ")"
+                    params.extend(sorted(roles))
+                if boundary:
+                    match = con.execute(
+                        "SELECT position FROM history_records WHERE "
+                        + condition
+                        + " AND item_id=?",
+                        (*params, boundary),
+                    ).fetchone()
+                    if match is None:
+                        raise KeyError("invalid_cursor")
+                    condition += " AND position<?"
+                    params.append(match[0])
+                rows = con.execute(
+                    "SELECT record FROM history_records WHERE "
+                    + condition
+                    + " ORDER BY position DESC LIMIT ?",
+                    (*params, limit + 1),
+                ).fetchall()
+                page = [json.loads(row[0]) for row in reversed(rows[:limit])]
+                return page, (page[0]["message_id"] if len(rows) > limit else None)
+        messages = [
+            row
+            for row in self._legacy_messages(session_id)
+            if not roles or (row.get("message") or {}).get("role") in roles
+        ]
+        if boundary:
+            for index, row in enumerate(messages):
+                if row.get("message_id") == boundary:
+                    messages = messages[:index]
+                    break
+            else:
+                raise KeyError("invalid_cursor")
+        page = messages[-limit:]
+        return page, (page[0]["message_id"] if len(messages) > limit else None)
+
+    def validate_rows(self) -> Iterator[tuple[str, Any, str | None]]:
+        with History(self.project_root, "project").connection() as con:
+            if con is not None:
+                if next(self.directory.glob("*.ndjson"), None) is not None:
+                    yield "chat", None, "history_migration_required"
+                for seq, payload in con.execute(
+                    "SELECT seq,record FROM history_records WHERE kind='chat' ORDER BY seq"
+                ):
+                    try:
+                        record = json.loads(payload)
+                    except (TypeError, ValueError):
+                        yield f"chat/{seq}", None, "invalid JSON"
+                    else:
+                        yield f"chat/{seq}", record, None
+                return
+        for path in sorted(self.directory.glob("*.ndjson")):
+            for line, record, error in self.documents.read(path):
+                yield (
+                    f"{path.relative_to(self.project_root).as_posix()}:{line}",
+                    record,
+                    error,
+                )

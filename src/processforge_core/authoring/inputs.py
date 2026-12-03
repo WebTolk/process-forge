@@ -29,7 +29,14 @@ class AuthoringInputService:
         return self.transaction_root(plan) / "journal.yaml"
 
     def incomplete_journals(self, runtime_root: Path) -> list[Path]:
+        from .journals import owner
+
         root = runtime_root / "authoring-transactions"
+        with owner(runtime_root).connection() as con:
+            if con is not None:
+                return [root / tx / "journal.yaml" for (tx,) in con.execute(
+                    "SELECT tx FROM history_authoring_heads WHERE state NOT IN ('rolled_back','committed_audit_complete') ORDER BY tx"
+                )]
         if not root.is_dir():
             return []
         incomplete: list[Path] = []

@@ -11,7 +11,7 @@ class ChatExportService:
     """Own the existing chat projection algorithms."""
 
     def redact_chat_content(
-        self, content: str, max_chars: int = 20000
+        self, content: str, max_chars: int | None = None
     ) -> tuple[str, str]:
         redacted = content
         redaction = "none"
@@ -19,7 +19,7 @@ class ChatExportService:
             redacted, count = pattern.subn("<redacted>", redacted)
             if count:
                 redaction = "redacted"
-        if len(redacted) > max_chars:
+        if max_chars is not None and len(redacted) > max_chars:
             redacted = redacted[:max_chars]
             redaction = "truncated" if redaction == "none" else "redacted_truncated"
         return redacted, redaction
@@ -41,6 +41,7 @@ class ChatExportService:
         for item in messages:
             raw_body = item.get("message")
             body = raw_body if isinstance(raw_body, dict) else {}
+            redaction = body.get("redaction", "none")
             exported_item: dict[str, Any] = {
                 "message_id": item.get("message_id"),
                 "session_id": item.get("session_id"),
@@ -50,15 +51,13 @@ class ChatExportService:
                 "message": {
                     "role": body.get("role"),
                     "content_hash": body.get("content_hash"),
-                    "redaction": body.get("redaction", "none"),
+                    "redaction": redaction,
                 },
             }
             if include_content:
                 exported_item["message"]["content"] = body.get("content", "")
                 exported_item["message"]["content_mode"] = (
-                    "full"
-                    if body.get("redaction") == "none"
-                    else body.get("redaction", "redacted")
+                    "full" if redaction == "none" else redaction
                 )
             else:
                 exported_item["message"]["content_mode"] = "metadata_only"

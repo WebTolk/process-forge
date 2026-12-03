@@ -170,8 +170,11 @@ class ProcessEventRecorder:
         self, project_root: Path, workplace_root: Path | None = None
     ) -> dict[str, Any] | None:
         """Read the latest event with the configured project storage identity."""
-        events_path, _outbox = self.inputs.event_runtime_paths(project_root)
-        if not events_path.is_file():
+        logical, _outbox = self.inputs.event_runtime_paths(project_root)
+        if (
+            not logical.is_file()
+            and not (logical.parents[2] / "data/execution-storage.json").is_file()
+        ):
             return None
         events_path, _config, journal = self._event_journal(
             project_root, workplace_root

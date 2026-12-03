@@ -17,9 +17,15 @@ def ensure_execution_storage_ready(
     project_root: Path, workplace_root: Path | None
 ) -> tuple[StorageMigrationHost | None, ConfigurationProvider]:
     """Map storage-boundary I/O failure without exposing private paths."""
+    from ..diagnostics import refuse_project_write
+
     try:
         return _ensure_execution_storage_ready(project_root, workplace_root)
+    except (DatabaseError, ExecutionError, MaintenanceError):
+        refuse_project_write()
+        raise
     except OSError as error:
+        refuse_project_write()
         raise MaintenanceError("storage_activity_unknown") from error
 
 
@@ -55,4 +61,9 @@ def _ensure_execution_storage_ready(
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise MaintenanceError("project_identity_required")
         raise MaintenanceError("storage_migration_required")
+    from ..project_journals import open_journal, unified_layout
+
+    if unified_layout(project_root):
+        with open_journal(route.repository.database, writable=False):
+            pass
     return None, pinned

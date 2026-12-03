@@ -1,13 +1,13 @@
 """Telemetry redaction, append operations and event envelopes."""
 from __future__ import annotations
 
-import json
+import uuid
 from pathlib import Path
 from typing import Any
-import uuid
 
 from ..common.clock import now_utc
 from ..common.privacy import contains_secret_value
+from ..history.store import History
 from ..project.metadata import PROJECT_FLOW_ROOT
 from ..work.context_documents import ContextContractInputs
 
@@ -32,11 +32,16 @@ class TelemetryEventService:
         return value
 
     def append_telemetry_event(self, telemetry_path: Path, event: str, **payload: Any) -> None:
-        telemetry_path.parent.mkdir(parents=True, exist_ok=True)
         item = {"ts": now_utc(), "event": event}
         item.update(self.redact_telemetry_value(payload))
-        with telemetry_path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
+        project = telemetry_path.parents[3]
+        History(project, "project").append("telemetry", telemetry_path.stem, item)
+
+    @staticmethod
+    def reference(session_id: str) -> str:
+        from urllib.parse import quote
+
+        return "pf-history:telemetry/" + quote(session_id, safe="")
 
     def flow_label(self, project_root: Path) -> str:
         return PROJECT_FLOW_ROOT

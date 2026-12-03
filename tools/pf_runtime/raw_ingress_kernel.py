@@ -321,7 +321,8 @@ class RawIngressKernel:
 
         with operation_lease():
             _validate(event, self.max_payload_bytes)
-            self.storage.require_legacy_migration(
+            storage, retain_raw = self._operation()
+            storage.check_ingress_history(
                 self.database,
                 project_root=self.project_root,
                 workplace_root=self.workplace_root,
@@ -337,7 +338,6 @@ class RawIngressKernel:
                 stable_native_identity_key(event),
                 moment,
             )
-            storage, retain_raw = self._operation()
             result = storage.accept(self.database, record, retain_raw=retain_raw)
             return RawReceipt(
                 event_id,

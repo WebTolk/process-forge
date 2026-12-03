@@ -20,7 +20,7 @@ from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.process_event_journal import ProcessEventJournal
 
 
-def _native_capability_notes(log: Path) -> list[str]:
+def _native_capability_notes(log: Path | bytes) -> list[str]:
     """Export bounded typed facts from private stderr, never marked raw text."""
     marker = "PF_NATIVE_CAPABILITY "
     fields: dict[str, dict[str, type]] = {
@@ -46,10 +46,13 @@ def _native_capability_notes(log: Path) -> list[str]:
         "SubprocessError",
     }
     try:
-        with log.open("rb") as stream:
-            stream.seek(0, 2)
-            stream.seek(max(0, stream.tell() - 65536))
-            raw = stream.read(65536)
+        if isinstance(log, bytes):
+            raw = log[-65536:]
+        else:
+            with log.open("rb") as stream:
+                stream.seek(0, 2)
+                stream.seek(max(0, stream.tell() - 65536))
+                raw = stream.read(65536)
     except (OSError, ValueError):
         return []
     notes = []
@@ -354,12 +357,12 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         assert summary["project_id"] == admitted[1]["project_id"]
         assert set(summary) == {"project_id", "event_id", "event_type", "time"}
         bad = projects[0]
-        pin = bad / ".pf/data/storage-identities.json"
+        pin = bad / ".pf/maintenance/project-initialization.json"
         pins = json.loads(pin.read_text(encoding="utf-8"))
-        event_slot = next(slot for slot in pins["slots"] if slot["kind"] == "events")
+        event_slot = next(slot for slot in pins["domains"] if slot["kind"] == "events")
         event_slot["store_id"] = "f" * 32
         pin.write_text(json.dumps(pins), encoding="utf-8")
-        journal = bad / ".pf/runtime/events/events.sqlite3"
+        journal = bad / ".pf/data/pf.sqlite3"
         before = (journal.read_bytes(), pin.read_bytes())
         refused = json.loads(
             pf("runtime", "status", "--workplace", str(workplace), "--json")
@@ -371,7 +374,10 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
     except AssertionError as error:
         # Runtime stderr is private. Retain only the native probe allowlist in
         # pytest/JUnit, which the existing CI job uploads even after failure.
-        log = service.runtime_root(workplace) / "logs/runtime.stderr.log"
+        from processforge_core.history.output import tail
+        from processforge_core.history.store import History
+
+        log = tail(History(workplace, "workplace"), "runtime/stderr", 65536)
         for note in _native_capability_notes(log):
             error.add_note(note)
         raise

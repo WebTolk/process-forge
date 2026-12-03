@@ -137,14 +137,13 @@ def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 def append_operator_log(
     workplace_root: Path, core: Any, event: str, **payload: Any
 ) -> None:
-    path = operator_log_path(workplace_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
     import processforge_core.common.clock as _core_common_clock
+    from processforge_core.history.store import History
 
     record = {"time": _core_common_clock.now_utc(), "event": event}
     record.update(payload)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
+    # The request already owns native admission. Keep access logging independent of the shutdown activity probe.
+    History(workplace_root, "workplace").append("operator", "", record, diagnostic=True)
 
 
 def load_token(workplace_root: Path) -> str:
@@ -677,7 +676,11 @@ class RuntimeProcess:
                 self.state["health"] = "degraded"
             return []
         projects = state.get("projects", [])
-        self._registrations = metrics_core().registrations(state)
+        routes, self._registrations, complete = metrics_core().registration_routes(
+            state, budget=metrics_core().Budget()
+        )
+        if not complete:
+            errors["host_cache"] = "incomplete registered project coverage"
         if not isinstance(projects, list):
             errors["host_cache"] = "project cache field is not a list"
             projects = []
@@ -686,7 +689,13 @@ class RuntimeProcess:
             if isinstance(item, dict) and item.get("project_root"):
                 project_ref = str(item["project_root"])
                 try:
-                    roots.append(host.resolve_project(project_ref, self.core))
+                    root = host.resolve_project(project_ref, self.core)
+                    if root in routes:
+                        roots.append(root)
+                    else:
+                        errors[project_ref] = (
+                            "registered project identity could not be verified"
+                        )
                 except SystemExit as exc:
                     errors[project_ref] = (
                         str(exc) or "project routing rejected the cached project"
@@ -1228,13 +1237,23 @@ class RuntimeProcess:
         class Handler(BaseHTTPRequestHandler):
             server_version = "ProcessForgeRuntime/1.0"
 
+            def record_request_log(self, event: str, **fields: Any) -> None:
+                from processforge_core.database import DatabaseError
+                from processforge_core.maintenance.contracts import MaintenanceError
+
+                try:
+                    append_operator_log(runtime.workplace_root, runtime.core, event, **fields)
+                except (DatabaseError, MaintenanceError, ValueError, OSError):
+                    # An unavailable audit store must not interrupt a rejection or resend an accepted request.
+                    with runtime.state_lock:
+                        runtime.state["health"] = "degraded"
+                        runtime.state["last_operator_log_error"] = "workplace_history_unavailable"
+
             def log_message(self, fmt: str, *args: Any) -> None:
                 try:
                     with operation_lease():
-                        append_operator_log(
-                            runtime.workplace_root,
-                            runtime.core,
-                            "http.request",
+                        self.record_request_log(
+                                                        "http.request",
                             message=fmt % args,
                         )
                 except NativeControlError:
@@ -1263,10 +1282,8 @@ class RuntimeProcess:
                     return True
                 try:
                     with operation_lease():
-                        append_operator_log(
-                            runtime.workplace_root,
-                            runtime.core,
-                            "auth.failed",
+                        self.record_request_log(
+                                                        "auth.failed",
                             path=self.path,
                         )
                 except NativeControlError:
@@ -1471,7 +1488,9 @@ class RuntimeProcess:
                                 ),
                                 host.state_lock(),
                             ):
-                                state = host.load_state(runtime.workplace_root)
+                                state = host.load_state(
+                                    runtime.workplace_root, prepare=True
+                                )
                                 host.remember_project(state, handle)
                                 host.remember_session(
                                     state, session, handle, agent, runtime.core
@@ -1567,20 +1586,16 @@ class RuntimeProcess:
                         return
                     if isinstance(exc, PermissionError):
                         with operation_lease():
-                            append_operator_log(
-                                runtime.workplace_root,
-                                runtime.core,
-                                "request.forbidden",
+                            self.record_request_log(
+                                                                "request.forbidden",
                                 path=self.path,
                                 error=str(exc),
                             )
                         self.send_json(403, {"error": str(exc)})
                         return
                     with operation_lease():
-                        append_operator_log(
-                            runtime.workplace_root,
-                            runtime.core,
-                            "request.error",
+                        self.record_request_log(
+                                                        "request.error",
                             path=self.path,
                             error=str(exc),
                         )
@@ -1669,6 +1684,17 @@ class RuntimeProcess:
 
 
 def command_serve(args: argparse.Namespace, core: Any) -> int:
+    if getattr(args, "journal_output", False):
+        from processforge_core.history.output import detached_output
+        from processforge_core.history.store import History
+
+        workplace = core.resolve_workplace_root(args.workplace)
+        with detached_output(History(workplace, "workplace")):
+            return _serve(args, core)
+    return _serve(args, core)
+
+
+def _serve(args: argparse.Namespace, core: Any) -> int:
     from processforge_core.composition import build_core_properties
     from processforge_core.configuration import ConfigurationError
 
@@ -1728,15 +1754,16 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
             f"FAIL: PF Runtime requires stop/recovery before start: state={inspection['kind']} pid={inspection['pid']}"
         )
     cleanup_stale_runtime(workplace_root, core)
-    log_dir = runtime_root(workplace_root) / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    stdout = (log_dir / "runtime.stdout.log").open("ab")
-    stderr = (log_dir / "runtime.stderr.log").open("ab")
+    from processforge_core.history.store import History
+
+    with History(workplace_root, "workplace").connection(write=True):
+        pass
     command = [
         sys.executable,
         str(core.ROOT / "tools" / "processforge.py"),
         "runtime",
         "serve",
+        "--journal-output",
         "--workplace",
         str(workplace_root),
         "--port",
@@ -1756,14 +1783,12 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
     proc = subprocess.Popen(
         command,
         cwd=str(core.ROOT),
-        stdout=stdout,
-        stderr=stderr,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,
         close_fds=True,
         **kwargs,
     )
-    stdout.close()
-    stderr.close()
     deadline = time.monotonic() + float(getattr(args, "timeout", 10.0) or 10.0)
     ready_state = {}
     while time.monotonic() < deadline:
@@ -2038,6 +2063,9 @@ def command_status(args: argparse.Namespace, core: Any) -> int:
 
 def command_doctor(args: argparse.Namespace, core: Any) -> int:
     from processforge_core.composition import build_core_properties
+    from processforge_core.database import DatabaseError
+    from processforge_core.history.store import History
+    from processforge_core.maintenance.contracts import MaintenanceError
 
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     active, state = active_service(workplace_root, core)
@@ -2109,18 +2137,16 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
             "project handle cache readable",
         )
     )
-    from processforge_core.agents.registry import AgentWorkplaceRegistry
-
-    checks.append(
-        core.check(
-            "PASS"
-            if AgentWorkplaceRegistry()
-            .workplace_agent_ledger_path(workplace_root)
-            .parent.is_dir()
-            else "FAIL",
-            "Agent Ledger path accessible",
-        )
-    )
+    ledger = History(workplace_root, "workplace")
+    try:
+        with ledger.connection() as con:
+            if con is None:
+                checks.append(core.check("WARN", "Agent Ledger awaits database initialization"))
+            else:
+                ledger.next_position(con, "ledger", "")
+                checks.append(core.check("PASS", "Agent Ledger readable in workplace database"))
+    except (DatabaseError, MaintenanceError, ValueError, OSError):
+        checks.append(core.check("FAIL", "Agent Ledger unavailable in workplace database"))
     payload = status_payload(workplace_root, core)
     checks.append(
         core.check(
