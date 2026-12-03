@@ -557,6 +557,158 @@ emit(channel_update(dry_run=True))
     fixture.assert_no_apply(before)
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux namespaces and DAC")
+def test_linux_channel_installer_preserves_filesystem_permissions(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    prepare_workplace(fixture)
+    probe = textwrap.dedent(
+        """
+        import errno
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        def inspect_permissions(case, phase):
+            tools = case / "target/tools"
+            directory = tools.stat()
+            assert (directory.st_uid, directory.st_gid) == (os.getuid(), os.getgid())
+            (case / "workplace" / phase).write_bytes(b"allowed")
+            try:
+                with (tools / phase).open("xb"):
+                    pass
+            except PermissionError as error:
+                denied = error.errno
+            else:
+                denied = None
+            status = dict(
+                line.split(":\\t", 1)
+                for line in Path("/proc/self/status").read_text().splitlines()
+                if ":\\t" in line
+            )
+            return {
+                "denied": denied,
+                "uid": status["Uid"].split(),
+                "gid": status["Gid"].split(),
+                "caps": [int(status[name], 16) for name in
+                         ("CapInh", "CapPrm", "CapEff", "CapAmb")],
+                "no_new_privs": int(status["NoNewPrivs"]),
+                "namespaces": [os.readlink("/proc/self/ns/" + name)
+                               for name in ("pid", "user")],
+            }
+        """
+    )
+    observe_installer = textwrap.dedent(
+        """
+        if sys.argv[1:3] in (["core-update", "plan"], ["core-update", "apply"]):
+            case = Path(os.environ["PF_FILE_UPDATE_DAC_FIXTURE"])
+            phase = sys.argv[2] + ("-help" if "--help" in sys.argv else "")
+            receipt = case / "target/runtime/core-update/.file-maintenance.writer.json"
+            result = inspect_permissions(case, phase)
+            result["facts"] = json.loads(os.environ["PF_NATIVE_NAMESPACE"])
+            result["receipt"] = json.loads(receipt.read_bytes()) if receipt.is_file() else None
+            (case / (phase + ".json")).write_text(json.dumps(result), encoding="utf-8")
+        """
+    )
+    payload = {**sealed["manager_build"].payload, **NEW, "VERSION": b"2.0.0\n"}
+    cli = "tools/processforge.py"
+    entry = b'if __name__ == "__main__":'
+    assert payload[cli].count(entry) == 1
+    payload[cli] = payload[cli].replace(
+        entry, (probe + observe_installer).encode() + entry
+    )
+    release = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    raw = archive_bytes(release)
+    fixture.archive.write_bytes(raw)
+    tools = fixture.target / "tools"
+    original_mode = stat.S_IMODE(tools.stat().st_mode)
+    try:
+        tools.chmod(0o555)
+        result = fixture.run(
+            CHANNEL_UPDATE
+            + probe
+            + """
+os.environ["PF_FILE_UPDATE_DAC_FIXTURE"] = str(case)
+ordinary = inspect_permissions(case, "ordinary")
+assert ordinary["denied"] == errno.EACCES and not any(ordinary["caps"]), ordinary
+emit({"ordinary": ordinary, "plan": channel_update(dry_run=True),
+      "apply": channel_update(dry_run=False)})
+""",
+            timeout=60,
+        )
+    finally:
+        tools.chmod(original_mode)
+
+    ordinary = result["ordinary"]
+    for phase in ("plan-help", "plan", "apply-help", "apply"):
+        observed = json.loads((fixture.root / (phase + ".json")).read_bytes())
+        assert observed["denied"] == ordinary["denied"], (phase, observed)
+        assert observed["uid"] == ordinary["uid"] and observed["gid"] == ordinary["gid"]
+        assert observed["caps"] == ordinary["caps"] and observed["no_new_privs"] == 1
+        assert (fixture.root / "workplace" / phase).read_bytes() == b"allowed"
+        facts = observed["facts"]
+        pidns, userns = facts["job_name"].split(":")[-2:]
+        assert observed["namespaces"] == [f"pid:[{pidns}]", f"user:[{userns}]"]
+        assert all(
+            inside != outside
+            for inside, outside in zip(
+                observed["namespaces"], ordinary["namespaces"], strict=True
+            )
+        )
+        if phase.startswith("apply"):
+            assert observed["receipt"] == facts
+            assert facts["identity"]["root"] == str(fixture.target)
+            assert facts["identity"]["archive_sha256"] == sha(raw)
+        else:
+            assert observed["receipt"] is None
+
+    assert result["plan"]["status"] == 0 and result["apply"]["status"] == 1, result
+    state = fixture.target / "runtime/core-update"
+    journal = state / "in-progress.json"
+    progress = json.loads(journal.read_bytes())
+    assert progress["error"]["code"] == "file_operation_failed"
+    assert progress["error"]["errno"] == errno.EACCES
+    assert not (state / ".file-maintenance.writer.json").exists()
+    (retained,) = (fixture.root / "workplace").glob("pf-core-release-*")
+    pinned = retained / "release.zip"
+    assert pinned.read_bytes() == raw
+    resumed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(fixture.manager / cli),
+            "core-update",
+            "repair",
+            "--resume",
+            "--core-root",
+            str(fixture.target),
+            "--workplace-root",
+            str(fixture.root / "workplace"),
+            "--archive",
+            str(pinned),
+            "--confirm",
+        ],
+        cwd=fixture.root,
+        capture_output=True,
+        timeout=40,
+        check=False,
+    )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    applied = json.loads(resumed.stdout)
+    assert applied["status"] == "applied" and applied["resumed"]
+    assert applied["update_id"] == progress["update_id"]
+    assert applied["archive_sha256"] == progress["archive_sha256"] == sha(raw)
+    assert applied["failure_history"] == progress["failure_history"]
+    assert not journal.exists()
+    assert (fixture.target / native.MANIFEST).read_bytes() == release.manifest
+
+
 @pytest.mark.parametrize("confirmation", ["confirmed", "unconfirmed", "legacy"])
 def test_channel_apply_timeout_stops_writer_before_resume(
     sealed: Any, fixture: Harness, confirmation: str

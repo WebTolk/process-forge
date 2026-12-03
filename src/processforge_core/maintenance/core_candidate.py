@@ -133,6 +133,7 @@ def _run_installer_python(
             receipt_path=receipt,
             identity=identity,
             independent=receipt is None,
+            preserve_filesystem_permissions=True,
         )
     except OSError as error:
         if getattr(error, "code", None) != "execution_activity_unknown":
