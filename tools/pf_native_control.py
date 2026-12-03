@@ -118,6 +118,7 @@ def _kernel() -> Any:
             (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD),
             wintypes.HANDLE,
         ),
+        ("ProcessIdToSessionId", (wintypes.DWORD, ctypes.c_void_p), wintypes.BOOL),
     )
     for name, arguments, result in signatures:
         function = getattr(kernel, name)
@@ -340,6 +341,7 @@ def spawn_owned(
     receipt_path: Path | None = None,
     identity: dict[str, Any] | None = None,
     independent: bool = False,
+    preserve_filesystem_permissions: bool = False,
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Assign a suspended child to its retained Job before its first instruction.
@@ -349,9 +351,12 @@ def spawn_owned(
     Child death closes that handle; last-handle close kills remaining members.
     On Linux, independent=True requests a new ephemeral namespace even inside
     an inherited owner; durable token/receipt/identity inputs are then refused.
+    Installer launches can require ordinary caller filesystem permissions.
     """
     if type(independent) is not bool:
         raise TypeError("independent must be a bool")
+    if type(preserve_filesystem_permissions) is not bool:
+        raise TypeError("preserve_filesystem_permissions must be a bool")
     if sys.platform.startswith("linux"):
         from pf_linux_native_control import spawn
 
@@ -361,10 +366,11 @@ def spawn_owned(
             receipt_path=receipt_path,
             identity=identity,
             independent=independent,
+            preserve_filesystem_permissions=preserve_filesystem_permissions,
             **options,
         )
     if os.name != "nt":
-        if independent:
+        if independent or preserve_filesystem_permissions:
             raise NativeControlError()
         # A POSIX process group is useful for signalling but is not a complete
         # descendant ownership primitive. No positive tree proof is exported.
@@ -417,9 +423,10 @@ def spawn_owned(
                 "." + receipt_path.name + "." + uuid4().hex
             )
             try:
-                temporary.write_text(
-                    json.dumps(facts, sort_keys=True) + "\n", encoding="utf-8"
-                )
+                with temporary.open("x", encoding="utf-8") as stream:
+                    stream.write(json.dumps(facts, sort_keys=True) + "\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
                 os.replace(temporary, receipt_path)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -499,6 +506,38 @@ def reopen_job(
             return None
         raise NativeControlError()
     return OwnedJob(handle, name)
+
+
+def native_job_session() -> str:
+    """Local Job names are observable only within their Windows session."""
+    if os.name != "nt":
+        return ""
+    session = wintypes.DWORD()
+    if not _kernel().ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+        raise NativeControlError()
+    return str(session.value)
+
+
+def is_current_native_owner(facts: dict[str, Any]) -> bool:
+    """Prove that the current installer executes under this published owner."""
+    if sys.platform.startswith("linux"):
+        from pf_linux_native_control import inherited
+
+        return inherited(dict(os.environ)) == facts
+    if os.name != "nt" or facts["pid"] != os.getpid():
+        return False
+    owner = reopen_job(facts, pid=os.getpid(), identity=facts["identity"])
+    if not isinstance(owner, OwnedJob):
+        return False
+    try:
+        member = wintypes.BOOL()
+        if not owner.kernel.IsProcessInJob(
+            owner.kernel.GetCurrentProcess(), owner.handle, ctypes.byref(member)
+        ):
+            raise NativeControlError()
+        return bool(member.value)
+    finally:
+        owner.close()
 
 
 # Source image and request leases are deliberately distinct lifetimes. The

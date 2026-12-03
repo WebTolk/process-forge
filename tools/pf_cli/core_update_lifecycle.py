@@ -8,11 +8,12 @@ import io
 import json
 import math
 import subprocess
-import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 from processforge_core.common.properties import DistributionMetadataReader
+from processforge_core.maintenance.core_candidate import run_update_python
 from processforge_core.maintenance.update import (
     CoreUpdateError,
     apply_update,
@@ -21,6 +22,8 @@ from processforge_core.maintenance.update import (
     resume_file_update,
     validate_archive_payload,
 )
+
+_RUNTIME_LAUNCH_GRACE = 5.0
 
 
 def managed_core_update(
@@ -65,33 +68,12 @@ def managed_core_update(
         manifest = read_archive_manifest(archive)
         validate_archive_payload(archive, manifest)
     else:
-        plan = build_plan(
+        require_update_plan(
             target,
             archive,
             expected_installed_version=expected_version,
         )
-        if plan["status"] == "blocked":
-            raise CoreUpdateError(
-                "plan_blocked",
-                "Core update preflight blockers: "
-                + json.dumps(plan.get("blockers", []), sort_keys=True),
-            )
-
-    from pf_runtime import service
-
-    stop_args = argparse.Namespace(
-        command="server", workplace=str(workplace), force=False, timeout=timeout
-    )
-    try:
-        # This is a single CLI invocation, not a shared server stdout capture.
-        with contextlib.redirect_stdout(io.StringIO()):
-            stopped = service.command_stop(stop_args, core)
-        if stopped:
-            raise CoreUpdateError(
-                "runtime_stop_failed", "Runtime stop did not complete"
-            )
-    except SystemExit as error:
-        raise CoreUpdateError("runtime_stop_failed", str(error)) from None
+    stop_runtime_for_update(workplace, core, timeout=timeout)
 
     try:
         if resume:
@@ -114,40 +96,91 @@ def managed_core_update(
             + "; automatic Runtime restart was not attempted; inspect Core repair status",
         ) from None
 
-    # Execute the new installation's existing entry; the updater's loaded Core
-    # never becomes the replacement service. Startup retains its normal timeout.
+    return start_updated_runtime(result, target, workplace, core, timeout=timeout)
+
+
+def require_update_plan(
+    target: Path, archive: Path, *, expected_installed_version: str | None
+) -> None:
+    plan = build_plan(
+        target, archive, expected_installed_version=expected_installed_version
+    )
+    if plan["status"] == "blocked":
+        raise CoreUpdateError(
+            "plan_blocked",
+            "Core update preflight blockers: "
+            + json.dumps(plan.get("blockers", []), sort_keys=True),
+        )
+
+
+def stop_runtime_for_update(workplace: Path, core: Any, *, timeout: float) -> None:
+    from pf_runtime import service
+
+    stop_args = argparse.Namespace(
+        command="server", workplace=str(workplace), force=False, timeout=timeout
+    )
+    try:
+        # This is a single CLI invocation, not a shared server stdout capture.
+        with contextlib.redirect_stdout(io.StringIO()):
+            stopped = service.command_stop(stop_args, core)
+        if stopped:
+            raise CoreUpdateError(
+                "runtime_stop_failed", "Runtime stop did not complete"
+            )
+    except SystemExit as error:
+        raise CoreUpdateError("runtime_stop_failed", str(error)) from None
+
+
+def start_updated_runtime(
+    result: dict[str, Any], target: Path, workplace: Path, core: Any, *, timeout: float
+) -> tuple[dict[str, Any], int]:
+    from pf_runtime import service
+
+    # The target CLI starts the replacement service outside installer containment.
     lifecycle: dict[str, Any] = {"stop": "stopped", "start": "failed"}
     result["runtime_lifecycle"] = lifecycle
     try:
-        started = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                str(target / "bin/pf.py"),
-                "runtime",
-                "start",
-                "--workplace",
-                str(workplace),
-                "--timeout",
-                str(timeout),
-                "--json",
-            ],
-            cwd=target,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            status = run_update_python(
+                [
+                    "-B",
+                    str(target / "tools/processforge.py"),
+                    "runtime",
+                    "start",
+                    "--workplace",
+                    str(workplace),
+                    "--timeout",
+                    str(timeout),
+                    "--json",
+                ],
+                cwd=target,
+                stdout=output.fileno(),
+                stderr=errors.fileno(),
+                timeout=timeout + _RUNTIME_LAUNCH_GRACE,
+            )
+            output.seek(0)
+            stdout = output.read().decode("utf-8", errors="replace")
+            errors.seek(0)
+            stderr = errors.read().decode("utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        lifecycle["start"] = "timed_out"
+        lifecycle["required_action"] = "inspect_runtime_status_and_start"
+        return result, 2
+    except CoreUpdateError as error:
+        lifecycle["diagnostic"] = error.code
+        lifecycle["required_action"] = "inspect_runtime_status_and_start"
+        return result, 2
     except OSError as error:
         lifecycle["diagnostic"] = str(error)
         lifecycle["required_action"] = "inspect_runtime_status_and_start"
         return result, 2
-    if started.returncode:
-        lifecycle["exit_code"] = started.returncode
-        lifecycle["diagnostic"] = (started.stdout + started.stderr).strip()
+    if status:
+        lifecycle["exit_code"] = status
+        lifecycle["diagnostic"] = (stdout + stderr).strip()
         lifecycle["required_action"] = "inspect_runtime_status_and_start"
         return result, 2
     try:
-        response = json.loads(started.stdout)
+        response = json.loads(stdout)
     except ValueError:
         response = {}
     if not isinstance(response, dict) or response.get("status") not in {

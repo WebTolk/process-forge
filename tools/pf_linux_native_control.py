@@ -420,11 +420,60 @@ def identity_facts(process: Any) -> dict[str, Any]:
     }
 
 
+def _ordinary_filesystem_ids() -> tuple[int, int]:
+    """Verify that the caller's authority is representable by ordinary DAC."""
+    try:
+        raw = Path("/proc/self/status").read_text(encoding="ascii")
+        status = dict(
+            line.split(":\t", 1) for line in raw.splitlines() if ":\t" in line
+        )
+        uids, gids = status["Uid"].split(), status["Gid"].split()
+        uid, gid = int(uids[0]), int(gids[0])
+        ordinary = (
+            uid != 0
+            and uids == [str(uid)] * 4
+            and gids == [str(gid)] * 4
+            and all(
+                int(status[name], 16) == 0
+                for name in ("CapInh", "CapPrm", "CapEff", "CapAmb")
+            )
+        )
+    except (OSError, KeyError, ValueError, IndexError) as error:
+        raise LinuxControlError("linux_filesystem_credentials_unverifiable") from error
+    if not ordinary:
+        raise LinuxControlError("linux_filesystem_credentials_unsupported")
+    return uid, gid
+
+
 # The child source is a constant in the accepted module image. No mutable module
 # or utility executable is opened by the child to construct its containment.
 _HELPER = r"""
 import ctypes, json, os, select, signal, socket, subprocess, sys
 from pathlib import Path
+
+def drop_namespace_capabilities(libc, uid, gid):
+    # Linux capability ABI v3: a version/pid header and two zeroed
+    # effective/permitted/inheritable triplets. Empty permitted and
+    # inheritable sets also clear the ambient set.
+    libc.prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+    if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+        raise OSError(ctypes.get_errno(), "linux_no_new_privileges_failed")
+    header = (ctypes.c_uint32 * 2)(0x20080522, 0)
+    capabilities = (ctypes.c_uint32 * 6)()
+    if libc.capset(ctypes.byref(header), ctypes.byref(capabilities)) != 0:
+        raise OSError(ctypes.get_errno(), "linux_namespace_capability_drop_failed")
+    status = dict(
+        line.split(":\t", 1)
+        for line in Path("/proc/self/status").read_text(encoding="ascii").splitlines()
+        if ":\t" in line
+    )
+    if (
+        status["Uid"].split() != [str(uid)] * 4
+        or status["Gid"].split() != [str(gid)] * 4
+        or status["NoNewPrivs"].strip() != "1"
+        or any(int(status[name], 16) for name in ("CapInh", "CapPrm", "CapEff", "CapAmb"))
+    ):
+        raise OSError("linux_filesystem_permission_boundary_unverified")
 
 control = socket.socket(fileno=int(sys.argv[1]))
 control.settimeout(10)
@@ -434,6 +483,9 @@ gate_write = None
 try:
     packet = json.loads(control.recv(65537))
     uid, gid = os.getuid(), os.getgid()
+    filesystem_ids = packet.get("filesystem_ids")
+    if filesystem_ids is not None and filesystem_ids != [uid, gid]:
+        raise OSError("linux_filesystem_credentials_changed")
     carrier = os.getpid()
     parent_fd = os.pidfd_open(carrier)
     def proc_pid(descriptor):
@@ -450,9 +502,14 @@ try:
     libc = ctypes.CDLL(None, use_errno=True)
     if libc.unshare(0x10000000 | 0x20000000) != 0:
         raise OSError(ctypes.get_errno(), "linux_user_pid_namespace_unavailable")
-    Path("/proc/self/uid_map").write_text(f"0 {uid} 1\n")
+    inner_uid, inner_gid = (0, 0) if filesystem_ids is None else filesystem_ids
+    Path("/proc/self/uid_map").write_text(f"{inner_uid} {uid} 1\n")
     Path("/proc/self/setgroups").write_text("deny\n")
-    Path("/proc/self/gid_map").write_text(f"0 {gid} 1\n")
+    Path("/proc/self/gid_map").write_text(f"{inner_gid} {gid} 1\n")
+    if filesystem_ids is not None:
+        # Retain the caller's kernel IDs and supplementary groups. A nonzero
+        # UID and no_new_privs keep exec from restoring namespace capabilities.
+        drop_namespace_capabilities(libc, uid, gid)
     gate_read, gate_write = os.pipe()
     child = os.fork()
     if child == 0:
@@ -528,18 +585,26 @@ def spawn(
     receipt_path: Path | None = None,
     identity: dict[str, Any] | None = None,
     independent: bool = False,
+    preserve_filesystem_permissions: bool = False,
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Publish exact ownership before releasing the target from its GO barrier."""
     if type(independent) is not bool:
         raise TypeError("independent must be a bool")
+    if type(preserve_filesystem_permissions) is not bool:
+        raise TypeError("preserve_filesystem_permissions must be a bool")
     current = inherited(dict(os.environ))
     if independent and (
         token is not None or receipt_path is not None or identity is not None
     ):
         raise LinuxControlError("linux_ephemeral_durable_inputs_unsupported")
     if current is not None and not independent:
-        if token is not None or receipt_path is not None or identity is not None:
+        if (
+            token is not None
+            or receipt_path is not None
+            or identity is not None
+            or preserve_filesystem_permissions
+        ):
             raise LinuxControlError("linux_nested_owned_launch_unsupported")
         supplied = options.pop("env", None)
         environment = dict(os.environ if supplied is None else supplied)
@@ -563,8 +628,18 @@ def spawn(
         options.get("shell")
         or options.get("preexec_fn") is not None
         or options.get("executable") is not None
+        or (
+            preserve_filesystem_permissions
+            and any(
+                options.get(name) is not None
+                for name in ("user", "group", "extra_groups")
+            )
+        )
     ):
         raise LinuxControlError("linux_launch_option_unsupported")
+    filesystem_ids = (
+        _ordinary_filesystem_ids() if preserve_filesystem_permissions else None
+    )
     parent, child = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
     process: subprocess.Popen[bytes] | None = None
     job: OwnedNamespace | None = None
@@ -592,16 +667,17 @@ def spawn(
         )
         child.close()
         parent.settimeout(10)
-        packet = json.dumps(
-            {
-                "argv": argv,
-                "token": value,
-                "identity": identity or {},
-                "pass_fds": forwarded,
-                "environment": environment,
-                "ephemeral": independent,
-            }
-        ).encode()
+        request = {
+            "argv": argv,
+            "token": value,
+            "identity": identity or {},
+            "pass_fds": forwarded,
+            "environment": environment,
+            "ephemeral": independent,
+        }
+        if filesystem_ids is not None:
+            request["filesystem_ids"] = filesystem_ids
+        packet = json.dumps(request).encode()
         if len(packet) > _LIMIT:
             raise LinuxControlError("linux_launch_packet_too_large")
         parent.send(packet)

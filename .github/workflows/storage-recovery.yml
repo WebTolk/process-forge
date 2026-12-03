@@ -153,9 +153,10 @@ jobs:
               # These fault seams exercise the Windows tasklist branch only.
               selection += ['-k', 'not test_uncertain_or_active_windows_pid_refuses_before_apply']
           else:
-              # Staging mode preservation is a POSIX operation.
+              # These scenarios require POSIX modes or Linux process namespaces.
               selection += [
                   '--deselect=tests/maintenance/test_file_update.py::test_unreadable_staged_payload_preserves_preimage_and_can_resume',
+                  '--deselect=tests/maintenance/test_file_update.py::test_linux_channel_installer_preserves_filesystem_permissions',
               ]
           report = root / 'storage-update-results.xml'
           result = subprocess.run([
