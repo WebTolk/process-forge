@@ -9,9 +9,13 @@ _NANOSECONDS_PER_SECOND = 1_000_000_000
 _POSIX_TIMESTAMP_GUARD_NS = 50_000_000
 
 
+def supports_file_change_time_reuse() -> bool:
+    # FILE_BASIC_INFO.ChangeTime can stay unchanged across in-place edits.
+    return sys.platform != "win32"
+
+
 def settled_file_change_time(change_time: int, observed_ns: int) -> bool:
-    if sys.platform == "win32":
-        # FILE_BASIC_INFO.ChangeTime can stay unchanged across in-place edits.
+    if not supports_file_change_time_reuse():
         return False
     # POSIX ctime can reflect a coarse kernel clock. Treat a very recent
     # timestamp as unstable and always read through whole-second timestamps.
