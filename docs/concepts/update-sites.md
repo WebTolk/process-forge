@@ -47,3 +47,11 @@ Workplaces then use the normal `update candidates refresh`, `update stage`,
 
 Unreviewed candidates and generated learning bundles are not public archive
 content. Only reviewed package releases and update manifests are distributed.
+
+## Release versions
+
+Core and package releases use [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Write the complete `MAJOR.MINOR.PATCH` in version fields, optionally followed by prerelease and build identifiers, as in `1.4.0-rc.2+build.7`. A Git tag such as `v1.4.0` identifies the release whose manifest version is `1.4.0`.
+
+Discovery skips invalid releases in a mixed channel and reports malformed metadata. If the installed version or an explicit pin is invalid, selection stops. With no installed version, discovery can select a valid first release. An exact `pin_version` matches the entire version string, including build metadata. `allow_major: false` also requires the installed and candidate major to match. Build metadata alone never makes a release newer.
+
+For an existing source that published labels such as `release-b` or `1.4`, publish a release with a valid version and update its pin. If the installed version is invalid, restore or reinstall a release with a verified SemVer identity before resuming channel updates. Renaming a label alone cannot establish the installed build's identity.

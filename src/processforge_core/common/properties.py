@@ -14,17 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, TypedDict
 
+from processforge_core.common.release_identity import release_key
 from processforge_core.maintenance.update import (
     CORE_MANIFEST_NAME,
     CoreUpdateError,
     manifest_file_map,
 )
 
-_VERSION = re.compile(
-    r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
-    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
 _COMMIT = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 _MANIFEST_LIMIT = 8 * 1024 * 1024
 _OWN_LOADED = object()
@@ -94,10 +90,7 @@ class CoreIdentity:
                 return cls(reason="loaded_identity_invalid")
             record[name] = item
         if (
-            (
-                record["version"] != "unknown"
-                and not _VERSION.fullmatch(record["version"])
-            )
+            (record["version"] != "unknown" and release_key(record["version"]) is None)
             or not re.fullmatch(
                 r"unknown|manifest:sha256:[a-f0-9]{64}|git:(?:[a-f0-9]{40}|[a-f0-9]{64})",
                 record["build_id"],
@@ -214,10 +207,12 @@ class DistributionMetadataReader:
             if version_bytes is None:
                 return CoreIdentity(reason="version_missing")
             try:
-                version = version_bytes.decode("utf-8").strip()
+                version = (
+                    version_bytes.decode("utf-8").removesuffix("\n").removesuffix("\r")
+                )
             except UnicodeError:
                 return CoreIdentity(reason="version_invalid")
-            if len(version) > 128 or not _VERSION.fullmatch(version):
+            if len(version) > 128 or release_key(version) is None:
                 return CoreIdentity(reason="version_invalid")
             manifest_bytes = self._read(manifest_path, _MANIFEST_LIMIT)
             if manifest_bytes is not None:

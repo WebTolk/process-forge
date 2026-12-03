@@ -549,8 +549,8 @@ snapshot сохраняет самостоятельное чтение исто
 `project.resolved_comparison.ProjectSnapshotResolvedComparison` владеет прежним
 сравнением classification и resolved resources двух переданных snapshots.
 Конкретный `resources.versioning.ResourceVersionPolicy` без состояния владеет
-общим числовым и лексическим алгоритмом версий для comparison, selection,
-constraints и update candidates. Все найденные consumers используют этих
+числовым и лексическим сравнением для ограничений ресурсов. Идентичность релизов Core
+и выбор обновлений используют строгий SemVer из `common.release_identity`. Все найденные consumers используют этих
 владельцев; старые внутренние key/index/version helpers удалены. Конструкторы
 не выполняют I/O; порядок, дубликаты, warnings и исходные ошибки сохранены.
 Сбор источников, построение и публикация snapshot сохраняют прежних владельцев.

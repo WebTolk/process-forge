@@ -140,7 +140,7 @@ class UpdateRegistryReader:
         version: object
         if manifest is None:
             # A source distribution has VERSION before release packaging adds its manifest.
-            version = (core_root / "VERSION").read_text(encoding="utf-8").strip()
+            version = (core_root / "VERSION").read_text(encoding="utf-8").removesuffix("\n")
         else:
             version = manifest.get("version")
         if not isinstance(version, str) or not version:
