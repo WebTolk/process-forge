@@ -129,7 +129,14 @@ def output_records(
     return result
 
 
-def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
+def semantic_input(
+    project: Path,
+    task: dict,
+    capsule: dict,
+    core: Any,
+    *,
+    replaying_receipt: bool = False,
+) -> dict:
     from processforge_core.work.paths import WorkPaths
 
     from .resources import authorize_resources
@@ -143,7 +150,13 @@ def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
         ) != core.rel(core.assignment_capsule_path(project, task["id"]), project):
             raise ValueError("work_context_mismatch")
     validation = validate_execution_contract(
-        project, assignment, task, capsule, core, require_ready=True
+        project,
+        assignment,
+        task,
+        capsule,
+        core,
+        require_ready=True,
+        allow_released=replaying_receipt,
     )
     if validation["status"] != "valid":
         raise ValueError(validation.get("reason") or "execution_contract_invalid")
@@ -338,9 +351,9 @@ def write_once(path: Path, document: dict) -> str:
     return digest(raw)
 
 
-def load(
-    project: Path, task: dict, state: dict, core: Any, *, current: bool = True
-) -> dict:
+def _bound_input(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[dict, dict]:
     reference = state.get("prepared_input") or {}
     attempt = state.get("attempt")
     if isinstance(attempt, str) and attempt.isdigit():
@@ -379,6 +392,13 @@ def load(
         "attempt": attempt,
     }:
         raise ValueError("prepared_input_context_mismatch")
+    return doc, capsule
+
+
+def load(
+    project: Path, task: dict, state: dict, core: Any, *, current: bool = True
+) -> dict:
+    doc, capsule = _bound_input(project, task, state, core)
     if current and semantic_input(project, task, capsule, core) != doc["input"]:
         raise ValueError("prepared_input_changed")
     return doc
@@ -387,11 +407,26 @@ def load(
 def collection_receipt(
     project: Path, task: dict, state: dict, core: Any
 ) -> tuple[Path, dict]:
-    doc = load(project, task, state, core)
+    doc, capsule = _bound_input(project, task, state, core)
     receipt_path = private_file(project, state["prepared_input"]["path"]).with_name(
         "collection-receipt.json"
     )
     private_file(project, receipt_path.relative_to(project).as_posix())
+    saved_raw = bounded_read(receipt_path) if receipt_path.exists() else None
+    saved = _collection_json(saved_raw) if saved_raw is not None else None
+    if saved is not None and (
+        saved.get("receipt_id")
+        != fingerprint({k: v for k, v in saved.items() if k != "receipt_id"})
+        or saved.get("identity") != doc["identity"]
+        or saved.get("prepared_input") != state["prepared_input"]
+    ):
+        raise ValueError("collected_output_changed")
+    replay = saved is not None and task.get("status") == "done"
+    if (
+        semantic_input(project, task, capsule, core, replaying_receipt=replay)
+        != doc["input"]
+    ):
+        raise ValueError("prepared_input_changed")
     outputs = output_records(project, doc["input"]["outputs"], required=True)
     pinned_outputs = [
         {key: value for key, value in item.items() if key != "mtime_ns"}
@@ -404,8 +439,11 @@ def collection_receipt(
         "outputs": pinned_outputs,
     }
     receipt["receipt_id"] = fingerprint(receipt)
-    if receipt_path.exists():
-        if json.loads(bounded_read(receipt_path)) != receipt:
+    if saved is not None:
+        if (
+            fingerprint(saved) != fingerprint(receipt)
+            or bounded_read(receipt_path) != saved_raw
+        ):
             raise ValueError("collected_output_changed")
         return receipt_path, receipt
     baseline = {item["path"]: item for item in doc["output_baseline"]}

@@ -970,7 +970,7 @@ def validate_execution_contract(
                 core.locate_flow_root(project) / "runs" / str(run["id"]) / "run.yaml",
                 core.project_id(project),
                 metadata,
-                executing=require_ready,
+                executing=require_ready and not allow_released,
                 allow_released=allow_released,
             )
             if pending_start and (

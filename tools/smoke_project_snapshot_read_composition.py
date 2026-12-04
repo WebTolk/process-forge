@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import fields
 import hashlib
 import inspect
@@ -111,16 +112,32 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(reader.calls, [('load', None)])
             self.assertFalse(path.exists())
 
-    def test_start_preflight_uses_injection_before_capsule(self):
+    @patch(
+        "processforge_core.work.history_catalog.WorkHistoryCatalog.synchronize",
+        autospec=True,
+    )
+    def test_start_preflight_uses_injection_before_capsule(self, synchronize):
         reader = MemorySnapshots()
         core = SimpleNamespace(now_utc=lambda: 'now', safe_id=lambda *args: 'a', project_id=lambda _: 'p',
                                resolve_process_definition=lambda *args: SimpleNamespace(process={'id': 'p'}, path=Path('p.yaml')),
                                validate_assignment_scope_overlaps=lambda *args, **kwargs: {'status': 'pass'})
         service = ProcessExecutionService(Path('p'), None, core, snapshots=reader)
         object.__setattr__(service, '_clock', vars(core)['now_utc'])
-        pin = dict(process_id='p', process_version='1', process_fingerprint='sha256:p', snapshot_id='s', snapshot_checksum='sha256:s')
+        pin = dict(
+            process_id="p",
+            process_version="1",
+            process_fingerprint="sha256:p",
+            snapshot_id="s",
+            snapshot_checksum="sha256:s",
+        )
+        store = SimpleNamespace(
+            initialize=lambda: None,
+            pending=lambda _: None,
+            database=SimpleNamespace(read=nullcontext),
+            flow=Path("p/.pf"),
+        )
         with patch.object(ProcessExecutionService, '_context_check', return_value={'status': 'fresh'}), \
-             patch('processforge_core.work.start_store.StartStore.open', return_value=SimpleNamespace(initialize=lambda: None, pending=lambda _: None)), \
+             patch('processforge_core.work.start_store.StartStore.open', return_value=store), \
              patch.object(ProcessExecutionService, '_find_by_objective', return_value={}), \
              patch.object(ProcessExecutionService, '_project_process_selection', return_value={'allowed': ['p']}), \
              patch.object(ProcessExecutionService, '_select_process', return_value=('p', {})), \
@@ -141,6 +158,7 @@ class SnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'preflight-stop'):
                 service._start_locked(objective='snapshot slice', scope_intent={'assignment': {}})
             self.assertIs(capture.call_args.args[3], reader.document)
+        synchronize.assert_called_once()
         self.assertEqual(reader.calls, [('load', None)])
 
     def test_live_reads_and_raw_checksums_equal_size_mtime(self):

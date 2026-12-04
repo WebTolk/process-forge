@@ -1138,12 +1138,23 @@ def main() -> int:
             or run_path.read_bytes() != run_before,
             "legacy collection did not perform its compatibility completion transition",
         )
+        held_receipt = receipt_path.with_suffix(".offline")
+        receipt_path.rename(held_receipt)
+        try:
+            status, output = call(project, "manual-task", "collect")
+            require(status != 0 and "work_write_scope_released" in output, output)
+            require(not receipt_path.exists(), "released task created a new receipt")
+        finally:
+            held_receipt.replace(receipt_path)
         report_path_manual.write_text("# Mutated after collection\n", encoding="utf-8")
         status, output = call(project, "manual-task", "collect")
         require(
             status != 0 and "collected_output_changed" in output,
             {"status": status, "output": output},
         )
+        status, output = call(project, "manual-task", "prepare")
+        require(status != 0 and "work_write_scope_released" in output, output)
+        pf("task-start", "--project-root", str(project), "--task", "manual-task")
         status, output = call(project, "manual-task", "prepare")
         require(status == 0, output)
         _, retry_state, retry_doc = prepared_paths(project, "manual-task")
