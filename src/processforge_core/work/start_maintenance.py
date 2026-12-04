@@ -21,7 +21,9 @@ def inspect_storage(
     rebuild_paths: bool = False,
 ) -> dict[str, Any]:
     store = StartStore.open(project, workplace)
-    with registry_file_lock(store.flow / "runs/.process-execution-start.yaml"):
+    with registry_file_lock(
+        store.flow / "runs/.process-execution-start.yaml", stale_after_seconds=0
+    ):
         if not store.ready():
             if store.ready_stamp.exists():
                 raise StartIntentError("work_start_storage_unavailable")

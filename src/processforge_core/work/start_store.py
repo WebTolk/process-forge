@@ -135,7 +135,9 @@ class StartStore:
             # Recovery between the schema commit and publication of its witness.
             _exclusive_bytes(self.ready_stamp, marker)
             return
-        with registry_file_lock(self.flow / "runs/.work-start-import"):
+        with registry_file_lock(
+            self.flow / "runs/.work-start-import", stale_after_seconds=0
+        ):
             self._import(marker)
 
     def _import(self, marker: bytes) -> None:

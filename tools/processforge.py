@@ -14777,7 +14777,10 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
 def command_run_complete(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"),
+    ):
         return _command_run_complete_locked(args)
 
 
@@ -14818,7 +14821,10 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
 def command_task_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_task_create_locked(args)
 
 
@@ -14980,7 +14986,10 @@ def command_task_start(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_task_start_locked(args)
 
 

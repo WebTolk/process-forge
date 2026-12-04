@@ -1764,7 +1764,9 @@ class ProcessExecutionService:
         run_path = self._run_path(intent["run_id"])
         gate: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
         if intent.get("transition") is None and intent_path(run_path).is_file():
-            gate = registry_file_lock(run_path.parent.parent / ".work-start-import")
+            gate = registry_file_lock(
+                run_path.parent.parent / ".work-start-import", stale_after_seconds=0
+            )
         try:
             with gate:
                 return self._completion_intent_replay_service().replay(
@@ -1932,7 +1934,8 @@ class ProcessExecutionService:
     def _start_lock(self) -> Iterator[None]:
         if hasattr(self.core, "registry_file_lock"):
             with self.core.registry_file_lock(
-                self._flow_root() / "runs" / ".process-execution-start.yaml"
+                self._flow_root() / "runs" / ".process-execution-start.yaml",
+                stale_after_seconds=0,
             ):
                 yield
         else:

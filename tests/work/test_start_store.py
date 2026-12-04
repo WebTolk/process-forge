@@ -340,3 +340,48 @@ def test_verified_handoff_retires_prior_capsule_atomically(tmp_path):
     )
     store.release({**old["assignment"], "status": "cancelled"})
     assert _audit(store, False)["active_paths"] == 1
+
+
+def test_abrupt_exit_before_documents_recovers_without_waiting_for_lock_age(tmp_path):
+    import subprocess
+    import sys
+
+    import processforge as core
+
+    from processforge_core.process_execution import ProcessExecutionService
+
+    store = make_store(tmp_path)
+    (store.flow / "process-forge.yaml").write_text(
+        "schema_version: 1\nproject:\n  id: test\n"
+    )
+    store.initialize()
+    child = """
+import os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[2])
+from test_start_store import plan
+import processforge as core
+from processforge_core.database import Database, DatabaseIdentity, DatabaseTarget, SQLiteDriver
+from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.work.start_store import StartStore
+project = Path(sys.argv[1])
+flow = project / ".pf"
+db = Database(SQLiteDriver(), DatabaseTarget(flow / "project.db", DatabaseIdentity("a"*32, "project", "test")))
+with ProcessExecutionService(project, None, core)._start_lock():
+    StartStore(db, project, flow, "test").prepare(plan("crash", "file.py"), "")
+    os._exit(73)
+"""
+    stopped = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            child,
+            str(tmp_path),
+            str(Path(__file__).parent.resolve()),
+        ],
+        check=False,
+        timeout=30,
+    )
+    assert stopped.returncode == 73
+    with ProcessExecutionService(tmp_path, None, core)._start_lock():
+        assert store.pending("crash") == plan("crash", "file.py")
