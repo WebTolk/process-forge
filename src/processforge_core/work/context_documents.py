@@ -76,6 +76,13 @@ class ContextContractInputs:
         return text.lower() if os.name == "nt" else text
 
     def assignment_write_scope(self, metadata: dict[str, Any]) -> list[str]:
+        actions = set(metadata.get("allowed_actions") or ()) - set(
+            metadata.get("forbidden_actions") or ()
+        )
+        if "allowed_actions" in metadata and not actions.intersection(
+            {"write_artifact", "write_product"}
+        ):
+            return []
         allowed = self.assignment_scope_items(metadata.get("allowed_files"))
         ownership_value = metadata.get("ownership")
         ownership = ownership_value if isinstance(ownership_value, dict) else {}

@@ -18,6 +18,7 @@ from .start_intent import (
     read_record,
     validate,
 )
+from .start_store import StartStore
 
 
 class StartEventWriter(Protocol):
@@ -66,6 +67,8 @@ class WorkStartPublicationService:
         capsule_text: str,
         request: dict[str, Any],
         admission: Callable[[], AbstractContextManager[Any]] = nullcontext,
+        store: StartStore | None = None,
+        predecessor: str = "",
     ) -> dict[str, Any]:
         intent = {
             "schema_version": 1,
@@ -81,7 +84,7 @@ class WorkStartPublicationService:
             "request": request,
         }
         intent["checksum"] = fingerprint(intent)
-        return self.replay(intent, session_id=session_id, admission=admission)
+        return self.replay(intent, session_id=session_id, admission=admission, store=store, predecessor=predecessor)
 
     def replay(
         self,
@@ -89,6 +92,8 @@ class WorkStartPublicationService:
         *,
         session_id: str,
         admission: Callable[[], AbstractContextManager[Any]] = nullcontext,
+        store: StartStore | None = None,
+        predecessor: str = "",
     ) -> dict[str, Any]:
         run, assignment = intent["run"], intent["assignment"]
         run_id, assignment_id = str(run["id"]), str(assignment["id"])
@@ -98,16 +103,24 @@ class WorkStartPublicationService:
         validate(intent, run_path, str(intent["project_id"]))
         journal = intent_path(run_path)
         phase = "admission"
+        prepared = False
         try:
             # Keep this scope short: exact authoritative files and the four SQL
             # admissions only. Mandatory dispatch closes the context; state and
             # projections run after the admission/native/identity gates release.
+            if store is not None:
+                # Refusal precedes a durable claim. Close the event transaction
+                # before taking the writer in the same project database.
+                with admission():
+                    pass
+                store.prepare(intent, predecessor)
+                prepared = True
             with admission():
                 phase = "intent"
-                if journal.exists():
+                if store is None and journal.exists():
                     if read_record(journal) != intent:
                         raise StartIntentError()
-                else:
+                elif store is None:
                     self.atomic_text()(
                         journal,
                         json.dumps(intent, ensure_ascii=False, sort_keys=True) + "\n",
@@ -178,23 +191,33 @@ class WorkStartPublicationService:
                 RENDERING_START.reset(token)
             self.write_projection()(state)
             phase = "receipt"
-            self.atomic_text()(
-                applied_path(run_path),
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "checksum": intent["checksum"],
-                        "status": "applied",
-                    },
-                    sort_keys=True,
+            if store is not None:
+                store.finish(intent)
+            else:
+                self.atomic_text()(
+                    applied_path(run_path),
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "checksum": intent["checksum"],
+                            "status": "applied",
+                        },
+                        sort_keys=True,
+                    )
+                    + "\n",
                 )
-                + "\n",
-            )
         except BaseException as error:
             # The original mandatory failure still escapes. This private receipt
             # makes a committed/partially committed start distinguishable from
             # admission refusal, even when MCP exposes only the original code.
-            if journal.exists():
+            if store is not None and prepared:
+                from ..database import DatabaseError
+
+                try:
+                    store.record_failure(intent, phase, getattr(error, "code", type(error).__name__))
+                except (DatabaseError, OSError, ValueError):
+                    pass  # Preserve the original publication failure.
+            elif store is None and journal.exists():
                 try:
                     self.atomic_text()(
                         run_path.parent / "start-failure.json",
@@ -218,6 +241,7 @@ class WorkStartPublicationService:
             "schema_version": 1,
             "kind": "pf.work.start",
             "action": "created_new",
+            **({"write_scope_admission": "allowed"} if store is not None else {}),
             "project": state.get("project", {}),
             "run_id": run_id,
             "assignment_id": assignment_id,

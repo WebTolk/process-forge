@@ -6395,7 +6395,21 @@ def validate_assignment_scope_overlaps(
     )
     flow_root = locate_flow_root(project_root)
     current_resolved = assignment_path.resolve() if assignment_path else None
+    known: set[str] = set()
+    if not current_scope:
+        return {"status": "pass", "conflicts": []}
+    if (flow_root / "runs/.work-start-storage/start-intent.json").exists():
+        from processforge_core.work.start_intent import StartIntentError
+        from processforge_core.work.start_store import StartStore
+
+        store = StartStore.open(project_root)
+        if not store.ready():
+            raise StartIntentError("work_start_storage_unavailable")
+        known, active = store.overlap_candidates(metadata, handed_off_predecessor)
+        conflicts.extend(active)
     for candidate in sorted((flow_root / "assignments").glob("*.yaml")):
+        if candidate.stem in known:
+            continue
         if current_resolved and candidate.resolve() == current_resolved:
             continue
         other = load_yaml_document(candidate)
@@ -14763,7 +14777,7 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
 def command_run_complete(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
         return _command_run_complete_locked(args)
 
 
@@ -14791,6 +14805,12 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     save_run_locked(project_root, run, include_summary_handoff=True)
     _process_event_recorder.emit_process_event(project_root, "run.completed", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id}, correlation_id=f"run-{run_id}")
     _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
+    from processforge_core.work.start_boundaries import release_paths
+
+    for member in tasks:
+        if member.get("status") in {"done", "completed", "cancelled", "failed"}:
+            assignment = _worker_assignment_service.load(project_root, member["id"])
+            release_paths(project_root, _work_paths.run_document(project_root, run_id), assignment)
     print(f"COMPLETED: {run_id}")
     return 0
 
@@ -14798,7 +14818,7 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
 def command_task_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_document(project_root, run_id)):
         return _command_task_create_locked(args)
 
 
@@ -14915,6 +14935,14 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         expected_report.setdefault("include", [item["id"] for item in required_outputs])
         task["expected_report"] = expected_report
     overlap_check = validate_assignment_scope_overlaps(project_root, task, assignment_path=path)
+    if overlap_check["status"] == "fail" and getattr(args, "force_with_handoff", False) and (locate_flow_root(project_root) / "runs/.work-start-storage/start-intent.json").exists():
+        from processforge_core.work.start_store import StartStore, conflict_details
+
+        store = StartStore.open(project_root)
+        with store.database.read() as session:
+            held = store.conflicts(session, task, "")
+        if held:
+            raise SystemExit("FAIL: " + dump_yaml(conflict_details(held)))
     if overlap_check["status"] == "fail" and not getattr(args, "force_with_handoff", False):
         raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(overlap_check))
     if overlap_check["status"] == "fail":
@@ -14952,7 +14980,7 @@ def command_task_start(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml"), registry_file_lock(_work_paths.run_document(project_root, run_id)):
         return _command_task_start_locked(args)
 
 
@@ -14961,6 +14989,16 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
+    if str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
+        from processforge_core.work.start_boundaries import check_publication
+
+        run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+        reason = check_publication(project_root, run_path, project_id(project_root), task, executing=True)
+        if reason:
+            raise SystemExit("FAIL: " + reason)
+        check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
+        if check["status"] == "fail":
+            raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
     task["status"] = "in_progress"
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
@@ -15003,6 +15041,9 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
             emit_worker_completion_event(project_root, event_type, args.completion_id, **event_kwargs)
         else:
             _process_event_recorder.emit_process_event(project_root, event_type, **event_kwargs)
+    from processforge_core.work.start_boundaries import release_paths
+
+    release_paths(project_root, _work_paths.run_document(project_root, str(task["run_id"])), task)
     command_output(args).write(f"DONE: {task_id}")
     return 0
 

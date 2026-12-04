@@ -936,11 +936,14 @@ def validate_execution_contract(
             run = _assignment_run(project, metadata, core)
             if not _run_matches(run, metadata):
                 raise ContextContractError("work_identity_mismatch")
-            from .start_intent import pending_reason
+            from .start_boundaries import check_publication
 
-            pending_start = pending_reason(
+            pending_start = check_publication(
+                project,
                 core.locate_flow_root(project) / "runs" / str(run["id"]) / "run.yaml",
                 core.project_id(project),
+                metadata,
+                executing=require_ready,
             )
             if pending_start:
                 raise ContextContractError(pending_start)

@@ -66,6 +66,12 @@ class CompletionIntentReplayService:
                 next_stage_id=str(event.get("next_stage_id") or ""),
                 event_id=str(event["event_id"]),
             )
+        if transition is None:
+            from ..work.start_boundaries import release_paths
+
+            release_paths(
+                self.flow_root().parent, self.run_path(run_id), final_assignment
+            )
         if remove_intent:
             self.intent_path(run_id).unlink(missing_ok=True)
         if transition is not None:

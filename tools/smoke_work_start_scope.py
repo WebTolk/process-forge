@@ -293,10 +293,15 @@ def assert_scope_conflict_contract():
         ):
             print("SKIP: directory symlink qualification unavailable")
         else:
-            assert ScopeConflictService(project).overlap("linked/*.txt", "*.txt") == (
-                True,
-                "possible_glob_overlap",
-            )
+            try:
+                assert ScopeConflictService(project).overlap(
+                    "linked/*.txt", "*.txt"
+                ) == (
+                    True,
+                    "possible_glob_overlap",
+                )
+            finally:
+                (project / "linked").unlink()
 
 
 def assert_future_scope_admission():

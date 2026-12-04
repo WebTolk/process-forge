@@ -74,6 +74,9 @@ class CancellationReplayService:
                 self.work()._emit(event, run, assignment, assignment["stage"], outcome="cancelled", event_id=event_id)
         state = self.work().state(run_id=run["id"], assignment_id=assignment["id"])
         self.work()._write_projection(state)
+        from .start_boundaries import release_paths
+
+        release_paths(self.project_root(), self.work()._run_path(run["id"]), assignment)
         done = path.with_suffix(".applied.json")
         if not done.exists():
             self.work()._atomic_text(done, json.dumps({"checksum": intent["checksum"], "status": "applied"}) + "\n")

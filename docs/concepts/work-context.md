@@ -72,6 +72,29 @@ write_artifact and write_product. Existing normalization, readiness and overlap
 checks apply. Omitted input retains conservative defaults; objectives imply no
 file grants. MCP `pf.work.start.scope_intent` forwards the same declaration to Core.
 
+Core admits the complete write scope in the project database. A successful scoped
+start returns `write_scope_admission: allowed`. If another Assignment holds a
+matching path or glob, Core returns `action: blocked`, `reason: write_scope_overlap`,
+the requested `blocked_paths` and the matching owner and scope in `conflicts`.
+Wait for the owner to finish or revise the task scope. Retry through the normal
+Work entry point. Core reserves and releases the paths automatically. Read-only
+references can coexist. Intermediate stages and retries retain ownership.
+
+Core commits the immutable start intent and active paths before publishing the
+Run, Assignment and capsule. An interrupted start resumes the same identities.
+Terminal completion and verified cancellation release paths by owner and
+capsule checksum. Historical path declarations remain queryable. An active
+physical execution keeps its paths until Core can confirm release. An explicit
+verified handoff of overlapping paths retires the previous capsule’s write
+authority in the same transaction that grants the successor its scope.
+
+The first start on an upgraded project imports existing start journals under
+the project start lock. Run all writers on the upgraded Core. Operators can use
+`work-start-storage --project-root .` to inspect legacy journals or audit the
+SQL history, `--apply` to import explicitly and `--apply --rebuild-paths` to
+repair derived path rows. Back up and restore the project database together
+with its matching private Work files and capsules.
+
 Optional `assignment.workspace_access` records resource requests and advisory MCP
 declarations in immutable intent and the capsule. It accepts only
 `knowledge_resources`, `templates`, `tools` and `mcp`, each a list of at most 64

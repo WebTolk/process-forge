@@ -339,15 +339,31 @@ class ProcessExecutionService:
         storage_blocker = self._storage_write_blocker()
         if storage_blocker is not None:
             return storage_blocker
-        with self._start_lock():
-            return self._start_locked(
-                objective=objective,
-                process_id=process_id,
-                session_id=session_id,
-                stage_override=stage_override,
-                security=security,
-                scope_intent=scope_intent,
-            )
+        from .database import DatabaseError
+        from .executions.model import ExecutionError
+        from .maintenance.contracts import MaintenanceError
+        from .work.start_intent import StartIntentError
+        from .work.start_store import ScopeOverlap, conflict_details
+
+        try:
+            with self._start_lock():
+                return self._start_locked(
+                    objective=objective,
+                    process_id=process_id,
+                    session_id=session_id,
+                    stage_override=stage_override,
+                    security=security,
+                    scope_intent=scope_intent,
+                )
+        except ScopeOverlap as error:
+            return self._blocked(error.code, **conflict_details(error.conflicts))
+        except (
+            DatabaseError,
+            ExecutionError,
+            MaintenanceError,
+            StartIntentError,
+        ) as error:
+            return self._blocked(error.code)
 
     def _start_locked(
         self,
@@ -441,14 +457,11 @@ class ProcessExecutionService:
                     "recommended_action": check.get("recommended_action"),
                 },
             )
-        from .work.start_intent import StartIntentError, find_pending
+        from .work.start_store import StartStore, conflict_details
 
-        try:
-            pending = find_pending(
-                self._flow_root(), objective, self.core.project_id(self.project_root)
-            )
-        except StartIntentError as exc:
-            return self._blocked(exc.code)
+        store = StartStore.open(self.project_root, self.workplace_root)
+        store.initialize()
+        pending = store.pending(objective)
         if pending is not None:
             request = {
                 "scope_intent": scope_intent,
@@ -464,6 +477,10 @@ class ProcessExecutionService:
                 )
             return self._start_publication_service().replay(
                 pending,
+                store=store,
+                predecessor=scope_handoff_predecessor(
+                    self.project_root, pending["assignment"], self.core
+                ),
                 session_id=session_id,
                 admission=lambda: self._start_admission(pending["run"]),
             )
@@ -508,10 +525,23 @@ class ProcessExecutionService:
                 assignment_id=str(duplicate["active"].get("assignment_id") or ""),
                 session_id=session_id,
             )
+            if (
+                state.get("context", {}).get("validation", {}).get("reason")
+                == "work_write_scope_released"
+            ):
+                return self._blocked(
+                    "work_write_scope_released", remediation="revise_task_scope"
+                )
             return {
                 "schema_version": 1,
                 "kind": "pf.work.start",
                 "action": "continue_existing",
+                **(
+                    {"write_scope_admission": "allowed"}
+                    if state.get("context", {}).get("validation", {}).get("status")
+                    == "valid"
+                    else {}
+                ),
                 "project": state.get("project", {}),
                 "run_id": state.get("run", {}).get("id"),
                 "assignment_id": state.get("assignment", {}).get("id"),
@@ -604,6 +634,7 @@ class ProcessExecutionService:
             pin=pin,
             stage_id=stage_id,
         )
+        assignment["start_storage"] = "project_main"
         if session_id:
             assignment["session"] = {"status": "bound", "id": session_id}
         if security is not None:
@@ -641,7 +672,7 @@ class ProcessExecutionService:
                 )
                 if overlap["status"] != "pass":
                     return self._blocked(
-                        "write_scope_overlap", conflicts=overlap["conflicts"]
+                        "write_scope_overlap", **conflict_details(overlap["conflicts"])
                     )
                 # Preflight readiness before the immutable capsule is published.
                 from .work.context import build_context_fields
@@ -691,6 +722,10 @@ class ProcessExecutionService:
         )
 
         return self._start_publication_service().publish(
+            store=store,
+            predecessor=scope_handoff_predecessor(
+                self.project_root, assignment, self.core
+            ),
             run_id=run_id,
             assignment_id=assignment_id,
             run=run,
@@ -1721,9 +1756,20 @@ class ProcessExecutionService:
         session_id: str = "",
         remove_intent: bool = True,
     ) -> dict[str, Any]:
-        return self._completion_intent_replay_service().replay(
-            intent, session_id=session_id, remove_intent=remove_intent
-        )
+        from .runtime.execution_admission import registry_file_lock
+        from .work.start_intent import StartIntentError, intent_path
+
+        run_path = self._run_path(intent["run_id"])
+        gate: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
+        if intent.get("transition") is None and intent_path(run_path).is_file():
+            gate = registry_file_lock(run_path.parent.parent / ".work-start-import")
+        try:
+            with gate:
+                return self._completion_intent_replay_service().replay(
+                    intent, session_id=session_id, remove_intent=remove_intent
+                )
+        except StartIntentError as error:
+            return self._blocked(error.code)
 
     def _complete_locked(
         self,
