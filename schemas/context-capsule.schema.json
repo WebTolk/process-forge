@@ -847,6 +847,12 @@
             "objective": {
               "type": "string"
             },
+            "reservation_paths_version": {
+              "const": 2
+            },
+            "reservation_paths_checksum": {
+              "$ref": "#/$defs/execution_contract/$defs/digest"
+            },
             "execution_mode": {
               "type": "object",
               "required": [
@@ -1278,6 +1284,8 @@
             "assignment_intent": {
               "properties": {
                 "objective": {},
+                "reservation_paths_version": {},
+                "reservation_paths_checksum": {},
                 "execution_mode": {},
                 "scope": {},
                 "required_sources": {},

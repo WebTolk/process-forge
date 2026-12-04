@@ -405,8 +405,15 @@ def assignment_intent(
     elif "egress_predecessor" in metadata:
         raise ContextContractError("egress_contract_required")
     if "reservation_paths" in metadata:
-        from .reservation_paths import explicit_paths
+        from .reservation_paths import RESERVATION_PATHS_VERSION, explicit_paths
 
+        if "reservation_paths_version" in metadata:
+            if (
+                type(metadata["reservation_paths_version"]) is not int
+                or metadata["reservation_paths_version"] != RESERVATION_PATHS_VERSION
+            ):
+                raise ContextContractError("reservation_path_invalid")
+            intent["reservation_paths_version"] = RESERVATION_PATHS_VERSION
         intent["reservation_paths_checksum"] = fingerprint(
             explicit_paths(project_root, metadata)
         )

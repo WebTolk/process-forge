@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+from itertools import product
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -105,17 +106,85 @@ def reservation_path(project: Path, raw: str) -> str:
     return native.as_posix()
 
 
+RESERVATION_PATHS_VERSION = 2
+_MAX_EXPLICIT_PATHS = 256
+
+
 def explicit_paths(project: Path, metadata: dict[str, Any]) -> list[str]:
     from .context import ContextContractError
 
     items = metadata.get("reservation_paths", [])
     if (
         not isinstance(items, list)
-        or len(items) > 256
+        or len(items) > _MAX_EXPLICIT_PATHS
         or any(not isinstance(p, str) for p in items)
     ):
         raise ContextContractError("reservation_path_invalid")
     return sorted({path_key(reservation_path(project, p)) for p in items})
+
+
+def retry_reservation_scope(
+    project: Path,
+    scope: dict[str, Any] | None,
+    raw_paths: list[str] | None,
+    owner: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Compare old requests with the spelling that their signed Work retained."""
+    if (
+        os.name != "nt"
+        or scope is None
+        or raw_paths is None
+        or "reservation_paths_version" in owner
+    ):
+        return scope
+    stored = owner.get("reservation_paths")
+    if stored == scope["assignment"]["reservation_paths"]:
+        return scope
+    raw = [reservation_path(project, p) for p in raw_paths]
+    previous = sorted({p.lower() for p in raw})
+    bracket_aware = sorted(
+        {"".join(t if len(t) > 1 else t.lower() for t in _glob_tokens(p)) for p in raw}
+    )
+    if stored in (previous, bracket_aware):
+        return {
+            **scope,
+            "assignment": {**scope["assignment"], "reservation_paths": stored},
+        }
+    return scope
+
+
+def _legacy_explicit_aliases(path: str) -> list[str]:
+    """Recover possible spellings erased by older Windows whole-string lowercase."""
+    dot = "i\u0307"
+    if dot not in path and "ς" not in path and "[" not in path:
+        return []
+    tokens = _glob_tokens(path)
+    parts = []
+    for token in tokens:
+        if len(token) > 1:
+            # Old versions also folded class ranges, which can erase a range boundary.
+            uncertain = (
+                dot in token
+                or "ς" in token
+                or ("-" in token and any(c.isalpha() for c in token))
+            )
+            parts.append("?" if uncertain else token)
+        else:
+            parts.append("[ςσ]" if token == "ς" else token)
+    template = "".join(parts)
+    fragments = template.split(dot)
+    sites = len(fragments) - 1
+    if not sites:
+        return [template] if template != path else []
+    # Bound derived data for exceptionally ambiguous old masks. Keep their fixed
+    # components and cover every possible spelling until this owner retires.
+    if 2**sites > _MAX_EXPLICIT_PATHS:
+        return ["[iİ]*".join(fragments)]
+    return [
+        fragments[0]
+        + "".join(spelling + text for spelling, text in zip(variant, fragments[1:]))
+        for variant in product((dot, "İ"), repeat=sites)
+    ]
 
 
 def _artifact_paths(pattern: str) -> list[str]:
@@ -181,4 +250,7 @@ def declared_paths(project: Path, metadata: dict[str, Any]) -> list[str]:
             paths.setdefault(path_key(path), path)
     for path in explicit_paths(project, metadata):
         paths.setdefault(path_key(path), path)
+        if os.name == "nt" and "reservation_paths_version" not in metadata:
+            for alias in _legacy_explicit_aliases(path):
+                paths.setdefault(path_key(alias), alias)
     return list(paths.values())

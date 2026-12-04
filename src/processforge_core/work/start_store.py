@@ -323,6 +323,7 @@ class StartStore:
         active: bool,
         terminal_view: bool = True,
         reopening: bool = False,
+        executing: bool = False,
     ) -> str:
         with self.database.read() as session:
             row = session.fetch_one(
@@ -331,6 +332,8 @@ class StartStore:
                     (run_path.parent.name,),
                 )
             )
+            if executing and not self._has_current_path_keys(session):
+                return "work_start_paths_migration_required"
             managed = row is not None and row["assignment_id"] == assignment.get("id")
             if (
                 managed
@@ -499,6 +502,8 @@ class StartStore:
             )
             if state is None or state["project_id"] != self.project_id:
                 raise ExecutionError("work_start_storage_unavailable")
+            if not self._has_current_path_keys(session):
+                raise ExecutionError("work_start_paths_migration_required")
             owner = session.fetch_one(
                 SqlStatement(
                     "SELECT * FROM start_publications WHERE run_id=? AND assignment_id=?",
@@ -536,7 +541,7 @@ class StartStore:
                 raise ExecutionError("work_is_terminal")
         try:
             if self._standalone_writers(session, assignment, managed=managed) or (
-                managed and owner is None and self.conflicts(session, assignment, "")
+                managed and self.conflicts(session, assignment, "")
             ):
                 raise ExecutionError("write_scope_overlap")
         except StartIntentError as error:
@@ -603,6 +608,8 @@ class StartStore:
         # Other PF APIs can publish stand-alone YAML assignments. Only skip
         # documents whose immutable start this store owns.
         with self.database.read() as session:
+            if not self._has_current_path_keys(session):
+                raise StartIntentError("work_start_paths_migration_required")
             with session.stream(
                 SqlStatement("SELECT assignment_id FROM start_publications")
             ) as rows:
@@ -779,6 +786,22 @@ class StartStore:
                         (run_id, assignment_id),
                     )
                 )
+
+    @staticmethod
+    def _has_current_path_keys(session: SqlSession) -> bool:
+        return (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
+                    (
+                        PATTERN_KEYS.namespace,
+                        PATTERN_KEYS.version,
+                        PATTERN_KEYS.checksum,
+                    ),
+                )
+            )
+            is not None
+        )
 
     @staticmethod
     def _has_terminal_fences(session: SqlSession) -> bool:

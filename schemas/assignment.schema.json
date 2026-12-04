@@ -139,6 +139,9 @@
         "type": "string"
       }
     },
+    "reservation_paths_version": {
+      "const": 2
+    },
     "reservation_paths": {
       "type": "array",
       "maxItems": 256,

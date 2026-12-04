@@ -99,4 +99,4 @@ TERMINAL_SCHEMA = _schema(
 )
 
 # Register the one-time rebuild of derived Windows pattern keys from signed intents.
-PATTERN_KEYS = _schema("work_start_character_keys", ())
+PATTERN_KEYS = _schema("work_start_reservation_encoding_v2", ())

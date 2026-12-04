@@ -122,6 +122,13 @@ SQL history, `--apply` to import explicitly and `--apply --rebuild-paths` to
 repair derived path rows. Back up and restore the project database together
 with its matching private Work files and capsules.
 
+Older Windows versions could store the same reservation spelling for both `İ`
+and `i` followed by a combining dot. During upgrade, Core retains every
+possible spelling for that owner. For very long ambiguous names it uses a
+conservative pattern. New reservations preserve the distinction. If two old
+owners overlap, Core reports the conflict and blocks physical starts. Once a
+quiescent owner completes or is cancelled, retrying the start completes migration.
+
 Optional `assignment.workspace_access` records resource requests and advisory MCP
 declarations in immutable intent and the capsule. It accepts only
 `knowledge_resources`, `templates`, `tools` and `mcp`, each a list of at most 64

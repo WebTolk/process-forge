@@ -346,6 +346,7 @@ class ProcessExecutionService:
             normalized_assignment_contract,
         )
 
+        raw_reservations = None
         if scope_intent is not None:
             import yaml
 
@@ -355,6 +356,7 @@ class ProcessExecutionService:
 
                 declaration = scope_intent["assignment"]
                 if "reservation_paths" in declaration:
+                    raw_reservations = declaration["reservation_paths"]
                     declaration["reservation_paths"] = explicit_paths(
                         self.project_root, declaration
                     )
@@ -426,6 +428,10 @@ class ProcessExecutionService:
                     "recommended_action": check.get("recommended_action"),
                 },
             )
+        from .work.reservation_paths import (
+            RESERVATION_PATHS_VERSION,
+            retry_reservation_scope,
+        )
         from .work.start_store import StartStore, conflict_details
 
         store = StartStore.open(self.project_root, self.workplace_root)
@@ -433,7 +439,12 @@ class ProcessExecutionService:
         pending = store.pending(objective)
         if pending is not None:
             request = {
-                "scope_intent": scope_intent,
+                "scope_intent": retry_reservation_scope(
+                    self.project_root,
+                    scope_intent,
+                    raw_reservations,
+                    pending["assignment"],
+                ),
                 "security": security,
                 "stage_override": stage_override,
             }
@@ -457,6 +468,9 @@ class ProcessExecutionService:
         if duplicate.get("active"):
             path = self._assignment_path(str(duplicate["active"]["assignment_id"]))
             active = self.core.load_yaml_document(path)
+            scope_intent = retry_reservation_scope(
+                self.project_root, scope_intent, raw_reservations, active
+            )
             if scope_intent is not None:
                 try:
                     desired = self._with_creation_scope(active, scope_intent)
@@ -631,6 +645,8 @@ class ProcessExecutionService:
         try:
             if scope_intent is not None:
                 assignment = self._with_creation_scope(assignment, scope_intent)
+                if "reservation_paths" in assignment:
+                    assignment["reservation_paths_version"] = RESERVATION_PATHS_VERSION
                 normalized = normalized_assignment_contract(
                     self.project_root,
                     self._assignment_path(assignment_id),

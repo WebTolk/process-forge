@@ -426,8 +426,27 @@ def test_public_reservation_paths_use_device_names_without_granting_access():
             / ".pf/contexts/assignment-capsules"
             / (owner["assignment_id"] + ".capsule.yaml")
         ).read_text(encoding="utf-8")
+        import runpy
+
         assert "new.php" not in capsule
-        permitted = yaml.safe_load(capsule)["execution_contract"]["scope"]
+        parsed = yaml.safe_load(capsule)
+        contract = parsed["execution_contract"]
+        assert contract["assignment_intent"]["reservation_paths_version"] == 2
+        root = Path(__file__).resolve().parents[2]
+        validate = runpy.run_path(
+            str(root / "tools/validate-process-forge-schemas.py")
+        )["validate_against_schema"]
+        for schema_name, document in (
+            ("execution-contract", contract),
+            ("context-capsule", parsed),
+        ):
+            schema = json.loads(
+                (root / "schemas" / (schema_name + ".schema.json")).read_text(
+                    encoding="utf-8"
+                )
+            )
+            validate(document, schema, schema_name)
+        permitted = contract["scope"]
         assert permitted["allowed_files"] == [] and permitted["allowed_read_files"] == [
             "README.md"
         ]
@@ -926,6 +945,120 @@ def test_upgrade_rekeys_historical_declarations_without_losing_their_owner(
         assert store.conflicts(session, request, "")[0]["other_assignment"] == "older"
         assert store.conflicts(session, plan("mask", "src/?.py")["assignment"], "")
     assert _audit(store, False)["active_paths"] == 1
+
+
+def test_failed_upgrade_fences_both_existing_workers_until_one_retires(
+    tmp_path, monkeypatch
+):
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_boundaries import (
+        begin_terminal_members,
+        check_publication,
+        release_paths,
+    )
+    from processforge_core.work.start_intent import storage_owner
+    from processforge_core.work.start_schema import (
+        ACTIVE_OWNER_INDEX,
+        LEGACY_PATH_INDEX,
+        START_SCHEMA,
+        TERMINAL_SCHEMA,
+    )
+
+    store = make_store(tmp_path)
+    SchemaManager().apply(
+        store.database,
+        (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
+    )
+    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
+    store.fence.parent.mkdir(parents=True)
+    store.fence.write_bytes(marker)
+    store.ready_stamp.write_bytes(marker)
+    monkeypatch.setattr(StartStore, "open", classmethod(lambda cls, project: store))
+    owners = [plan("mask", "src/?.py"), plan("literal", "src/İ.py")]
+    with store.database.transaction() as session:
+        session.execute(
+            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
+        )
+        for intent in owners:
+            task = intent["assignment"]
+            task["allowed_actions"] = ["read", "write_product"]
+            task["execution_mode"] = {
+                "kind": "implementation",
+                "code_changes_allowed": True,
+            }
+            task["start_storage"] = storage_owner(task)
+            store._insert(session, signed(intent), True, False)
+    with pytest.raises(ScopeOverlap):
+        store.initialize()
+    for intent in owners:
+        task = intent["assignment"]
+        run_path = store.flow / "runs" / task["run_id"] / "run.yaml"
+        assert (
+            check_publication(tmp_path, run_path, "test", task, executing=True)
+            == "work_start_paths_migration_required"
+        )
+        with (
+            pytest.raises(ExecutionError, match="work_start_paths_migration_required"),
+            store.database.transaction() as session,
+        ):
+            store.admit_execution(session, task["run_id"], task["id"])
+    retiring, survivor = (intent["assignment"] for intent in owners)
+    run_path = store.flow / "runs" / retiring["run_id"] / "run.yaml"
+    begin_terminal_members(tmp_path, run_path, [retiring])
+    release_paths(tmp_path, run_path, {**retiring, "status": "cancelled"})
+    store.initialize()
+    with store.database.transaction() as session:
+        store.admit_execution(session, survivor["run_id"], survivor["id"])
+        with pytest.raises(ExecutionError, match="work_write_scope_released"):
+            store.admit_execution(session, retiring["run_id"], retiring["id"])
+        history = session.fetch_one(
+            SqlStatement("SELECT count(*) FROM start_declared_paths")
+        )
+        assert history is not None and history[0] == 2
+
+
+def test_legacy_explicit_reservation_preserves_possible_spellings_and_exact_retry(
+    tmp_path,
+):
+    import os
+
+    from processforge_core.work.reservation_paths import (
+        RESERVATION_PATHS_VERSION,
+        explicit_paths,
+        retry_reservation_scope,
+    )
+
+    store = make_store(tmp_path)
+    store.initialize()
+    old = plan("older")
+    saved = "src/i\u0307.py"
+    old["assignment"].update(
+        execution_mode={"kind": "read_only"}, reservation_paths=[saved]
+    )
+    signed(old)
+    store.prepare(old, "")
+    store.finish(old)
+    for raw in ("src/İ.py", saved, "src/?.py"):
+        desired = {"reservation_paths": [raw]}
+        canonical = explicit_paths(tmp_path, desired)
+        scope = {"assignment": {"reservation_paths": canonical}}
+        expected = [saved] if os.name == "nt" and raw == "src/İ.py" else canonical
+        retry = retry_reservation_scope(tmp_path, scope, [raw], old["assignment"])
+        assert (
+            retry is not None and retry["assignment"]["reservation_paths"] == expected
+        )
+        if os.name == "nt" or raw == saved:
+            with pytest.raises(ScopeOverlap):
+                store.prepare(plan("other", raw), "")
+    store.prepare(plan("unrelated", "src/free.py"), "")
+    store.release({**old["assignment"], "status": "cancelled"})
+    for name, path in (("expanded", saved), ("single", "src/İ.py")):
+        current = plan(name)
+        current["assignment"].update(
+            reservation_paths=[path],
+            reservation_paths_version=RESERVATION_PATHS_VERSION,
+        )
+        store.prepare(signed(current), "")
 
 
 def test_corrupt_declared_path_cannot_authorize_a_second_writer(tmp_path):

@@ -44,6 +44,7 @@ def check_publication(
             required=required or intent_path(run_path).exists(),
             terminal_view=not allow_released,
             reopening=reopening,
+            executing=executing,
             active=executing
             or (
                 not allow_released
@@ -209,10 +210,9 @@ def begin_terminal_members(
     project: Path, run_path: Path, members: list[dict[str, Any]]
 ) -> None:
     if members:
-        store, managed = _terminal_store(project, run_path, members)
+        store, _ = _terminal_store(project, run_path, members)
         if store:
-            if managed:
-                store.initialize()
+            # Retiring an old owner must remain possible when overlap prevents migration.
             store.begin_terminal(members)
 
 
