@@ -17,13 +17,13 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
+_PROJECT_DOCUMENTS = YamlDocumentReader(_parse_simple_yaml)
+
 
 @dataclass(frozen=True)
 class YamlWorkRecordReader:
     project_root: Path
-    documents: YamlDocumentReader = field(
-        default_factory=lambda: YamlDocumentReader(_parse_simple_yaml)
-    )
+    documents: YamlDocumentReader = _PROJECT_DOCUMENTS
 
     @property
     def flow_root(self) -> Path:
@@ -35,12 +35,13 @@ class YamlWorkRecordReader:
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
         from .history_catalog import WorkHistoryCatalog
 
-        archive = WorkHistoryCatalog.published(self.project_root, self.flow_root)
-        if archive is not None:
-            with archive.snapshot() as snapshot:
-                yield from snapshot.runs()
-        else:
-            yield from WorkInventory(self.flow_root, self.documents.load).runs()
+        if self.documents is _PROJECT_DOCUMENTS:
+            archive = WorkHistoryCatalog.published(self.project_root, self.flow_root)
+            if archive is not None:
+                with archive.snapshot() as snapshot:
+                    yield from snapshot.runs()
+                return
+        yield from WorkInventory(self.flow_root, self.documents.load).runs()
 
     def load_run(self, run_id: str) -> dict[str, Any]:
         path = self.flow_root / "runs" / run_id / "run.yaml"
@@ -53,7 +54,7 @@ class YamlWorkRecordReader:
 
     def _load(self, path: Path, kind: str, identifier: str) -> dict[str, Any]:
         value = self.documents.load(path)
-        if value or path.exists():
+        if value or self.documents is not _PROJECT_DOCUMENTS or path.exists():
             return value
         from .history_catalog import archived_terminal
 
@@ -63,9 +64,7 @@ class YamlWorkRecordReader:
 @dataclass(frozen=True)
 class CurrentWorkService:
     project_root: Path
-    documents: YamlDocumentReader = field(
-        default_factory=lambda: YamlDocumentReader(_parse_simple_yaml)
-    )
+    documents: YamlDocumentReader = _PROJECT_DOCUMENTS
     work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -110,12 +109,13 @@ class CurrentWorkService:
 
         if self.work_metadata is not None:
             return self._items(self.work_metadata())
-        archive = WorkHistoryCatalog.published(
-            self.project_root, self.project_root / ".pf"
-        )
-        if archive is not None:
-            with archive.snapshot(objective) as snapshot:
-                return self._items(snapshot)
+        if self.documents is _PROJECT_DOCUMENTS:
+            archive = WorkHistoryCatalog.published(
+                self.project_root, self.project_root / ".pf"
+            )
+            if archive is not None:
+                with archive.snapshot(objective) as snapshot:
+                    return self._items(snapshot)
         return self._items(WorkMetadataReadPass(self.project_root, self.documents))
 
     def _items(

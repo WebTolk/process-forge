@@ -170,6 +170,19 @@ def test_catalog_readers_see_pending_writes_and_offline_terminal_documents(
     (store.flow / "assignments/standalone.yaml").rename(tmp_path / "offline-active")
     assert reader.load_assignment("standalone") == {}
 
+    # An explicitly supplied document source controls even an empty result.
+    from unittest.mock import Mock
+
+    from processforge_core.documents.reader import YamlDocumentReader
+
+    documents = Mock(spec=YamlDocumentReader)
+    documents.load.return_value = {}
+    external = YamlWorkRecordReader(tmp_path, documents)
+    assert list(external.runs()) == []
+    assert external.load_assignment("own") == {}
+    documents.load.assert_called_once_with(task_path)
+    assert CurrentWorkService(tmp_path, documents).items() == []
+
 
 @pytest.mark.parametrize(
     "relative",

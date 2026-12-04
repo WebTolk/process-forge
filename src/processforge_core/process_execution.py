@@ -256,6 +256,7 @@ class ProcessExecutionService:
     # Instance composition preserves the original dataclass field contract.
     _process_events = None  # type: ProcessEventRecorder | None
     _work_summaries = None  # type: WorkSummaryRenderer | None
+    _use_project_history = False
     observer: Logger | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -1517,19 +1518,17 @@ class ProcessExecutionService:
         self, *, include_historical: bool, objective: str | None = None
     ) -> list[dict[str, Any]]:
         from .work.history_catalog import WorkHistoryCatalog
-        from .work.records import YamlWorkRecordReader
 
         service = self._work_record_catalog_service()
-        if self.records is not None and not isinstance(
-            self.records, YamlWorkRecordReader
+        if self._use_project_history or (
+            self.records is None and self.work_metadata is None
         ):
-            return service.records(include_historical=include_historical)
-        history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
-        if history is not None:
-            with history.snapshot(objective) as snapshot:
-                return service.records(
-                    include_historical=include_historical, history=snapshot
-                )
+            history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
+            if history is not None:
+                with history.snapshot(objective) as snapshot:
+                    return service.records(
+                        include_historical=include_historical, history=snapshot
+                    )
         return service.records(include_historical=include_historical)
 
     def _find_by_objective(self, objective: str) -> dict[str, Any]:

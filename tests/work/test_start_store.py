@@ -1188,7 +1188,8 @@ def test_archived_ids_cannot_be_reallocated_with_original_files_offline(capsys):
             )
 
 
-def test_start_uses_explicit_record_reader_for_historical_objectives():
+@pytest.mark.parametrize("adapter", ["port", "yaml_subclass", "metadata"])
+def test_start_uses_explicit_record_reader_for_historical_objectives(adapter):
     from unittest.mock import Mock
 
     import processforge as core
@@ -1196,6 +1197,8 @@ def test_start_uses_explicit_record_reader_for_historical_objectives():
 
     from processforge_core.composition import build_process_execution_service
     from processforge_core.ports import WorkRecordReadPort
+    from processforge_core.work.metadata import WorkMetadataReadPass
+    from processforge_core.work.records import YamlWorkRecordReader
 
     with fixture() as (workplace, project, _):
         run_id, task_id = "partner-run", "partner-task"
@@ -1216,9 +1219,30 @@ def test_start_uses_explicit_record_reader_for_historical_objectives():
             "status": "done",
             "objective": "Import July",
         }
-        service = build_process_execution_service(
-            project, workplace, core, records=reader
-        )
+
+        class PartnerReader(YamlWorkRecordReader):
+            def runs(self):
+                return iter(reader.runs())
+
+            def load_assignment(self, assignment_id):
+                return reader.load_assignment(assignment_id)
+
+        class PartnerMetadata(WorkMetadataReadPass):
+            def runs(self):
+                return iter(reader.runs())
+
+            def assignment(self, assignment_id):
+                return reader.load_assignment(assignment_id)
+
+        if adapter == "metadata":
+            service = build_process_execution_service(
+                project, workplace, core, work_metadata=lambda: PartnerMetadata(project)
+            )
+        else:
+            source = PartnerReader(project) if adapter == "yaml_subclass" else reader
+            service = build_process_execution_service(
+                project, workplace, core, records=source
+            )
         result = service.start(
             objective="  IMPORT july ",
             process_id="",

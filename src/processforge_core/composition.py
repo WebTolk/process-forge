@@ -1522,6 +1522,7 @@ def build_process_execution_service(
 ) -> ProcessExecutionService:
     from .process_execution import ProcessExecutionService
 
+    use_project_history = records is None and work_metadata is None
     if records is None:
         records = YamlWorkRecordReader(project_root)
         if work_metadata is None:
@@ -1540,6 +1541,7 @@ def build_process_execution_service(
         snapshots=snapshots,
         work_metadata=work_metadata,
     )
+    object.__setattr__(service, "_use_project_history", use_project_history)
     return bind_work_summaries(bind_process_events(service, events), summaries)
 
 
