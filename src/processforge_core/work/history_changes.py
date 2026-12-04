@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 from .start_intent import StartIntentError
 
@@ -13,6 +15,40 @@ def _safe(path: Path) -> Path:
     from ..maintenance.storage_migration import _safe as safe_path
 
     return safe_path(path)
+
+
+def entries(directory: Path, *, optional: bool = True) -> list[Path]:
+    """Only absence is optional. Path.glob can silently suppress unreadable directories."""
+    try:
+        with os.scandir(_safe(directory)) as children:
+            return sorted(directory / child.name for child in children)
+    except FileNotFoundError as error:
+        if optional:
+            return []
+        raise StartIntentError("work_history_source_unavailable") from error
+    except OSError as error:
+        raise StartIntentError("work_history_source_unavailable") from error
+
+
+def directory_entry(path: Path) -> bool:
+    try:
+        return S_ISDIR(_safe(path).stat().st_mode)
+    except OSError as error:
+        raise StartIntentError("work_history_source_unavailable") from error
+
+
+def source_signature(path: Path, *, optional: bool = False) -> str:
+    try:
+        info = _safe(path).stat()
+    except FileNotFoundError as error:
+        if optional:
+            return ""
+        raise StartIntentError("work_history_source_unavailable") from error
+    except OSError as error:
+        raise StartIntentError("work_history_source_unavailable") from error
+    if not S_ISREG(info.st_mode):
+        raise StartIntentError("work_history_source_invalid")
+    return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
 
 
 def history_root(flow: Path) -> Path:
@@ -35,9 +71,9 @@ def stamp_matches(root: Path, flow: Path) -> bool:
         return False
 
 
-def write_stamp(root: Path, flow: Path) -> None:
+def write_stamp(root: Path, flow: Path, *, observed: str | None = None) -> None:
     _safe(root / "assignments.stamp").write_text(
-        assignment_stamp(flow), encoding="ascii"
+        assignment_stamp(flow) if observed is None else observed, encoding="ascii"
     )
 
 

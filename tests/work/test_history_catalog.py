@@ -169,3 +169,208 @@ def test_catalog_readers_see_pending_writes_and_offline_terminal_documents(
     assert reader.load_assignment("own")["stage"] == "accepted"
     (store.flow / "assignments/standalone.yaml").rename(tmp_path / "offline-active")
     assert reader.load_assignment("standalone") == {}
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["runs", "runs/old", "assignments", "runs/.work-start-storage/history/assignment"],
+)
+def test_failed_directory_enumeration_never_commits_partial_history(
+    tmp_path, monkeypatch, relative
+):
+    import os
+
+    store, catalog = legacy_history(tmp_path)
+    denied = store.flow / relative
+    denied.mkdir(parents=True, exist_ok=True)
+    original = os.scandir
+
+    def restrict(directory):
+        if directory == denied:
+            raise PermissionError("test ACL")
+        return original(directory)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", restrict)
+        with pytest.raises(StartIntentError, match="work_history_source_unavailable"):
+            catalog.synchronize()
+    assert not (catalog.root / "ready").exists()
+    with store.database.read() as sql:
+        for table in (
+            "journal_history_state",
+            "journal_runs",
+            "journal_assignments",
+            "journal_members",
+            "journal_assignment_files",
+        ):
+            assert sql.fetch_one(SqlStatement("SELECT count(*) FROM " + table))[0] == 0
+    catalog.synchronize()
+    assert catalog.status() == {
+        "status": "ready",
+        "runs": 1,
+        "assignments": 4,
+        "members": 3,
+        "pending_documents": 0,
+    }
+
+
+def test_external_standalone_publications_release_and_reacquire_scope(
+    tmp_path, monkeypatch
+):
+    store, catalog = legacy_history(tmp_path)
+    catalog.synchronize()
+    path = store.flow / "assignments/external.yaml"
+    staged = path.with_suffix(".tmp")
+    active = {
+        "id": "external",
+        "status": "in_progress",
+        "objective": "first",
+        "allowed_files": ["src/a.php"],
+    }
+    staged.write_text(yaml.safe_dump(active), encoding="utf-8")
+    staged.replace(path)
+    original = Path.read_bytes
+    opened = []
+
+    def observe(source):
+        if source.suffix == ".yaml":
+            opened.append(source)
+        return original(source)
+
+    monkeypatch.setattr(Path, "read_bytes", observe)
+
+    def verify(expected, *, unchanged=False):
+        catalog.synchronize()
+        with store.database.read() as sql:
+            selected = dict(catalog.standalone_assignments(sql, ("in_progress",)))
+            assert selected.get(path) == expected
+        assert set(opened) == (set() if unchanged else {path})
+        opened.clear()
+
+    verify(active)
+    # A legacy writer overwrites an already-known live source without changing the directory.
+    updated = {
+        **active,
+        "objective": "edited",
+        "allowed_files": ["src/new.php"],
+        "ownership": {"owner_id": "partner"},
+    }
+    path.write_text(yaml.safe_dump(updated), encoding="utf-8")
+    verify(updated)
+    done = {**updated, "status": "done"}
+    staged.write_text(yaml.safe_dump(done), encoding="utf-8")
+    staged.replace(path)
+    verify(None)
+    verify(None, unchanged=True)
+    write_yaml_file(path, active)
+    verify(active)
+    write_yaml_file(path, done)
+    verify(None)
+    staged.write_text(yaml.safe_dump(updated), encoding="utf-8")
+    staged.replace(path)
+    verify(updated)
+    with catalog.snapshot() as snapshot:
+        assert snapshot.load_assignment("external") == updated
+
+
+def test_rebinding_or_corrupting_archived_assignment_preserves_accepted_bytes(tmp_path):
+    store, catalog = legacy_history(tmp_path)
+    catalog.synchronize()
+    path = store.flow / "assignments/own.yaml"
+    raw = path.read_bytes()
+    task = yaml.safe_load(raw)
+    for replacement, reason in [
+        (
+            yaml.safe_dump({**task, "run_id": "another-run"}).encode(),
+            "work_history_identity_mismatch",
+        ),
+        (b"id: [broken", "work_history_source_invalid"),
+    ]:
+        staged = path.with_suffix(".new")
+        staged.write_bytes(replacement)
+        staged.replace(path)
+        with pytest.raises(StartIntentError, match=reason):
+            catalog.synchronize()
+        with store.database.read() as sql:
+            row = sql.fetch_one(
+                SqlStatement(
+                    "SELECT source,run_id FROM journal_assignments WHERE id='own'"
+                )
+            )
+            assert row["source"] == raw and row["run_id"] == "old"
+        assert path.read_bytes() == replacement
+    path.write_bytes(raw)
+    catalog.synchronize()
+    with catalog.snapshot("Éditée") as snapshot:
+        [(_, run)] = snapshot.runs()
+        assert snapshot.members("old", run)[0]["id"] == "own"
+
+
+def test_archived_assignment_without_explicit_owner_keeps_legacy_membership(tmp_path):
+    store, catalog = legacy_history(tmp_path)
+    path = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(path.read_bytes())
+    del task["run_id"]
+    path.write_text(yaml.safe_dump(task), encoding="utf-8")
+    catalog.synchronize()
+    write_yaml_file(path, {**task, "run_id": "unexpected"})
+    with pytest.raises(StartIntentError, match="work_history_identity_mismatch"):
+        catalog.synchronize()
+    write_yaml_file(path, {**task, "run_id": "old"})
+    catalog.synchronize()
+    with catalog.snapshot("éditée") as snapshot:
+        [(_, run)] = snapshot.runs()
+        assert snapshot.members("old", run)[0]["id"] == "own"
+        assert snapshot.load_assignment("own")["run_id"] == "old"
+
+
+def test_public_start_releases_external_standalone_after_atomic_completion():
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    with fixture() as (workplace, project, _):
+        service = core.process_execution_service(project, str(workplace))
+        source = project / ".pf/assignments/external-task.yaml"
+        staged = source.with_suffix(".pending")
+        task = {
+            "id": "external-task",
+            "status": "in_progress",
+            "objective": "External task",
+            "execution_mode": {"kind": "implementation", "code_changes_allowed": True},
+            "allowed_actions": ["read", "write_product"],
+            "allowed_files": ["src/a.php"],
+        }
+
+        def publish(status):
+            staged.write_text(
+                yaml.safe_dump({**task, "status": status}), encoding="utf-8"
+            )
+            staged.replace(source)
+
+        def compete():
+            return service.start(
+                objective="claim external path",
+                scope_intent={
+                    "schema_version": 1,
+                    "assignment": {
+                        "execution_mode": "read_only",
+                        "allowed_actions": ["read"],
+                        "allowed_read_files": ["README.md"],
+                        "reservation_paths": ["src/a.php"],
+                    },
+                },
+            )
+
+        publish("in_progress")
+        blocked = compete()
+        assert blocked.get("reason") == "write_scope_overlap", blocked
+        assert blocked["blocked_paths"] == ["src/a.php"]
+        assert any(
+            row["other_assignment"] == "external-task" for row in blocked["conflicts"]
+        )
+        publish("done")
+        admitted = compete()
+        assert (
+            admitted["action"] == "created_new"
+            and admitted["write_scope_admission"] == "allowed"
+        ), admitted

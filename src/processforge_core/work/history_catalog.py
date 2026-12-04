@@ -14,8 +14,17 @@ from ..common.request_scope import safe_load
 from ..database import Database, SchemaManager, SqlSession, SqlStatement
 from ..database.contracts import SqlRow
 from ..runtime.execution_admission import registry_file_lock
-from .history_changes import _safe, history_root, stamp_matches, write_stamp
-from .history_schema import HISTORY_SCHEMA
+from .history_changes import (
+    _safe,
+    assignment_stamp,
+    directory_entry,
+    entries,
+    history_root,
+    source_signature,
+    stamp_matches,
+    write_stamp,
+)
+from .history_schema import HISTORY_FILES, HISTORY_SCHEMA
 from .selection_contract import SelectionError, normalize_objective
 from .start_intent import StartIntentError
 
@@ -191,7 +200,7 @@ class WorkHistoryCatalog:
         return [
             (kind, path)
             for kind in ("run", "assignment")
-            for path in (self.root / kind).glob("*")
+            for path in entries(self.root / kind)
         ]
 
     def _ready(self, sql: SqlSession) -> bool:
@@ -207,14 +216,23 @@ class WorkHistoryCatalog:
             raise StartIntentError("work_history_store_mismatch")
         return row is not None
 
+    def _schema_state(self) -> str:
+        manager = SchemaManager()
+        state = manager.inspect(self.database, (HISTORY_SCHEMA, HISTORY_FILES)).state
+        if (
+            state != "ready"
+            and _safe(self.root / "ready").exists()
+            and manager.inspect(self.database, (HISTORY_SCHEMA,)).state != "ready"
+        ):
+            raise StartIntentError("work_history_store_mismatch")
+        return state
+
     def status(self) -> dict[str, Any]:
-        state = SchemaManager().inspect(self.database, (HISTORY_SCHEMA,)).state
+        state = self._schema_state()
         if state != "ready":
-            if _safe(self.root / "ready").exists():
-                raise StartIntentError("work_history_store_mismatch")
             return {"status": state}
         with self.database.read() as sql:
-            if not self._ready(sql):
+            if not self._ready(sql) or not self._tracking_ready(sql):
                 return {"status": "migration_required"}
             counts = sql.fetch_one(
                 SqlStatement(
@@ -224,32 +242,37 @@ class WorkHistoryCatalog:
                 )
             )
             assert counts is not None
+            pending = {(kind, path.name) for kind, path in self._pending()}
+            discovery = (self.root / "discover").exists() or not stamp_matches(
+                self.root, self.flow
+            )
+            pending.update(
+                ("assignment", path.stem)
+                for path in self._changed_assignments(sql, discover=discovery)
+            )
             return {
                 "status": "ready",
                 "runs": counts["runs"],
                 "assignments": counts["assignments"],
                 "members": counts["members"],
-                "pending_documents": len(self._pending()),
+                "pending_documents": len(pending),
             }
 
     def synchronize(self, *, rescan: bool = False) -> None:
-        manager = SchemaManager()
-        expected = (HISTORY_SCHEMA,)
-        status = manager.inspect(self.database, expected)
-        if status.state != "ready":
-            if _safe(self.root / "ready").exists():
-                raise StartIntentError("work_history_store_mismatch")
-            manager.apply(self.database, expected)
+        if self._schema_state() != "ready":
+            SchemaManager().apply(self.database, (HISTORY_SCHEMA, HISTORY_FILES))
         _safe(self.root).mkdir(exist_ok=True)
         discover = self.root / "discover"
         with self.database.read() as sql:
             if (
                 self._ready(sql)
+                and self._tracking_ready(sql)
                 and (self.root / "ready").is_file()
                 and not rescan
                 and not discover.exists()
                 and not self._pending()
                 and stamp_matches(self.root, self.flow)
+                and not self._changed_assignments(sql, discover=False)
             ):
                 return
         # Event publication takes the database writer before writing Work files.
@@ -270,16 +293,26 @@ class WorkHistoryCatalog:
                     if _safe(self.root / "ready").exists() or populated is not None:
                         raise StartIntentError("work_history_store_mismatch")
                 pending = self._pending()
-                if not ready or rescan:
+                observed = assignment_stamp(self.flow)
+                if not ready or rescan or not self._tracking_ready(sql):
                     self._import_all(sql)
+                    sql.execute(
+                        SqlStatement(
+                            "INSERT OR IGNORE INTO journal_file_tracking_state VALUES(1)"
+                        )
+                    )
                 else:
                     for kind, marker in pending:
                         _safe(marker)
                         path = self._path(kind, marker.name)
-                        if _safe(path).exists():
+                        if source_signature(path, optional=True):
                             self._archive(sql, kind, path)
-                    if discover.exists() or not stamp_matches(self.root, self.flow):
-                        self._discover_assignments(sql)
+                    discovery = discover.exists() or not stamp_matches(
+                        self.root, self.flow
+                    )
+                    for path in self._changed_assignments(sql, discover=discovery):
+                        self._archive(sql, "assignment", path)
+                        self._discover_run(sql, path.stem)
                 if not ready:
                     sql.execute(
                         SqlStatement(
@@ -290,7 +323,7 @@ class WorkHistoryCatalog:
             for _, marker in pending:
                 marker.unlink(missing_ok=True)
             _safe(discover).unlink(missing_ok=True)
-            write_stamp(self.root, self.flow)
+            write_stamp(self.root, self.flow, observed=observed)
             _safe(self.root / "ready").touch()
 
     def _path(self, kind: str, identifier: str) -> Path:
@@ -299,13 +332,14 @@ class WorkHistoryCatalog:
         return self.flow / "assignments" / (identifier + ".yaml")
 
     def _import_all(self, sql: SqlSession) -> None:
-        for directory in sorted(_safe(self.flow / "runs").glob("*")):
-            _safe(directory)
-            path = directory / "run.yaml"
-            if path.exists():
-                self._archive(sql, "run", path)
-        for path in sorted(_safe(self.flow / "assignments").glob("*.yaml")):
-            self._archive(sql, "assignment", path)
+        for directory in entries(self.flow / "runs"):
+            if directory_entry(directory):
+                path = directory / "run.yaml"
+                if path in entries(directory, optional=False):
+                    self._archive(sql, "run", path)
+        for path in entries(self.flow / "assignments"):
+            if path.match("*.yaml"):
+                self._archive(sql, "assignment", path)
         missing = sql.fetch_one(
             SqlStatement(
                 """SELECT 1 FROM journal_runs r JOIN journal_members m ON m.run_id=r.id
@@ -317,47 +351,78 @@ class WorkHistoryCatalog:
         if missing is not None:
             raise StartIntentError("work_history_members_invalid")
 
-    def _discover_assignments(self, sql: SqlSession) -> None:
-        # Legacy integrations may still create a standalone Assignment directly.
-        # A normal Core write accounts for its directory change at publication.
-        for path in sorted(_safe(self.flow / "assignments").glob("*.yaml")):
-            if (
-                sql.fetch_one(
-                    SqlStatement(
-                        "SELECT 1 FROM journal_assignments WHERE id=?", (path.stem,)
-                    )
+    @staticmethod
+    def _tracking_ready(sql: SqlSession) -> bool:
+        return (
+            sql.fetch_one(SqlStatement("SELECT 1 FROM journal_file_tracking_state"))
+            is not None
+        )
+
+    def _changed_assignments(self, sql: SqlSession, *, discover: bool) -> list[Path]:
+        from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
+
+        # An atomic external replacement changes the directory. In-place writes
+        # only need polling for live standalone tasks. Managed writes are tracked.
+        query = """SELECT a.id,f.signature FROM journal_assignments a
+            JOIN journal_assignment_files f ON f.assignment_id=a.id
+            WHERE NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)"""
+        if discover:
+            candidates = [
+                p for p in entries(self.flow / "assignments") if p.match("*.yaml")
+            ]
+            with sql.stream(
+                SqlStatement(
+                    """SELECT a.id,f.signature,p.assignment_id AS managed FROM journal_assignments a
+                LEFT JOIN journal_assignment_files f ON f.assignment_id=a.id
+                LEFT JOIN start_publications p ON p.assignment_id=a.id"""
                 )
-                is None
-            ):
-                self._archive(sql, "assignment", path)
-                owner = sql.fetch_one(
-                    SqlStatement(
-                        "SELECT run_id FROM journal_assignments WHERE id=?",
-                        (path.stem,),
-                    )
+            ) as rows:
+                known = {row["id"]: (row["signature"], row["managed"]) for row in rows}
+            return [
+                path
+                for path in candidates
+                if path.stem not in known
+                or (
+                    known[path.stem][1] is None
+                    and known[path.stem][0] != source_signature(path)
                 )
-                if owner is not None and owner["run_id"]:
-                    run_id = str(owner["run_id"])
-                    if Path(run_id).name != run_id or run_id in {".", ".."}:
-                        raise StartIntentError("work_history_identity_mismatch")
-                    run = self._path("run", run_id)
-                    if (
-                        run.is_file()
-                        and sql.fetch_one(
-                            SqlStatement(
-                                "SELECT 1 FROM journal_runs WHERE id=?", (run_id,)
-                            )
-                        )
-                        is None
-                    ):
-                        self._archive(sql, "run", run)
+            ]
+        states = tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
+        query += " AND a.status IN (" + ",".join("?" for _ in states) + ")"
+        changed = []
+        with sql.stream(SqlStatement(query, states)) as rows:
+            for row in rows:
+                path = self._path("assignment", str(row["id"]))
+                signature = source_signature(path, optional=True)
+                if signature and signature != row["signature"]:
+                    changed.append(path)
+        return changed
+
+    def _discover_run(self, sql: SqlSession, assignment_id: str) -> None:
+        owner = sql.fetch_one(
+            SqlStatement(
+                """SELECT a.run_id FROM journal_assignments a WHERE a.id=? AND a.run_id<>''
+            AND NOT EXISTS(SELECT 1 FROM journal_members m WHERE m.run_id=a.run_id AND m.assignment_id=a.id)""",
+                (assignment_id,),
+            )
+        )
+        if owner is not None:
+            run_id = str(owner["run_id"])
+            if Path(run_id).name != run_id or run_id in {".", ".."}:
+                raise StartIntentError("work_history_identity_mismatch")
+            path = self._path("run", run_id)
+            if source_signature(path, optional=True):
+                self._archive(sql, "run", path)
 
     def _archive(self, sql: SqlSession, kind: str, path: Path) -> None:
         path = _safe(path)
+        signature = source_signature(path)
         try:
             raw = path.read_bytes()
         except OSError as error:
             raise StartIntentError("work_history_source_unavailable") from error
+        if source_signature(path) != signature:
+            raise StartIntentError("work_history_source_changed")
         value = _source(raw)
         identifier = path.parent.name if kind == "run" else path.stem
         if value.get("id", identifier) != identifier:
@@ -369,11 +434,14 @@ class WorkHistoryCatalog:
         status = str(value.get("status") or "")
         digest = hashlib.sha256(raw).hexdigest()
         if kind == "assignment":
-            sql.execute(
+            stored = sql.execute(
                 SqlStatement(
                     """INSERT INTO journal_assignments VALUES(?,?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET run_id=excluded.run_id,objective=excluded.objective,
-                status=excluded.status,digest=excluded.digest,source=excluded.source""",
+                ON CONFLICT(id) DO UPDATE SET run_id=coalesce(nullif(excluded.run_id,''),journal_assignments.run_id),
+                objective=excluded.objective,status=excluded.status,digest=excluded.digest,source=excluded.source
+                WHERE excluded.run_id='' OR (
+                    journal_assignments.run_id IN ('',excluded.run_id) AND NOT EXISTS(
+                        SELECT 1 FROM journal_members m WHERE m.assignment_id=excluded.id AND m.run_id<>excluded.run_id))""",
                     (
                         identifier,
                         str(value.get("run_id") or ""),
@@ -382,6 +450,15 @@ class WorkHistoryCatalog:
                         digest,
                         raw,
                     ),
+                )
+            )
+            if stored.affected_rows != 1:
+                raise StartIntentError("work_history_identity_mismatch")
+            sql.execute(
+                SqlStatement(
+                    """INSERT INTO journal_assignment_files VALUES(?,?) ON CONFLICT(assignment_id)
+                DO UPDATE SET signature=excluded.signature""",
+                    (identifier, signature),
                 )
             )
         else:

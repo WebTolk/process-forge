@@ -26,3 +26,14 @@ HISTORY_SCHEMA = _schema(
         "CREATE INDEX journal_member_assignment ON journal_members(assignment_id,run_id,ordinal)",
     ),
 )
+
+HISTORY_FILES = _schema(
+    "work_journal_file_tracking",
+    (
+        """CREATE TABLE journal_assignment_files(
+            assignment_id TEXT PRIMARY KEY REFERENCES journal_assignments(id),
+            signature TEXT NOT NULL
+        ) WITHOUT ROWID""",
+        "CREATE TABLE journal_file_tracking_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+    ),
+)

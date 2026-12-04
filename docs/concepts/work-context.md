@@ -113,7 +113,12 @@ active standalone writers through SQL indexes. Current Core writers publish chan
 through the same project archive. Legacy YAML files remain available for backup.
 An operator can migrate a specific project with `work-start-storage --project-root .
 --apply`; the `history` section reports Run, Assignment and membership counts.
-A malformed source blocks migration, and correcting it permits an atomic retry.
+An unreadable directory or malformed source blocks migration. Restoring access or
+correcting the source permits an atomic retry. External integrations can atomically
+replace a standalone Assignment file under its original ID and Run. Core detects
+the replacement before the next admission, including completion and reopening.
+For an in-place edit to an already completed Assignment, use the Core writer or
+an explicit `--apply --rebuild-paths` rescan.
 
 Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.
