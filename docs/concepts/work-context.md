@@ -66,7 +66,17 @@ normal immutable capsule and pinned Run are created. The UTF-8 JSON is at most
 `allowed_files`, `allowed_read_files`, `forbidden_files`, `allowed_actions`,
 `forbidden_actions`, `execution_mode` (legacy mode name or Assignment mode object), `required_sources`,
 `required_outputs`, `expected_report`, `ownership` (owner_id, role, writer),
-`workspace_access`.
+`workspace_access`, `reservation_paths`.
+
+Use `assignment.reservation_paths` for additional files or masks. A path is
+relative to the project root or absolute on the current device. An absolute
+path inside the project and its project-relative spelling share one reservation.
+An external file or mask competes only with other Work in the same project.
+Each new reservation rejects `.` and `..` components, including `src/./a.php`,
+with `reservation_path_invalid`. Matching is lexical and also covers future files.
+Reserving a path grants no read or write access. Capsule permission paths remain
+project-relative.
+
 Output records require an id and project-relative path. Actions are read,
 write_artifact and write_product. Existing normalization, readiness and overlap
 checks apply. Omitted input retains conservative defaults; objectives imply no

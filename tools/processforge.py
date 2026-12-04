@@ -6383,12 +6383,13 @@ def validate_assignment_scope_overlaps(
     current_id = safe_id(str(metadata.get("id") or (assignment_path.stem if assignment_path else "assignment")), "assignment")
     from processforge_core.process_execution import scope_handoff_predecessor
     handed_off_predecessor = scope_handoff_predecessor(project_root, metadata, sys.modules[__name__])
-    current_scope = _context_contract_inputs.assignment_write_scope(metadata)
+    from processforge_core.work.reservation_paths import declared_paths
+    current_scope = declared_paths(project_root, metadata)
     forbidden_scope = _context_contract_inputs.assignment_scope_items(metadata.get("forbidden_files"))
-    scope_conflicts = ScopeConflictService(project_root)
+    scope_conflicts = ScopeConflictService(project_root, project_reservations=True)
     conflicts = scope_conflicts.conflicts(
         current_id,
-        current_scope,
+        _context_contract_inputs.assignment_write_scope(metadata),
         current_id,
         forbidden_scope,
         reason_prefix="assignment_forbidden_wins:",
@@ -6418,7 +6419,7 @@ def validate_assignment_scope_overlaps(
         status = str(other.get("status", "")).strip()
         if status not in ACTIVE_ASSIGNMENT_STATUSES:
             continue
-        other_scope = _context_contract_inputs.assignment_write_scope(other)
+        other_scope = declared_paths(project_root, other)
         if not other_scope:
             continue
         other_id = safe_id(str(other.get("id") or candidate.stem), "assignment")

@@ -392,6 +392,12 @@ def assignment_intent(
             intent["egress_predecessor"] = validated["predecessor"]
     elif "egress_predecessor" in metadata:
         raise ContextContractError("egress_contract_required")
+    if "reservation_paths" in metadata:
+        from .reservation_paths import explicit_paths
+
+        intent["reservation_paths_checksum"] = fingerprint(
+            explicit_paths(project_root, metadata)
+        )
     _portable_values(intent)
     return intent
 

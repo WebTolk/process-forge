@@ -7,11 +7,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..database import Database, SchemaManager, SqlStatement
+from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
 from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
 from .context_documents import ContextContractInputs
+from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
 from .start_intent import (
     MAX_START_BYTES,
@@ -20,7 +21,7 @@ from .start_intent import (
     owns_publication,
     validate,
 )
-from .start_schema import START_SCHEMA
+from .start_schema import DOTTED_PATH_FILTER, LEGACY_PATH_INDEX, START_SCHEMA
 
 
 def _scope_text(row: SqlRow, column: str) -> str:
@@ -95,7 +96,9 @@ class StartStore:
         }
 
     def ready(self) -> bool:
-        status = SchemaManager().inspect(self.database, (START_SCHEMA,))
+        return self._ready(SchemaManager().inspect(self.database, (START_SCHEMA,)))
+
+    def _ready(self, status: SchemaStatus) -> bool:
         if status.state == "migration_required" and not any(
             row[0] == START_SCHEMA.namespace for row in status.versions
         ):
@@ -125,15 +128,22 @@ class StartStore:
         from ..runtime.execution_admission import registry_file_lock
         from .start_intent import read_record
 
-        ready = self.ready()
-        if self.ready_stamp.exists():
-            if not ready or read_record(self.ready_stamp) != self.fence_record():
-                raise StartIntentError("work_start_storage_unavailable")
-            return
+        manager = SchemaManager()
+        status = manager.inspect(self.database, (START_SCHEMA,))
+        ready = self._ready(status)
+        published = self.ready_stamp.exists()
+        if published and (
+            not ready or read_record(self.ready_stamp) != self.fence_record()
+        ):
+            raise StartIntentError("work_start_storage_unavailable")
         marker = (json.dumps(self.fence_record(), sort_keys=True) + "\n").encode()
         if ready:
-            # Recovery between the schema commit and publication of its witness.
-            _exclusive_bytes(self.ready_stamp, marker)
+            index = LEGACY_PATH_INDEX
+            if (index.namespace, index.version, index.checksum) not in status.versions:
+                manager.apply(self.database, (index,))
+            if not published:
+                # Recover between the schema commit and publication of its witness.
+                _exclusive_bytes(self.ready_stamp, marker)
             return
         with registry_file_lock(
             self.flow / "runs/.work-start-import", stale_after_seconds=0
@@ -148,7 +158,7 @@ class StartStore:
             self.check_fence()
         if self.fence.parent.is_symlink():
             raise StartIntentError("work_start_storage_unavailable")
-        SchemaManager().apply(self.database, (START_SCHEMA,))
+        SchemaManager().apply(self.database, (START_SCHEMA, LEGACY_PATH_INDEX))
         with self.database.transaction() as session:
             if (
                 session.fetch_one(
@@ -287,8 +297,8 @@ class StartStore:
             )
         )
         inputs = ContextContractInputs()
-        for path in inputs.assignment_write_scope(assignment):
-            key = inputs.assignment_path_key(path)
+        for path in declared_paths(self.project, assignment):
+            key = path_key(path)
             session.execute(
                 SqlStatement(
                     "INSERT INTO start_declared_paths VALUES(?,?,?)",
@@ -316,6 +326,7 @@ class StartStore:
                 if self._decode(previous) != intent or previous["applied"]:
                     raise StartIntentError("work_start_concurrent_change")
                 return
+            check_new_reservations(self.project, intent["assignment"])
             conflicts = self.conflicts(session, intent["assignment"], predecessor)
             if conflicts:
                 raise ScopeOverlap(conflicts)
@@ -371,20 +382,21 @@ class StartStore:
         self, session: SqlSession, assignment: dict[str, Any], predecessor: str
     ) -> list[dict[str, str]]:
         inputs = ContextContractInputs()
-        matches = ScopeConflictService(self.project)
+        matches = ScopeConflictService(self.project, project_reservations=True)
         conflicts = []
         exempt = inputs.assignment_dependency_set(assignment) | {
             predecessor,
             assignment["id"],
         }
-        for path in inputs.assignment_write_scope(assignment):
+        for path in declared_paths(self.project, assignment):
             select = "SELECT owner.assignment_id,p.path FROM start_active_paths p JOIN start_publications owner ON owner.run_id=p.run_id"
             if inputs.assignment_has_glob(path):
                 query = SqlStatement(select)
             else:
                 query = SqlStatement(
-                    select + " WHERE (p.pattern=0 AND p.path_key=?) OR p.pattern=1",
-                    (inputs.assignment_path_key(path),),
+                    select
+                    + f" WHERE (p.pattern=0 AND p.path_key=?) OR p.pattern=1 OR ({DOTTED_PATH_FILTER})",
+                    (path_key(Path(path).as_posix()),),
                 )
             with session.stream(query) as rows:
                 for row in rows:

@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from ..maintenance.storage_migration import _safe
-from .context_documents import ContextContractInputs
+from .reservation_paths import declared_paths
 from .start_intent import StartIntentError, applied, read_record, validate
 
 
@@ -67,10 +67,9 @@ def legacy_publications(
                     != assignment["process_execution"]["assignment_capsule_checksum"]
                 ):
                     raise StartIntentError()
-                inputs = ContextContractInputs()
-                if inputs.assignment_write_scope(
-                    current
-                ) != inputs.assignment_write_scope(assignment):
+                if declared_paths(flow.parent, current) != declared_paths(
+                    flow.parent, assignment
+                ):
                     raise StartIntentError("work_start_concurrent_change")
                 if (
                     current["id"],

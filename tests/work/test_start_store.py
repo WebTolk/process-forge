@@ -265,6 +265,129 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
         ] == ["b.txt"]
 
 
+def test_external_reservations_are_project_local_and_release_with_owner(tmp_path):
+    from processforge_core.work.reservation_paths import path_key
+
+    external = tmp_path / "shared" / "new.php"
+    project = tmp_path / "project"
+    project.mkdir()
+    store = make_store(project)
+    store.initialize()
+    owner = plan("owner", "src/a.php")
+    owner["assignment"]["reservation_paths"] = [str(external)]
+    owner.pop("checksum")
+    owner["checksum"] = fingerprint(owner)
+    store.prepare(owner, "")
+    store.finish(owner)
+    other = plan("other", "src/b/*", "src/c.php")
+    other["assignment"]["reservation_paths"] = [str(external.parent / "*.php")]
+    other.pop("checksum")
+    other["checksum"] = fingerprint(other)
+    with pytest.raises(ScopeOverlap) as error:
+        store.prepare(other, "")
+    assert [c["other_scope"] for c in error.value.conflicts] == [
+        path_key(external.as_posix())
+    ]
+    free = plan("free", "src/b/*", "src/c.php")
+    store.prepare(free, "")
+    store.finish(free)
+    store.release({**free["assignment"], "status": "done"})
+    store.release({**owner["assignment"], "status": "done"})
+    store.prepare(other, "")
+    assert _audit(store, False)["active_paths"] == 3
+    assert not external.parent.exists()
+
+
+def test_existing_dotted_sql_claim_blocks_canonical_spelling(tmp_path):
+    from processforge_core.work.context import ContextContractError
+
+    store = make_store(tmp_path)
+    store.initialize()
+    old = plan("legacy", "src/./a.php")
+    with store.database.transaction() as session:
+        store._insert(session, old, True, False)
+    with pytest.raises(ScopeOverlap):
+        store.prepare(plan("canonical", "src/a.php"), "")
+    with pytest.raises(ContextContractError, match="reservation_path_invalid"):
+        store.prepare(plan("invalid", "free.php", "src/./a.php"), "")
+    assert _audit(store, False)["active_paths"] == 1
+    store.release({**old["assignment"], "status": "done"})
+    store.prepare(plan("canonical", "src/a.php"), "")
+
+
+def test_public_reservation_paths_use_device_names_without_granting_access():
+    from process_execution_smoke_support import fixture
+    from smoke_garage_mode_not_promoted_by_session import call_mcp
+
+    with fixture() as (workplace, project, _):
+        external = project.parent / "shared" / "new.php"
+        inside = project / "src" / "a.php"
+
+        def start(name, paths):
+            return call_mcp(
+                workplace,
+                "pf.work.start",
+                {
+                    "objective": name,
+                    "project_root": str(project),
+                    "scope_intent": {
+                        "schema_version": 1,
+                        "assignment": {
+                            "allowed_read_files": ["README.md"],
+                            "allowed_actions": ["read"],
+                            "forbidden_files": ["src/a.php"],
+                            "execution_mode": "read_only",
+                            "reservation_paths": paths,
+                        },
+                    },
+                },
+            )
+
+        for invalid in (
+            "./src/a.php",
+            "src/./a.php",
+            "src/../b.php",
+            inside.parent.as_posix() + "/./a.php",
+        ):
+            assert (
+                start("invalid paths", ["free.php", invalid])["reason"]
+                == "reservation_path_invalid"
+            )
+        owner = start("reserve names", [str(inside), str(external)])
+        assert owner["action"] == "created_new", owner
+        assert (
+            start("reserve names", [str(external), "src/a.php"])["action"]
+            == "continue_existing"
+        )
+        assert (
+            start("reserve names", ["src/a.php"])["reason"] == "scope_intent_mismatch"
+        )
+        capsule = (
+            project
+            / ".pf/contexts/assignment-capsules"
+            / (owner["assignment_id"] + ".capsule.yaml")
+        ).read_text(encoding="utf-8")
+        assert "new.php" not in capsule
+        permitted = yaml.safe_load(capsule)["execution_contract"]["scope"]
+        assert permitted["allowed_files"] == [] and permitted["allowed_read_files"] == [
+            "README.md"
+        ]
+        assert start("internal collision", ["src/a.php"])["blocked_paths"] == [
+            "src/a.php"
+        ]
+        assert (
+            start("external collision", [str(external)])["reason"]
+            == "write_scope_overlap"
+        )
+        assert (
+            start("separate paths", ["src/b/*", "src/c.php", "free.php"])["action"]
+            == "created_new"
+        )
+        # A concurrent project can hold the same external file while the first owner is active.
+        with fixture() as (workplace, project, _):
+            assert start("second project", [str(external)])["action"] == "created_new"
+
+
 def test_physical_writer_and_late_launch_share_release_fence(tmp_path):
     from processforge_core.database import DatabaseError
 

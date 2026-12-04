@@ -46,15 +46,26 @@ _STATEMENTS = (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL
     )""",
 )
-_BODY = {"namespace": "work_start", "version": 1, "statements": _STATEMENTS}
-START_SCHEMA = SchemaDefinition(
-    "work_start",
-    1,
-    _STATEMENTS,
-    "sha256:"
-    + hashlib.sha256(
+
+
+def _schema(namespace: str, statements: tuple[str, ...]) -> SchemaDefinition:
+    body = {"namespace": namespace, "version": 1, "statements": statements}
+    checksum = hashlib.sha256(
         json.dumps(
-            _BODY, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            body, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode()
-    ).hexdigest(),
+    ).hexdigest()
+    return SchemaDefinition(namespace, 1, statements, "sha256:" + checksum)
+
+
+START_SCHEMA = _schema("work_start", _STATEMENTS)
+# Most projects have no legacy dotted paths. Keep the compatibility lookup
+# indexed without rewriting immutable intents, path history or active owners.
+_DOT_POSITION = "instr('/' || path_key || '/', '/./')"
+DOTTED_PATH_FILTER = f"{_DOT_POSITION}>0"
+LEGACY_PATH_INDEX = _schema(
+    "work_start_legacy_paths",
+    (
+        f"CREATE INDEX start_paths_with_dots ON start_active_paths({_DOT_POSITION}) WHERE {DOTTED_PATH_FILTER}",
+    ),
 )

@@ -33,6 +33,7 @@ class CreationScopeService:
         from .context import ContextContractError
 
         fields = {
+            "reservation_paths",
             "allowed_files",
             "allowed_read_files",
             "forbidden_files",
@@ -172,6 +173,9 @@ class CreationScopeService:
     ) -> dict[str, Any]:
         result = copy.deepcopy(assignment)
         result.update(copy.deepcopy(intent["assignment"]))
+        from .reservation_paths import check_new_reservations
+
+        check_new_reservations(self.project_root, result)
         if "execution_mode" in intent["assignment"]:
             result["execution_mode"] = self.normalizer()(result["execution_mode"])
         if intent.get("predecessor"):

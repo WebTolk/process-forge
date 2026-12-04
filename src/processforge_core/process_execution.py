@@ -389,6 +389,13 @@ class ProcessExecutionService:
 
             try:
                 scope_intent = CreationScopeService.validate(scope_intent)
+                from .work.reservation_paths import explicit_paths
+
+                declaration = scope_intent["assignment"]
+                if "reservation_paths" in declaration:
+                    declaration["reservation_paths"] = explicit_paths(
+                        self.project_root, declaration
+                    )
                 prior = scope_intent.get("predecessor")
                 if prior:
                     from .prepared.input import bounded_read

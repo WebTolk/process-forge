@@ -8,6 +8,7 @@ from typing import Any
 from ..database import SqlStatement
 from ..runtime.execution_admission import registry_file_lock
 from .context_documents import ContextContractInputs
+from .reservation_paths import declared_paths, path_key
 from .start_import import legacy_publications
 from .start_intent import StartIntentError
 from .start_store import StartStore
@@ -50,8 +51,8 @@ def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
                 if row["released"] and not row["applied"]:
                     raise StartIntentError()
                 declared = {
-                    (inputs.assignment_path_key(p), p)
-                    for p in inputs.assignment_write_scope(intent["assignment"])
+                    (path_key(p), p)
+                    for p in declared_paths(store.project, intent["assignment"])
                 }
                 active = {
                     (k, p, int(inputs.assignment_has_glob(p)))

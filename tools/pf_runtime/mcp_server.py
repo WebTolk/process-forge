@@ -757,6 +757,7 @@ def scope_intent_tool_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "reservation_paths": string_array,
                     "allowed_files": string_array,
                     "allowed_read_files": string_array,
                     "workspace_access": {

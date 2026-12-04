@@ -4,6 +4,7 @@ import fnmatch
 import json
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -53,50 +54,54 @@ class ContextContractInputs:
         text = re.sub("/+", "/", text)
         return text.rstrip("/") if text not in {"", "/"} else text
 
-    def assignment_scope_items(self, value: Any) -> list[str]:
-        items: list[str] = []
-        seen: set[str] = set()
+    def assignment_scope_values(self, value: Any) -> Iterator[Any]:
         for item in self._list(value):
-            raw: Any = item
             if isinstance(item, dict):
-                raw = (
+                yield (
                     item.get("path")
                     or item.get("glob")
                     or item.get("pattern")
                     or item.get("file")
                 )
-            text = self.normalize_assignment_path(raw)
-            if text and text not in seen:
-                items.append(text)
-                seen.add(text)
-        return items
+            else:
+                yield item
+
+    def assignment_scope_items(self, value: Any) -> list[str]:
+        items = (
+            self.normalize_assignment_path(raw)
+            for raw in self.assignment_scope_values(value)
+        )
+        return list(dict.fromkeys(item for item in items if item))
 
     def assignment_path_key(self, value: Any) -> str:
         text = self.normalize_assignment_path(value)
         return text.lower() if os.name == "nt" else text
 
-    def assignment_write_scope(self, metadata: dict[str, Any]) -> list[str]:
+    def assignment_write_values(self, metadata: dict[str, Any]) -> Iterator[Any]:
         actions = set(metadata.get("allowed_actions") or ()) - set(
             metadata.get("forbidden_actions") or ()
         )
         if "allowed_actions" in metadata and not actions.intersection(
             {"write_artifact", "write_product"}
         ):
-            return []
-        allowed = self.assignment_scope_items(metadata.get("allowed_files"))
-        ownership_value = metadata.get("ownership")
-        ownership = ownership_value if isinstance(ownership_value, dict) else {}
-        owned = self.assignment_scope_items(ownership.get("owned_files"))
-        owned.extend(self.assignment_scope_items(ownership.get("owned_globs")))
-        owned.extend(self.assignment_scope_items(metadata.get("allowed_globs")))
-        result: list[str] = []
-        seen: set[str] = set()
-        for item in [*allowed, *owned]:
-            key = self.assignment_path_key(item)
-            if key not in seen:
-                result.append(item)
-                seen.add(key)
-        return result
+            return
+        ownership = metadata.get("ownership")
+        owner = ownership if isinstance(ownership, dict) else {}
+        for group in (
+            metadata.get("allowed_files"),
+            owner.get("owned_files"),
+            owner.get("owned_globs"),
+            metadata.get("allowed_globs"),
+        ):
+            yield from self.assignment_scope_values(group)
+
+    def assignment_write_scope(self, metadata: dict[str, Any]) -> list[str]:
+        paths: dict[str, str] = {}
+        for raw in self.assignment_write_values(metadata):
+            path = self.normalize_assignment_path(raw)
+            if path:
+                paths.setdefault(self.assignment_path_key(path), path)
+        return list(paths.values())
 
     def assignment_has_glob(self, value: str) -> bool:
         return any(char in value for char in "*?[")
