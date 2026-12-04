@@ -421,11 +421,11 @@ def collection_receipt(
         or saved.get("prepared_input") != state["prepared_input"]
     ):
         raise ValueError("collected_output_changed")
-    replay = saved is not None and task.get("status") == "done"
-    if (
-        semantic_input(project, task, capsule, core, replaying_receipt=replay)
-        != doc["input"]
-    ):
+    if saved is not None and task.get("status") == "done":
+        current = semantic_input(project, task, capsule, core, replaying_receipt=True)
+    else:
+        current = semantic_input(project, task, capsule, core)
+    if current != doc["input"]:
         raise ValueError("prepared_input_changed")
     outputs = output_records(project, doc["input"]["outputs"], required=True)
     pinned_outputs = [
