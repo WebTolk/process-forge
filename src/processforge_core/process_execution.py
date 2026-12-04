@@ -430,6 +430,10 @@ class ProcessExecutionService:
 
         store = StartStore.open(self.project_root, self.workplace_root)
         store.initialize()
+        from .work.history_catalog import WorkHistoryCatalog
+
+        history = WorkHistoryCatalog(store.database, store.flow)
+        history.synchronize()
         pending = store.pending(objective)
         if pending is not None:
             request = {
@@ -453,7 +457,13 @@ class ProcessExecutionService:
                 session_id=session_id,
                 admission=lambda: self._start_admission(pending["run"]),
             )
-        duplicate = self._find_by_objective(objective)
+        with history.snapshot(objective) as snapshot:
+            candidates = self._work_record_catalog_service().records(
+                include_historical=True, history=snapshot
+            )
+        duplicate = self._work_selection_service().find_by_objective(
+            objective, records=candidates
+        )
         if duplicate.get("active"):
             path = self._assignment_path(str(duplicate["active"]["assignment_id"]))
             active = self.core.load_yaml_document(path)
@@ -1489,9 +1499,16 @@ class ProcessExecutionService:
         )
 
     def _work_records(self, *, include_historical: bool) -> list[dict[str, Any]]:
-        return self._work_record_catalog_service().records(
-            include_historical=include_historical
-        )
+        from .work.history_catalog import WorkHistoryCatalog
+
+        service = self._work_record_catalog_service()
+        history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
+        if history is not None:
+            with history.snapshot() as snapshot:
+                return service.records(
+                    include_historical=include_historical, history=snapshot
+                )
+        return service.records(include_historical=include_historical)
 
     def _find_by_objective(self, objective: str) -> dict[str, Any]:
         return self._work_selection_service().find_by_objective(objective)

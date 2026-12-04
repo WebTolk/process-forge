@@ -192,6 +192,9 @@ class WorkStartPublicationService:
             self.write_projection()(state)
             phase = "receipt"
             if store is not None:
+                from .history_catalog import WorkHistoryCatalog
+
+                WorkHistoryCatalog(store.database, store.flow).synchronize()
                 store.finish(intent)
             else:
                 self.atomic_text()(

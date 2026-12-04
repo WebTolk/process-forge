@@ -6186,6 +6186,16 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
         correlation_id=session_id,
     )
     workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root, getattr(args, "workplace", None))
+    from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.work.start_maintenance import upgrade_project_history
+
+    try:
+        upgrade_project_history(
+            project_root, workplace_manifest.parent if workplace_manifest else None
+        )
+    except MaintenanceError as error:
+        print(f"FAIL: {error.code}")
+        return 1
     maintenance: dict[str, Any] | None = None
     if workplace_manifest:
         maintenance = observe_search_index_for_project(
@@ -6396,7 +6406,7 @@ def validate_assignment_scope_overlaps(
     )
     flow_root = locate_flow_root(project_root)
     current_resolved = assignment_path.resolve() if assignment_path else None
-    known: set[str] = set()
+    candidates: list[tuple[Path, dict[str, Any]]] | None = None
     active: list[dict[str, str]] = []
     if not current_scope:
         return {"status": "pass", "conflicts": []}
@@ -6408,19 +6418,23 @@ def validate_assignment_scope_overlaps(
         store = StartStore.open(project_root)
         if not store.ready():
             raise StartIntentError("work_start_storage_unavailable")
-        known, active = store.overlap_candidates(metadata, handed_off_predecessor)
+        candidates, active = store.overlap_candidates(metadata, handed_off_predecessor)
     elif (flow_root / "data/execution-storage.json").is_file():
         from processforge_core.work.start_store import StartStore
 
         active = StartStore.open(project_root).standalone_conflicts(metadata)
-    known.update(item["other_assignment"] for item in active)
+    known = {item["other_assignment"] for item in active}
     conflicts.extend(active)
-    for candidate in sorted((flow_root / "assignments").glob("*.yaml")):
-        if candidate.stem in known:
+    if candidates is None:
+        candidates = [
+            (path, load_yaml_document(path))
+            for path in sorted((flow_root / "assignments").glob("*.yaml"))
+            if path.stem not in known
+            and not (current_resolved and path.resolve() == current_resolved)
+        ]
+    for candidate, other in candidates:
+        if candidate.stem in known or (current_resolved and candidate.resolve() == current_resolved):
             continue
-        if current_resolved and candidate.resolve() == current_resolved:
-            continue
-        other = load_yaml_document(candidate)
         if yaml_error(other):
             continue
         status = str(other.get("status", "")).strip()
@@ -6688,7 +6702,9 @@ def write_yaml_file_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     from processforge_core.maintenance.temporary_disposal import atomic_staging
 
-    with atomic_staging(path) as temporary:
+    from processforge_core.work.history_changes import track_history_write
+
+    with track_history_write(path), atomic_staging(path) as temporary:
         temporary.write_text(ensure_trailing_newline(dump_yaml(data)), encoding="utf-8")
         os.replace(temporary, path)
 
@@ -14867,6 +14883,9 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     if isinstance(emitted, list) and "run.summary.created" not in emitted:
         emitted.append("run.summary.created")
     save_run_locked(project_root, run, include_summary_handoff=True)
+    from processforge_core.work.history_catalog import flush_history
+
+    flush_history(project_root, locate_flow_root(project_root))
     _process_event_recorder.emit_process_event(project_root, "run.completed", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id}, correlation_id=f"run-{run_id}")
     _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
     print(f"COMPLETED: {run_id}")
@@ -15148,6 +15167,9 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
         task["result"]["waivers"] = waivers
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "done")
+    from processforge_core.work.history_catalog import flush_history
+
+    flush_history(project_root, locate_flow_root(project_root))
     release_paths(project_root, run_path, task)
     for event_type in ["task.completed", "assignment.completed"]:
         event_kwargs = dict(process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "summary": args.summary}, correlation_id=f"run-{task.get('run_id')}")

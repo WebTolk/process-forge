@@ -123,6 +123,9 @@ class CancellationReplayService:
             if self.record_loader()(target) != after:
                 self.work()._atomic_yaml(target, after)
         self.work()._write_task_index(run)
+        from .history_catalog import flush_history
+
+        flush_history(project, run_path.parents[2])
         for task in members:
             release_paths(project, run_path, task)
         events = ["task.cancelled"] + (
