@@ -11,6 +11,7 @@ from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
 from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
+from .capsule_publication import publish_capsule_bytes
 from .context_documents import ContextContractInputs
 from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
@@ -21,7 +22,12 @@ from .start_intent import (
     owns_publication,
     validate,
 )
-from .start_schema import DOTTED_PATH_FILTER, LEGACY_PATH_INDEX, START_SCHEMA
+from .start_schema import (
+    ACTIVE_OWNER_INDEX,
+    LEGACY_PATH_INDEX,
+    SPECIAL_DECLARATION,
+    START_SCHEMA,
+)
 
 
 def _scope_text(row: SqlRow, column: str) -> str:
@@ -79,13 +85,26 @@ class StartStore:
         return self.flow / "runs" / ".work-start-storage" / "start-intent.json"
 
     def check_fence(self) -> None:
+        self._check_marker(self.fence)
+
+    def _check_marker(self, path: Path) -> None:
         from .start_intent import read_record
 
-        if (
-            self.fence.parent.is_symlink()
-            or read_record(self.fence) != self.fence_record()
-        ):
-            raise StartIntentError("work_start_storage_unavailable")
+        try:
+            if (
+                not path.parent.is_symlink()
+                and read_record(path) == self.fence_record()
+            ):
+                return
+        except StartIntentError:
+            pass
+        raise StartIntentError("work_start_storage_unavailable")
+
+    def _publish_marker(self, path: Path, marker: bytes) -> None:
+        try:
+            publish_capsule_bytes(path, marker)
+        except FileExistsError:
+            self._check_marker(path)
 
     def fence_record(self) -> dict[str, Any]:
         return {
@@ -96,9 +115,15 @@ class StartStore:
         }
 
     def ready(self) -> bool:
-        return self._ready(SchemaManager().inspect(self.database, (START_SCHEMA,)))
+        if not self._sql_ready(SchemaManager().inspect(self.database, (START_SCHEMA,))):
+            if self.ready_stamp.exists():
+                raise StartIntentError("work_start_storage_unavailable")
+            return False
+        self.check_fence()
+        self._check_marker(self.ready_stamp)
+        return True
 
-    def _ready(self, status: SchemaStatus) -> bool:
+    def _sql_ready(self, status: SchemaStatus) -> bool:
         if status.state == "migration_required" and not any(
             row[0] == START_SCHEMA.namespace for row in status.versions
         ):
@@ -115,50 +140,64 @@ class StartStore:
                 return False
             if row["project_id"] != self.project_id:
                 raise StartIntentError("work_start_storage_unavailable")
-        self.check_fence()
         return True
 
     @property
     def ready_stamp(self) -> Path:
         return self.fence.with_name("active.json")
 
-    def initialize(self) -> None:
+    def initialize(self, *, repair_marker: bool = False) -> None:
         """Upgrade once under the normal start lock, before admitting any Work."""
-        from ..maintenance.journal_scan import _exclusive_bytes
         from ..runtime.execution_admission import registry_file_lock
-        from .start_intent import read_record
 
         manager = SchemaManager()
         status = manager.inspect(self.database, (START_SCHEMA,))
-        ready = self._ready(status)
-        published = self.ready_stamp.exists()
-        if published and (
-            not ready or read_record(self.ready_stamp) != self.fence_record()
-        ):
-            raise StartIntentError("work_start_storage_unavailable")
+        ready = self._sql_ready(status)
         marker = (json.dumps(self.fence_record(), sort_keys=True) + "\n").encode()
         if ready:
-            index = LEGACY_PATH_INDEX
-            if (index.namespace, index.version, index.checksum) not in status.versions:
-                manager.apply(self.database, (index,))
-            if not published:
-                # Recover between the schema commit and publication of its witness.
-                _exclusive_bytes(self.ready_stamp, marker)
+            self.check_fence()
+            if self.ready_stamp.exists():
+                try:
+                    self._check_marker(self.ready_stamp)
+                except StartIntentError:
+                    if not repair_marker or self.ready_stamp.is_symlink():
+                        raise
+                    with self.ready_stamp.open("rb") as stream:
+                        partial = stream.read(len(marker) + 1)
+                    if not marker.startswith(partial):
+                        raise
+                    self.ready_stamp.unlink()
+            if not self.ready_stamp.exists():
+                self._publish_marker(self.ready_stamp, marker)
+            indexes = (LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX)
+            if any(
+                (i.namespace, i.version, i.checksum) not in status.versions
+                for i in indexes
+            ):
+                # Upgrade persisted declarations to the capsule's effective actions.
+                # A crash before recording the new indexes safely repeats the audit.
+                from .start_maintenance import _audit
+
+                _audit(self, repair=True)
+                manager.apply(self.database, indexes)
             return
+        if self.ready_stamp.exists():
+            raise StartIntentError("work_start_storage_unavailable")
         with registry_file_lock(
             self.flow / "runs/.work-start-import", stale_after_seconds=0
         ):
             self._import(marker)
 
     def _import(self, marker: bytes) -> None:
-        from ..maintenance.journal_scan import _exclusive_bytes
-        from .start_import import legacy_publications
+        from .start_import import imported_owners
 
         if self.fence.exists():
             self.check_fence()
         if self.fence.parent.is_symlink():
             raise StartIntentError("work_start_storage_unavailable")
-        SchemaManager().apply(self.database, (START_SCHEMA, LEGACY_PATH_INDEX))
+        SchemaManager().apply(
+            self.database, (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX)
+        )
         with self.database.transaction() as session:
             if (
                 session.fetch_one(
@@ -167,37 +206,26 @@ class StartStore:
                 is not None
             ):
                 raise StartIntentError("work_start_storage_unavailable")
-            for intent, applied, released in legacy_publications(
-                self.flow, self.project_id
+            for intent, applied, released in imported_owners(
+                self.project, self.flow, self.project_id
             ):
-                if (
-                    released
-                    and session.fetch_one(
-                        SqlStatement(
-                            "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=?",
-                            (
-                                self.project_id,
-                                intent["run"]["id"],
-                                intent["assignment"]["id"],
-                            ),
-                        )
+                if released:
+                    self._require_quiescent(
+                        session, intent["run"]["id"], intent["assignment"]["id"]
                     )
-                    is not None
-                ):
-                    raise StartIntentError("worker_not_quiescent")
                 if not released:
                     collisions = self.conflicts(session, intent["assignment"], "")
                     if collisions:
                         raise ScopeOverlap(collisions)
                 self._insert(session, intent, applied, released)
             self.fence.parent.mkdir(parents=True, exist_ok=True)
-            _exclusive_bytes(self.fence, marker)
+            self._publish_marker(self.fence, marker)
             session.execute(
                 SqlStatement(
                     "INSERT INTO start_storage_state VALUES(1,?)", (self.project_id,)
                 )
             )
-        _exclusive_bytes(self.ready_stamp, marker)
+        self._publish_marker(self.ready_stamp, marker)
 
     def _decode(self, row: Any) -> dict[str, Any]:
         try:
@@ -239,6 +267,31 @@ class StartStore:
         if selected is None and other_pending:
             raise StartIntentError("work_start_publication_pending")
         return selected
+
+    def mutation_reason(
+        self, run_id: str, assignment_id: str, *, creating: bool
+    ) -> str:
+        with self.database.read() as session:
+            row = session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM start_publications WHERE applied=0 AND (run_id=? OR assignment_id=?)",
+                    (run_id, assignment_id),
+                )
+            )
+            if row is not None:
+                return "work_start_publication_pending"
+            if (
+                creating
+                and session.fetch_one(
+                    SqlStatement(
+                        "SELECT 1 FROM start_publications WHERE assignment_id=?",
+                        (assignment_id,),
+                    )
+                )
+                is not None
+            ):
+                return "work_start_assignment_reserved"
+        return ""
 
     def pending_reason(
         self,
@@ -334,22 +387,22 @@ class StartStore:
                 prior = intent["assignment"]["coordination_requirements"][
                     "scope_predecessor"
                 ]
+                owner = (prior["run_id"], predecessor, prior["capsule_checksum"])
+                published = session.fetch_one(
+                    SqlStatement(
+                        "SELECT released FROM start_publications WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND applied=1",
+                        owner,
+                    )
+                )
+                if published is None:
+                    raise StartIntentError("predecessor_not_managed")
                 conflicts = [
                     item
                     for item in self.conflicts(session, intent["assignment"], "")
                     if item["other_assignment"] == predecessor
                 ]
                 if conflicts:
-                    if (
-                        session.fetch_one(
-                            SqlStatement(
-                                "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=?",
-                                (self.project_id, prior["run_id"], predecessor),
-                            )
-                        )
-                        is not None
-                    ):
-                        raise ScopeOverlap(conflicts)
+                    self._require_quiescent(session, prior["run_id"], predecessor)
                     retired = session.execute(
                         SqlStatement(
                             "UPDATE start_publications SET released=1 WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND applied=1",
@@ -384,18 +437,21 @@ class StartStore:
         inputs = ContextContractInputs()
         matches = ScopeConflictService(self.project, project_reservations=True)
         conflicts = []
-        exempt = inputs.assignment_dependency_set(assignment) | {
-            predecessor,
-            assignment["id"],
-        }
+        exempt = {predecessor, assignment["id"]}
         for path in declared_paths(self.project, assignment):
-            select = "SELECT owner.assignment_id,p.path FROM start_active_paths p JOIN start_publications owner ON owner.run_id=p.run_id"
+            # The publication owns the declarations. The active cache is repairable.
+            select = (
+                "SELECT owner.assignment_id,p.path FROM start_publications owner "
+                "CROSS JOIN start_declared_paths p ON owner.run_id=p.run_id WHERE owner.released=0"
+            )
             if inputs.assignment_has_glob(path):
                 query = SqlStatement(select)
             else:
                 query = SqlStatement(
                     select
-                    + f" WHERE (p.pattern=0 AND p.path_key=?) OR p.pattern=1 OR ({DOTTED_PATH_FILTER})",
+                    + " AND p.path_key=? UNION "
+                    + select
+                    + f" AND ({SPECIAL_DECLARATION})",
                     (path_key(Path(path).as_posix()),),
                 )
             with session.stream(query) as rows:
@@ -456,16 +512,17 @@ class StartStore:
                 is None
             ):
                 return
-            if (
-                session.fetch_one(
-                    SqlStatement(
-                        "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=?",
-                        (self.project_id, owner[0], owner[1]),
-                    )
+            row = session.fetch_one(
+                SqlStatement(
+                    "SELECT released FROM start_publications WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND applied=1",
+                    owner,
                 )
-                is not None
-            ):
-                raise StartIntentError("worker_not_quiescent")
+            )
+            if row is None:
+                raise StartIntentError("work_start_concurrent_change")
+            if row["released"]:
+                return
+            self._require_quiescent(session, owner[0], owner[1])
             result = session.execute(
                 SqlStatement(
                     "UPDATE start_publications SET released=1 WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND applied=1",
@@ -479,3 +536,25 @@ class StartStore:
                     "DELETE FROM start_active_paths WHERE run_id=?", (owner[0],)
                 )
             )
+
+    def _require_quiescent(
+        self, session: SqlSession, run_id: str, assignment_id: str
+    ) -> None:
+        state = session.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM execution_state WHERE singleton=1 AND project_id=? AND authority='sql' AND readiness='ready' AND active_coverage='complete'",
+                (self.project_id,),
+            )
+        )
+        if state is None:
+            raise StartIntentError("worker_quiescence_unknown")
+        if (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=?",
+                    (self.project_id, run_id, assignment_id),
+                )
+            )
+            is not None
+        ):
+            raise StartIntentError("worker_not_quiescent")

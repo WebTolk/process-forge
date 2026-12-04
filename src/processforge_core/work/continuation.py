@@ -150,6 +150,7 @@ class ContinuationService:
                     self.core,
                     check_sources=check_sources,
                     require_ready=require_ready,
+                    allow_released=not require_ready,
                 )
 
             return validate

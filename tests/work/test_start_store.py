@@ -37,6 +37,12 @@ def make_store(project: Path) -> StartStore:
     from processforge_core.executions.schema import EXECUTION_SCHEMA
 
     SchemaManager().initialize(database, (EXECUTION_SCHEMA,))
+    with database.transaction() as session:
+        session.execute(
+            SqlStatement(
+                "INSERT INTO execution_state VALUES(1,'test',0,'sql','ready','complete',0,1,NULL,NULL)"
+            )
+        )
     return StartStore(database, project, flow, "test")
 
 
@@ -250,6 +256,26 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
             ("report", "verify-ready"),
         ]:
             assert other()["blocked_paths"] == ["src/future.py"]
+            if artifact == "report":
+                store = StartStore.open(project, workplace)
+                register_worker(store, selectors["run_id"], selectors["assignment_id"])
+                refused = service.transition(
+                    **selectors,
+                    outcome="completed",
+                    notes="verified",
+                    evidence=stage_evidence(artifact, gate),
+                )
+                assert (refused["action"], refused["reason"]) == (
+                    "blocked",
+                    "worker_not_quiescent",
+                )
+                journal = (
+                    store.flow / "runs" / selectors["run_id"] / "completion-intent.yaml"
+                )
+                assert journal.is_file()
+                assert other()["blocked_paths"] == ["src/future.py"]
+                with store.database.transaction() as session:
+                    session.execute(SqlStatement("DELETE FROM execution_current"))
             result = service.transition(
                 **selectors,
                 outcome="completed",
@@ -257,6 +283,7 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
                 evidence=stage_evidence(artifact, gate),
             )
         assert result["action"] == "run_completed", result
+        assert not journal.exists()
         successor = other()
         assert successor["action"] == "created_new", successor
         cancellation.cancel_work(**cancel)
@@ -510,3 +537,277 @@ with ProcessExecutionService(project, None, core)._start_lock():
     assert stopped.returncode == 73
     with ProcessExecutionService(tmp_path, None, core)._start_lock():
         assert store.pending("crash") == plan("crash", "file.py")
+
+
+def register_worker(store, run_id, assignment_id):
+    owner = (store.project_id, run_id, assignment_id)
+    with store.database.transaction() as session:
+        session.execute(
+            SqlStatement(
+                "INSERT INTO execution_attempts(project_id,run_id,task_id,attempt,revision,generation,phase,collection,payload_json) "
+                "VALUES(?,?,?,1,1,1,'running','pending','{}')",
+                owner,
+            )
+        )
+        session.execute(
+            SqlStatement("INSERT INTO execution_current VALUES(?,?,?,1)", owner)
+        )
+
+
+def signed(intent):
+    intent["checksum"] = fingerprint(
+        {k: v for k, v in intent.items() if k != "checksum"}
+    )
+    return intent
+
+
+def test_rebuild_refuses_duplicate_owners_and_missing_cache_cannot_admit(tmp_path):
+    store = make_store(tmp_path)
+    store.initialize()
+    old, new = plan("first", "src/**"), plan("second", "src/a.php")
+    store.prepare(old, "")
+    with store.database.transaction() as session:
+        session.execute(SqlStatement("DELETE FROM start_active_paths"))
+    with pytest.raises(ScopeOverlap):
+        store.prepare(new, "")
+    # Simulate the inconsistent persisted pair an earlier version could admit.
+    with store.database.transaction() as session:
+        store._insert(session, new, False, False)
+    with pytest.raises(ScopeOverlap):
+        _audit(store, True)
+    with store.database.read() as session:
+        row = session.fetch_one(SqlStatement("SELECT count(*) FROM start_active_paths"))
+        assert row is not None and row[0] == 1
+
+
+def test_marker_health_and_interrupted_publication(tmp_path, monkeypatch):
+    from processforge_core.work import start_store
+
+    store = make_store(tmp_path)
+    publish = start_store.publish_capsule_bytes
+
+    def interrupted(path, raw):
+        if path == store.ready_stamp:
+            raise OSError("interrupted")
+        publish(path, raw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(start_store, "publish_capsule_bytes", interrupted)
+        with pytest.raises(OSError, match="interrupted"):
+            store.initialize()
+    assert store.fence.is_file() and not store.ready_stamp.exists()
+    with pytest.raises(StartIntentError, match="work_start_storage_unavailable"):
+        store.ready()
+    store.initialize()
+    marker = store.ready_stamp.read_bytes()
+    store.ready_stamp.write_bytes(marker[:10])
+    with pytest.raises(StartIntentError, match="work_start_storage_unavailable"):
+        store.ready()
+    store.initialize(repair_marker=True)
+    assert store.ready() and store.ready_stamp.read_bytes() == marker
+    store.ready_stamp.write_bytes(b'{"project_id":"foreign"}')
+    with pytest.raises(StartIntentError, match="work_start_storage_unavailable"):
+        store.initialize(repair_marker=True)
+
+
+def test_handoff_requires_managed_owner_and_complete_execution_coverage(tmp_path):
+    store = make_store(tmp_path)
+    store.initialize()
+    old, new = plan("old", "src/**"), plan("new", "src/a.php")
+    new["assignment"]["coordination_requirements"] = {
+        "scope_predecessor": {
+            "assignment_id": "old",
+            "run_id": "run-old",
+            "capsule_checksum": old["assignment"]["process_execution"][
+                "assignment_capsule_checksum"
+            ],
+        }
+    }
+    signed(new)
+    with pytest.raises(StartIntentError, match="predecessor_not_managed"):
+        store.prepare(new, "old")
+    store.prepare(old, "")
+    store.finish(old)
+    with store.database.transaction() as session:
+        session.execute(
+            SqlStatement("UPDATE execution_state SET active_coverage='unknown'")
+        )
+    with pytest.raises(StartIntentError, match="worker_quiescence_unknown"):
+        store.prepare(new, "old")
+    with pytest.raises(StartIntentError, match="worker_quiescence_unknown"):
+        store.release({**old["assignment"], "status": "done"})
+    assert _audit(store, False)["active_paths"] == 1
+
+
+def test_two_implicit_readers_allow_writer_but_explicit_reservation_is_held(tmp_path):
+    store = make_store(tmp_path)
+    store.initialize()
+    for name in ("reader-a", "reader-b"):
+        reader = plan(name, "src/a.php")
+        reader["assignment"].update(
+            execution_mode={
+                "kind": "read_only",
+                "code_changes_allowed": False,
+                "artifact_changes_allowed": False,
+            },
+            allowed_read_files=["src/a.php"],
+            reservation_paths=[name + ".log"],
+        )
+        store.prepare(signed(reader), "")
+        store.finish(reader)
+    store.prepare(plan("writer", "src/a.php"), "")
+    with pytest.raises(ScopeOverlap):
+        store.prepare(plan("logs", "reader-a.log"), "")
+
+
+@pytest.mark.parametrize("names", [("aa", "zz"), ("zz", "aa")])
+def test_import_retains_only_the_successor_of_a_signed_handoff(tmp_path, names):
+    store = make_store(tmp_path)
+    old, new = (plan(name, "same.php") for name in names)
+    note = store.flow / "handoffs" / "transfer.md"
+    note.parent.mkdir()
+    note.write_bytes(b"transfer writer")
+    for item in (old, new):
+        assignment = item["assignment"]
+        identity = dict(
+            project_id="test",
+            run_id=assignment["run_id"],
+            assignment_id=assignment["id"],
+        )
+        raw = yaml.safe_dump({"execution_contract": {"identity": identity}})
+        item["capsule_text"] = raw
+        pin = assignment["process_execution"]
+        pin["assignment_capsule_checksum"] = (
+            "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+        )
+        cap = store.project / pin["assignment_capsule"]
+        cap.parent.mkdir(parents=True, exist_ok=True)
+        cap.write_bytes(raw.encode())
+        if item is new:
+            assignment["coordination_requirements"] = {
+                "scope_predecessor": dict(
+                    assignment_id=names[0],
+                    run_id=old["run"]["id"],
+                    capsule_checksum=old["assignment"]["process_execution"][
+                        "assignment_capsule_checksum"
+                    ],
+                ),
+                "scope_handoff": dict(
+                    path=".pf/handoffs/transfer.md",
+                    checksum="sha256:" + hashlib.sha256(note.read_bytes()).hexdigest(),
+                ),
+            }
+        signed(item)
+        folder = store.flow / "runs" / item["run"]["id"]
+        folder.mkdir(parents=True)
+        (folder / "start-intent.json").write_text(json.dumps(item))
+        (folder / "start-applied.json").write_text(
+            json.dumps(
+                {"schema_version": 1, "status": "applied", "checksum": item["checksum"]}
+            )
+        )
+        (folder / "run.yaml").write_text(yaml.safe_dump(item["run"]))
+        path = store.flow / "assignments" / (assignment["id"] + ".yaml")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(yaml.safe_dump(assignment))
+    store.initialize()
+    assert _audit(store, False) == {
+        "status": "ready",
+        "publications": 2,
+        "pending": 0,
+        "active_paths": 1,
+    }
+    with pytest.raises(ScopeOverlap) as blocked:
+        store.prepare(plan("other", "same.php"), "")
+    assert blocked.value.conflicts[0]["other_assignment"] == names[1]
+
+
+def test_task_commands_cannot_change_a_pending_start(monkeypatch):
+    from argparse import Namespace
+
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.process_execution import ProcessExecutionService
+
+    with fixture() as (workplace, project, initial):
+        service = ProcessExecutionService(project, workplace, core)
+        objective = "recover pending identity"
+
+        def stop_after_prepare(store, intent, predecessor):
+            prepare(store, intent, predecessor)
+            raise StartIntentError("interrupted")
+
+        def stop_before_receipt(store, intent):
+            raise StartIntentError("interrupted")
+
+        prepare = StartStore.prepare
+        for method, interrupt in [
+            ("prepare", stop_after_prepare),
+            ("finish", stop_before_receipt),
+        ]:
+            with monkeypatch.context() as patch:
+                patch.setattr(StartStore, method, interrupt)
+                result = service.start(objective=objective)
+            assert result["reason"] == "interrupted", result
+            pending = StartStore.open(project, workplace).pending(objective)
+            assert pending is not None
+            task = pending["assignment"]["id"]
+            with pytest.raises(SystemExit, match="work_start_publication_pending"):
+                core.command_task_create(
+                    Namespace(project_root=project, run=initial["run_id"], id=task)
+                )
+            if method == "finish":
+                path = project / ".pf/assignments" / (task + ".yaml")
+                before = path.read_bytes()
+                args = Namespace(project_root=project, task=task)
+                for command in (core.command_task_start, core.command_task_complete):
+                    with pytest.raises(
+                        SystemExit, match="work_start_publication_pending"
+                    ):
+                        command(args)
+                assert path.read_bytes() == before
+        recovered = service.start(objective=objective)
+        assert recovered["action"] == "created_new"
+        assert recovered["assignment_id"] == task
+
+
+def test_sql_upgrade_recomputes_existing_read_only_declarations(tmp_path):
+    from processforge_core.work.start_schema import LEGACY_PATH_INDEX, START_SCHEMA
+
+    store = make_store(tmp_path)
+    SchemaManager().apply(store.database, (START_SCHEMA, LEGACY_PATH_INDEX))
+    reader = plan("reader", "shared.php")
+    reader["assignment"]["execution_mode"] = {
+        "kind": "read_only",
+        "code_changes_allowed": False,
+        "artifact_changes_allowed": False,
+    }
+    signed(reader)
+    with store.database.transaction() as session:
+        store._insert(session, reader, True, False)
+        session.execute(
+            SqlStatement(
+                "INSERT INTO start_declared_paths VALUES('run-reader','shared.php','shared.php')"
+            )
+        )
+        session.execute(
+            SqlStatement(
+                "INSERT INTO start_active_paths VALUES('run-reader','shared.php','shared.php',0)"
+            )
+        )
+        session.execute(
+            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
+        )
+    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
+    store.fence.parent.mkdir(parents=True)
+    store.fence.write_bytes(marker)
+    store.ready_stamp.write_bytes(marker)
+    store.initialize()
+    store.prepare(plan("writer", "shared.php"), "")
+    assert _audit(store, False) == {
+        "status": "ready",
+        "publications": 2,
+        "pending": 1,
+        "active_paths": 1,
+    }

@@ -6399,7 +6399,8 @@ def validate_assignment_scope_overlaps(
     known: set[str] = set()
     if not current_scope:
         return {"status": "pass", "conflicts": []}
-    if (flow_root / "runs/.work-start-storage/start-intent.json").exists():
+    managed = (flow_root / "runs/.work-start-storage/start-intent.json").exists()
+    if managed:
         from processforge_core.work.start_intent import StartIntentError
         from processforge_core.work.start_store import StartStore
 
@@ -6423,12 +6424,15 @@ def validate_assignment_scope_overlaps(
         if not other_scope:
             continue
         other_id = safe_id(str(other.get("id") or candidate.stem), "assignment")
-        if other_id == handed_off_predecessor:
-            continue
-        current_deps = _context_contract_inputs.assignment_dependency_set(metadata)
-        other_deps = _context_contract_inputs.assignment_dependency_set(other)
-        if other_id in current_deps or current_id in other_deps:
-            continue
+        if not managed:
+            current_deps = _context_contract_inputs.assignment_dependency_set(metadata)
+            other_deps = _context_contract_inputs.assignment_dependency_set(other)
+            if (
+                other_id == handed_off_predecessor
+                or other_id in current_deps
+                or current_id in other_deps
+            ):
+                continue
         conflicts.extend(scope_conflicts.conflicts(current_id, current_scope, other_id, other_scope))
     return {"status": "fail" if conflicts else "pass", "conflicts": conflicts}
 
@@ -6998,6 +7002,22 @@ def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
     return read_yaml_file(path)
 
 
+def require_work_document_mutation(
+    project_root: Path, run_id: str, task_id: str = "", *, creating: bool = False
+) -> None:
+    from processforge_core.work.start_boundaries import check_mutation
+
+    reason = check_mutation(
+        project_root,
+        _work_paths.run_document(project_root, run_id),
+        project_id(project_root),
+        task_id,
+        creating=creating,
+    )
+    if reason:
+        raise SystemExit("FAIL: " + reason)
+
+
 def save_run(project_root: Path, run: dict[str, Any]) -> None:
     run_id = str(run.get("id", "run"))
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
@@ -7005,11 +7025,13 @@ def save_run(project_root: Path, run: dict[str, Any]) -> None:
 
 
 def save_run_locked(project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False) -> None:
+    require_work_document_mutation(project_root, str(run["id"]))
     run["updated_at"] = _core_common_clock.now_utc()
     write_run_artifact_bundle(project_root, run, include_summary_handoff=include_summary_handoff)
 
 
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
+    require_work_document_mutation(project_root, str(task["run_id"]), str(task["id"]))
     task["updated_at"] = _core_common_clock.now_utc()
     _core_common_yaml_io.write_yaml_file(_work_paths.assignment_document(project_root, str(task.get("id", "task"))), task)
 
@@ -14692,8 +14714,16 @@ def command_run_create(args: argparse.Namespace) -> int:
         print_plan("run-create dry run", planned, project_root)
         return 0
     root = _work_paths.run_root(project_root, run_id)
-    root.mkdir(parents=True, exist_ok=True)
-    save_run(project_root, run)
+    with (
+        registry_file_lock(
+            locate_flow_root(project_root) / "runs/.process-execution-start.yaml",
+            stale_after_seconds=0,
+        ),
+        registry_file_lock(path),
+    ):
+        if path.exists():
+            raise SystemExit(f"FAIL: run already exists: {rel(path, project_root)}")
+        save_run_locked(project_root, run)
     (root / "plan.md").write_text(f"# Run Plan: {args.title}\n\nObjective: {args.objective or 'TBD'}\n", encoding="utf-8")
     _process_event_recorder.emit_process_event(project_root, "run.created", process_id=run["process"], subject=run_id, payload={"run_id": run_id, "path": rel(path, project_root)}, correlation_id=f"run-{run_id}")
     print(f"WROTE: {rel(path, project_root)}")
@@ -14826,6 +14856,7 @@ def command_task_create(args: argparse.Namespace) -> int:
         registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
         registry_file_lock(_work_paths.run_document(project_root, run_id)),
     ):
+        require_work_document_mutation(project_root, run_id, safe_id(args.id, "task"), creating=True)
         return _command_task_create_locked(args)
 
 
@@ -14999,13 +15030,15 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
-    if str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
-        from processforge_core.work.start_boundaries import check_publication
+    from processforge_core.work.start_boundaries import check_publication
 
-        run_path = _work_paths.run_document(project_root, str(task["run_id"]))
-        reason = check_publication(project_root, run_path, project_id(project_root), task, executing=True)
-        if reason:
-            raise SystemExit("FAIL: " + reason)
+    run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+    reason = check_publication(
+        project_root, run_path, project_id(project_root), task, executing=True
+    )
+    if reason:
+        raise SystemExit("FAIL: " + reason)
+    if str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
         check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
         if check["status"] == "fail":
             raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
@@ -15024,6 +15057,7 @@ def command_task_complete(args: argparse.Namespace) -> int:
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml", stale_after_seconds=0 if getattr(args, "completion_id", None) else 300):
+        require_work_document_mutation(project_root, run_id, task_id)
         return _command_task_complete_locked(args)
 
 

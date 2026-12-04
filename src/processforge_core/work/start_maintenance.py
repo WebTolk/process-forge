@@ -11,7 +11,7 @@ from .context_documents import ContextContractInputs
 from .reservation_paths import declared_paths, path_key
 from .start_import import legacy_publications
 from .start_intent import StartIntentError
-from .start_store import StartStore
+from .start_store import ScopeOverlap, StartStore
 
 
 def inspect_storage(
@@ -25,6 +25,8 @@ def inspect_storage(
     with registry_file_lock(
         store.flow / "runs/.process-execution-start.yaml", stale_after_seconds=0
     ):
+        if apply:
+            store.initialize(repair_marker=True)
         if not store.ready():
             if store.ready_stamp.exists():
                 raise StartIntentError("work_start_storage_unavailable")
@@ -32,9 +34,7 @@ def inspect_storage(
             for _, applied, _ in legacy_publications(store.flow, store.project_id):
                 counts["publications"] += 1
                 counts["pending"] += int(not applied)
-            if not apply:
-                return {"status": "migration_required", **counts}
-            store.initialize()
+            return {"status": "migration_required", **counts}
         return _audit(store, rebuild_paths and apply)
 
 
@@ -101,4 +101,13 @@ def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
                     if {p.values for p in paths} != active:
                         raise StartIntentError("work_start_paths_invalid")
                 counts["active_paths"] += len(active)
+        with session.stream(
+            SqlStatement("SELECT * FROM start_publications WHERE released=0")
+        ) as owners:
+            for owner in owners:
+                conflicts = store.conflicts(
+                    session, store._decode(owner)["assignment"], ""
+                )
+                if conflicts:
+                    raise ScopeOverlap(conflicts)
     return {"status": "ready", **counts}

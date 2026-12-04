@@ -22,6 +22,7 @@ def check_publication(
     assignment: dict[str, Any],
     *,
     executing: bool = False,
+    allow_released: bool = False,
 ) -> str:
     required = owns_publication(assignment)
     if (
@@ -40,8 +41,11 @@ def check_publication(
             assignment,
             required=required or intent_path(run_path).exists(),
             active=executing
-            or assignment.get("status")
-            not in {"done", "completed", "cancelled", "failed"},
+            or (
+                not allow_released
+                and assignment.get("status")
+                not in {"done", "completed", "cancelled", "failed"}
+            ),
         )
     except (
         ConfigurationError,
@@ -66,3 +70,30 @@ def release_paths(project: Path, run_path: Path, assignment: dict[str, Any]) -> 
     if not store.ready():
         raise StartIntentError("work_start_storage_unavailable")
     store.release(assignment)
+
+
+def check_mutation(
+    project: Path,
+    run_path: Path,
+    project_id: str,
+    assignment_id: str = "",
+    *,
+    creating: bool = False,
+) -> str:
+    """Fence document writers before a pending publication materializes its YAML."""
+    if not (run_path.parent.parent / ".work-start-storage/start-intent.json").exists():
+        return pending_reason(run_path, project_id)
+    try:
+        store = StartStore.open(project)
+        if not store.ready():
+            return "work_start_storage_unavailable"
+        return store.mutation_reason(
+            run_path.parent.name, assignment_id, creating=creating
+        )
+    except (
+        ConfigurationError,
+        DatabaseError,
+        ExecutionError,
+        StartIntentError,
+    ) as error:
+        return error.code

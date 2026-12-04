@@ -96,7 +96,17 @@ Terminal completion and verified cancellation release paths by owner and
 capsule checksum. Historical path declarations remain queryable. An active
 physical execution keeps its paths until Core can confirm release. An explicit
 verified handoff of overlapping paths retires the previous capsule’s write
-authority in the same transaction that grants the successor its scope.
+authority in the same transaction that grants the successor its scope. The operator
+can then cancel the retired Work with its original selectors and capsule checksum.
+Core refuses a transfer from an untracked standalone Assignment. Complete it before
+retrying. Unknown physical execution coverage also keeps the reservation in place.
+A blocked final transition retains its completion intent for retry.
+
+During start recovery, task commands cannot create the reserved identity or change
+its Run or Assignment until publication finishes. Import validates historical handoffs
+before assigning live owners. A path rebuild checks overlaps across all active owners
+before committing. Operator `--apply` can recover an interrupted readiness marker
+when its matching database and storage fence are intact.
 
 The first start on an upgraded project imports existing start journals under
 the project start lock. Run all writers on the upgraded Core. Operators can use

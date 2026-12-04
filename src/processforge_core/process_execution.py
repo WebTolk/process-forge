@@ -77,55 +77,17 @@ SAFE_ID_RE = re.compile(r"^(?:[a-z0-9]|[a-z0-9][a-z0-9-]*[a-z0-9])$")
 def scope_handoff_predecessor(
     project: Path, metadata: dict[str, Any], core: Any
 ) -> str:
-    """Recognize only the exact immutable predecessor of an explicit local handoff."""
-    import yaml
+    from .work.creation_scope import verified_handoff
 
-    from .prepared.input import bounded_read
-    from .work.context import ContextContractError, portable_path
-
-    coordination = metadata.get("coordination_requirements") or {}
-    if not isinstance(coordination, dict):
+    coordination = metadata.get("coordination_requirements")
+    if not isinstance(coordination, dict) or not coordination.get("scope_handoff"):
         return ""
-    prior = coordination.get("scope_predecessor")
-    handoff = coordination.get("scope_handoff")
-    if not prior or not handoff:
-        return ""
-    try:
-        CreationScopeService.validate(
-            {
-                "schema_version": 1,
-                "assignment": {},
-                "predecessor": prior,
-                "predecessor_handoff": handoff["path"],
-            }
-        )
-        source = bounded_read(
-            core.assignment_capsule_path(project, prior["assignment_id"])
-        )
-        note = bounded_read(project / portable_path(handoff["path"]))
-        identity = yaml.safe_load(source.decode("utf-8-sig"))["execution_contract"][
-            "identity"
-        ]
-        if (
-            isinstance(identity, dict)
-            and "sha256:" + hashlib.sha256(source).hexdigest()
-            == prior["capsule_checksum"]
-            and "sha256:" + hashlib.sha256(note).hexdigest() == handoff["checksum"]
-            and identity.get("project_id") == core.project_id(project)
-            and identity.get("run_id") == prior["run_id"]
-            and identity.get("assignment_id") == prior["assignment_id"]
-        ):
-            return prior["assignment_id"]
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        yaml.YAMLError,
-        ContextContractError,
-    ):
-        pass
-    return ""
+    return verified_handoff(
+        project,
+        metadata,
+        core.project_id(project),
+        lambda assignment_id: core.assignment_capsule_path(project, assignment_id),
+    )
 
 
 def _stable_ids(value: Any) -> list[str]:

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from ..maintenance.storage_migration import _safe
+from .creation_scope import verified_handoff
 from .reservation_paths import declared_paths
+from .scope_conflicts import ScopeConflictService
 from .start_intent import StartIntentError, applied, read_record, validate
 
 
@@ -91,3 +94,51 @@ def legacy_publications(
             except (OSError, KeyError, TypeError, yaml.YAMLError) as error:
                 raise StartIntentError() from error
         yield intent, finished, released
+
+
+def imported_owners(
+    project: Path, flow: Path, project_id: str
+) -> Iterator[tuple[dict[str, Any], bool, bool]]:
+    """Resolve signed transfers before admitting any legacy owner, regardless of run names."""
+    entries = {}
+    for item in legacy_publications(flow, project_id):
+        key = item[0]["assignment"]["id"]
+        if key in entries:
+            raise StartIntentError("work_start_concurrent_change")
+        entries[key] = item
+    transfers: dict[str, str] = {}
+    matcher = ScopeConflictService(project, project_reservations=True)
+    for successor, (intent, _, _) in entries.items():
+        assignment = intent["assignment"]
+        coordination = assignment.get("coordination_requirements") or {}
+        if not coordination.get("scope_handoff"):
+            continue
+        predecessor = verified_handoff(
+            project,
+            assignment,
+            project_id,
+            lambda key: flow / "contexts/assignment-capsules" / (key + ".capsule.yaml"),
+        )
+        if not predecessor or predecessor not in entries:
+            raise StartIntentError("predecessor_changed")
+        prior, applied, _ = entries[predecessor]
+        if (
+            not applied
+            or prior["run"]["id"] != coordination["scope_predecessor"]["run_id"]
+        ):
+            raise StartIntentError("predecessor_changed")
+        if matcher.conflicts(
+            successor,
+            declared_paths(project, assignment),
+            predecessor,
+            declared_paths(project, prior["assignment"]),
+        ):
+            if predecessor in transfers:
+                raise StartIntentError("predecessor_changed")
+            transfers[predecessor] = successor
+    try:
+        TopologicalSorter({old: (new,) for old, new in transfers.items()}).prepare()
+    except CycleError as error:
+        raise StartIntentError("predecessor_changed") from error
+    for key, (intent, applied, released) in entries.items():
+        yield intent, applied, released or key in transfers

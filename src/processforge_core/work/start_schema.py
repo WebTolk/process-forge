@@ -69,3 +69,17 @@ LEGACY_PATH_INDEX = _schema(
         f"CREATE INDEX start_paths_with_dots ON start_active_paths({_DOT_POSITION}) WHERE {DOTTED_PATH_FILTER}",
     ),
 )
+
+SPECIAL_DECLARATION = (
+    "instr(path_key, '*') OR instr(path_key, '?') OR instr(path_key, '[') OR "
+    + DOTTED_PATH_FILTER
+)
+
+# Scan only current owners and their declarations, even when the derived cache is incomplete.
+ACTIVE_OWNER_INDEX = _schema(
+    "work_start_active_owners",
+    (
+        "CREATE INDEX start_live_owners ON start_publications(run_id,assignment_id) WHERE released=0",
+        f"CREATE INDEX start_declared_special ON start_declared_paths(run_id,path_key) WHERE {SPECIAL_DECLARATION}",
+    ),
+)
