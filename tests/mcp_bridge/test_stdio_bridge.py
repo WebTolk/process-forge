@@ -313,8 +313,6 @@ class StdioBridgeTest(unittest.TestCase):
             preserved_journal.rename(journal)
 
         # Simulate an unavailable delivery destination after the journal commit.
-        runs = flow / "runs"
-        prior_failures = set(runs.glob("*/start-failure.json"))
         outbox.parent.mkdir(parents=True, exist_ok=True)
         outbox.write_text("fixture obstructs the outbox directory", encoding="utf-8")
         try:
@@ -326,22 +324,32 @@ class StdioBridgeTest(unittest.TestCase):
             # A bridge timeout can reach the client while Forge is still writing.
             # Keep the outbox obstructed until this Work records its own failure.
             deadline = time.monotonic() + 30
-            while not (
-                failures := set(runs.glob("*/start-failure.json")) - prior_failures
-            ):
-                if time.monotonic() >= deadline:
-                    self.fail("Forge did not record the interrupted Work publication")
-                time.sleep(0.05)
-            (failure_path,) = failures
-            failure = json.loads(failure_path.read_bytes())
-            self.assertEqual(failure["phase"], "event_commit_and_dispatch")
+            with closing(
+                sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)
+            ) as connection:
+                while True:
+                    failures = connection.execute(
+                        "SELECT f.run_id, f.phase FROM start_failures f "
+                        "JOIN start_publications p ON p.run_id=f.run_id "
+                        "WHERE p.objective=? AND p.applied=0",
+                        (request["objective"],),
+                    ).fetchall()
+                    if failures:
+                        break
+                    if time.monotonic() >= deadline:
+                        self.fail(
+                            "Forge did not record the interrupted Work publication"
+                        )
+                    time.sleep(0.05)
+            ((failed_run_id, phase),) = failures
+            self.assertEqual(phase, "event_commit_and_dispatch")
         finally:
             outbox.unlink()
 
         (assignment_path,) = set(assignments.glob("*.yaml")) - before[0]
         interrupted_work = yaml.safe_load(assignment_path.read_text(encoding="utf-8"))
         run_id = interrupted_work["run_id"]
-        self.assertEqual(failure["run_id"], run_id)
+        self.assertEqual(failed_run_id, run_id)
         assignment_id = interrupted_work["id"]
         capsule = capsules / f"{assignment_id}.capsule.yaml"
         capsule_bytes = capsule.read_bytes()
