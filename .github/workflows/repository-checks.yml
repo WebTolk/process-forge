@@ -365,6 +365,7 @@ jobs:
               "tests/core_properties/test_adapters.py",
               "tests/work/test_immutable_publication.py",
               "tests/work/test_start_reliability.py",
+              "tests/work/test_start_store.py",
               "tests/work/test_complete_admission.py",
               "tests/work/test_completion_intent_validation.py",
               "tests/process_journal/test_sqlite_safety.py",
