@@ -17,6 +17,7 @@ from ..runtime.execution_admission import registry_file_lock
 from .history_changes import (
     _safe,
     assignment_stamp,
+    changed_files,
     directory_entry,
     entries,
     history_root,
@@ -313,6 +314,8 @@ class WorkHistoryCatalog:
                     for path in self._changed_assignments(sql, discover=discovery):
                         self._archive(sql, "assignment", path)
                         self._discover_run(sql, path.stem)
+                if observed != assignment_stamp(self.flow):
+                    raise StartIntentError("work_history_source_changed")
                 if not ready:
                     sql.execute(
                         SqlStatement(
@@ -323,7 +326,7 @@ class WorkHistoryCatalog:
             for _, marker in pending:
                 marker.unlink(missing_ok=True)
             _safe(discover).unlink(missing_ok=True)
-            write_stamp(self.root, self.flow, observed=observed)
+            write_stamp(self.root, observed)
             _safe(self.root / "ready").touch()
 
     def _path(self, kind: str, identifier: str) -> Path:
@@ -367,9 +370,6 @@ class WorkHistoryCatalog:
             JOIN journal_assignment_files f ON f.assignment_id=a.id
             WHERE NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)"""
         if discover:
-            candidates = [
-                p for p in entries(self.flow / "assignments") if p.match("*.yaml")
-            ]
             with sql.stream(
                 SqlStatement(
                     """SELECT a.id,f.signature,p.assignment_id AS managed FROM journal_assignments a
@@ -377,16 +377,13 @@ class WorkHistoryCatalog:
                 LEFT JOIN start_publications p ON p.assignment_id=a.id"""
                 )
             ) as rows:
-                known = {row["id"]: (row["signature"], row["managed"]) for row in rows}
-            return [
-                path
-                for path in candidates
-                if path.stem not in known
-                or (
-                    known[path.stem][1] is None
-                    and known[path.stem][0] != source_signature(path)
-                )
-            ]
+                known = {
+                    str(row["id"]): None
+                    if row["managed"] is not None
+                    else str(row["signature"] or "")
+                    for row in rows
+                }
+            return changed_files(self.flow / "assignments", known)
         states = tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
         query += " AND a.status IN (" + ",".join("?" for _ in states) + ")"
         changed = []

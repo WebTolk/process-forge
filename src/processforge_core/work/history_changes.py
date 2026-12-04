@@ -17,17 +17,48 @@ def _safe(path: Path) -> Path:
     return safe_path(path)
 
 
-def entries(directory: Path, *, optional: bool = True) -> list[Path]:
+def _scanned(directory: Path, *, optional: bool = True) -> list[os.DirEntry[str]]:
     """Only absence is optional. Path.glob can silently suppress unreadable directories."""
     try:
         with os.scandir(_safe(directory)) as children:
-            return sorted(directory / child.name for child in children)
+            return list(children)
     except FileNotFoundError as error:
         if optional:
             return []
         raise StartIntentError("work_history_source_unavailable") from error
     except OSError as error:
         raise StartIntentError("work_history_source_unavailable") from error
+
+
+def entries(directory: Path, *, optional: bool = True) -> list[Path]:
+    return sorted(
+        directory / child.name for child in _scanned(directory, optional=optional)
+    )
+
+
+def changed_files(directory: Path, known: dict[str, str | None]) -> list[Path]:
+    """List new names and changes to standalone sources; managed entries need no stat."""
+    changed = []
+    for entry in _scanned(directory):
+        if not os.path.normcase(entry.name).endswith(".yaml"):
+            continue
+        identifier = Path(entry.name).stem
+        if identifier in known:
+            previous = known[identifier]
+            if previous is None:
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                # Win32 directory records may omit the file identity. Preserve
+                # detection of replacements with identical size and timestamps.
+                if os.name == "nt" and not info.st_ino:
+                    info = os.stat(entry.path, follow_symlinks=False)
+            except OSError as error:
+                raise StartIntentError("work_history_source_unavailable") from error
+            if previous == _signature(info):
+                continue
+        changed.append(directory / entry.name)
+    return sorted(changed)
 
 
 def directory_entry(path: Path) -> bool:
@@ -46,6 +77,10 @@ def source_signature(path: Path, *, optional: bool = False) -> str:
         raise StartIntentError("work_history_source_unavailable") from error
     except OSError as error:
         raise StartIntentError("work_history_source_unavailable") from error
+    return _signature(info)
+
+
+def _signature(info: os.stat_result) -> str:
     if not S_ISREG(info.st_mode):
         raise StartIntentError("work_history_source_invalid")
     return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
@@ -71,10 +106,8 @@ def stamp_matches(root: Path, flow: Path) -> bool:
         return False
 
 
-def write_stamp(root: Path, flow: Path, *, observed: str | None = None) -> None:
-    _safe(root / "assignments.stamp").write_text(
-        assignment_stamp(flow) if observed is None else observed, encoding="ascii"
-    )
+def write_stamp(root: Path, observed: str) -> None:
+    _safe(root / "assignments.stamp").write_text(observed, encoding="ascii")
 
 
 @contextmanager
@@ -106,10 +139,6 @@ def track_history_write(path: Path) -> Iterator[bool]:
         if changes.is_symlink():
             raise StartIntentError("work_history_source_invalid")
         _safe(changes / identifier).touch()
-        if kind == "assignment" and not stamp_matches(root, flow):
-            _safe(root / "discover").touch()
-        try:
-            yield True
-        finally:
-            if kind == "assignment":
-                write_stamp(root, flow)
+        # A concurrent external rename may also have advanced the directory mtime.
+        # Only the catalog acknowledges it after inspecting the directory.
+        yield True

@@ -306,6 +306,41 @@ def test_rebinding_or_corrupting_archived_assignment_preserves_accepted_bytes(tm
         assert snapshot.members("old", run)[0]["id"] == "own"
 
 
+def test_concurrent_directory_change_rolls_back_observation(tmp_path, monkeypatch):
+    from processforge_core.work import history_catalog
+
+    store, catalog = legacy_history(tmp_path)
+    catalog.synchronize()
+    stamp = catalog.root / "assignments.stamp"
+    previous = stamp.read_bytes()
+    a = store.flow / "assignments/standalone.yaml"
+    saved = yaml.safe_load(a.read_bytes())
+    write_yaml_file(a, {**saved, "stage": "changed"})
+    b = a.with_name("new-partner.yaml")
+    inspect = history_catalog.changed_files
+
+    def change_after_scan(directory, known):
+        result = inspect(directory, known)
+        b.write_text("id: new-partner\nstatus: in_progress\n", encoding="utf-8")
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(history_catalog, "changed_files", change_after_scan)
+        with pytest.raises(StartIntentError, match="work_history_source_changed"):
+            catalog.synchronize()
+    assert stamp.read_bytes() == previous
+    assert (catalog.root / "assignment/standalone").is_file()
+    with store.database.read() as sql:
+        assert (
+            HistorySnapshot(sql, store.flow, None).load_assignment("standalone")
+            == saved
+        )
+    catalog.synchronize()
+    with catalog.snapshot() as snapshot:
+        assert snapshot.load_assignment("new-partner")["status"] == "in_progress"
+        assert snapshot.load_assignment("standalone")["stage"] == "changed"
+
+
 def test_archived_assignment_without_explicit_owner_keeps_legacy_membership(tmp_path):
     store, catalog = legacy_history(tmp_path)
     path = store.flow / "assignments/own.yaml"
@@ -324,7 +359,11 @@ def test_archived_assignment_without_explicit_owner_keeps_legacy_membership(tmp_
         assert snapshot.load_assignment("own")["run_id"] == "old"
 
 
-def test_public_start_releases_external_standalone_after_atomic_completion():
+def test_public_start_tracks_standalone_completion_and_reopening_during_core_write(
+    monkeypatch,
+):
+    import os
+
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -338,7 +377,7 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
             "objective": "External task",
             "execution_mode": {"kind": "implementation", "code_changes_allowed": True},
             "allowed_actions": ["read", "write_product"],
-            "allowed_files": ["src/a.php"],
+            "allowed_files": ["src/finalized.php"],
         }
 
         def publish(status):
@@ -347,9 +386,9 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
             )
             staged.replace(source)
 
-        def compete():
+        def compete(objective="claim external path", paths=("src/finalized.php",)):
             return service.start(
-                objective="claim external path",
+                objective=objective,
                 process_id="",
                 security=None,
                 scope_intent={
@@ -358,7 +397,7 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
                         "execution_mode": "read_only",
                         "allowed_actions": ["read"],
                         "allowed_read_files": ["README.md"],
-                        "reservation_paths": ["src/a.php"],
+                        "reservation_paths": list(paths),
                     },
                 },
             )
@@ -366,7 +405,7 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
         publish("in_progress")
         blocked = compete()
         assert blocked.get("reason") == "write_scope_overlap", blocked
-        assert blocked["blocked_paths"] == ["src/a.php"]
+        assert blocked["blocked_paths"] == ["src/finalized.php"]
         assert any(
             row["other_assignment"] == "external-task" for row in blocked["conflicts"]
         )
@@ -376,3 +415,33 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
             admitted["action"] == "created_new"
             and admitted["write_scope_admission"] == "allowed"
         ), admitted
+
+        # The external writer commits B after Core has marked A dirty and before
+        # Core publishes A. Both writes finish before the next admission.
+        core_task = source.parent / (admitted["assignment_id"] + ".yaml")
+        original_replace = os.replace
+        reopened, free = "src/a.php", "src/c.php"
+
+        def interleave(src, dst, *args, **kwargs):
+            if Path(dst) == core_task:
+                task["allowed_files"] = [reopened]
+                publish("in_progress")
+            return original_replace(src, dst, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", interleave)
+            write_yaml_file(
+                core_task, {**yaml.safe_load(core_task.read_bytes()), "note": "updated"}
+            )
+        reopened_result = compete("claim reopened path", (reopened, free))
+        assert reopened_result.get("reason") == "write_scope_overlap", reopened_result
+        assert reopened_result["blocked_paths"] == [reopened]
+        assert any(
+            row["other_assignment"] == "external-task"
+            for row in reopened_result["conflicts"]
+        )
+        independent = compete("claim free path", (free,))
+        assert (
+            independent["action"] == "created_new"
+            and independent["write_scope_admission"] == "allowed"
+        ), independent

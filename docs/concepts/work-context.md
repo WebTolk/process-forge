@@ -117,8 +117,11 @@ An unreadable directory or malformed source blocks migration. Restoring access o
 correcting the source permits an atomic retry. External integrations can atomically
 replace a standalone Assignment file under its original ID and Run. Core detects
 the replacement before the next admission, including completion and reopening.
-For an in-place edit to an already completed Assignment, use the Core writer or
-an explicit `--apply --rebuild-paths` rescan.
+When the assignments directory changes, Core checks its names and external file
+metadata. An unchanged directory takes the indexed active-owner path. A change
+during reconciliation defers admission until the next consistent read.
+Use the Core API for coordinated publication. For an in-place edit to an already
+completed Assignment, use the Core writer or an explicit `--apply --rebuild-paths` rescan.
 
 Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.
