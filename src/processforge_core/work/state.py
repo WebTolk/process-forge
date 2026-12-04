@@ -78,6 +78,8 @@ class WorkStatePolicy:
             action = "work_terminal"
         elif str(run.get("status") or "") == "completed":
             action = "run_completed"
+        elif assignment.get("status") in {"done", "completed"}:
+            action = "work_terminal"
         elif blockers:
             action = "work_blocked"
         elif incomplete:

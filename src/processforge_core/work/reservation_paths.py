@@ -30,17 +30,24 @@ def _glob_tokens(pattern: str) -> list[str]:
     return tokens
 
 
+def _character_key(char: str) -> str:
+    # Shell '?' and bracket classes consume one Unicode character. Full lowercase
+    # mappings can expand a single character (e.g. U+0130), or depend on its neighbours.
+    lower = char.lower()
+    return lower if len(lower) == 1 else char
+
+
 def path_key(path: str) -> str:
     if os.name != "nt":
         return path
     if "[" not in path:
-        return path.lower()
-    return "".join(t if len(t) > 1 else t.lower() for t in _glob_tokens(path))
+        return path.lower() if path.isascii() else "".join(map(_character_key, path))
+    return "".join(t if len(t) > 1 else _character_key(t) for t in _glob_tokens(path))
 
 
 def _native_token_matches(token: str, char: str) -> bool:
     if len(token) == 1:
-        return token == "?" or token.lower() == char.lower()
+        return token == "?" or token == char
     if not (char.isascii() and token.isascii()):
         # Unicode case aliases vary by volume. Keep the reservation conservative.
         return True
@@ -48,8 +55,10 @@ def _native_token_matches(token: str, char: str) -> bool:
 
 
 def native_pattern_matches(name: str, pattern: str) -> bool:
+    # The caller already supplied native keys. fnmatch() would fold the whole
+    # string again on Windows and change the number of characters seen by '?'.
     if os.name != "nt" or "[" not in pattern:
-        return fnmatch.fnmatch(name, pattern)
+        return fnmatch.fnmatchcase(name, pattern)
     # A portable capsule may authorize either spelling of one device file.
     # Folding the pattern itself changes negated classes and character ranges.
     positions = {0}

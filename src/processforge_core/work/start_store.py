@@ -623,14 +623,14 @@ class StartStore:
         matches = ScopeConflictService(self.project, project_reservations=True)
         conflicts = []
         exempt = {predecessor, assignment["id"]}
-        special_index = (
-            session.fetch_one(
-                SqlStatement(
-                    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='start_declared_special'"
-                )
+        layout = session.fetch_one(
+            SqlStatement(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='start_declared_special') AS special_index, "
+                "EXISTS(SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?) AS character_keys",
+                (PATTERN_KEYS.namespace, PATTERN_KEYS.version, PATTERN_KEYS.checksum),
             )
-            is not None
         )
+        assert layout is not None
         # The publication owns the declarations. The active cache is repairable.
         sources = (
             "SELECT owner.assignment_id,p.path,p.path_key FROM start_publications owner "
@@ -640,11 +640,13 @@ class StartStore:
         select = sources + live
         special = (
             sources
-            + (" INDEXED BY start_declared_special" if special_index else "")
+            + (" INDEXED BY start_declared_special" if layout["special_index"] else "")
             + live
         )
         for path in declared_paths(self.project, assignment):
-            if inputs.assignment_has_glob(path):
+            # A pre-upgrade key may differ even for an exact name. Until its
+            # declarations have been rebuilt, compare every live declaration.
+            if inputs.assignment_has_glob(path) or not layout["character_keys"]:
                 query = SqlStatement(select)
             else:
                 query = SqlStatement(

@@ -884,6 +884,50 @@ def test_sql_upgrade_recomputes_existing_read_only_declarations(tmp_path):
     }
 
 
+def test_upgrade_rekeys_historical_declarations_without_losing_their_owner(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from processforge_core.work import start_store
+    from processforge_core.work.start_schema import (
+        ACTIVE_OWNER_INDEX,
+        LEGACY_PATH_INDEX,
+        START_SCHEMA,
+        TERMINAL_SCHEMA,
+    )
+
+    store = make_store(tmp_path)
+    SchemaManager().apply(
+        store.database,
+        (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
+    )
+    owner = plan("older", "src/İ.py")
+    request = plan("next", "src/İ.py")["assignment"]
+    with monkeypatch.context() as patch, store.database.transaction() as session:
+        if os.name == "nt":
+            patch.setattr(start_store, "path_key", str.lower)
+        store._insert(session, owner, True, False)
+        session.execute(
+            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
+        )
+    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
+    store.fence.parent.mkdir(parents=True)
+    store.fence.write_bytes(marker)
+    store.ready_stamp.write_bytes(marker)
+    with store.database.read() as session:
+        if os.name == "nt":
+            with pytest.raises(StartIntentError, match="work_start_paths_invalid"):
+                store.conflicts(session, request, "")
+        else:
+            assert store.conflicts(session, request, "")
+    store.initialize()
+    with store.database.read() as session:
+        assert store.conflicts(session, request, "")[0]["other_assignment"] == "older"
+        assert store.conflicts(session, plan("mask", "src/?.py")["assignment"], "")
+    assert _audit(store, False)["active_paths"] == 1
+
+
 def test_corrupt_declared_path_cannot_authorize_a_second_writer(tmp_path):
     store = make_store(tmp_path)
     store.initialize()
@@ -1000,6 +1044,8 @@ def test_standalone_writer_keeps_its_scope_through_physical_completion():
         ("src/a.php", "src/a.php"),
         ("src/[!A].py", "src/a.py"),
         ("src/a.py", "src/[!A].py"),
+        ("src/[!A].py", "src/İ.py"),
+        ("src/İ.py", "src/[!A].py"),
     ],
 )
 def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction(
@@ -1014,9 +1060,10 @@ def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction(
 
     with fixture() as (workplace, project, initial):
         service = core.process_execution_service(project, str(workplace))
-        assert (
-            service.start(
-                objective="own external resource",
+
+        def request(objective, path):
+            return service.start(
+                objective=objective,
                 process_id="declarative-smoke",
                 security=None,
                 scope_intent={
@@ -1025,12 +1072,18 @@ def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction(
                         "allowed_read_files": ["README.md"],
                         "allowed_actions": ["read"],
                         "execution_mode": "read_only",
-                        "reservation_paths": [reservation],
+                        "reservation_paths": [path],
                     },
                 },
-            )["action"]
-            == "created_new"
-        )
+            )
+
+        owner = request("own external resource", reservation)
+        assert owner["action"] == "created_new"
+        refused = request("competing resource", competing)
+        assert refused["reason"] == "write_scope_overlap" and refused[
+            "blocked_paths"
+        ] == [competing]
+        assert refused["conflicts"][0]["other_assignment"] == owner["assignment_id"]
         store = StartStore.open(project, workplace)
         route = select_execution_storage(project, workplace)
         repo = route.repository
@@ -1251,12 +1304,13 @@ def test_direct_terminal_commands_require_owned_journal_capsule_and_release():
 
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("directory", ["src", ".pf/artifacts"])
+@pytest.mark.parametrize("basename", ["a", "İ"])
 def test_native_bracket_globs_reserve_every_authorized_spelling(
-    tmp_path, reverse, directory
+    tmp_path, reverse, directory, basename
 ):
     store = make_store(tmp_path)
     store.initialize()
-    pattern, filename = f"{directory}/[!A].py", f"{directory}/a.py"
+    pattern, filename = f"{directory}/[!A].py", f"{directory}/{basename}.py"
     first, second = (filename, pattern) if reverse else (pattern, filename)
     owner = plan("first", first)
     store.prepare(owner, "")
@@ -1409,6 +1463,22 @@ def test_work_complete_checks_all_required_workers_and_selectors(monkeypatch):
                 is None
             )
             session.execute(SqlStatement("DELETE FROM execution_current"))
+
+        fence = StartStore.begin_terminal
+
+        def interrupt_after_fences(self, members):
+            fence(self, members)
+            raise StartIntentError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(StartStore, "begin_terminal", interrupt_after_fences)
+            assert service.complete(**finish)["reason"] == "interrupted"
+        assert yaml.safe_load(run_path.read_bytes())["status"] != "completed"
+        for identifier in (task_id, sibling):
+            assert (
+                service.state(run_id=run_id, assignment_id=identifier)["action"]
+                == "work_blocked"
+            )
 
         def interrupt_release(self, assignment):
             raise StartIntentError("interrupted")

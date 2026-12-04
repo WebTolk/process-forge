@@ -897,6 +897,15 @@ class ProcessExecutionService:
                 )
                 if reason:
                     contract_validation = {"status": "blocked", "reason": reason}
+            elif (
+                contract_validation.get("status") != "blocked"
+                and assignment.get("status") in {"done", "completed"}
+                and self._completion_intent_path(str(run["id"])).is_file()
+            ):
+                contract_validation = {
+                    "status": "blocked",
+                    "reason": "completion_recovery_pending",
+                }
         finally:
             trace.__exit__(None, None, None)
         decision = policy.decide(run, assignment, contract_validation, incomplete)
