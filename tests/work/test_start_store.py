@@ -1061,6 +1061,39 @@ def test_legacy_explicit_reservation_preserves_possible_spellings_and_exact_retr
         store.prepare(signed(current), "")
 
 
+def test_legacy_retry_normalizes_each_path_in_a_mixed_scope(tmp_path):
+    import os
+
+    from processforge_core.work.reservation_paths import (
+        explicit_paths,
+        retry_reservation_scope,
+    )
+
+    def request(paths):
+        normalized = explicit_paths(tmp_path, {"reservation_paths": paths})
+        return {"assignment": {"reservation_paths": normalized}}
+
+    original = ["src/[A].py", "src/**/İ.py"]
+    current = request(original)
+    for old_class in ("[A]", "[a]"):
+        stored = ["src/**/i\u0307.py", f"src/{old_class}.py"]
+        retried = retry_reservation_scope(
+            tmp_path, current, original, {"reservation_paths": stored}
+        )
+        assert retried is not None
+        assert retried["assignment"]["reservation_paths"] == (
+            stored if os.name == "nt" else current["assignment"]["reservation_paths"]
+        )
+    changed = ["src/[B].py", "src/**/İ.py"]
+    new_scope = request(changed)
+    assert (
+        retry_reservation_scope(
+            tmp_path, new_scope, changed, {"reservation_paths": stored}
+        )
+        == new_scope
+    )
+
+
 def test_corrupt_declared_path_cannot_authorize_a_second_writer(tmp_path):
     store = make_store(tmp_path)
     store.initialize()

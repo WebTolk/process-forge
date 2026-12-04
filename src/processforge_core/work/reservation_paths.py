@@ -142,8 +142,15 @@ def retry_reservation_scope(
         return scope
     raw = [reservation_path(project, p) for p in raw_paths]
     previous = sorted({p.lower() for p in raw})
+    # The intermediate format tokenized only paths containing a bracket.
+    # Other paths retained repeated stars and used whole-string lowercase.
     bracket_aware = sorted(
-        {"".join(t if len(t) > 1 else t.lower() for t in _glob_tokens(p)) for p in raw}
+        {
+            "".join(t if len(t) > 1 else t.lower() for t in _glob_tokens(path))
+            if "[" in path
+            else path.lower()
+            for path in raw
+        }
     )
     if stored in (previous, bracket_aware):
         return {
