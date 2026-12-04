@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from .work.automation_readiness import AutomationReadinessService
     from .work.boundary_advisory import WorkBoundaryAdvisoryService
     from .work.events import WorkEventPublisher
+    from .work.history_catalog import HistorySnapshot
     from .work.metadata import WorkMetadataReadPass
     from .work.publication import WorkDocumentPublisher
     from .work.record_catalog import WorkRecordCatalogService
@@ -272,7 +273,7 @@ class ProcessExecutionService:
     snapshots: ProjectSnapshotReadPort | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
     output_checks: Callable[[Path, dict[str, Any]], list[Check]] | None = field(

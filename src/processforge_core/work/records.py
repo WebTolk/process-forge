@@ -72,7 +72,7 @@ class YamlWorkRecordReader(_ProjectWorkDocuments):
 
 @dataclass(frozen=True, init=False)
 class CurrentWorkService(_ProjectWorkDocuments):
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
 
@@ -81,7 +81,7 @@ class CurrentWorkService(_ProjectWorkDocuments):
         project_root: Path,
         documents: YamlDocumentReader | None = None,
         *,
-        work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+        work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = None,
     ):
         super().__init__(project_root, documents)
         object.__setattr__(self, "work_metadata", work_metadata)

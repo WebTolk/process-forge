@@ -90,6 +90,60 @@ def test_archive_keeps_originals_and_reads_only_matching_members(tmp_path):
         assert list(snapshot.runs()) == []
 
 
+def test_public_context_shares_migrated_history_with_current_work(monkeypatch):
+    from types import SimpleNamespace
+
+    import processforge as core
+    from pf_runtime import host, mcp_server
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.work.start_store import StartStore
+
+    with fixture() as (workplace, project, started):
+        store = StartStore.open(project, workplace)
+        archive = WorkHistoryCatalog(store.database, store.flow)
+        run = store.flow / "runs" / "archived" / "run.yaml"
+        assignment = store.flow / "assignments" / "archived.yaml"
+        run.parent.mkdir()
+        write_yaml_file(
+            run,
+            {"id": "archived", "status": "completed", "tasks": [{"id": "archived"}]},
+        )
+        write_yaml_file(
+            assignment, {"id": "archived", "run_id": "archived", "status": "done"}
+        )
+        archive.synchronize(rescan=True)
+
+        original_open = Path.open
+
+        def guarded_open(path, *args, **kwargs):
+            assert path not in (run, assignment), f"Archived YAML reopened: {path.name}"
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", guarded_open)
+        for offline in (False, True):
+            if offline:
+                for path in (run, assignment):
+                    path.rename(path.with_suffix(".offline"))
+            result = mcp_server.tool_result(
+                "pf.context",
+                {"project_root": str(project)},
+                workplace,
+                "",
+                SimpleNamespace(host=host, core=core),
+            )
+            [active] = result["work"]["active_work"]
+            current = result["work"]["current"]
+            assert active["run_id"] == current["run"]["id"] == started["run_id"]
+            assert (
+                active["assignment_id"]
+                == current["assignment"]["id"]
+                == started["assignment_id"]
+            )
+            assert current["action"] == "work_incomplete"
+            assert current["stage"]["id"] == "prepare"
+
+
 def test_corrupt_migration_rolls_back_whole_archive_and_retries(tmp_path):
     store, catalog = legacy_history(tmp_path)
     bad = store.flow / "assignments/unrelated.yaml"
@@ -104,7 +158,8 @@ def test_corrupt_migration_rolls_back_whole_archive_and_retries(tmp_path):
             "journal_members",
             "journal_assignments",
         ):
-            assert sql.fetch_one(SqlStatement("SELECT count(*) FROM " + table))[0] == 0
+            count = sql.fetch_one(SqlStatement("SELECT count(*) FROM " + table))
+            assert count is not None and count[0] == 0
     assert not (catalog.root / "ready").exists()
     bad.write_bytes(raw)
     catalog.synchronize()
@@ -225,7 +280,8 @@ def test_failed_directory_enumeration_never_commits_partial_history(
             "journal_members",
             "journal_assignment_files",
         ):
-            assert sql.fetch_one(SqlStatement("SELECT count(*) FROM " + table))[0] == 0
+            count = sql.fetch_one(SqlStatement("SELECT count(*) FROM " + table))
+            assert count is not None and count[0] == 0
     catalog.synchronize()
     assert catalog.status() == {
         "status": "ready",
@@ -501,10 +557,10 @@ def test_public_start_tracks_standalone_completion_and_reopening_during_core_wri
                 launch_token="c" * 32,
             )
         with store.database.read() as sql:
-            assert (
-                sql.fetch_one(SqlStatement("SELECT count(*) FROM execution_current"))[0]
-                == 0
+            count = sql.fetch_one(
+                SqlStatement("SELECT count(*) FROM execution_current")
             )
+            assert count is not None and count[0] == 0
         repeated = compete()
         assert repeated.get("reason") == "write_scope_overlap", repeated
         publish("done")

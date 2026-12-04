@@ -51,7 +51,7 @@ class WorkRecordCatalogService:
     active_run_statuses: Callable[[], Collection[str]] = field(
         repr=False, compare=False
     )
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = field(
         default=None, repr=False, compare=False
     )
     intent_path: Callable[[str], Path] | None = field(
@@ -61,6 +61,17 @@ class WorkRecordCatalogService:
     def records(
         self, *, include_historical: bool, history: HistorySnapshot | None = None
     ) -> list[dict[str, Any]]:
+        from .history_catalog import HistorySnapshot
+
+        source = (
+            self.work_metadata()
+            if history is None and self.work_metadata is not None
+            else None
+        )
+        if isinstance(source, HistorySnapshot):
+            history, metadata = source, None
+        else:
+            metadata = source
         records: list[dict[str, Any]] = []
         reader = self.record_reader()
         if history is not None:
@@ -72,11 +83,6 @@ class WorkRecordCatalogService:
             run_documents, load_assignment = inventory.runs(), inventory.assignment
         else:
             run_documents, load_assignment = reader.runs(), reader.load_assignment
-        metadata = (
-            self.work_metadata()
-            if history is None and self.work_metadata is not None
-            else None
-        )
         full_assignment = load_assignment
         if metadata is not None:
             run_documents, load_assignment = metadata.runs(), metadata.assignment

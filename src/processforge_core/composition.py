@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
@@ -21,7 +21,7 @@ from .work.records import CurrentWorkService, YamlWorkRecordReader
 
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
-    from typing import Collection, Pattern
+    from typing import Collection, Iterator, Pattern
 
     from .agents.process_events import ProcessEventRecorder
     from .common.properties import CoreProperties
@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     )
     from .work.creation_scope import CreationScopeService
     from .work.events import ProcessEventEmitter, WorkEventPublisher
+    from .work.history_catalog import HistorySnapshot
     from .work.material_read import WorkMaterialCapture, WorkMaterialReadService
     from .work.metadata import WorkMetadataReadPass
     from .work.publication import WorkDocumentPublisher
@@ -1170,7 +1171,7 @@ def build_current_work_service(
     project_root: Path,
     *,
     documents: YamlDocumentReader | None = None,
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = None,
 ) -> CurrentWorkService:
     if work_metadata is None:
         if documents is None:
@@ -1185,6 +1186,21 @@ def build_work_metadata_read_pass(project_root: Path) -> WorkMetadataReadPass:
     from .work.metadata import WorkMetadataReadPass
 
     return WorkMetadataReadPass(project_root)
+
+
+@contextmanager
+def project_work_read_pass(
+    project_root: Path,
+) -> Iterator[WorkMetadataReadPass | HistorySnapshot]:
+    """Share one view of Work across both parts of the public context."""
+    from .work.history_catalog import WorkHistoryCatalog
+
+    archive = WorkHistoryCatalog.published(project_root, project_root / ".pf")
+    if archive is None:
+        yield build_work_metadata_read_pass(project_root)
+    else:
+        with archive.snapshot() as snapshot:
+            yield snapshot
 
 
 def build_work_context_read_service(project_root: Path) -> WorkContextReadService:
@@ -1257,7 +1273,7 @@ def build_project_context_service(
     *,
     snapshots: ProjectSnapshotReadPort | None = None,
     metadata: ProjectMetadataReader | None = None,
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = None,
 ) -> ProjectContextService:
     from . import garage
     from .project.context import ProjectContextReaders, ProjectContextService
@@ -1516,7 +1532,7 @@ def build_process_execution_service(
     context: WorkContextReadPort | None = None,
     definitions: ProcessDefinitionReadPort | None = None,
     snapshots: ProjectSnapshotReadPort | None = None,
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = None,
     events: ProcessEventRecorder | None = None,
     summaries: WorkSummaryRenderer | None = None,
 ) -> ProcessExecutionService:
@@ -1932,7 +1948,7 @@ def build_work_record_catalog_service(
     intent_reader: Callable[[], CompletionIntentLookup],
     active_assignment_statuses: Callable[[], Collection[str]],
     active_run_statuses: Callable[[], Collection[str]],
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = None,
     intent_path: Callable[[str], Path] | None = None,
 ) -> WorkRecordCatalogService:
     from .work.record_catalog import WorkRecordCatalogService
