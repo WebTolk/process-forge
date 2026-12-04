@@ -651,6 +651,8 @@ def test_handoff_requires_managed_owner_and_complete_execution_coverage(tmp_path
             SqlStatement("UPDATE execution_state SET active_coverage='unknown'")
         )
     with pytest.raises(StartIntentError, match="worker_quiescence_unknown"):
+        store.prepare(plan("disjoint", "another.txt"), "")
+    with pytest.raises(StartIntentError, match="worker_quiescence_unknown"):
         store.prepare(new, "old")
     with pytest.raises(StartIntentError, match="worker_quiescence_unknown"):
         store.release({**old["assignment"], "status": "done"})

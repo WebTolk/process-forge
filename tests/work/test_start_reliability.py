@@ -958,6 +958,12 @@ def test_sql_start_recovers_after_each_document_and_receipt(case, monkeypatch, t
         ),
     )
     SchemaManager().initialize(db, (EXECUTION_SCHEMA,))
+    with db.transaction() as session:
+        session.execute(
+            SqlStatement(
+                "INSERT INTO execution_state VALUES(1,'fixture',1,'sql','ready','complete',0,1,NULL,NULL)"
+            )
+        )
     store = StartStore(db, case.root, case.flow, "fixture")
     store.initialize()
     case.assignment["allowed_files"] = ["src/file.py"]
