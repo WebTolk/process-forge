@@ -6,6 +6,7 @@ from typing import Any
 from ..configuration import ConfigurationError
 from ..database import DatabaseError
 from ..executions.model import ExecutionError
+from .context_documents import ContextContractInputs
 from .start_intent import (
     StartIntentError,
     intent_path,
@@ -123,6 +124,11 @@ def begin_direct_terminal(
     reason = direct_terminal_reason(run_path)
     if reason:
         raise StartIntentError(reason)
+    validate_terminal_capsule(project, assignment)
+    begin_terminal_members(project, run_path, [assignment])
+
+
+def validate_terminal_capsule(project: Path, assignment: dict[str, Any]) -> None:
     if owns_publication(assignment) or (assignment.get("process_execution") or {}).get(
         "assignment_capsule_checksum"
     ):
@@ -133,23 +139,99 @@ def begin_direct_terminal(
         )
         if result["status"] == "blocked":
             raise StartIntentError(result["reason"])
-    begin_terminal(project, run_path, assignment)
 
 
-def begin_terminal(project: Path, run_path: Path, assignment: dict[str, Any]) -> None:
+_TERMINAL = {"done", "completed", "cancelled", "failed"}
+
+
+def terminal_members(
+    project: Path, run: dict[str, Any], final_assignment: dict[str, Any] | None = None
+) -> list[dict[str, Any]]:
+    """Select the tasks being retired, checking the Run index against task documents."""
+    inputs = ContextContractInputs()
+    members = {final_assignment["id"]: final_assignment} if final_assignment else {}
+    for item in run.get("tasks", []):
+        task_id = item.get("id")
+        if task_id in members:
+            continue
+        if item.get("status") not in _TERMINAL:
+            if item.get("blocking", True) is False:
+                continue
+            raise StartIntentError("blocking_assignment_incomplete")
+        try:
+            path = inputs.assignment_path(project, task_id)
+            task = inputs.load_yaml_document(path)
+        except (OSError, ValueError) as error:
+            raise StartIntentError("run_task_state_inconsistent") from error
+        if (task.get("run_id"), task.get("id"), task.get("status")) != (
+            run["id"],
+            task_id,
+            item["status"],
+        ):
+            raise StartIntentError("run_task_state_inconsistent")
+        members[task_id] = task
+    return list(members.values())
+
+
+def begin_run_terminal(
+    project: Path,
+    run_path: Path,
+    run: dict[str, Any],
+    final_assignment: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    members = terminal_members(project, run, final_assignment)
+    for task in members:
+        if task is not final_assignment:
+            validate_terminal_capsule(project, task)
+    begin_terminal_members(project, run_path, members)
+    return members
+
+
+def _terminal_store(
+    project: Path, run_path: Path, members: list[dict[str, Any]]
+) -> tuple[StartStore | None, bool]:
+    managed = (
+        any(owns_publication(task) for task in members)
+        or (run_path.parent.parent / ".work-start-storage/start-intent.json").exists()
+    )
     try:
         store = StartStore.open(project)
     except StartIntentError as error:
-        if error.code == "storage_migration_required" and not owns_publication(
-            assignment
-        ):
-            return
+        if error.code == "storage_migration_required" and not managed:
+            return None, False
         raise
-    if owns_publication(assignment) or store.fence.exists():
-        if not store.ready():
-            raise StartIntentError("work_start_storage_unavailable")
-        store.initialize()
-    store.begin_terminal(assignment)
+    if managed and not store.ready():
+        raise StartIntentError("work_start_storage_unavailable")
+    return store, managed
+
+
+def begin_terminal_members(
+    project: Path, run_path: Path, members: list[dict[str, Any]]
+) -> None:
+    if members:
+        store, managed = _terminal_store(project, run_path, members)
+        if store:
+            if managed:
+                store.initialize()
+            store.begin_terminal(members)
+
+
+def terminal_run_reason(project: Path, run_path: Path, run: dict[str, Any]) -> str:
+    try:
+        members = terminal_members(project, run)
+        store, managed = _terminal_store(project, run_path, members)
+        return (
+            store.terminal_run_reason(run["id"], members, managed=managed)
+            if store
+            else ""
+        )
+    except (
+        ConfigurationError,
+        DatabaseError,
+        ExecutionError,
+        StartIntentError,
+    ) as error:
+        return error.code
 
 
 def reopen_standalone(project: Path, assignment: dict[str, Any]) -> None:

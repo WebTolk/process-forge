@@ -264,6 +264,18 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
                 SqlStatement("UPDATE execution_state SET active_coverage='complete'")
             )
         assert cancellation.cancel_work(**cancel)["action"] == "cancelled"
+        for command, selector, identifier in [
+            ("task-complete", "--task", free["assignment_id"]),
+            ("run-complete", "--run", free["run_id"]),
+        ]:
+            args = [command, "--project-root", str(project), selector, identifier]
+            if command == "task-complete":
+                args.extend(["--summary", "must preserve cancellation"])
+            refusal = core.native_action_result(args)
+            assert refusal.exit_code != 0 and "work_is_terminal" in refusal.output, (
+                refusal
+            )
+        assert cancellation.cancel_work(**cancel)["already_applied"]
         for artifact, gate in [
             ("brief", "prepare-ready"),
             ("change", "build-ready"),
@@ -982,7 +994,17 @@ def test_standalone_writer_keeps_its_scope_through_physical_completion():
                 )
 
 
-def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction():
+@pytest.mark.parametrize(
+    ("reservation", "competing"),
+    [
+        ("src/a.php", "src/a.php"),
+        ("src/[!A].py", "src/a.py"),
+        ("src/a.py", "src/[!A].py"),
+    ],
+)
+def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction(
+    reservation, competing
+):
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -1003,7 +1025,7 @@ def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction():
                         "allowed_read_files": ["README.md"],
                         "allowed_actions": ["read"],
                         "execution_mode": "read_only",
-                        "reservation_paths": ["src/a.php"],
+                        "reservation_paths": [reservation],
                     },
                 },
             )["action"]
@@ -1016,7 +1038,7 @@ def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction():
         generation = repo.readiness().generation
         assert generation is not None
         run_id = initial["run_id"]
-        for name, path in [("conflicting", "src/a.php"), ("free", "src/b.php")]:
+        for name, path in [("conflicting", competing), ("free", "src/b.php")]:
             task = {
                 "id": name,
                 "run_id": run_id,
@@ -1225,3 +1247,187 @@ def test_direct_terminal_commands_require_owned_journal_capsule_and_release():
         core.command_run_complete(Namespace(project_root=project, run=run_id))
         assert "run.completed" in event_types(project)
         assert _audit(store, False)["active_paths"] == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("directory", ["src", ".pf/artifacts"])
+def test_native_bracket_globs_reserve_every_authorized_spelling(
+    tmp_path, reverse, directory
+):
+    store = make_store(tmp_path)
+    store.initialize()
+    pattern, filename = f"{directory}/[!A].py", f"{directory}/a.py"
+    first, second = (filename, pattern) if reverse else (pattern, filename)
+    owner = plan("first", first)
+    store.prepare(owner, "")
+    store.finish(owner)
+    with pytest.raises(ScopeOverlap):
+        store.prepare(plan("second", second), "")
+    store.release({**owner["assignment"], "status": "done"})
+    store.prepare(plan("digits", f"{directory}/[0-3].txt"), "")
+    store.prepare(plan("eight", f"{directory}/8.txt"), "")
+
+
+def test_repeat_admission_observes_physical_writers_and_native_failures():
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    with fixture() as (workplace, project, initial):
+        service = core.process_execution_service(project, str(workplace))
+        store = StartStore.open(project, workplace)
+
+        def start():
+            return service.start(
+                objective="repeat reservation",
+                process_id="declarative-smoke",
+                security=None,
+                scope_intent={
+                    "schema_version": 1,
+                    "assignment": {
+                        "reservation_paths": ["src/a.php"],
+                        "allowed_actions": ["read"],
+                        "allowed_read_files": ["README.md"],
+                        "execution_mode": "read_only",
+                    },
+                },
+            )
+
+        owner = start()
+        assert owner["write_scope_admission"] == "allowed"
+        assert start()["write_scope_admission"] == "allowed"
+        other = {
+            "id": "legacy",
+            "run_id": initial["run_id"],
+            "status": "done",
+            "allowed_files": ["src/a.php"],
+        }
+        (store.flow / "assignments/legacy.yaml").write_text(yaml.safe_dump(other))
+        register_worker(store, other["run_id"], other["id"])
+        rejected = start()
+        assert (
+            rejected["blocked_paths"] == ["src/a.php"]
+            and rejected["conflicts"][0]["other_assignment"] == "legacy"
+        )
+        with store.database.transaction() as session:
+            session.execute(SqlStatement("DELETE FROM execution_current"))
+            session.execute(
+                SqlStatement("UPDATE execution_state SET active_coverage='unknown'")
+            )
+        for args in [
+            [
+                "task-create",
+                "--run",
+                initial["run_id"],
+                "--id",
+                "future",
+                "--title",
+                "future",
+                "--process",
+                "declarative-smoke",
+                "--execution-mode",
+                "implementation",
+                "--allowed-file",
+                "src/free.php",
+                "--apply",
+            ],
+            ["task-start", "--task", "legacy"],
+        ]:
+            result = core.native_action_result([*args, "--project-root", str(project)])
+            assert (
+                result.exit_code == 1 and "worker_quiescence_unknown" in result.output
+            ), result
+        assert not (store.flow / "assignments/future.yaml").exists()
+        assert (
+            yaml.safe_load((store.flow / "assignments/legacy.yaml").read_bytes())
+            == other
+        )
+
+
+def test_work_complete_checks_all_required_workers_and_selectors(monkeypatch):
+    import processforge as core
+    from process_execution_smoke_support import (
+        cli,
+        event_types,
+        fixture,
+        stage_evidence,
+    )
+
+    from processforge_core.process_execution import ProcessExecutionService
+
+    with fixture() as (workplace, project, initial):
+        service = core.process_execution_service(project, str(workplace))
+        assert isinstance(service, ProcessExecutionService)
+        store = StartStore.open(project, workplace)
+        run_id, task_id = initial["run_id"], initial["assignment_id"]
+        selected = dict(run_id=run_id, assignment_id=task_id)
+        for artifact, gate in [("brief", "prepare-ready"), ("change", "build-ready")]:
+            assert (
+                service.transition(
+                    **selected,
+                    outcome="completed",
+                    evidence=stage_evidence(artifact, gate),
+                )["action"]
+                == "stage_transitioned"
+            )
+        sibling = "required-sibling"
+        cli(
+            "task-create",
+            "--project-root",
+            str(project),
+            "--run",
+            run_id,
+            "--id",
+            sibling,
+            "--title",
+            sibling,
+            "--process",
+            "declarative-smoke",
+            "--apply",
+        )
+        # A previous release could record 'done' while its worker was still current.
+        task_path = store.flow / "assignments" / (sibling + ".yaml")
+        task = yaml.safe_load(task_path.read_bytes())
+        task["status"] = "done"
+        task_path.write_text(yaml.safe_dump(task))
+        run_path = store.flow / "runs" / run_id / "run.yaml"
+        run = yaml.safe_load(run_path.read_bytes())
+        next(t for t in run["tasks"] if t["id"] == sibling).update(
+            status="done", blocking=True
+        )
+        run_path.write_text(yaml.safe_dump(run))
+        register_worker(store, run_id, sibling)
+        finish = dict(**selected, evidence=stage_evidence("report", "verify-ready"))
+        assert service.complete(**finish)["reason"] == "worker_not_quiescent"
+        assert yaml.safe_load(run_path.read_bytes())["status"] != "completed"
+        with store.database.transaction() as session:
+            assert (
+                session.fetch_one(
+                    SqlStatement(
+                        "SELECT 1 FROM start_terminal_fences WHERE run_id=?", (run_id,)
+                    )
+                )
+                is None
+            )
+            session.execute(SqlStatement("DELETE FROM execution_current"))
+
+        def interrupt_release(self, assignment):
+            raise StartIntentError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(StartStore, "release", interrupt_release)
+            assert service.complete(**finish)["reason"] == "interrupted"
+        for identifier in (task_id, sibling):
+            state = service.state(run_id=run_id, assignment_id=identifier)
+            assert (
+                state["action"] == "work_blocked"
+                and state["context"]["validation"]["reason"]
+                == "work_terminal_release_pending"
+            ), state
+        assert "run.completed" not in event_types(project)
+        assert service.complete(**finish)["action"] == "run_completed"
+        for identifier in (task_id, sibling):
+            assert (
+                service.state(run_id=run_id, assignment_id=identifier)["action"]
+                == "run_completed"
+            )
+        assert event_types(project).count("run.completed") == 1

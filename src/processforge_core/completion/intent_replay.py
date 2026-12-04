@@ -36,10 +36,11 @@ class CompletionIntentReplayService:
         final_run = copy.deepcopy(final["run"])
         transition = intent.get("transition")
         if transition is None:
-            from ..work.start_boundaries import begin_terminal
+            from ..work.start_boundaries import begin_run_terminal
 
-            begin_terminal(
-                self.flow_root().parent, self.run_path(run_id), final_assignment
+            project = self.flow_root().parent
+            members = begin_run_terminal(
+                project, self.run_path(run_id), final_run, final_assignment
             )
         self.atomic_yaml(self.assignment_path(assignment_id), final_assignment)
         self.atomic_yaml(self.run_path(run_id), final_run)
@@ -59,9 +60,8 @@ class CompletionIntentReplayService:
         if transition is None:
             from ..work.start_boundaries import release_paths
 
-            release_paths(
-                self.flow_root().parent, self.run_path(run_id), final_assignment
-            )
+            for task in members:
+                release_paths(project, self.run_path(run_id), task)
         result_state = self.state(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )

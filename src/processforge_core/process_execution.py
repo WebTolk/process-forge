@@ -455,15 +455,11 @@ class ProcessExecutionService:
             )
         duplicate = self._find_by_objective(objective)
         if duplicate.get("active"):
+            path = self._assignment_path(str(duplicate["active"]["assignment_id"]))
+            active = self.core.load_yaml_document(path)
             if scope_intent is not None:
-                active = self.core.load_yaml_document(
-                    self._assignment_path(
-                        str(duplicate["active"].get("assignment_id") or "")
-                    )
-                )
                 try:
                     desired = self._with_creation_scope(active, scope_intent)
-                    path = self._assignment_path(str(active["id"]))
                     if assignment_intent(
                         self.project_root, path, active, self.core
                     ) != assignment_intent(self.project_root, path, desired, self.core):
@@ -474,11 +470,6 @@ class ProcessExecutionService:
                 except ContextContractError as exc:
                     return self._blocked(exc.code, **exc.details)
             if security is not None:
-                active = self.core.load_yaml_document(
-                    self._assignment_path(
-                        str(duplicate["active"].get("assignment_id") or "")
-                    )
-                )
                 if (
                     active.get("egress") != security["egress"]
                     or sorted(active.get("allowed_read_files") or [])
@@ -501,16 +492,29 @@ class ProcessExecutionService:
                 return self._blocked(
                     "work_write_scope_released", remediation="revise_task_scope"
                 )
+            admitted = state.get("context", {}).get("validation", {}).get(
+                "status"
+            ) == "valid" and state.get("action") in {"work_ready", "work_incomplete"}
+            if admitted:
+                from .work.start_boundaries import direct_terminal_reason
+
+                pending_terminal = direct_terminal_reason(
+                    self._run_path(str(active["run_id"]))
+                )
+                if pending_terminal:
+                    return self._blocked(pending_terminal)
+                overlap = self.core.validate_assignment_scope_overlaps(
+                    self.project_root, active, assignment_path=path
+                )
+                if overlap["status"] != "pass":
+                    return self._blocked(
+                        "write_scope_overlap", **conflict_details(overlap["conflicts"])
+                    )
             return {
                 "schema_version": 1,
                 "kind": "pf.work.start",
                 "action": "continue_existing",
-                **(
-                    {"write_scope_admission": "allowed"}
-                    if state.get("context", {}).get("validation", {}).get("status")
-                    == "valid"
-                    else {}
-                ),
+                **({"write_scope_admission": "allowed"} if admitted else {}),
                 "project": state.get("project", {}),
                 "run_id": state.get("run", {}).get("id"),
                 "assignment_id": state.get("assignment", {}).get("id"),
@@ -882,6 +886,17 @@ class ProcessExecutionService:
         trace.__enter__()
         try:
             contract_validation = self._contract_validation(assignment)
+            if (
+                run.get("status") in TERMINAL_RUN_STATUSES
+                and contract_validation.get("status") != "blocked"
+            ):
+                from .work.start_boundaries import terminal_run_reason
+
+                reason = terminal_run_reason(
+                    self.project_root, self._run_path(str(run["id"])), run
+                )
+                if reason:
+                    contract_validation = {"status": "blocked", "reason": reason}
         finally:
             trace.__exit__(None, None, None)
         decision = policy.decide(run, assignment, contract_validation, incomplete)

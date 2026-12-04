@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .context_documents import ContextContractInputs
-from .reservation_paths import path_key
+from .reservation_paths import native_pattern_matches, path_key
 
 
 @dataclass
@@ -41,6 +41,9 @@ class ScopeConflictService:
         return self._pairs[pair]
 
     def _overlap(self, left: str, right: str) -> tuple[bool, str]:
+        matches = (
+            native_pattern_matches if self.project_reservations else fnmatch.fnmatch
+        )
         left_glob = any(char in left for char in "*?[")
         right_glob = any(char in right for char in "*?[")
         if (
@@ -65,14 +68,14 @@ class ScopeConflictService:
                 return possible, "possible_glob_overlap" if possible else ""
             if left_glob or right_glob:
                 reason = "glob_matches_file" if left_glob else "file_matches_glob"
-                return outside_glob and fnmatch.fnmatch(inside_name, outside), reason
+                return outside_glob and matches(inside_name, outside), reason
             return False, "same_file"
         if not left_glob and not right_glob:
             return left == right, "same_file"
         if left_glob and not right_glob:
-            return fnmatch.fnmatch(right, left), "glob_matches_file"
+            return matches(right, left), "glob_matches_file"
         if right_glob and not left_glob:
-            return fnmatch.fnmatch(left, right), "file_matches_glob"
+            return matches(left, right), "file_matches_glob"
         if left == right:
             return True, "same_glob"
         left_prefix = re.split(r"[*?\[]", left, maxsplit=1)[0]

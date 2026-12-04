@@ -25,6 +25,7 @@ from .start_intent import (
 from .start_schema import (
     ACTIVE_OWNER_INDEX,
     LEGACY_PATH_INDEX,
+    PATTERN_KEYS,
     SPECIAL_DECLARATION,
     START_SCHEMA,
     TERMINAL_SCHEMA,
@@ -170,7 +171,12 @@ class StartStore:
                     self.ready_stamp.unlink()
             if not self.ready_stamp.exists():
                 self._publish_marker(self.ready_stamp, marker)
-            indexes = (LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA)
+            indexes = (
+                LEGACY_PATH_INDEX,
+                ACTIVE_OWNER_INDEX,
+                TERMINAL_SCHEMA,
+                PATTERN_KEYS,
+            )
             if any(
                 (i.namespace, i.version, i.checksum) not in status.versions
                 for i in indexes
@@ -198,7 +204,13 @@ class StartStore:
             raise StartIntentError("work_start_storage_unavailable")
         SchemaManager().apply(
             self.database,
-            (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
+            (
+                START_SCHEMA,
+                LEGACY_PATH_INDEX,
+                ACTIVE_OWNER_INDEX,
+                TERMINAL_SCHEMA,
+                PATTERN_KEYS,
+            ),
         )
         with self.database.transaction() as session:
             if (
@@ -681,11 +693,34 @@ class StartStore:
             if result.affected_rows != 1:
                 raise StartIntentError("work_start_concurrent_change")
 
-    def begin_terminal(self, assignment: dict[str, Any]) -> None:
-        """Prove quiescence and prevent late launches before visible terminal effects."""
+    def terminal_run_reason(
+        self, run_id: str, members: list[dict[str, Any]], *, managed: bool
+    ) -> str:
+        with self.database.read() as session:
+            if managed:
+                row = session.fetch_one(
+                    SqlStatement(
+                        "SELECT assignment_id,applied,released FROM start_publications WHERE run_id=?",
+                        (run_id,),
+                    )
+                )
+                if row is not None and row["assignment_id"] in {
+                    m["id"] for m in members
+                }:
+                    if not row["applied"] or not row["released"]:
+                        return "work_terminal_release_pending"
+                elif row is None and any(owns_publication(m) for m in members):
+                    return "work_start_intent_invalid"
+            for task in members:
+                self._require_quiescent(session, run_id, task["id"])
+        return ""
+
+    def begin_terminal(self, members: list[dict[str, Any]]) -> None:
+        """Fence every retiring worker in one transaction before publishing terminal effects."""
         SchemaManager().apply(self.database, (TERMINAL_SCHEMA,))
         with self.database.transaction() as session:
-            self._fence_terminal(session, assignment)
+            for task in members:
+                self._fence_terminal(session, task)
 
     def _fence_terminal(
         self, session: SqlSession, assignment: dict[str, Any], *, handoff: bool = False
@@ -715,8 +750,6 @@ class StartStore:
         if published is not None:
             if not published["applied"] or published["capsule_checksum"] != checksum:
                 raise StartIntentError("work_start_concurrent_change")
-            if published["released"]:
-                return
         elif owns_publication(assignment):
             raise StartIntentError("work_start_concurrent_change")
         self._require_quiescent(session, run_id, task_id)

@@ -103,11 +103,19 @@ class CancellationReplayService:
             current = self.record_loader()(target)
             if current not in (previous, after):
                 raise self.error()("cancellation_concurrent_change")
-        from .start_boundaries import begin_terminal, release_paths
-
-        begin_terminal(
-            self.project_root(), self.work()._run_path(run["id"]), assignment
+        from .start_boundaries import (
+            begin_run_terminal,
+            begin_terminal_members,
+            release_paths,
         )
+
+        project = self.project_root()
+        run_path = self.work()._run_path(run["id"])
+        if run["status"] == "cancelled":
+            members = begin_run_terminal(project, run_path, run, assignment)
+        else:
+            members = [assignment]
+            begin_terminal_members(project, run_path, members)
         for target, after in (
             (self.work()._assignment_path(assignment["id"]), assignment),
             (self.work()._run_path(run["id"]), run),
@@ -115,7 +123,8 @@ class CancellationReplayService:
             if self.record_loader()(target) != after:
                 self.work()._atomic_yaml(target, after)
         self.work()._write_task_index(run)
-        release_paths(self.project_root(), self.work()._run_path(run["id"]), assignment)
+        for task in members:
+            release_paths(project, run_path, task)
         events = ["task.cancelled"] + (
             ["run.cancelled"] if run["status"] == "cancelled" else []
         )

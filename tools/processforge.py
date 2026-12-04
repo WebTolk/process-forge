@@ -14832,6 +14832,8 @@ def command_run_complete(args: argparse.Namespace) -> int:
 def _command_run_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
+    if run.get("status") in {"cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     run_id = str(run.get("id", safe_id(args.run, "run")))
     tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
     incomplete = [str(item.get("id")) for item in tasks if item.get("blocking", True) is not False and str(item.get("status")) != "done"]
@@ -14841,28 +14843,19 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
         print(f"DRY-RUN: would complete run {run_id}")
         return 0
     from processforge_core.work.start_boundaries import (
-        begin_direct_terminal,
+        begin_run_terminal,
         release_paths,
     )
     from processforge_core.work.start_intent import StartIntentError
 
     require_work_document_mutation(project_root, run_id)
     run_path = _work_paths.run_document(project_root, run_id)
-    for member in tasks:
-        if member.get("status") in {"done", "completed", "cancelled", "failed"}:
-            assignment = _worker_assignment_service.load(project_root, member["id"])
-            if assignment.get("run_id") != run_id or assignment.get("status") not in {
-                "done",
-                "completed",
-                "cancelled",
-                "failed",
-            }:
-                raise SystemExit("FAIL: run task state is inconsistent")
-            try:
-                begin_direct_terminal(project_root, run_path, assignment)
-                release_paths(project_root, run_path, assignment)
-            except StartIntentError as error:
-                raise SystemExit("FAIL: " + error.code) from error
+    try:
+        members = begin_run_terminal(project_root, run_path, run)
+        for task in members:
+            release_paths(project_root, run_path, task)
+    except StartIntentError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     run["status"] = "completed"
     emitted = run.setdefault("events", {}).setdefault("emitted", []) if isinstance(run.setdefault("events", {}), dict) else []
     if isinstance(emitted, list) and "run.completed" not in emitted:
@@ -14894,6 +14887,8 @@ def command_task_create(args: argparse.Namespace) -> int:
 def _command_task_create_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
+    if run.get("status") in {"completed", "cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     run_id = str(run.get("id", safe_id(args.run, "run")))
     task_id = safe_id(args.id, "task")
     process_id = safe_id(args.process, "task")
@@ -15080,6 +15075,11 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
 
     standalone = not owns_publication(task)
     run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+    require_work_document_mutation(project_root, str(task["run_id"]), task_id)
+    if task.get("status") in {"cancelled", "failed"} or load_run(
+        project_root, task["run_id"]
+    ).get("status") in {"completed", "cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     reason = check_publication(
         project_root,
         run_path,
@@ -15119,6 +15119,10 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
+    if task.get("status") in {"cancelled", "failed"} or load_run(
+        project_root, task["run_id"]
+    ).get("status") in {"cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     if getattr(args, "dry_run", False):
         command_output(args).write(f"DRY-RUN: would complete task {task_id}")
         return 0
@@ -19488,6 +19492,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
     from processforge_core.maintenance.contracts import MaintenanceError
     from processforge_core.maintenance.package_publication import PackageUnavailable
     from processforge_core.resources.index_maintenance import IndexMaintenanceError
+    from processforge_core.work.start_intent import StartIntentError
 
     try:
         return CliApplication(
@@ -19495,7 +19500,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
             project_id_resolver=project_id,
             entry_file=__file__,
         ).run(argv, output=output)
-    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable) as error:
+    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable, StartIntentError) as error:
         (output or CommandOutput(sys.stdout)).write(f"FAIL: {error.code}")
         return 1
     except OSError as error:

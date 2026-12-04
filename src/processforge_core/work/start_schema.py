@@ -97,3 +97,6 @@ TERMINAL_SCHEMA = _schema(
         BEGIN SELECT RAISE(ABORT,'Work has begun terminal publication'); END""",
     ),
 )
+
+# Register the one-time rebuild of derived Windows pattern keys from signed intents.
+PATTERN_KEYS = _schema("work_start_pattern_keys", ())

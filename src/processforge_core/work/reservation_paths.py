@@ -12,8 +12,59 @@ from .context_documents import ContextContractInputs
 from .permissions import ARTIFACT_ROOT
 
 
+def _glob_tokens(pattern: str) -> list[str]:
+    """Split shell patterns using the same bracket rules as fnmatch."""
+    tokens: list[str] = []
+    index = 0
+    while index < len(pattern):
+        end = index + 1
+        if pattern[index] == "[":
+            start = end + int(pattern[end : end + 1] == "!")
+            start += int(pattern[start : start + 1] == "]")
+            closing = pattern.find("]", start)
+            if closing >= 0:
+                end = closing + 1
+        if pattern[index] != "*" or not tokens or tokens[-1] != "*":
+            tokens.append(pattern[index:end])
+        index = end
+    return tokens
+
+
 def path_key(path: str) -> str:
-    return path.lower() if os.name == "nt" else path
+    if os.name != "nt":
+        return path
+    if "[" not in path:
+        return path.lower()
+    return "".join(t if len(t) > 1 else t.lower() for t in _glob_tokens(path))
+
+
+def _native_token_matches(token: str, char: str) -> bool:
+    if len(token) == 1:
+        return token == "?" or token.lower() == char.lower()
+    if not (char.isascii() and token.isascii()):
+        # Unicode case aliases vary by volume. Keep the reservation conservative.
+        return True
+    return any(fnmatch.fnmatchcase(c, token) for c in (char.lower(), char.upper()))
+
+
+def native_pattern_matches(name: str, pattern: str) -> bool:
+    if os.name != "nt" or "[" not in pattern:
+        return fnmatch.fnmatch(name, pattern)
+    # A portable capsule may authorize either spelling of one device file.
+    # Folding the pattern itself changes negated classes and character ranges.
+    positions = {0}
+    for token in _glob_tokens(pattern):
+        if not positions:
+            return False
+        if token == "*":
+            positions = set(range(min(positions), len(name) + 1))
+            continue
+        positions = {
+            i + 1
+            for i in positions
+            if i < len(name) and _native_token_matches(token, name[i])
+        }
+    return len(name) in positions
 
 
 def reservation_path(project: Path, raw: str) -> str:
@@ -67,7 +118,7 @@ def _artifact_paths(pattern: str) -> list[str]:
         return []
     # Consume the fixed prefix with fnmatch tokens. A star can consume a
     # character or leave it to the next token, including across path separators.
-    tokens = re.findall(r"\[(?:!?(?:\])?[^\]]+)\]|\*+|.", pattern, re.DOTALL)
+    tokens = _glob_tokens(pattern)
     positions = {0}
     for char in ARTIFACT_ROOT:
         following = set()
