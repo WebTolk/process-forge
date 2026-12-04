@@ -65,8 +65,8 @@ class WorkCompletionRequestService:
             return self.blocked_result()(str(exc))
         if selected:
             run, assignment = selected
-            pending, _error = self.intent_reader()(run, assignment)
-            if pending is not None:
+            pending, error = self.intent_reader()(run, assignment)
+            if pending is not None or error:
                 # A committed intent is authoritative; retain the original retry path.
                 return self.transition()(outcome=outcome, evidence=evidence, notes=notes, run_id=run_id, assignment_id=assignment_id, session_id=session_id)
         readiness = self.completion_readiness()(run_id=run_id, assignment_id=assignment_id, session_id=session_id)

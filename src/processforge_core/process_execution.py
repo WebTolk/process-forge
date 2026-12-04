@@ -982,23 +982,26 @@ class ProcessExecutionService:
             ):
                 if not pending_cancel.with_suffix(".applied.json").is_file():
                     return self._blocked("cancellation_recovery_pending")
-            contract_validation = self._contract_validation(assignment)
-            if contract_validation.get("status") == "blocked":
-                return self._blocked(
-                    contract_validation.get("reason") or "execution_contract_invalid",
-                    remediation="create_successor_work",
-                )
             pending_intent, intent_error = self._load_completion_intent(run, assignment)
-            if pending_intent is not None:
-                return self._replay_completion_intent(
-                    pending_intent, session_id=session_id
-                )
             if intent_error:
                 return self._blocked(
                     "completion_intent_invalid",
                     run_id=run.get("id"),
                     assignment_id=assignment.get("id"),
                     detail=intent_error,
+                )
+            contract_validation = self._contract_validation(assignment)
+            reason = contract_validation.get("reason") or "execution_contract_invalid"
+            terminal_replay = (
+                pending_intent is not None
+                and pending_intent.get("transition") is None
+                and reason == "work_terminal_release_pending"
+            )
+            if contract_validation.get("status") == "blocked" and not terminal_replay:
+                return self._blocked(reason, remediation="create_successor_work")
+            if pending_intent is not None:
+                return self._replay_completion_intent(
+                    pending_intent, session_id=session_id
                 )
             if (
                 str(run.get("status") or "") in TERMINAL_RUN_STATUSES

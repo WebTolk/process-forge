@@ -951,6 +951,7 @@ def validate_execution_contract(
             or identity["context_id"] != capsule.get("capsule", {}).get("id")
         ):
             raise ContextContractError("work_context_mismatch")
+        pending_start = ""
         if identity["kind"] == "work":
             run = _assignment_run(project, metadata, core)
             if not _run_matches(run, metadata):
@@ -965,7 +966,9 @@ def validate_execution_contract(
                 executing=require_ready,
                 allow_released=allow_released,
             )
-            if pending_start:
+            if pending_start and (
+                require_ready or pending_start != "work_terminal_release_pending"
+            ):
                 raise ContextContractError(pending_start)
             run_pin = run.get("process_execution") or {}
             if run_pin and contract["process"] != {
@@ -1065,6 +1068,10 @@ def validate_execution_contract(
             ]
             if missing:
                 raise ContextContractError("capability_missing", capabilities=missing)
+        # A terminal replay may consume its own fence only after the entire
+        # immutable contract has passed validation.
+        if pending_start:
+            raise ContextContractError(pending_start)
         return {
             "status": "valid",
             "contract_version": contract["contract_version"],

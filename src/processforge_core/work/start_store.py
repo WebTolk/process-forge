@@ -318,6 +318,15 @@ class StartStore:
                 )
             )
             managed = row is not None and row["assignment_id"] == assignment.get("id")
+            if (
+                managed
+                and row is not None
+                and row["capsule_checksum"]
+                != (assignment.get("process_execution") or {}).get(
+                    "assignment_capsule_checksum"
+                )
+            ):
+                return "work_start_intent_invalid"
             if active and self._has_terminal_fences(session):
                 fence = session.fetch_one(
                     SqlStatement(
@@ -335,10 +344,6 @@ class StartStore:
                 if owns_publication(assignment):
                     return "work_start_intent_invalid"
                 return "" if row["applied"] else "work_start_publication_pending"
-            if row["capsule_checksum"] != (
-                assignment.get("process_execution") or {}
-            ).get("assignment_capsule_checksum"):
-                return "work_start_intent_invalid"
             if (
                 terminal_view
                 and assignment.get("status")
