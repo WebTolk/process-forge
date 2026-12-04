@@ -350,6 +350,8 @@ def test_public_start_releases_external_standalone_after_atomic_completion():
         def compete():
             return service.start(
                 objective="claim external path",
+                process_id="",
+                security=None,
                 scope_intent={
                     "schema_version": 1,
                     "assignment": {
