@@ -25,6 +25,7 @@ from ..configuration.parameters import ParameterMergePolicy
 from ..project.capability_registry import CapabilityRegistryReader
 from ..project.readiness import ProjectContextReadinessPolicy
 from .context_documents import ContextContractInputs
+from .permissions import ARTIFACT_ROOT
 
 CONTRACT_VERSION = 1
 SOURCE_LIMITS = {
@@ -428,7 +429,7 @@ def scope_allows(scope: dict[str, Any], path: str, action: str) -> bool:
         if action == "read"
         else scope.get("allowed_files", [])
     )
-    if action == "write_artifact" and not path.startswith(".pf/artifacts/"):
+    if action == "write_artifact" and not path.startswith(ARTIFACT_ROOT):
         return False
     return any(fnmatch.fnmatchcase(path, item) for item in patterns)
 

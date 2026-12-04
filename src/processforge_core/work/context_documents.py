@@ -77,7 +77,7 @@ class ContextContractInputs:
         text = self.normalize_assignment_path(value)
         return text.lower() if os.name == "nt" else text
 
-    def assignment_write_values(self, metadata: dict[str, Any]) -> Iterator[Any]:
+    def write_actions(self, metadata: dict[str, Any]) -> set[str]:
         from .context import effective_actions, effective_mode
 
         mode = effective_mode(
@@ -87,7 +87,10 @@ class ContextContractInputs:
             metadata.get("allowed_files") or metadata.get("allowed_globs")
         )
         actions, _ = effective_actions(metadata, mode, has_grants)
-        if not {"write_artifact", "write_product"}.intersection(actions):
+        return {"write_artifact", "write_product"}.intersection(actions)
+
+    def assignment_write_values(self, metadata: dict[str, Any]) -> Iterator[Any]:
+        if not self.write_actions(metadata):
             return
         ownership = metadata.get("ownership")
         owner = ownership if isinstance(ownership, dict) else {}

@@ -83,3 +83,17 @@ ACTIVE_OWNER_INDEX = _schema(
         f"CREATE INDEX start_declared_special ON start_declared_paths(run_id,path_key) WHERE {SPECIAL_DECLARATION}",
     ),
 )
+
+TERMINAL_SCHEMA = _schema(
+    "work_start_terminal",
+    (
+        """CREATE TABLE start_terminal_fences(
+            run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, capsule_checksum TEXT NOT NULL,
+            handoff INTEGER NOT NULL CHECK(handoff IN (0,1)),
+            PRIMARY KEY(run_id,assignment_id)
+        ) WITHOUT ROWID""",
+        """CREATE TRIGGER start_retired_execution BEFORE INSERT ON execution_current
+        WHEN EXISTS(SELECT 1 FROM start_terminal_fences WHERE run_id=NEW.run_id AND assignment_id=NEW.task_id)
+        BEGIN SELECT RAISE(ABORT,'Work has begun terminal publication'); END""",
+    ),
+)

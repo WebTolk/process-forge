@@ -21,10 +21,12 @@ from ..database import (
     DatabaseIdentity,
     DatabaseTarget,
     SchemaManager,
+    SqlStatement,
 )
+from ..database.contracts import SqlSession
 from ..project.configuration_inputs import ProjectConfigurationReader
 from ..project.metadata import ProjectMetadataReader
-from .model import ExecutionError
+from .model import ExecutionError, ExecutionRecord
 from .schema import EXECUTION_SCHEMA
 from .sqlite_repository import SQLiteExecutionRepository
 
@@ -75,6 +77,34 @@ class ExecutionStorage:
 
     authority: str
     repository: SQLiteExecutionRepository | None = None
+
+
+class _ProjectExecutionRepository(SQLiteExecutionRepository):
+    """Check project write reservations when an attempt first becomes current."""
+
+    def __init__(
+        self, database: Database, project_id: str, project: Path, flow: Path
+    ) -> None:
+        super().__init__(database, project_id)
+        self._project = project
+        self._flow = flow
+
+    def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:
+        if record.phase == "starting":
+            from ..work.start_store import StartStore
+
+            key = record.key
+            current = session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=? AND attempt=?",
+                    (key.project_id, key.run_id, key.task_id, key.attempt),
+                )
+            )
+            if current is None:
+                StartStore(
+                    self.database, self._project, self._flow, self.project_id
+                ).admit_execution(session, key.run_id, key.task_id)
+        return super()._save(session, record)
 
 
 def _execution_profile(config: DatabaseConfig | None) -> tuple[str, str, int]:
@@ -197,7 +227,8 @@ def select_execution_storage(
         ):
             raise ExecutionError("execution_storage_not_ready")
         return ExecutionStorage("legacy")
-    repository = SQLiteExecutionRepository(database, project_id)
+
+    repository = _ProjectExecutionRepository(database, project_id, project_root, flow)
     # A deadline-bounded guard calls current directly: it validates namespace,
     # singleton and current rows in one SQL snapshot, without redundant inspect.
     if deadline is None:

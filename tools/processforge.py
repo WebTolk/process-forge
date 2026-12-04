@@ -6480,6 +6480,8 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         raise SystemExit("FAIL: project context snapshot is not fresh: " + (", ".join(reasons) if reasons else status))
     assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
     capsule_path = locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{assn_id}.capsule.yaml"
+    run_id = safe_id(str(metadata.get("run_id") or "run"), "run")
+    require_work_document_mutation(project_root, run_id, assn_id)
     if capsule_path.exists():
         raise SystemExit("FAIL: immutable_context_exists; create_successor_work; --force cannot replace a pinned capsule")
     if (metadata.get("process_execution") or {}).get("assignment_capsule"):
@@ -6589,8 +6591,14 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
     capsule_dir.mkdir(parents=True, exist_ok=True)
     capsule_path = capsule_dir / f"{assn_id}.capsule.yaml"
     try:
-        with capsule_path.open("x", encoding="utf-8") as stream:
-            stream.write(ensure_trailing_newline(dump_yaml(capsule)))
+        from processforge_core.work.capsule_publication import (
+            capsule_admission,
+            publish_capsule_bytes,
+        )
+
+        with capsule_admission(capsule_path):
+            require_work_document_mutation(project_root, run_id, assn_id, creating=True)
+            publish_capsule_bytes(capsule_path, ensure_trailing_newline(dump_yaml(capsule)).encode("utf-8"))
     except FileExistsError as exc:
         raise SystemExit("FAIL: immutable_context_exists; create_successor_work") from exc
     _process_event_recorder.emit_process_event(project_root, "assignment.started", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"path": rel(assignment, project_root)}, correlation_id=f"assignment-{assn_id}")
@@ -14899,7 +14907,11 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     }
     if stage_id:
         task["stage"] = stage_id
-    allowed_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "allowed_file", [])), *as_list(getattr(args, "allowed_glob", []))])
+    raw_files = [
+        *as_list(getattr(args, "allowed_file", [])),
+        *as_list(getattr(args, "allowed_glob", [])),
+    ]
+    allowed_files = _context_contract_inputs.assignment_scope_items(raw_files)
     allowed_read_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "read_file", [])), *as_list(getattr(args, "allowed_read_file", []))])
     context_artifacts = normalize_context_artifacts(getattr(args, "context_artifact", []))
     required_sources = _context_contract_inputs.assignment_scope_items(getattr(args, "required_source", []))
@@ -14972,6 +14984,13 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         expected_report.setdefault("format", "concise_markdown")
         expected_report.setdefault("include", [item["id"] for item in required_outputs])
         task["expected_report"] = expected_report
+    from processforge_core.work.context import ContextContractError
+    from processforge_core.work.reservation_paths import check_new_reservations
+
+    try:
+        check_new_reservations(project_root, {**task, "allowed_files": raw_files})
+    except ContextContractError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     overlap_check = validate_assignment_scope_overlaps(project_root, task, assignment_path=path)
     if overlap_check["status"] == "fail" and getattr(args, "force_with_handoff", False) and (locate_flow_root(project_root) / "runs/.work-start-storage/start-intent.json").exists():
         from processforge_core.work.start_store import StartStore, conflict_details
@@ -15030,21 +15049,33 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
-    from processforge_core.work.start_boundaries import check_publication
+    from processforge_core.work.start_boundaries import (
+        check_publication,
+        reopen_standalone,
+    )
+    from processforge_core.work.start_intent import owns_publication
 
+    standalone = not owns_publication(task)
     run_path = _work_paths.run_document(project_root, str(task["run_id"]))
     reason = check_publication(
-        project_root, run_path, project_id(project_root), task, executing=True
+        project_root,
+        run_path,
+        project_id(project_root),
+        task,
+        executing=True,
+        reopening=standalone,
     )
     if reason:
         raise SystemExit("FAIL: " + reason)
-    if str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
+    if standalone or str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
         check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
         if check["status"] == "fail":
             raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
     task["status"] = "in_progress"
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
+    if standalone:
+        reopen_standalone(project_root, task)
     for event_type in ["task.started", "assignment.started"]:
         _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")
     print(f"STARTED: {task_id}")
@@ -15073,21 +15104,27 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
     if output_failures:
         raise SystemExit("FAIL: task required outputs are not complete: " + "; ".join(output_failures))
     artifacts = [item for item in (args.artifact or [])]
+    from processforge_core.work.start_boundaries import begin_terminal, release_paths
+    from processforge_core.work.start_intent import StartIntentError
+
+    run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+    try:
+        begin_terminal(project_root, run_path, task)
+    except StartIntentError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     task["status"] = "done"
     task["result"] = {"status": "done", "summary": args.summary, "artifacts": artifacts}
     if waivers:
         task["result"]["waivers"] = waivers
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "done")
+    release_paths(project_root, run_path, task)
     for event_type in ["task.completed", "assignment.completed"]:
         event_kwargs = dict(process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "summary": args.summary}, correlation_id=f"run-{task.get('run_id')}")
         if getattr(args, "completion_id", None):
             emit_worker_completion_event(project_root, event_type, args.completion_id, **event_kwargs)
         else:
             _process_event_recorder.emit_process_event(project_root, event_type, **event_kwargs)
-    from processforge_core.work.start_boundaries import release_paths
-
-    release_paths(project_root, _work_paths.run_document(project_root, str(task["run_id"])), task)
     command_output(args).write(f"DONE: {task_id}")
     return 0
 

@@ -23,6 +23,7 @@ def check_publication(
     *,
     executing: bool = False,
     allow_released: bool = False,
+    reopening: bool = False,
 ) -> str:
     required = owns_publication(assignment)
     if (
@@ -40,6 +41,8 @@ def check_publication(
             run_path,
             assignment,
             required=required or intent_path(run_path).exists(),
+            terminal_view=not allow_released,
+            reopening=reopening,
             active=executing
             or (
                 not allow_released
@@ -97,3 +100,31 @@ def check_mutation(
         StartIntentError,
     ) as error:
         return error.code
+
+
+def begin_terminal(project: Path, run_path: Path, assignment: dict[str, Any]) -> None:
+    try:
+        store = StartStore.open(project)
+    except StartIntentError as error:
+        if error.code == "storage_migration_required" and not owns_publication(
+            assignment
+        ):
+            return
+        raise
+    if owns_publication(assignment) or store.fence.exists():
+        if not store.ready():
+            raise StartIntentError("work_start_storage_unavailable")
+        store.initialize()
+    store.begin_terminal(assignment)
+
+
+def reopen_standalone(project: Path, assignment: dict[str, Any]) -> None:
+    if owns_publication(assignment):
+        return
+    try:
+        store = StartStore.open(project)
+    except StartIntentError as error:
+        if error.code == "storage_migration_required":
+            return
+        raise
+    store.resume_standalone(assignment["run_id"], assignment["id"])

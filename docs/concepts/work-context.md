@@ -108,6 +108,13 @@ before assigning live owners. A path rebuild checks overlaps across all active o
 before committing. Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.
 
+Before publishing terminal state or events, Core verifies physical quiescence and
+fences late launches in SQLite. An interrupted terminal operation can replay the
+same decision. Standalone physical launches check managed reservations in the
+transaction that claims the execution slot. Standalone capsule creation also
+respects a pending Work identity. A reviewer with artifact-only write access
+reserves reports inside `.pf/artifacts/` and can share source files for reading.
+
 The first start on an upgraded project imports existing start journals under
 the project start lock. Run all writers on the upgraded Core. Operators can use
 `work-start-storage --project-root .` to inspect legacy journals or audit the

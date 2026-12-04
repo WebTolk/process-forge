@@ -249,6 +249,20 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
             reason="release independent scope",
             apply=True,
         )
+        store = StartStore.open(project, workplace)
+        with store.database.transaction() as session:
+            session.execute(
+                SqlStatement("UPDATE execution_state SET active_coverage='unknown'")
+            )
+        waiting = cancellation.request("cancel_work", **cancel)
+        assert waiting["reason"] == "worker_quiescence_unknown", waiting
+        assert (
+            service._load_assignment(free["assignment_id"])["status"] == "in_progress"
+        )
+        with store.database.transaction() as session:
+            session.execute(
+                SqlStatement("UPDATE execution_state SET active_coverage='complete'")
+            )
         assert cancellation.cancel_work(**cancel)["action"] == "cancelled"
         for artifact, gate in [
             ("brief", "prepare-ready"),
@@ -273,6 +287,10 @@ def test_public_work_owns_paths_through_transition_release_and_cancel():
                     store.flow / "runs" / selectors["run_id"] / "completion-intent.yaml"
                 )
                 assert journal.is_file()
+                assert service.state(**selectors)["action"] != "run_completed"
+                from process_execution_smoke_support import event_types
+
+                assert "run.completed" not in event_types(project)
                 assert other()["blocked_paths"] == ["src/future.py"]
                 with store.database.transaction() as session:
                     session.execute(SqlStatement("DELETE FROM execution_current"))
@@ -660,14 +678,27 @@ def test_two_implicit_readers_allow_writer_but_explicit_reservation_is_held(tmp_
         store.prepare(plan("logs", "reader-a.log"), "")
 
 
-@pytest.mark.parametrize("names", [("aa", "zz"), ("zz", "aa")])
-def test_import_retains_only_the_successor_of_a_signed_handoff(tmp_path, names):
+@pytest.mark.parametrize(
+    "names,standalone,prior_successor",
+    [
+        (("aa", "zz"), False, False),
+        (("zz", "aa"), False, False),
+        (("aa", "zz"), True, False),
+        (("aa", "zz"), False, True),
+        (("zz", "aa"), True, True),
+    ],
+)
+def test_import_retains_only_the_successor_of_a_signed_handoff(
+    tmp_path, names, standalone, prior_successor
+):
     store = make_store(tmp_path)
     old, new = (plan(name, "same.php") for name in names)
     note = store.flow / "handoffs" / "transfer.md"
     note.parent.mkdir()
     note.write_bytes(b"transfer writer")
-    for item in (old, new):
+    retired = plan("retired", "same.php")
+    sequence = [old, retired, new] if prior_successor else [old, new]
+    for item in sequence:
         assignment = item["assignment"]
         identity = dict(
             project_id="test",
@@ -683,7 +714,7 @@ def test_import_retains_only_the_successor_of_a_signed_handoff(tmp_path, names):
         cap = store.project / pin["assignment_capsule"]
         cap.parent.mkdir(parents=True, exist_ok=True)
         cap.write_bytes(raw.encode())
-        if item is new:
+        if item is not old:
             assignment["coordination_requirements"] = {
                 "scope_predecessor": dict(
                     assignment_id=names[0],
@@ -709,11 +740,18 @@ def test_import_retains_only_the_successor_of_a_signed_handoff(tmp_path, names):
         (folder / "run.yaml").write_text(yaml.safe_dump(item["run"]))
         path = store.flow / "assignments" / (assignment["id"] + ".yaml")
         path.parent.mkdir(exist_ok=True)
-        path.write_text(yaml.safe_dump(assignment))
+        path.write_text(
+            yaml.safe_dump(
+                {**assignment, "status": "done"} if item is retired else assignment
+            )
+        )
+        if standalone and item is old:
+            (folder / "start-intent.json").unlink()
+            (folder / "start-applied.json").unlink()
     store.initialize()
     assert _audit(store, False) == {
         "status": "ready",
-        "publications": 2,
+        "publications": len(sequence) - int(standalone),
         "pending": 0,
         "active_paths": 1,
     }
@@ -756,6 +794,14 @@ def test_task_commands_cannot_change_a_pending_start(monkeypatch):
             with pytest.raises(SystemExit, match="work_start_publication_pending"):
                 core.command_task_create(
                     Namespace(project_root=project, run=initial["run_id"], id=task)
+                )
+            shadow = project / "shadow.md"
+            shadow.write_text(
+                f"---\nid: {task}\nrun_id: unrelated\n---\n", encoding="utf-8"
+            )
+            with pytest.raises(SystemExit, match="work_start_publication_pending"):
+                core.command_assignment_capsule(
+                    Namespace(project_root=project, assignment=shadow)
                 )
             if method == "finish":
                 path = project / ".pf/assignments" / (task + ".yaml")
@@ -811,3 +857,207 @@ def test_sql_upgrade_recomputes_existing_read_only_declarations(tmp_path):
         "pending": 1,
         "active_paths": 1,
     }
+
+
+def test_corrupt_declared_path_cannot_authorize_a_second_writer(tmp_path):
+    store = make_store(tmp_path)
+    store.initialize()
+    store.prepare(plan("first", "src/a.php"), "")
+    with store.database.transaction() as session:
+        session.execute(
+            SqlStatement("UPDATE start_declared_paths SET path='elsewhere'")
+        )
+    with pytest.raises(StartIntentError, match="work_start_paths_invalid"):
+        store.prepare(plan("second", "src/a.php"), "")
+    assert _audit(store, True)["active_paths"] == 1
+    with pytest.raises(ScopeOverlap):
+        store.prepare(plan("second", "src/a.php"), "")
+
+
+def test_reviewers_only_hold_their_reports(tmp_path):
+    store = make_store(tmp_path)
+    store.initialize()
+    for name in ("left", "right"):
+        report = f".pf/artifacts/{name}/report.md"
+        reviewer = plan(name, "src/model.py", report)
+        reviewer["assignment"].update(
+            execution_mode={"kind": "read_only", "artifact_changes_allowed": True},
+            allowed_read_files=["src/model.py"],
+        )
+        store.prepare(signed(reviewer), "")
+        store.finish(reviewer)
+    store.prepare(plan("developer", "src/model.py"), "")
+    assert _audit(store, False)["active_paths"] == 3
+    with pytest.raises(ScopeOverlap):
+        store.prepare(plan("other", ".pf/artifacts/left/report.md"), "")
+
+
+def test_standalone_writer_keeps_its_scope_through_physical_completion():
+    from argparse import Namespace
+
+    import processforge as core
+    from process_execution_smoke_support import cli, fixture
+
+    from processforge_core.database import DatabaseError
+
+    with fixture() as (workplace, project, initial):
+        store = StartStore.open(project, workplace)
+        task_id = "standalone"
+        run_id = initial["run_id"]
+        args = (
+            "task-create",
+            "--project-root",
+            str(project),
+            "--run",
+            run_id,
+            "--id",
+            task_id,
+            "--title",
+            "standalone writer",
+            "--apply",
+            "--process",
+            "declarative-smoke",
+            "--execution-mode",
+            "implementation",
+            "--allowed-file",
+        )
+        with pytest.raises(AssertionError, match="reservation_path_invalid"):
+            cli(*args, "src/./share.php")
+        cli(*args, "src/share.php")
+        register_worker(store, run_id, task_id)
+        finish = Namespace(
+            project_root=project, task=task_id, summary="finished", artifact=[]
+        )
+        with pytest.raises(SystemExit, match="worker_not_quiescent"):
+            core.command_task_complete(finish)
+        task = store.flow / "assignments" / (task_id + ".yaml")
+        assert yaml.safe_load(task.read_bytes())["status"] != "done"
+        service = core.process_execution_service(project, str(workplace))
+
+        def competing():
+            return service.start(
+                objective="claim standalone path",
+                process_id="declarative-smoke",
+                security=None,
+                scope_intent={
+                    "schema_version": 1,
+                    "assignment": {
+                        "allowed_files": ["src/share.php"],
+                        "allowed_read_files": ["src/share.php"],
+                        "allowed_actions": ["read", "write_product"],
+                        "execution_mode": {
+                            "kind": "implementation",
+                            "code_changes_allowed": True,
+                            "artifact_changes_allowed": False,
+                        },
+                    },
+                },
+            )
+
+        assert competing()["blocked_paths"] == ["src/share.php"]
+        with store.database.transaction() as session:
+            session.execute(SqlStatement("DELETE FROM execution_current"))
+        core.command_task_complete(finish)
+        assert competing()["write_scope_admission"] == "allowed"
+        with pytest.raises(DatabaseError):
+            with store.database.transaction() as session:
+                session.execute(
+                    SqlStatement(
+                        "INSERT INTO execution_current VALUES(?,?,?,1)",
+                        (store.project_id, run_id, task_id),
+                    )
+                )
+
+
+def test_physical_admission_rechecks_standalone_paths_in_the_sql_transaction():
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.executions.composition import select_execution_storage
+    from processforge_core.executions.model import ExecutionError
+    from tests.executions.test_repository import payload
+
+    with fixture() as (workplace, project, initial):
+        service = core.process_execution_service(project, str(workplace))
+        assert (
+            service.start(
+                objective="own external resource",
+                process_id="declarative-smoke",
+                security=None,
+                scope_intent={
+                    "schema_version": 1,
+                    "assignment": {
+                        "allowed_read_files": ["README.md"],
+                        "allowed_actions": ["read"],
+                        "execution_mode": "read_only",
+                        "reservation_paths": ["src/a.php"],
+                    },
+                },
+            )["action"]
+            == "created_new"
+        )
+        store = StartStore.open(project, workplace)
+        route = select_execution_storage(project, workplace)
+        repo = route.repository
+        assert repo is not None
+        generation = repo.readiness().generation
+        assert generation is not None
+        run_id = initial["run_id"]
+        for name, path in [("conflicting", "src/a.php"), ("free", "src/b.php")]:
+            task = {
+                "id": name,
+                "run_id": run_id,
+                "status": "in_progress",
+                "allowed_files": [path],
+            }
+            (store.flow / "assignments" / (name + ".yaml")).write_text(
+                yaml.safe_dump(task), encoding="utf-8"
+            )
+            raw = json.loads(payload(name))
+            raw["run_id"] = run_id
+            record = repo.allocate_attempt(
+                run_id, name, json.dumps(raw), generation=generation
+            )
+
+            def reserve():
+                return repo.reserve_start(
+                    record.key,
+                    expected_revision=record.revision,
+                    generation=generation,
+                    launch_token="b" * 32,
+                )
+
+            if name == "conflicting":
+                with pytest.raises(ExecutionError, match="write_scope_overlap"):
+                    reserve()
+            else:
+                assert reserve().phase == "starting"
+
+
+def test_restricted_artifact_patterns_preserve_matching_paths():
+    import fnmatch
+
+    from processforge_core.work.reservation_paths import _artifact_paths
+
+    for pattern in (
+        "**",
+        "*.md",
+        "src/**",
+        ".pf/**/report*.md",
+        ".pf/artifacts/*",
+        "[.]*/*.md",
+        "?pf/*/report.md",
+    ):
+        restricted = _artifact_paths(pattern)
+        for value in (
+            "src/a.md",
+            ".pf/artifacts/report.md",
+            ".pf/artifacts/a/report7.md",
+            ".pf/artifacts/foo.py",
+        ):
+            expected = value.startswith(".pf/artifacts/") and fnmatch.fnmatchcase(
+                value, pattern
+            )
+            assert (
+                any(fnmatch.fnmatchcase(value, item) for item in restricted) == expected
+            )

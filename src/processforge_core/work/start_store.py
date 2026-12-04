@@ -11,7 +11,7 @@ from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
 from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
-from .capsule_publication import publish_capsule_bytes
+from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
 from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
@@ -27,6 +27,7 @@ from .start_schema import (
     LEGACY_PATH_INDEX,
     SPECIAL_DECLARATION,
     START_SCHEMA,
+    TERMINAL_SCHEMA,
 )
 
 
@@ -169,7 +170,7 @@ class StartStore:
                     self.ready_stamp.unlink()
             if not self.ready_stamp.exists():
                 self._publish_marker(self.ready_stamp, marker)
-            indexes = (LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX)
+            indexes = (LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA)
             if any(
                 (i.namespace, i.version, i.checksum) not in status.versions
                 for i in indexes
@@ -196,7 +197,8 @@ class StartStore:
         if self.fence.parent.is_symlink():
             raise StartIntentError("work_start_storage_unavailable")
         SchemaManager().apply(
-            self.database, (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX)
+            self.database,
+            (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
         )
         with self.database.transaction() as session:
             if (
@@ -207,7 +209,12 @@ class StartStore:
             ):
                 raise StartIntentError("work_start_storage_unavailable")
             for intent, applied, released in imported_owners(
-                self.project, self.flow, self.project_id
+                self.project,
+                self.flow,
+                self.project_id,
+                retire_standalone=lambda task: self._fence_terminal(
+                    session, task, handoff=True
+                ),
             ):
                 if released:
                     self._require_quiescent(
@@ -300,6 +307,8 @@ class StartStore:
         *,
         required: bool,
         active: bool,
+        terminal_view: bool = True,
+        reopening: bool = False,
     ) -> str:
         with self.database.read() as session:
             row = session.fetch_one(
@@ -308,6 +317,18 @@ class StartStore:
                     (run_path.parent.name,),
                 )
             )
+            managed = row is not None and row["assignment_id"] == assignment.get("id")
+            if active and self._has_terminal_fences(session):
+                fence = session.fetch_one(
+                    SqlStatement(
+                        "SELECT handoff FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
+                        (run_path.parent.name, assignment.get("id")),
+                    )
+                )
+                if fence is not None and (managed or not reopening or fence["handoff"]):
+                    if managed and row is not None and not row["released"]:
+                        return "work_terminal_release_pending"
+                    return "work_write_scope_released"
             if row is None:
                 return "work_start_intent_invalid" if required else ""
             if row["assignment_id"] != assignment.get("id"):
@@ -318,6 +339,14 @@ class StartStore:
                 assignment.get("process_execution") or {}
             ).get("assignment_capsule_checksum"):
                 return "work_start_intent_invalid"
+            if (
+                terminal_view
+                and assignment.get("status")
+                in {"done", "completed", "cancelled", "failed"}
+                and row["applied"]
+                and not row["released"]
+            ):
+                return "work_terminal_release_pending"
             if active and row["released"]:
                 return "work_write_scope_released"
             if row["applied"] or RENDERING_START.get() == (
@@ -369,7 +398,12 @@ class StartStore:
     def prepare(self, intent: dict[str, Any], predecessor: str) -> None:
         run_id = intent["run"]["id"]
         validate(intent, self.flow / "runs" / run_id / "run.yaml", self.project_id)
-        with self.database.transaction() as session:
+        capsule = (
+            self.flow
+            / "contexts/assignment-capsules"
+            / (intent["assignment"]["id"] + ".capsule.yaml")
+        )
+        with capsule_admission(capsule), self.database.transaction() as session:
             previous = session.fetch_one(
                 SqlStatement(
                     "SELECT * FROM start_publications WHERE run_id=?", (run_id,)
@@ -379,8 +413,11 @@ class StartStore:
                 if self._decode(previous) != intent or previous["applied"]:
                     raise StartIntentError("work_start_concurrent_change")
                 return
+            if capsule.exists() or capsule.is_symlink():
+                raise StartIntentError("immutable_context_exists")
             check_new_reservations(self.project, intent["assignment"])
             conflicts = self.conflicts(session, intent["assignment"], predecessor)
+            conflicts.extend(self._standalone_writers(session, intent["assignment"]))
             if conflicts:
                 raise ScopeOverlap(conflicts)
             if predecessor:
@@ -419,6 +456,84 @@ class StartStore:
                     )
             self._insert(session, intent, False, False)
 
+    def admit_execution(
+        self, session: SqlSession, run_id: str, assignment_id: str
+    ) -> None:
+        """Share the physical start transaction with managed path admission."""
+        from ..executions.model import ExecutionError
+
+        if (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='start_storage_state'"
+                )
+            )
+            is None
+        ):
+            if self.fence.exists():
+                raise ExecutionError("work_start_storage_unavailable")
+            return
+        state = session.fetch_one(
+            SqlStatement("SELECT project_id FROM start_storage_state WHERE singleton=1")
+        )
+        if state is None or state["project_id"] != self.project_id:
+            raise ExecutionError("work_start_storage_unavailable")
+        owner = session.fetch_one(
+            SqlStatement(
+                "SELECT applied,released FROM start_publications WHERE run_id=? AND assignment_id=?",
+                (run_id, assignment_id),
+            )
+        )
+        if owner is not None:
+            if not owner["applied"] or owner["released"]:
+                raise ExecutionError("work_write_scope_released")
+            return
+        inputs = ContextContractInputs()
+        assignment = inputs.load_yaml_document(
+            inputs.assignment_path(self.project, assignment_id)
+        )
+        if assignment.get("id") != assignment_id or assignment.get("run_id") != run_id:
+            raise ExecutionError("worker_scope_unknown")
+        if assignment.get("status") in {"done", "completed", "cancelled", "failed"}:
+            raise ExecutionError("work_is_terminal")
+        if self.conflicts(session, assignment, ""):
+            raise ExecutionError("write_scope_overlap")
+
+    def _standalone_writers(
+        self, session: SqlSession, assignment: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        requested = declared_paths(self.project, assignment)
+        if not requested:
+            return []
+        rows = SqlStatement(
+            "SELECT e.run_id,e.task_id FROM execution_current e WHERE e.project_id=? AND NOT EXISTS "
+            "(SELECT 1 FROM start_publications p WHERE p.run_id=e.run_id AND p.assignment_id=e.task_id)",
+            (self.project_id,),
+        )
+        inputs = ContextContractInputs()
+        matcher = ScopeConflictService(self.project, project_reservations=True)
+        conflicts = []
+        with session.stream(rows) as workers:
+            for worker in workers:
+                task_id = _scope_text(worker, "task_id")
+                document = inputs.load_yaml_document(
+                    inputs.assignment_path(self.project, task_id)
+                )
+                if (
+                    document.get("id") != task_id
+                    or document.get("run_id") != worker["run_id"]
+                ):
+                    raise StartIntentError("worker_scope_unknown")
+                conflicts.extend(
+                    matcher.conflicts(
+                        assignment["id"],
+                        requested,
+                        task_id,
+                        declared_paths(self.project, document),
+                    )
+                )
+        return conflicts
+
     def overlap_candidates(
         self, assignment: dict[str, Any], predecessor: str
     ) -> tuple[set[str], list[dict[str, str]]]:
@@ -429,6 +544,13 @@ class StartStore:
                 SqlStatement("SELECT assignment_id FROM start_publications")
             ) as rows:
                 known = {_scope_text(row, "assignment_id") for row in rows}
+            if self._has_terminal_fences(session):
+                with session.stream(
+                    SqlStatement(
+                        "SELECT assignment_id FROM start_terminal_fences WHERE handoff=1"
+                    )
+                ) as rows:
+                    known.update(_scope_text(row, "assignment_id") for row in rows)
             return known, self.conflicts(session, assignment, predecessor)
 
     def conflicts(
@@ -438,25 +560,43 @@ class StartStore:
         matches = ScopeConflictService(self.project, project_reservations=True)
         conflicts = []
         exempt = {predecessor, assignment["id"]}
-        for path in declared_paths(self.project, assignment):
-            # The publication owns the declarations. The active cache is repairable.
-            select = (
-                "SELECT owner.assignment_id,p.path FROM start_publications owner "
-                "CROSS JOIN start_declared_paths p ON owner.run_id=p.run_id WHERE owner.released=0"
+        special_index = (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='start_declared_special'"
+                )
             )
+            is not None
+        )
+        # The publication owns the declarations. The active cache is repairable.
+        sources = (
+            "SELECT owner.assignment_id,p.path,p.path_key FROM start_publications owner "
+            "CROSS JOIN start_declared_paths p"
+        )
+        live = " ON owner.run_id=p.run_id WHERE owner.released=0"
+        select = sources + live
+        special = (
+            sources
+            + (" INDEXED BY start_declared_special" if special_index else "")
+            + live
+        )
+        for path in declared_paths(self.project, assignment):
             if inputs.assignment_has_glob(path):
                 query = SqlStatement(select)
             else:
                 query = SqlStatement(
                     select
                     + " AND p.path_key=? UNION "
-                    + select
+                    + special
                     + f" AND ({SPECIAL_DECLARATION})",
                     (path_key(Path(path).as_posix()),),
                 )
             with session.stream(query) as rows:
                 for row in rows:
                     owner = _scope_text(row, "assignment_id")
+                    path_value = _scope_text(row, "path")
+                    if path_key(path_value) != _scope_text(row, "path_key"):
+                        raise StartIntentError("work_start_paths_invalid")
                     if owner in exempt:
                         continue
                     conflicts.extend(
@@ -464,7 +604,7 @@ class StartStore:
                             assignment["id"],
                             [path],
                             owner,
-                            [_scope_text(row, "path")],
+                            [path_value],
                         )
                     )
         return conflicts
@@ -489,6 +629,81 @@ class StartStore:
             )
             if result.affected_rows != 1:
                 raise StartIntentError("work_start_concurrent_change")
+
+    def begin_terminal(self, assignment: dict[str, Any]) -> None:
+        """Prove quiescence and prevent late launches before visible terminal effects."""
+        SchemaManager().apply(self.database, (TERMINAL_SCHEMA,))
+        with self.database.transaction() as session:
+            self._fence_terminal(session, assignment)
+
+    def _fence_terminal(
+        self, session: SqlSession, assignment: dict[str, Any], *, handoff: bool = False
+    ) -> None:
+        run_id, task_id = assignment["run_id"], assignment["id"]
+        checksum = (assignment.get("process_execution") or {}).get(
+            "assignment_capsule_checksum"
+        ) or ""
+        has_store = (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE name='start_publications' AND type='table'"
+                )
+            )
+            is not None
+        )
+        published = (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT applied,released,capsule_checksum FROM start_publications WHERE run_id=? AND assignment_id=?",
+                    (run_id, task_id),
+                )
+            )
+            if has_store
+            else None
+        )
+        if published is not None:
+            if not published["applied"] or published["capsule_checksum"] != checksum:
+                raise StartIntentError("work_start_concurrent_change")
+            if published["released"]:
+                return
+        elif owns_publication(assignment):
+            raise StartIntentError("work_start_concurrent_change")
+        self._require_quiescent(session, run_id, task_id)
+        session.execute(
+            SqlStatement(
+                "INSERT INTO start_terminal_fences VALUES(?,?,?,?) ON CONFLICT(run_id,assignment_id) DO UPDATE SET handoff=max(handoff,excluded.handoff) WHERE capsule_checksum=excluded.capsule_checksum",
+                (run_id, task_id, checksum, int(handoff)),
+            )
+        )
+        fence = session.fetch_one(
+            SqlStatement(
+                "SELECT capsule_checksum FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
+                (run_id, task_id),
+            )
+        )
+        if fence is None or fence["capsule_checksum"] != checksum:
+            raise StartIntentError("work_start_concurrent_change")
+
+    def resume_standalone(self, run_id: str, assignment_id: str) -> None:
+        with self.database.transaction() as session:
+            if self._has_terminal_fences(session):
+                session.execute(
+                    SqlStatement(
+                        "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND handoff=0",
+                        (run_id, assignment_id),
+                    )
+                )
+
+    @staticmethod
+    def _has_terminal_fences(session: SqlSession) -> bool:
+        return (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE name='start_terminal_fences' AND type='table'"
+                )
+            )
+            is not None
+        )
 
     def release(self, assignment: dict[str, Any]) -> None:
         if assignment.get("status") not in {"done", "completed", "cancelled", "failed"}:
