@@ -604,24 +604,18 @@ class StartStore:
 
     def overlap_candidates(
         self, assignment: dict[str, Any], predecessor: str
-    ) -> tuple[set[str], list[dict[str, str]]]:
-        # Other PF APIs can publish stand-alone YAML assignments. Only skip
-        # documents whose immutable start this store owns.
+    ) -> tuple[list[tuple[Path, dict[str, Any]]], list[dict[str, str]]]:
+        from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
+        from .history_catalog import WorkHistoryCatalog
+
+        history = WorkHistoryCatalog(self.database, self.flow)
+        history.synchronize()
         with self.database.read() as session:
             if not self._has_current_path_keys(session):
                 raise StartIntentError("work_start_paths_migration_required")
-            with session.stream(
-                SqlStatement("SELECT assignment_id FROM start_publications")
-            ) as rows:
-                known = {_scope_text(row, "assignment_id") for row in rows}
-            if self._has_terminal_fences(session):
-                with session.stream(
-                    SqlStatement(
-                        "SELECT assignment_id FROM start_terminal_fences WHERE handoff=1"
-                    )
-                ) as rows:
-                    known.update(_scope_text(row, "assignment_id") for row in rows)
-            return known, self.admission_conflicts(session, assignment, predecessor)
+            return history.standalone_assignments(
+                session, tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
+            ), self.admission_conflicts(session, assignment, predecessor)
 
     def conflicts(
         self, session: SqlSession, assignment: dict[str, Any], predecessor: str

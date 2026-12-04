@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Callable, Collection, Iterator, Pattern, 
 
 if TYPE_CHECKING:
     from ..ports import WorkRecordReadPort
+    from .history_catalog import HistorySnapshot
     from .metadata import WorkMetadataReadPass
 
 
@@ -57,17 +58,25 @@ class WorkRecordCatalogService:
         default=None, repr=False, compare=False
     )
 
-    def records(self, *, include_historical: bool) -> list[dict[str, Any]]:
+    def records(
+        self, *, include_historical: bool, history: HistorySnapshot | None = None
+    ) -> list[dict[str, Any]]:
         records: list[dict[str, Any]] = []
         reader = self.record_reader()
-        if reader is None:
+        if history is not None:
+            run_documents, load_assignment = history.runs(), history.load_assignment
+        elif reader is None:
             inventory = self.inventory_factory()(
                 self.flow_root()(), self.document_loader()
             )
             run_documents, load_assignment = inventory.runs(), inventory.assignment
         else:
             run_documents, load_assignment = reader.runs(), reader.load_assignment
-        metadata = self.work_metadata() if self.work_metadata is not None else None
+        metadata = (
+            self.work_metadata()
+            if history is None and self.work_metadata is not None
+            else None
+        )
         full_assignment = load_assignment
         if metadata is not None:
             run_documents, load_assignment = metadata.runs(), metadata.assignment
@@ -75,9 +84,12 @@ class WorkRecordCatalogService:
             run_id = str(run.get("id") or path.parent.name)
             if not self.identifier_pattern().fullmatch(run_id):
                 continue
-            for entry in (
-                run.get("tasks", []) if isinstance(run.get("tasks"), list) else []
-            ):
+            tasks = (
+                history.members(run_id, run)
+                if history is not None
+                else run.get("tasks", [])
+            )
+            for entry in tasks if isinstance(tasks, list) else []:
                 if not isinstance(entry, dict) or not entry.get("id"):
                     continue
                 entry_id = str(entry["id"])

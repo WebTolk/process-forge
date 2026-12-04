@@ -88,4 +88,15 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
 
 def write_yaml_file(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(ensure_trailing_newline(dump_yaml(data)), encoding="utf-8")
+    from ..work.history_changes import track_history_write
+
+    text = ensure_trailing_newline(dump_yaml(data))
+    with track_history_write(path) as tracked:
+        if tracked:
+            from ..maintenance.temporary_disposal import atomic_staging
+
+            with atomic_staging(path) as temporary:
+                temporary.write_text(text, encoding="utf-8")
+                temporary.replace(path)
+        else:
+            path.write_text(text, encoding="utf-8")

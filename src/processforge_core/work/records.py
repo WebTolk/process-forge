@@ -4,13 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
 from .inventory import WorkInventory
 from .metadata import WorkMetadataReadPass
 from .projection import WorkProjectionPolicy
+
+if TYPE_CHECKING:
+    from .history_catalog import HistorySnapshot
 
 __all__ = ()
 
@@ -30,16 +33,32 @@ class YamlWorkRecordReader:
         return self.flow_root / "assignments" / f"{assignment_id}.yaml"
 
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
-        inventory = WorkInventory(self.flow_root, self.documents.load)
-        yield from inventory.runs()
+        from .history_catalog import WorkHistoryCatalog
+
+        archive = WorkHistoryCatalog.published(self.project_root, self.flow_root)
+        if archive is not None:
+            with archive.snapshot() as snapshot:
+                yield from snapshot.runs()
+        else:
+            yield from WorkInventory(self.flow_root, self.documents.load).runs()
 
     def load_run(self, run_id: str) -> dict[str, Any]:
         path = self.flow_root / "runs" / run_id / "run.yaml"
-        return self.documents.load(path)
+        return self._load(path, "run", run_id)
 
     def load_assignment(self, assignment_id: str) -> dict[str, Any]:
-        inventory = WorkInventory(self.flow_root, self.documents.load)
-        return inventory.assignment(assignment_id)
+        return self._load(
+            self.assignment_path(assignment_id), "assignment", assignment_id
+        )
+
+    def _load(self, path: Path, kind: str, identifier: str) -> dict[str, Any]:
+        if not path.exists():
+            from .history_catalog import archived_terminal
+
+            return archived_terminal(
+                self.project_root, self.flow_root, kind, identifier
+            )
+        return self.documents.load(path)
 
 
 @dataclass(frozen=True)
@@ -74,7 +93,7 @@ class CurrentWorkService:
         normalized = projection.normalize_objective(objective)
         active: list[dict[str, Any]] = []
         historical: list[dict[str, Any]] = []
-        for item in self.items():
+        for item in self.items(objective=objective):
             if (
                 item["bootstrap_placeholder"]
                 or projection.normalize_objective(str(item.get("objective") or ""))
@@ -87,20 +106,38 @@ class CurrentWorkService:
                 historical.append(item)
         return {"active": active[0] if active else None, "historical": historical}
 
-    def items(self) -> list[dict[str, Any]]:
-        records = (
+    def items(self, *, objective: str | None = None) -> list[dict[str, Any]]:
+        from .history_catalog import WorkHistoryCatalog
+
+        archive = WorkHistoryCatalog.published(
+            self.project_root, self.project_root / ".pf"
+        )
+        if archive is not None:
+            with archive.snapshot(objective) as snapshot:
+                return self._items(snapshot)
+        return self._items(
             self.work_metadata()
             if self.work_metadata is not None
             else WorkMetadataReadPass(self.project_root, self.documents)
         )
+
+    def _items(
+        self, records: WorkMetadataReadPass | HistorySnapshot
+    ) -> list[dict[str, Any]]:
+        from .history_catalog import HistorySnapshot
+
         projection = WorkProjectionPolicy()
         rows: list[dict[str, Any]] = []
         for run_path, run in records.runs():
             run_status = str(run.get("status") or "")
             run_id = str(run.get("id") or run_path.parent.name)
-            tasks_value = run.get("tasks")
+            tasks_value = (
+                records.members(run_id, run)
+                if isinstance(records, HistorySnapshot)
+                else run.get("tasks")
+            )
             tasks = tasks_value if isinstance(tasks_value, list) else []
-            if not tasks:
+            if not tasks and not (isinstance(run.get("tasks"), list) and run["tasks"]):
                 rows.append(
                     projection.work_item(
                         run_id=run_id, run_status=run_status, task={}, run=run

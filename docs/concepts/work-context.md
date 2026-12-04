@@ -105,7 +105,17 @@ A blocked final transition retains its completion intent for retry.
 During start recovery, task commands cannot create the reserved identity or change
 its Run or Assignment until publication finishes. Import validates historical handoffs
 before assigning live owners. A path rebuild checks overlaps across all active owners
-before committing. Operator `--apply` can recover an interrupted readiness marker
+before committing. On the first Work start or project context refresh under the updated
+Core, PF imports the existing Run and Assignment YAML journals into the project
+database, including standalone assignments. The archive keeps the original bytes,
+their checksums and ordered membership. Starts look up normalized objectives and
+active standalone writers through SQL indexes. Current Core writers publish changes
+through the same project archive. Legacy YAML files remain available for backup.
+An operator can migrate a specific project with `work-start-storage --project-root .
+--apply`; the `history` section reports Run, Assignment and membership counts.
+A malformed source blocks migration, and correcting it permits an atomic retry.
+
+Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.
 
 Before publishing terminal state or events, Core verifies physical quiescence and

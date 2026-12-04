@@ -57,6 +57,9 @@ class CompletionIntentReplayService:
             self.run_path(run_id).parent / "task-index.md",
             str(final["task_index"].get("content") or ""),
         )
+        from ..work.history_catalog import flush_history
+
+        flush_history(self.flow_root().parent, self.flow_root())
         if transition is None:
             from ..work.start_boundaries import release_paths
 

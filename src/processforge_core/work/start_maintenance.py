@@ -8,10 +8,35 @@ from typing import Any
 from ..database import SqlStatement
 from ..runtime.execution_admission import registry_file_lock
 from .context_documents import ContextContractInputs
+from .history_catalog import WorkHistoryCatalog
 from .reservation_paths import declared_paths, path_key
 from .start_import import legacy_publications
 from .start_intent import StartIntentError
 from .start_store import ScopeOverlap, StartStore
+
+
+def upgrade_project_history(project: Path, workplace: Path | None) -> None:
+    """Apply project-owned migrations when an upgraded Core refreshes this project."""
+    from ..project.metadata import ProjectMetadataReader
+
+    flow = ProjectMetadataReader(project).flow_root()
+    if not (flow / "data/execution-storage.json").is_file():
+        return
+    from ..database import DatabaseError
+    from ..executions.model import ExecutionError
+    from ..maintenance.contracts import MaintenanceError
+
+    try:
+        store = StartStore.open(project, workplace)
+        with registry_file_lock(
+            flow / "runs/.process-execution-start.yaml", stale_after_seconds=0
+        ):
+            store.initialize()
+            WorkHistoryCatalog(store.database, flow).synchronize()
+    except (DatabaseError, ExecutionError, StartIntentError) as error:
+        raise MaintenanceError(error.code) from error
+    except OSError as error:
+        raise MaintenanceError("work_history_source_unavailable") from error
 
 
 def inspect_storage(
@@ -27,6 +52,9 @@ def inspect_storage(
     ):
         if apply:
             store.initialize(repair_marker=True)
+            WorkHistoryCatalog(store.database, store.flow).synchronize(
+                rescan=rebuild_paths
+            )
         if not store.ready():
             if store.ready_stamp.exists():
                 raise StartIntentError("work_start_storage_unavailable")
@@ -35,7 +63,10 @@ def inspect_storage(
                 counts["publications"] += 1
                 counts["pending"] += int(not applied)
             return {"status": "migration_required", **counts}
-        return _audit(store, rebuild_paths and apply)
+        return {
+            **_audit(store, rebuild_paths and apply),
+            "history": WorkHistoryCatalog(store.database, store.flow).status(),
+        }
 
 
 def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
