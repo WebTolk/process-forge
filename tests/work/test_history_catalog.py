@@ -363,6 +363,33 @@ def test_concurrent_directory_change_rolls_back_observation(tmp_path, monkeypatc
         assert snapshot.load_assignment("standalone")["stage"] == "changed"
 
 
+def test_first_external_owner_blocks_physical_start_before_work_initialization(
+    tmp_path,
+):
+    from processforge_core.executions.model import ExecutionError
+
+    store = make_store(tmp_path)
+    assignments = store.flow / "assignments"
+    assignments.mkdir()
+    for name in ("contender", "first-external-owner"):
+        (assignments / (name + ".yaml")).write_text(
+            yaml.safe_dump(
+                {
+                    "id": name,
+                    "run_id": "run-" + name,
+                    "status": "in_progress",
+                    "allowed_files": ["src/a.php"],
+                }
+            ),
+            encoding="utf-8",
+        )
+    with (
+        store.database.transaction() as sql,
+        pytest.raises(ExecutionError, match="write_scope_overlap"),
+    ):
+        store.admit_execution(sql, "run-contender", "contender")
+
+
 def test_archived_assignment_without_explicit_owner_keeps_legacy_membership(tmp_path):
     store, catalog = legacy_history(tmp_path)
     path = store.flow / "assignments/own.yaml"
@@ -391,6 +418,15 @@ def test_public_start_tracks_standalone_completion_and_reopening_during_core_wri
 
     with fixture() as (workplace, project, _):
         service = core.process_execution_service(project, str(workplace))
+        from processforge_core.work import history_catalog, history_changes
+        from processforge_core.work.start_store import StartStore
+
+        store = StartStore.open(project, workplace)
+        observed = (
+            history_changes.history_root(store.flow) / "assignments.stamp"
+        ).read_text(encoding="ascii")
+        monkeypatch.setattr(history_changes, "assignment_stamp", lambda flow: observed)
+        monkeypatch.setattr(history_catalog, "assignment_stamp", lambda flow: observed)
         source = project / ".pf/assignments/external-task.yaml"
         staged = source.with_suffix(".pending")
         task = {
@@ -437,6 +473,42 @@ def test_public_start_tracks_standalone_completion_and_reopening_during_core_wri
             admitted["action"] == "created_new"
             and admitted["write_scope_admission"] == "allowed"
         ), admitted
+
+        # Reopen an archived owner without any concurrent Core publication.
+        publish("in_progress")
+        import json
+
+        from processforge_core.executions.composition import select_execution_storage
+        from processforge_core.executions.model import ExecutionError
+        from tests.executions.test_repository import payload
+
+        repo = select_execution_storage(project, workplace).repository
+        assert repo is not None
+        generation = repo.readiness().generation
+        raw = json.loads(payload(admitted["assignment_id"]))
+        raw["run_id"] = admitted["run_id"]
+        record = repo.allocate_attempt(
+            admitted["run_id"],
+            admitted["assignment_id"],
+            json.dumps(raw),
+            generation=generation,
+        )
+        with pytest.raises(ExecutionError, match="write_scope_overlap"):
+            repo.reserve_start(
+                record.key,
+                expected_revision=record.revision,
+                generation=generation,
+                launch_token="c" * 32,
+            )
+        with store.database.read() as sql:
+            assert (
+                sql.fetch_one(SqlStatement("SELECT count(*) FROM execution_current"))[0]
+                == 0
+            )
+        repeated = compete()
+        assert repeated.get("reason") == "write_scope_overlap", repeated
+        publish("done")
+        assert compete()["action"] == "continue_existing"
 
         # The external writer commits B after Core has marked A dirty and before
         # Core publishes A. Both writes finish before the next admission.

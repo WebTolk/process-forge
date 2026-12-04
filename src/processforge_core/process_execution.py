@@ -440,7 +440,7 @@ class ProcessExecutionService:
         from .work.history_catalog import WorkHistoryCatalog
 
         history = WorkHistoryCatalog(store.database, store.flow)
-        history.synchronize()
+        history.synchronize(mode="admission")
         pending = store.pending(objective)
         if pending is not None:
             request = {
@@ -670,6 +670,7 @@ class ProcessExecutionService:
                     self.project_root,
                     assignment,
                     assignment_path=self._assignment_path(assignment_id),
+                    verify_external=False,
                 )
                 if overlap["status"] != "pass":
                     return self._blocked(

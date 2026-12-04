@@ -483,6 +483,9 @@ class StartStore:
             if previous is not None:
                 if self._decode(previous) != intent or previous["applied"]:
                     raise StartIntentError("work_start_concurrent_change")
+                conflicts = self._external_conflicts(session, intent["assignment"])
+                if conflicts:
+                    raise ScopeOverlap(conflicts)
                 return
             if capsule.exists() or capsule.is_symlink():
                 raise StartIntentError("immutable_context_exists")
@@ -494,6 +497,7 @@ class StartStore:
             conflicts = self.admission_conflicts(
                 session, intent["assignment"], predecessor
             )
+            conflicts.extend(self._external_conflicts(session, intent["assignment"]))
             if conflicts:
                 raise ScopeOverlap(conflicts)
             if predecessor:
@@ -537,6 +541,7 @@ class StartStore:
     ) -> None:
         """Share the physical start transaction with managed path admission."""
         from ..executions.model import ExecutionError
+        from ..maintenance.contracts import MaintenanceError
 
         managed = (
             session.fetch_one(
@@ -547,6 +552,7 @@ class StartStore:
             is not None
         )
         owner = None
+        external = None
         if managed:
             state = session.fetch_one(
                 SqlStatement(
@@ -574,7 +580,15 @@ class StartStore:
             )
             is None
         ):
-            return
+            try:
+                external = self._external_owners(session)
+                if not any(
+                    path.stem != assignment_id and declared_paths(self.project, other)
+                    for path, other in external
+                ):
+                    return
+            except (MaintenanceError, StartIntentError) as error:
+                raise ExecutionError(error.code) from error
 
         if owner is not None:
             if not owner["applied"] or owner["released"]:
@@ -593,11 +607,13 @@ class StartStore:
             if assignment.get("status") in {"done", "completed", "cancelled", "failed"}:
                 raise ExecutionError("work_is_terminal")
         try:
-            if self._standalone_writers(session, assignment, managed=managed) or (
-                managed and self.conflicts(session, assignment, "")
+            if (
+                self._standalone_writers(session, assignment, managed=managed)
+                or (managed and self.conflicts(session, assignment, ""))
+                or self._external_conflicts(session, assignment, external)
             ):
                 raise ExecutionError("write_scope_overlap")
-        except StartIntentError as error:
+        except (MaintenanceError, StartIntentError) as error:
             raise ExecutionError(error.code) from error
 
     def standalone_conflicts(self, assignment: dict[str, Any]) -> list[dict[str, str]]:
@@ -611,6 +627,41 @@ class StartStore:
             *self.conflicts(session, assignment, predecessor),
             *self._standalone_writers(session, assignment),
         ]
+
+    def _external_owners(
+        self, session: SqlSession
+    ) -> list[tuple[Path, dict[str, Any]]]:
+        from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
+        from .history_catalog import WorkHistoryCatalog
+
+        return WorkHistoryCatalog(self.database, self.flow).owners_for_admission(
+            session, tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
+        )
+
+    def _external_conflicts(
+        self,
+        session: SqlSession,
+        assignment: dict[str, Any],
+        owners: list[tuple[Path, dict[str, Any]]] | None = None,
+    ) -> list[dict[str, str]]:
+        requested = declared_paths(self.project, assignment)
+        if not requested:
+            return []
+        matcher = ScopeConflictService(self.project, project_reservations=True)
+        if owners is None:
+            owners = self._external_owners(session)
+        conflicts = []
+        for path, other in owners:
+            if path.stem != assignment["id"]:
+                conflicts.extend(
+                    matcher.conflicts(
+                        assignment["id"],
+                        requested,
+                        path.stem,
+                        declared_paths(self.project, other),
+                    )
+                )
+        return conflicts
 
     def _standalone_writers(
         self, session: SqlSession, assignment: dict[str, Any], *, managed: bool = True
@@ -656,13 +707,17 @@ class StartStore:
         return conflicts
 
     def overlap_candidates(
-        self, assignment: dict[str, Any], predecessor: str
+        self,
+        assignment: dict[str, Any],
+        predecessor: str,
+        *,
+        verify_external: bool = True,
     ) -> tuple[list[tuple[Path, dict[str, Any]]], list[dict[str, str]]]:
         from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
         from .history_catalog import WorkHistoryCatalog
 
         history = WorkHistoryCatalog(self.database, self.flow)
-        history.synchronize()
+        history.synchronize(mode="admission" if verify_external else "publication")
         with self.database.read() as session:
             if not self._has_current_path_keys(session):
                 raise StartIntentError("work_start_paths_migration_required")

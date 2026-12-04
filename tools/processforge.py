@@ -6390,6 +6390,7 @@ def validate_assignment_scope_overlaps(
     metadata: dict[str, Any],
     *,
     assignment_path: Path | None = None,
+    verify_external: bool = True,
 ) -> dict[str, Any]:
     current_id = safe_id(str(metadata.get("id") or (assignment_path.stem if assignment_path else "assignment")), "assignment")
     from processforge_core.process_execution import scope_handoff_predecessor
@@ -6419,7 +6420,7 @@ def validate_assignment_scope_overlaps(
         store = StartStore.open(project_root)
         if not store.ready():
             raise StartIntentError("work_start_storage_unavailable")
-        candidates, active = store.overlap_candidates(metadata, handed_off_predecessor)
+        candidates, active = store.overlap_candidates(metadata, handed_off_predecessor, verify_external=verify_external)
     elif (flow_root / "data/execution-storage.json").is_file():
         from processforge_core.work.start_store import StartStore
 

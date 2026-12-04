@@ -194,7 +194,10 @@ class WorkStartPublicationService:
             if store is not None:
                 from .history_catalog import WorkHistoryCatalog
 
-                WorkHistoryCatalog(store.database, store.flow).synchronize()
+                # The claim transaction already checked external owners; publish tracked changes only.
+                WorkHistoryCatalog(store.database, store.flow).synchronize(
+                    mode="publication"
+                )
                 store.finish(intent)
             else:
                 self.atomic_text()(

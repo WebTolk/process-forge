@@ -8,7 +8,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from heapq import merge
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..common.request_scope import safe_load
 from ..database import Database, SchemaManager, SqlSession, SqlStatement
@@ -41,6 +41,17 @@ def _source(raw: bytes) -> dict[str, Any]:
     if not isinstance(value, dict) or not value or "__yaml_error__" in value:
         raise StartIntentError("work_history_source_invalid")
     return value
+
+
+def _read_source(path: Path) -> tuple[bytes, str, dict[str, Any]]:
+    signature = source_signature(path)
+    try:
+        raw = path.read_bytes()
+    except OSError as error:
+        raise StartIntentError("work_history_source_unavailable") from error
+    if source_signature(path) != signature:
+        raise StartIntentError("work_history_source_changed")
+    return raw, signature, _source(raw)
 
 
 def flush_history(project: Path, flow: Path) -> None:
@@ -259,7 +270,12 @@ class WorkHistoryCatalog:
                 "pending_documents": len(pending),
             }
 
-    def synchronize(self, *, rescan: bool = False) -> None:
+    def synchronize(
+        self,
+        *,
+        rescan: bool = False,
+        mode: Literal["changes", "admission", "publication"] = "changes",
+    ) -> None:
         if self._schema_state() != "ready":
             SchemaManager().apply(self.database, (HISTORY_SCHEMA, HISTORY_FILES))
         _safe(self.root).mkdir(exist_ok=True)
@@ -270,10 +286,18 @@ class WorkHistoryCatalog:
                 and self._tracking_ready(sql)
                 and (self.root / "ready").is_file()
                 and not rescan
-                and not discover.exists()
                 and not self._pending()
-                and stamp_matches(self.root, self.flow)
-                and not self._changed_assignments(sql, discover=False)
+                and (
+                    mode == "publication"
+                    or (
+                        not discover.exists()
+                        and stamp_matches(self.root, self.flow)
+                        and not self._changed_assignments(
+                            sql, discover=mode == "admission"
+                        )
+                        and stamp_matches(self.root, self.flow)
+                    )
+                )
             ):
                 return
         # Event publication takes the database writer before writing Work files.
@@ -295,7 +319,9 @@ class WorkHistoryCatalog:
                         raise StartIntentError("work_history_store_mismatch")
                 pending = self._pending()
                 observed = assignment_stamp(self.flow)
-                if not ready or rescan or not self._tracking_ready(sql):
+                reimport = not ready or rescan or not self._tracking_ready(sql)
+                reconciled = reimport or mode != "publication"
+                if reimport:
                     self._import_all(sql)
                     sql.execute(
                         SqlStatement(
@@ -308,13 +334,14 @@ class WorkHistoryCatalog:
                         path = self._path(kind, marker.name)
                         if source_signature(path, optional=True):
                             self._archive(sql, kind, path)
-                    discovery = discover.exists() or not stamp_matches(
-                        self.root, self.flow
-                    )
-                    for path in self._changed_assignments(sql, discover=discovery):
-                        self._archive(sql, "assignment", path)
-                        self._discover_run(sql, path.stem)
-                if observed != assignment_stamp(self.flow):
+                    if reconciled:
+                        discovery = (
+                            mode == "admission"
+                            or discover.exists()
+                            or not stamp_matches(self.root, self.flow)
+                        )
+                        self._refresh_external(sql, discovery=discovery)
+                if reconciled and observed != assignment_stamp(self.flow):
                     raise StartIntentError("work_history_source_changed")
                 if not ready:
                     sql.execute(
@@ -325,8 +352,9 @@ class WorkHistoryCatalog:
                     )
             for _, marker in pending:
                 marker.unlink(missing_ok=True)
-            _safe(discover).unlink(missing_ok=True)
-            write_stamp(self.root, observed)
+            if reconciled:
+                _safe(discover).unlink(missing_ok=True)
+                write_stamp(self.root, observed)
             _safe(self.root / "ready").touch()
 
     def _path(self, kind: str, identifier: str) -> Path:
@@ -395,6 +423,55 @@ class WorkHistoryCatalog:
                     changed.append(path)
         return changed
 
+    def _refresh_external(self, sql: SqlSession, *, discovery: bool) -> None:
+        for path in self._changed_assignments(sql, discover=discovery):
+            self._archive(sql, "assignment", path)
+            self._discover_run(sql, path.stem)
+
+    def owners_for_admission(
+        self, sql: SqlSession, statuses: tuple[str, ...]
+    ) -> list[tuple[Path, dict[str, Any]]]:
+        """Read current external owners under the caller's claim transaction."""
+        observed = assignment_stamp(self.flow)
+        if (
+            sql.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_file_tracking_state'"
+                )
+            )
+            is not None
+            and self._tracking_ready(sql)
+            and self._ready(sql)
+        ):
+            self._refresh_external(sql, discovery=True)
+            result = self.standalone_assignments(sql, statuses)
+        else:
+            if (self.root / "ready").exists():
+                raise StartIntentError("work_history_migration_required")
+            # An execution can be started before this project has ever used Work.
+            # These legacy sources have no archived fingerprints yet.
+            managed: set[str] = set()
+            if sql.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='start_publications'"
+                )
+            ):
+                with sql.stream(
+                    SqlStatement("SELECT assignment_id FROM start_publications")
+                ) as published:
+                    managed.update(str(row["assignment_id"]) for row in published)
+            result = []
+            for path in entries(self.flow / "assignments"):
+                if path.match("*.yaml") and path.stem not in managed:
+                    _, _, value = _read_source(path)
+                    if value.get("id", path.stem) != path.stem:
+                        raise StartIntentError("work_history_identity_mismatch")
+                    if value.get("status") in statuses:
+                        result.append((path, value))
+        if observed != assignment_stamp(self.flow):
+            raise StartIntentError("work_history_source_changed")
+        return result
+
     def _discover_run(self, sql: SqlSession, assignment_id: str) -> None:
         owner = sql.fetch_one(
             SqlStatement(
@@ -412,15 +489,7 @@ class WorkHistoryCatalog:
                 self._archive(sql, "run", path)
 
     def _archive(self, sql: SqlSession, kind: str, path: Path) -> None:
-        path = _safe(path)
-        signature = source_signature(path)
-        try:
-            raw = path.read_bytes()
-        except OSError as error:
-            raise StartIntentError("work_history_source_unavailable") from error
-        if source_signature(path) != signature:
-            raise StartIntentError("work_history_source_changed")
-        value = _source(raw)
+        raw, signature, value = _read_source(path)
         identifier = path.parent.name if kind == "run" else path.stem
         if value.get("id", identifier) != identifier:
             raise StartIntentError("work_history_identity_mismatch")
