@@ -468,13 +468,7 @@ class ProcessExecutionService:
                 session_id=session_id,
                 admission=lambda: self._start_admission(pending["run"]),
             )
-        with history.snapshot(objective) as history_snapshot:
-            candidates = self._work_record_catalog_service().records(
-                include_historical=True, history=history_snapshot
-            )
-        duplicate = self._work_selection_service().find_by_objective(
-            objective, records=candidates
-        )
+        duplicate = self._find_by_objective(objective)
         if duplicate.get("active"):
             path = self._assignment_path(str(duplicate["active"]["assignment_id"]))
             active = self.core.load_yaml_document(path)
@@ -603,12 +597,17 @@ class ProcessExecutionService:
 
         now = self._clock()
         flow_root = self._flow_root()
-        run_id = self._unique_id(
-            flow_root / "runs", "garage-" + self.core.safe_id(objective, "work")
-        )
-        assignment_id = self._unique_id(
-            flow_root / "assignments", self.core.safe_id(objective, "task")
-        )
+        with store.database.read() as session:
+            run_id = self._unique_id(
+                flow_root / "runs",
+                "garage-" + self.core.safe_id(objective, "work"),
+                lambda identifier: store.has_work_id(session, "run", identifier),
+            )
+            assignment_id = self._unique_id(
+                flow_root / "assignments",
+                self.core.safe_id(objective, "task"),
+                lambda identifier: store.has_work_id(session, "assignment", identifier),
+            )
         specialization_selection = project_specialization_selection(
             self._manifest(), process
         )
@@ -1514,7 +1513,9 @@ class ProcessExecutionService:
             intent_path=self._completion_intent_path,
         )
 
-    def _work_records(self, *, include_historical: bool) -> list[dict[str, Any]]:
+    def _work_records(
+        self, *, include_historical: bool, objective: str | None = None
+    ) -> list[dict[str, Any]]:
         from .work.history_catalog import WorkHistoryCatalog
         from .work.records import YamlWorkRecordReader
 
@@ -1525,14 +1526,17 @@ class ProcessExecutionService:
             return service.records(include_historical=include_historical)
         history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
         if history is not None:
-            with history.snapshot() as snapshot:
+            with history.snapshot(objective) as snapshot:
                 return service.records(
                     include_historical=include_historical, history=snapshot
                 )
         return service.records(include_historical=include_historical)
 
     def _find_by_objective(self, objective: str) -> dict[str, Any]:
-        return self._work_selection_service().find_by_objective(objective)
+        records = self._work_records(include_historical=True, objective=objective)
+        return self._work_selection_service().find_by_objective(
+            objective, records=records
+        )
 
     def _current_evidence(self, assignment: dict[str, Any]) -> list[dict[str, Any]]:
         return EvidenceCollectionPolicy().current(assignment)
@@ -2038,11 +2042,15 @@ class ProcessExecutionService:
     def _flow_root(self) -> Path:
         return self.project_root / ".pf"
 
-    def _unique_id(self, root: Path, seed: str) -> str:
+    def _unique_id(self, root: Path, seed: str, occupied: Callable[[str], bool]) -> str:
         base = "-".join(str(seed or "work").lower().split())[:72].strip("-") or "work"
         candidate = base
         index = 2
-        while (root / candidate).exists() or (root / f"{candidate}.yaml").exists():
+        while (
+            (root / candidate).exists()
+            or (root / f"{candidate}.yaml").exists()
+            or occupied(candidate)
+        ):
             suffix = f"-{index}"
             candidate = base[: 72 - len(suffix)] + suffix
             index += 1

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
@@ -289,6 +289,42 @@ class StartStore:
             raise StartIntentError("work_start_publication_pending")
         return selected
 
+    @staticmethod
+    def has_work_id(
+        session: SqlSession, kind: Literal["run", "assignment"], identifier: str
+    ) -> bool:
+        """Both a signed start and a migrated document retain their identity."""
+        column, table = (
+            ("run_id", "journal_runs")
+            if kind == "run"
+            else ("assignment_id", "journal_assignments")
+        )
+        if (
+            session.fetch_one(
+                SqlStatement(
+                    f"SELECT 1 FROM start_publications WHERE {column}=?", (identifier,)
+                )
+            )
+            is not None
+        ):
+            return True
+        if (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                    (table,),
+                )
+            )
+            is None
+        ):
+            return False
+        return (
+            session.fetch_one(
+                SqlStatement(f"SELECT 1 FROM {table} WHERE id=?", (identifier,))
+            )
+            is not None
+        )
+
     def mutation_reason(
         self, run_id: str, assignment_id: str, *, creating: bool
     ) -> str:
@@ -310,6 +346,19 @@ class StartStore:
                     )
                 )
                 is not None
+            ):
+                return "work_start_assignment_reserved"
+            if (
+                creating
+                and not assignment_id
+                and self.has_work_id(session, "run", run_id)
+            ):
+                return "work_start_run_reserved"
+            if (
+                creating
+                and assignment_id
+                and not (self.flow / "assignments" / f"{assignment_id}.yaml").exists()
+                and self.has_work_id(session, "assignment", assignment_id)
             ):
                 return "work_start_assignment_reserved"
         return ""
@@ -437,6 +486,10 @@ class StartStore:
                 return
             if capsule.exists() or capsule.is_symlink():
                 raise StartIntentError("immutable_context_exists")
+            if self.has_work_id(session, "run", run_id) or self.has_work_id(
+                session, "assignment", intent["assignment"]["id"]
+            ):
+                raise StartIntentError("work_start_identity_reserved")
             check_new_reservations(self.project, intent["assignment"])
             conflicts = self.admission_conflicts(
                 session, intent["assignment"], predecessor

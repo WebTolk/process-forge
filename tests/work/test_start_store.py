@@ -1094,6 +1094,156 @@ def test_legacy_retry_normalizes_each_path_in_a_mixed_scope(tmp_path):
     )
 
 
+def test_archived_ids_cannot_be_reallocated_with_original_files_offline(capsys):
+    from argparse import Namespace
+
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+
+    with fixture() as (workplace, project, initial):
+        store = StartStore.open(project, workplace)
+        history = WorkHistoryCatalog(store.database, store.flow)
+        old_run, old_task = "garage-a-7", "a-7"
+        run_path = store.flow / "runs" / old_run / "run.yaml"
+        task_path = store.flow / "assignments" / (old_task + ".yaml")
+        archived_goal = "Historical release"
+        core.write_yaml_file_atomic(
+            run_path,
+            {
+                "id": old_run,
+                "status": "completed",
+                "objective": archived_goal,
+                "tasks": [{"id": old_task, "status": "done"}],
+            },
+        )
+        core.write_yaml_file_atomic(
+            task_path,
+            {
+                "id": old_task,
+                "run_id": old_run,
+                "objective": archived_goal,
+                "status": "done",
+            },
+        )
+        original = (run_path.read_bytes(), task_path.read_bytes())
+        history.synchronize()
+        run_path.parent.rename(project / "offline-run")
+        task_path.rename(project / "offline-assignment.yaml")
+
+        args = Namespace(project_root=project, run=old_run)
+        assert core.command_run_list(args) == 0
+        assert old_run + "\tcompleted" in capsys.readouterr().out
+        assert core.command_run_status(args) == 0
+        assert old_task in capsys.readouterr().out
+        assert core.command_task_list(args) == 0
+        assert old_task + "\tdone" in capsys.readouterr().out
+
+        with pytest.raises(SystemExit, match="work_start_assignment_reserved"):
+            core.command_task_create(
+                Namespace(project_root=project, run=initial["run_id"], id=old_task)
+            )
+        with pytest.raises(SystemExit, match="work_start_run_reserved"):
+            core.command_run_create(
+                Namespace(
+                    project_root=project,
+                    id=old_run,
+                    title="Replacement",
+                    objective="Replacement",
+                    process="declarative-smoke",
+                    status="open",
+                )
+            )
+        service = core.process_execution_service(project, str(workplace))
+        created = service.start(
+            objective="A 7", process_id="", security=None, scope_intent=None
+        )
+        assert created["action"] == "created_new"
+        assert (created["run_id"], created["assignment_id"]) == (
+            old_run + "-2",
+            old_task + "-2",
+        )
+        result = service.start(
+            objective=archived_goal, process_id="", security=None, scope_intent=None
+        )
+        assert result["reason"] == "completed_historical_work_matches_objective"
+        assert [(r["run_id"], r["assignment_id"]) for r in result["historical"]] == [
+            (old_run, old_task)
+        ]
+        with store.database.read() as sql:
+            run = sql.fetch_one(
+                SqlStatement("SELECT source FROM journal_runs WHERE id=?", (old_run,))
+            )
+            task = sql.fetch_one(
+                SqlStatement(
+                    "SELECT run_id,source FROM journal_assignments WHERE id=?",
+                    (old_task,),
+                )
+            )
+            assert run is not None and task is not None
+            assert (
+                task["run_id"] == old_run
+                and (run["source"], task["source"]) == original
+            )
+
+
+def test_start_uses_explicit_record_reader_for_historical_objectives():
+    from unittest.mock import Mock
+
+    import processforge as core
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.composition import build_process_execution_service
+    from processforge_core.ports import WorkRecordReadPort
+
+    with fixture() as (workplace, project, _):
+        run_id, task_id = "partner-run", "partner-task"
+        reader = Mock(spec=WorkRecordReadPort)
+        reader.runs.return_value = [
+            (
+                project / run_id / "run.yaml",
+                {
+                    "id": run_id,
+                    "status": "completed",
+                    "tasks": [{"id": task_id, "status": "done"}],
+                },
+            )
+        ]
+        reader.load_assignment.return_value = {
+            "id": task_id,
+            "run_id": run_id,
+            "status": "done",
+            "objective": "Import July",
+        }
+        service = build_process_execution_service(
+            project, workplace, core, records=reader
+        )
+        result = service.start(
+            objective="  IMPORT july ",
+            process_id="",
+            security=None,
+            scope_intent=None,
+        )
+        assert result["reason"] == "completed_historical_work_matches_objective"
+        assert [(r["run_id"], r["assignment_id"]) for r in result["historical"]] == [
+            (run_id, task_id)
+        ]
+        reader.runs.assert_called_once_with()
+        reader.load_assignment.assert_called_once_with(task_id)
+        store = StartStore.open(project, workplace)
+        with store.database.read() as sql:
+            assert (
+                sql.fetch_one(
+                    SqlStatement(
+                        "SELECT 1 FROM start_publications WHERE objective=?",
+                        ("IMPORT july",),
+                    )
+                )
+                is None
+            )
+
+
 def test_corrupt_declared_path_cannot_authorize_a_second_writer(tmp_path):
     store = make_store(tmp_path)
     store.initialize()

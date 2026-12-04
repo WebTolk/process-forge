@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     )
     from processforge_core.executions.sqlite_repository import SQLiteExecutionRepository
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
+    from processforge_core.ports import WorkRecordReadPort
     from processforge_core.project.bootstrap_binding import ProjectBootstrapBinding
     from processforge_core.resources.local_search import ResourceSearchIndex
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile
@@ -14752,6 +14753,7 @@ def command_run_create(args: argparse.Namespace) -> int:
     ):
         if path.exists():
             raise SystemExit(f"FAIL: run already exists: {rel(path, project_root)}")
+        require_work_document_mutation(project_root, run_id, creating=True)
         save_run_locked(project_root, run)
     (root / "plan.md").write_text(f"# Run Plan: {args.title}\n\nObjective: {args.objective or 'TBD'}\n", encoding="utf-8")
     _process_event_recorder.emit_process_event(project_root, "run.created", process_id=run["process"], subject=run_id, payload={"run_id": run_id, "path": rel(path, project_root)}, correlation_id=f"run-{run_id}")
@@ -14759,23 +14761,52 @@ def command_run_create(args: argparse.Namespace) -> int:
     return 0
 
 
+@contextlib.contextmanager
+def _listed_work(project_root: Path) -> Iterator[WorkRecordReadPort]:
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.records import YamlWorkRecordReader
+
+    history = WorkHistoryCatalog.published(project_root, locate_flow_root(project_root))
+    if history is None:
+        yield YamlWorkRecordReader(project_root, _yaml_documents)
+    else:
+        with history.snapshot() as snapshot:
+            yield snapshot
+
+
+def _listed_run(
+    records: WorkRecordReadPort, project_root: Path, identifier: str
+) -> dict[str, Any]:
+    run_id = _work_paths.run_root(project_root, identifier).name
+    run = records.load_run(run_id)
+    if not run:
+        raise SystemExit(f"FAIL: run not found: {run_id}")
+    return run
+
+
 def command_run_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    root = locate_flow_root(project_root) / "runs"
-    runs = sorted(root.glob("*/run.yaml")) if root.is_dir() else []
-    if not runs:
+    found = False
+    with _listed_work(project_root) as records:
+        for path, data in records.runs():
+            found = True
+            print(
+                f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}"
+            )
+    if not found:
         print("No runs found.")
-        return 0
-    for path in runs:
-        data = load_yaml_document(path)
-        print(f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}")
     return 0
 
 
 def command_run_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    with _listed_work(project_root) as records:
+        run = _listed_run(records, project_root, args.run)
+        return _print_run_status(records, project_root, run)
+
+
+def _print_run_status(records: WorkRecordReadPort, project_root: Path, run: dict[str, Any]) -> int:
     tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
     counts: dict[str, int] = {}
     for item in tasks:
@@ -14785,7 +14816,10 @@ def command_run_status(args: argparse.Namespace) -> int:
     print(f"STATUS: {run.get('status')}")
     print("TASKS: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())) if counts else "TASKS: none")
     for item in sorted(tasks, key=lambda value: int(value.get("order", 0) or 0)):
-        task = load_yaml_document(_work_paths.assignment_document(project_root, str(item.get("id", ""))))
+        assignment_id = _work_paths.assignment_document(
+            project_root, str(item.get("id", ""))
+        ).stem
+        task = records.load_assignment(assignment_id)
         iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
         latest = iterations[-1] if iterations and isinstance(iterations[-1], dict) else {}
         latest_text = f" latest={latest.get('id')}:{latest.get('kind')}:{latest.get('status')}" if latest else ""
@@ -15062,7 +15096,8 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
 
 def command_task_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    with _listed_work(project_root) as records:
+        run = _listed_run(records, project_root, args.run)
     for item in sorted([task for task in run.get("tasks", []) if isinstance(task, dict)], key=lambda value: int(value.get("order", 0) or 0)):
         print(f"{item.get('order')}\t{item.get('id')}\t{item.get('status')}\t{item.get('assignment')}")
     return 0
