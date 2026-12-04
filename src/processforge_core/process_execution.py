@@ -1516,8 +1516,13 @@ class ProcessExecutionService:
 
     def _work_records(self, *, include_historical: bool) -> list[dict[str, Any]]:
         from .work.history_catalog import WorkHistoryCatalog
+        from .work.records import YamlWorkRecordReader
 
         service = self._work_record_catalog_service()
+        if self.records is not None and not isinstance(
+            self.records, YamlWorkRecordReader
+        ):
+            return service.records(include_historical=include_historical)
         history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
         if history is not None:
             with history.snapshot() as snapshot:

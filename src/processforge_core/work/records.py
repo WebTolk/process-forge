@@ -52,13 +52,12 @@ class YamlWorkRecordReader:
         )
 
     def _load(self, path: Path, kind: str, identifier: str) -> dict[str, Any]:
-        if not path.exists():
-            from .history_catalog import archived_terminal
+        value = self.documents.load(path)
+        if value or path.exists():
+            return value
+        from .history_catalog import archived_terminal
 
-            return archived_terminal(
-                self.project_root, self.flow_root, kind, identifier
-            )
-        return self.documents.load(path)
+        return archived_terminal(self.project_root, self.flow_root, kind, identifier)
 
 
 @dataclass(frozen=True)
@@ -109,17 +108,15 @@ class CurrentWorkService:
     def items(self, *, objective: str | None = None) -> list[dict[str, Any]]:
         from .history_catalog import WorkHistoryCatalog
 
+        if self.work_metadata is not None:
+            return self._items(self.work_metadata())
         archive = WorkHistoryCatalog.published(
             self.project_root, self.project_root / ".pf"
         )
         if archive is not None:
             with archive.snapshot(objective) as snapshot:
                 return self._items(snapshot)
-        return self._items(
-            self.work_metadata()
-            if self.work_metadata is not None
-            else WorkMetadataReadPass(self.project_root, self.documents)
-        )
+        return self._items(WorkMetadataReadPass(self.project_root, self.documents))
 
     def _items(
         self, records: WorkMetadataReadPass | HistorySnapshot
