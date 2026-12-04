@@ -120,7 +120,7 @@ class SnapshotTests(unittest.TestCase):
         object.__setattr__(service, '_clock', vars(core)['now_utc'])
         pin = dict(process_id='p', process_version='1', process_fingerprint='sha256:p', snapshot_id='s', snapshot_checksum='sha256:s')
         with patch.object(ProcessExecutionService, '_context_check', return_value={'status': 'fresh'}), \
-             patch('processforge_core.work.start_intent.find_pending', return_value=None), \
+             patch('processforge_core.work.start_store.StartStore.open', return_value=SimpleNamespace(initialize=lambda: None, pending=lambda _: None)), \
              patch.object(ProcessExecutionService, '_find_by_objective', return_value={}), \
              patch.object(ProcessExecutionService, '_project_process_selection', return_value={'allowed': ['p']}), \
              patch.object(ProcessExecutionService, '_select_process', return_value=('p', {})), \
