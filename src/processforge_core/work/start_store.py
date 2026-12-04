@@ -13,7 +13,13 @@ from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
 from .context_documents import ContextContractInputs
 from .scope_conflicts import ScopeConflictService
-from .start_intent import MAX_START_BYTES, RENDERING_START, StartIntentError, validate
+from .start_intent import (
+    MAX_START_BYTES,
+    RENDERING_START,
+    StartIntentError,
+    owns_publication,
+    validate,
+)
 from .start_schema import START_SCHEMA
 
 
@@ -240,7 +246,7 @@ class StartStore:
             if row is None:
                 return "work_start_intent_invalid" if required else ""
             if row["assignment_id"] != assignment.get("id"):
-                if assignment.get("start_storage") == "project_main":
+                if owns_publication(assignment):
                     return "work_start_intent_invalid"
                 return "" if row["applied"] else "work_start_publication_pending"
             if row["capsule_checksum"] != (
@@ -426,7 +432,7 @@ class StartStore:
         )
         with self.database.transaction() as session:
             if (
-                assignment.get("start_storage") != "project_main"
+                not owns_publication(assignment)
                 and session.fetch_one(
                     SqlStatement(
                         "SELECT 1 FROM start_publications WHERE run_id=? AND assignment_id=?",

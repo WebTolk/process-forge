@@ -634,7 +634,9 @@ class ProcessExecutionService:
             pin=pin,
             stage_id=stage_id,
         )
-        assignment["start_storage"] = "project_main"
+        from .work.start_intent import storage_owner
+
+        assignment["start_storage"] = storage_owner(assignment)
         if session_id:
             assignment["session"] = {"status": "bound", "id": session_id}
         if security is not None:

@@ -6,7 +6,12 @@ from typing import Any
 from ..configuration import ConfigurationError
 from ..database import DatabaseError
 from ..executions.model import ExecutionError
-from .start_intent import StartIntentError, intent_path, pending_reason
+from .start_intent import (
+    StartIntentError,
+    intent_path,
+    owns_publication,
+    pending_reason,
+)
 from .start_store import StartStore
 
 
@@ -18,7 +23,7 @@ def check_publication(
     *,
     executing: bool = False,
 ) -> str:
-    required = assignment.get("start_storage") == "project_main"
+    required = owns_publication(assignment)
     if (
         not required
         and not (
@@ -48,13 +53,10 @@ def check_publication(
 
 
 def release_paths(project: Path, run_path: Path, assignment: dict[str, Any]) -> None:
-    if (
-        assignment.get("start_storage") != "project_main"
-        and not intent_path(run_path).is_file()
-    ):
+    if not owns_publication(assignment) and not intent_path(run_path).is_file():
         return
     if (
-        assignment.get("start_storage") != "project_main"
+        not owns_publication(assignment)
         and not (
             run_path.parent.parent / ".work-start-storage/start-intent.json"
         ).exists()
