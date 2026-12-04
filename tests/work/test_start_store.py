@@ -316,16 +316,15 @@ def test_existing_dotted_sql_claim_blocks_canonical_spelling(tmp_path):
 
 
 def test_public_reservation_paths_use_device_names_without_granting_access():
+    from pf_runtime.mcp_server import runtime_bootstrap, tool_result
     from process_execution_smoke_support import fixture
-    from smoke_garage_mode_not_promoted_by_session import call_mcp
 
     with fixture() as (workplace, project, _):
         external = project.parent / "shared" / "new.php"
         inside = project / "src" / "a.php"
 
         def start(name, paths):
-            return call_mcp(
-                workplace,
+            return tool_result(
                 "pf.work.start",
                 {
                     "objective": name,
@@ -341,6 +340,9 @@ def test_public_reservation_paths_use_device_names_without_granting_access():
                         },
                     },
                 },
+                workplace,
+                "",
+                runtime_bootstrap(),
             )
 
         for invalid in (
