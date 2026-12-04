@@ -84,6 +84,9 @@ def check_mutation(
     creating: bool = False,
 ) -> str:
     """Fence document writers before a pending publication materializes its YAML."""
+    terminal = direct_terminal_reason(run_path)
+    if terminal:
+        return terminal
     if not (run_path.parent.parent / ".work-start-storage/start-intent.json").exists():
         return pending_reason(run_path, project_id)
     try:
@@ -100,6 +103,37 @@ def check_mutation(
         StartIntentError,
     ) as error:
         return error.code
+
+
+def direct_terminal_reason(run_path: Path) -> str:
+    """Only the owning lifecycle operation may replay a pending terminal decision."""
+    if run_path.with_name("completion-intent.yaml").is_file():
+        return "completion_recovery_pending"
+    if any(
+        not p.with_suffix(".applied.json").is_file()
+        for p in run_path.parent.glob("cancellation-*.yaml")
+    ):
+        return "cancellation_recovery_pending"
+    return ""
+
+
+def begin_direct_terminal(
+    project: Path, run_path: Path, assignment: dict[str, Any]
+) -> None:
+    reason = direct_terminal_reason(run_path)
+    if reason:
+        raise StartIntentError(reason)
+    if owns_publication(assignment) or (assignment.get("process_execution") or {}).get(
+        "assignment_capsule_checksum"
+    ):
+        from .context_read import WorkContextReadService
+
+        result = WorkContextReadService(project).validation(
+            assignment, allow_released=True
+        )
+        if result["status"] == "blocked":
+            raise StartIntentError(result["reason"])
+    begin_terminal(project, run_path, assignment)
 
 
 def begin_terminal(project: Path, run_path: Path, assignment: dict[str, Any]) -> None:

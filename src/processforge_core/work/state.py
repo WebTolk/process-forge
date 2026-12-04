@@ -70,7 +70,7 @@ class WorkStatePolicy:
             )
         if str(assignment.get("stage_status") or "") == "blocked" and not blockers:
             blockers.append({"code": "stage_marked_blocked", "stage_id": stage_id})
-        if validation.get("reason") == "work_terminal_release_pending":
+        if validation.get("status") == "blocked":
             action = "work_blocked"
         elif str(assignment.get("status") or "") in {"cancelled", "failed"} or str(
             run.get("status") or ""

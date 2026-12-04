@@ -143,6 +143,13 @@ def imported_owners(
                 or prior_assignment.get("run_id") != selector["run_id"]
             ):
                 raise StartIntentError("predecessor_changed")
+            pin = prior_assignment.get("process_execution", {})
+            if (
+                not isinstance(pin, dict)
+                or pin.get("assignment_capsule_checksum", selector["capsule_checksum"])
+                != selector["capsule_checksum"]
+            ):
+                raise StartIntentError("predecessor_changed")
         if matcher.conflicts(
             successor,
             declared_paths(project, assignment),

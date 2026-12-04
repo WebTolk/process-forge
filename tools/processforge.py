@@ -6397,6 +6397,7 @@ def validate_assignment_scope_overlaps(
     flow_root = locate_flow_root(project_root)
     current_resolved = assignment_path.resolve() if assignment_path else None
     known: set[str] = set()
+    active: list[dict[str, str]] = []
     if not current_scope:
         return {"status": "pass", "conflicts": []}
     managed = (flow_root / "runs/.work-start-storage/start-intent.json").exists()
@@ -6408,7 +6409,12 @@ def validate_assignment_scope_overlaps(
         if not store.ready():
             raise StartIntentError("work_start_storage_unavailable")
         known, active = store.overlap_candidates(metadata, handed_off_predecessor)
-        conflicts.extend(active)
+    elif (flow_root / "data/execution-storage.json").is_file():
+        from processforge_core.work.start_store import StartStore
+
+        active = StartStore.open(project_root).standalone_conflicts(metadata)
+    known.update(item["other_assignment"] for item in active)
+    conflicts.extend(active)
     for candidate in sorted((flow_root / "assignments").glob("*.yaml")):
         if candidate.stem in known:
             continue
@@ -14834,6 +14840,29 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would complete run {run_id}")
         return 0
+    from processforge_core.work.start_boundaries import (
+        begin_direct_terminal,
+        release_paths,
+    )
+    from processforge_core.work.start_intent import StartIntentError
+
+    require_work_document_mutation(project_root, run_id)
+    run_path = _work_paths.run_document(project_root, run_id)
+    for member in tasks:
+        if member.get("status") in {"done", "completed", "cancelled", "failed"}:
+            assignment = _worker_assignment_service.load(project_root, member["id"])
+            if assignment.get("run_id") != run_id or assignment.get("status") not in {
+                "done",
+                "completed",
+                "cancelled",
+                "failed",
+            }:
+                raise SystemExit("FAIL: run task state is inconsistent")
+            try:
+                begin_direct_terminal(project_root, run_path, assignment)
+                release_paths(project_root, run_path, assignment)
+            except StartIntentError as error:
+                raise SystemExit("FAIL: " + error.code) from error
     run["status"] = "completed"
     emitted = run.setdefault("events", {}).setdefault("emitted", []) if isinstance(run.setdefault("events", {}), dict) else []
     if isinstance(emitted, list) and "run.completed" not in emitted:
@@ -14847,12 +14876,6 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     save_run_locked(project_root, run, include_summary_handoff=True)
     _process_event_recorder.emit_process_event(project_root, "run.completed", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id}, correlation_id=f"run-{run_id}")
     _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
-    from processforge_core.work.start_boundaries import release_paths
-
-    for member in tasks:
-        if member.get("status") in {"done", "completed", "cancelled", "failed"}:
-            assignment = _worker_assignment_service.load(project_root, member["id"])
-            release_paths(project_root, _work_paths.run_document(project_root, run_id), assignment)
     print(f"COMPLETED: {run_id}")
     return 0
 
@@ -15104,12 +15127,15 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
     if output_failures:
         raise SystemExit("FAIL: task required outputs are not complete: " + "; ".join(output_failures))
     artifacts = [item for item in (args.artifact or [])]
-    from processforge_core.work.start_boundaries import begin_terminal, release_paths
+    from processforge_core.work.start_boundaries import (
+        begin_direct_terminal,
+        release_paths,
+    )
     from processforge_core.work.start_intent import StartIntentError
 
     run_path = _work_paths.run_document(project_root, str(task["run_id"]))
     try:
-        begin_terminal(project_root, run_path, task)
+        begin_direct_terminal(project_root, run_path, task)
     except StartIntentError as error:
         raise SystemExit("FAIL: " + error.code) from error
     task["status"] = "done"

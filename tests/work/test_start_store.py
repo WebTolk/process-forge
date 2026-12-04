@@ -748,6 +748,17 @@ def test_import_retains_only_the_successor_of_a_signed_handoff(
         if standalone and item is old:
             (folder / "start-intent.json").unlink()
             (folder / "start-applied.json").unlink()
+    if standalone:
+        predecessor = store.flow / "assignments" / (names[0] + ".yaml")
+        original = predecessor.read_bytes()
+        altered = yaml.safe_load(original)
+        altered["process_execution"]["assignment_capsule_checksum"] = (
+            "sha256:" + "0" * 64
+        )
+        predecessor.write_text(yaml.safe_dump(altered))
+        with pytest.raises(StartIntentError, match="predecessor_changed"):
+            store.initialize()
+        predecessor.write_bytes(original)
     store.initialize()
     assert _audit(store, False) == {
         "status": "ready",
@@ -1061,3 +1072,154 @@ def test_restricted_artifact_patterns_preserve_matching_paths():
             assert (
                 any(fnmatch.fnmatchcase(value, item) for item in restricted) == expected
             )
+
+
+def test_import_and_admission_respect_physical_standalone_writers(tmp_path):
+    from processforge_core.executions.model import ExecutionError
+
+    store = make_store(tmp_path)
+    assignments = store.flow / "assignments"
+    assignments.mkdir()
+
+    def task(name, status):
+        return {
+            "id": name,
+            "run_id": "run-" + name,
+            "status": status,
+            "allowed_files": ["src/a.php"],
+        }
+
+    for name, status in [("prior", "done"), ("another", "in_progress")]:
+        (assignments / (name + ".yaml")).write_text(yaml.safe_dump(task(name, status)))
+    register_worker(store, "run-prior", "prior")
+    with (
+        store.database.read() as session,
+        pytest.raises(ExecutionError, match="write_scope_overlap"),
+    ):
+        store.admit_execution(session, "run-another", "another")
+    owner = plan("managed", "src/a.php")
+    folder = store.flow / "runs/run-managed"
+    folder.mkdir(parents=True)
+    (folder / "start-intent.json").write_text(json.dumps(owner))
+    with pytest.raises(ScopeOverlap):
+        store.initialize()
+    assert not store.ready_stamp.exists()
+    with store.database.transaction() as session:
+        session.execute(SqlStatement("DELETE FROM execution_current"))
+    store.initialize()
+    store.finish(owner)
+    register_worker_again = ("test", "run-prior", "prior")
+    with store.database.transaction() as session:
+        session.execute(
+            SqlStatement(
+                "INSERT INTO execution_current VALUES(?,?,?,1)", register_worker_again
+            )
+        )
+        for name in ("managed", "another"):
+            with pytest.raises(ExecutionError, match="write_scope_overlap"):
+                store.admit_execution(session, "run-" + name, name)
+    _, overlaps = store.overlap_candidates(task("another", "in_progress"), "")
+    assert any(item["other_assignment"] == "prior" for item in overlaps)
+
+
+def test_report_reservations_collapse_native_keys_after_intersection(tmp_path):
+    import os
+
+    from processforge_core.work.reservation_paths import declared_paths, path_key
+
+    metadata = {
+        "allowed_files": [
+            ".PF/ARTIFACTS/R.md",
+            ".pf/artifacts/r.md",
+            "*.MD",
+            ".pf/artifacts/*.md",
+        ],
+        "allowed_actions": ["read", "write_artifact"],
+        "execution_mode": {"kind": "read_only", "artifact_changes_allowed": True},
+    }
+    paths = declared_paths(tmp_path, metadata)
+    assert ".pf/artifacts/r.md" in paths
+    assert len({path_key(k) for k in paths}) == len(paths)
+    if os.name == "nt":
+        assert len(paths) == 2
+
+
+def test_direct_terminal_commands_require_owned_journal_capsule_and_release():
+    from argparse import Namespace
+
+    import processforge as core
+    from process_execution_smoke_support import event_types, fixture
+
+    with fixture() as (workplace, project, _):
+        service = core.process_execution_service(project, str(workplace))
+        owner = service.start(
+            objective="direct terminal authority",
+            process_id="declarative-smoke",
+            security=None,
+            scope_intent={
+                "schema_version": 1,
+                "assignment": {
+                    "allowed_read_files": ["README.md"],
+                    "allowed_actions": ["read"],
+                    "execution_mode": "read_only",
+                    "reservation_paths": ["owned.php"],
+                },
+            },
+        )
+        assert owner["action"] == "created_new", owner
+        task_id, run_id = owner["assignment_id"], owner["run_id"]
+        store = StartStore.open(project, workplace)
+        finish = Namespace(
+            project_root=project, task=task_id, summary="done", artifact=[]
+        )
+        task_path = store.flow / "assignments" / (task_id + ".yaml")
+        run_path = store.flow / "runs" / run_id / "run.yaml"
+        assignment = yaml.safe_load(task_path.read_bytes())
+        cap = project / assignment["process_execution"]["assignment_capsule"]
+        original = cap.read_bytes()
+        cap.write_bytes(original + b"\n")
+        with pytest.raises(SystemExit, match="immutable_context_changed"):
+            core.command_task_complete(finish)
+        cap.write_bytes(original)
+        for filename, reason in [
+            ("cancellation-test.yaml", "cancellation_recovery_pending"),
+            ("completion-intent.yaml", "completion_recovery_pending"),
+        ]:
+            journal = run_path.with_name(filename)
+            journal.write_text("pending")
+            with pytest.raises(SystemExit, match=reason):
+                core.command_task_complete(finish)
+            journal.unlink()
+        assert yaml.safe_load(task_path.read_bytes())["status"] == "in_progress"
+        assignment["status"] = "done"
+        task_path.write_text(yaml.safe_dump(assignment), encoding="utf-8")
+        run = yaml.safe_load(run_path.read_bytes())
+        next(item for item in run["tasks"] if item["id"] == task_id)["status"] = "done"
+        run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
+        with store.database.transaction() as session:
+            session.execute(
+                SqlStatement("UPDATE execution_state SET active_coverage='unknown'")
+            )
+        with pytest.raises(SystemExit, match="worker_quiescence_unknown"):
+            core.command_run_complete(Namespace(project_root=project, run=run_id))
+        assert yaml.safe_load(run_path.read_bytes())["status"] != "completed"
+        assert "run.completed" not in event_types(project)
+        run["status"] = "completed"
+        run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
+        stamp = store.ready_stamp.read_bytes()
+        store.ready_stamp.unlink()
+        state = service.state(
+            run_id=run_id,
+            assignment_id=task_id,
+            context_id=owner["context"]["id"],
+            session_id="",
+        )
+        assert state["action"] == "work_blocked", state
+        store.ready_stamp.write_bytes(stamp)
+        with store.database.transaction() as session:
+            session.execute(
+                SqlStatement("UPDATE execution_state SET active_coverage='complete'")
+            )
+        core.command_run_complete(Namespace(project_root=project, run=run_id))
+        assert "run.completed" in event_types(project)
+        assert _audit(store, False)["active_paths"] == 0

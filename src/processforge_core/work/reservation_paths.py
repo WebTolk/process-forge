@@ -115,14 +115,10 @@ def check_new_reservations(project: Path, metadata: dict[str, Any]) -> None:
 def declared_paths(project: Path, metadata: dict[str, Any]) -> list[str]:
     # Preserve historical spellings and their foreign keys for audit and replay.
     inputs = ContextContractInputs()
-    scope = inputs.assignment_write_scope(metadata)
-    paths = list(
-        dict.fromkeys(
-            p for value in scope for p in _implicit_paths(inputs, metadata, value)
-        )
-    )
-    seen = {path_key(p) for p in paths}
-    return [
-        *paths,
-        *(p for p in explicit_paths(project, metadata) if path_key(p) not in seen),
-    ]
+    paths: dict[str, str] = {}
+    for value in inputs.assignment_write_values(metadata):
+        for path in _implicit_paths(inputs, metadata, value):
+            paths.setdefault(path_key(path), path)
+    for path in explicit_paths(project, metadata):
+        paths.setdefault(path_key(path), path)
+    return list(paths.values())

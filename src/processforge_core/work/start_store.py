@@ -221,7 +221,9 @@ class StartStore:
                         session, intent["run"]["id"], intent["assignment"]["id"]
                     )
                 if not released:
-                    collisions = self.conflicts(session, intent["assignment"], "")
+                    collisions = self.admission_conflicts(
+                        session, intent["assignment"], ""
+                    )
                     if collisions:
                         raise ScopeOverlap(collisions)
                 self._insert(session, intent, applied, released)
@@ -421,8 +423,9 @@ class StartStore:
             if capsule.exists() or capsule.is_symlink():
                 raise StartIntentError("immutable_context_exists")
             check_new_reservations(self.project, intent["assignment"])
-            conflicts = self.conflicts(session, intent["assignment"], predecessor)
-            conflicts.extend(self._standalone_writers(session, intent["assignment"]))
+            conflicts = self.admission_conflicts(
+                session, intent["assignment"], predecessor
+            )
             if conflicts:
                 raise ScopeOverlap(conflicts)
             if predecessor:
@@ -467,53 +470,96 @@ class StartStore:
         """Share the physical start transaction with managed path admission."""
         from ..executions.model import ExecutionError
 
-        if (
+        managed = (
             session.fetch_one(
                 SqlStatement(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='start_storage_state'"
                 )
             )
+            is not None
+        )
+        owner = None
+        if managed:
+            state = session.fetch_one(
+                SqlStatement(
+                    "SELECT project_id FROM start_storage_state WHERE singleton=1"
+                )
+            )
+            if state is None or state["project_id"] != self.project_id:
+                raise ExecutionError("work_start_storage_unavailable")
+            owner = session.fetch_one(
+                SqlStatement(
+                    "SELECT * FROM start_publications WHERE run_id=? AND assignment_id=?",
+                    (run_id, assignment_id),
+                )
+            )
+        elif self.fence.exists():
+            raise ExecutionError("work_start_storage_unavailable")
+        elif (
+            session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM execution_current WHERE project_id=? AND (run_id<>? OR task_id<>?) LIMIT 1",
+                    (self.project_id, run_id, assignment_id),
+                )
+            )
             is None
         ):
-            if self.fence.exists():
-                raise ExecutionError("work_start_storage_unavailable")
             return
-        state = session.fetch_one(
-            SqlStatement("SELECT project_id FROM start_storage_state WHERE singleton=1")
-        )
-        if state is None or state["project_id"] != self.project_id:
-            raise ExecutionError("work_start_storage_unavailable")
-        owner = session.fetch_one(
-            SqlStatement(
-                "SELECT applied,released FROM start_publications WHERE run_id=? AND assignment_id=?",
-                (run_id, assignment_id),
-            )
-        )
+
         if owner is not None:
             if not owner["applied"] or owner["released"]:
                 raise ExecutionError("work_write_scope_released")
-            return
-        inputs = ContextContractInputs()
-        assignment = inputs.load_yaml_document(
-            inputs.assignment_path(self.project, assignment_id)
-        )
-        if assignment.get("id") != assignment_id or assignment.get("run_id") != run_id:
-            raise ExecutionError("worker_scope_unknown")
-        if assignment.get("status") in {"done", "completed", "cancelled", "failed"}:
-            raise ExecutionError("work_is_terminal")
-        if self.conflicts(session, assignment, ""):
-            raise ExecutionError("write_scope_overlap")
+            assignment = self._decode(owner)["assignment"]
+        else:
+            inputs = ContextContractInputs()
+            assignment = inputs.load_yaml_document(
+                inputs.assignment_path(self.project, assignment_id)
+            )
+            if (
+                assignment.get("id") != assignment_id
+                or assignment.get("run_id") != run_id
+            ):
+                raise ExecutionError("worker_scope_unknown")
+            if assignment.get("status") in {"done", "completed", "cancelled", "failed"}:
+                raise ExecutionError("work_is_terminal")
+        try:
+            if self._standalone_writers(session, assignment, managed=managed) or (
+                managed and owner is None and self.conflicts(session, assignment, "")
+            ):
+                raise ExecutionError("write_scope_overlap")
+        except StartIntentError as error:
+            raise ExecutionError(error.code) from error
+
+    def standalone_conflicts(self, assignment: dict[str, Any]) -> list[dict[str, str]]:
+        with self.database.read() as session:
+            return self._standalone_writers(session, assignment, managed=False)
+
+    def admission_conflicts(
+        self, session: SqlSession, assignment: dict[str, Any], predecessor: str
+    ) -> list[dict[str, str]]:
+        return [
+            *self.conflicts(session, assignment, predecessor),
+            *self._standalone_writers(session, assignment),
+        ]
 
     def _standalone_writers(
-        self, session: SqlSession, assignment: dict[str, Any]
+        self, session: SqlSession, assignment: dict[str, Any], *, managed: bool = True
     ) -> list[dict[str, str]]:
         requested = declared_paths(self.project, assignment)
         if not requested:
             return []
+        self._require_worker_coverage(session)
+        query = (
+            "SELECT e.run_id,e.task_id FROM execution_current e WHERE e.project_id=? "
+            "AND (e.run_id<>? OR e.task_id<>?)"
+        )
+        if managed:
+            query += (
+                " AND NOT EXISTS (SELECT 1 FROM start_publications p "
+                "WHERE p.run_id=e.run_id AND p.assignment_id=e.task_id)"
+            )
         rows = SqlStatement(
-            "SELECT e.run_id,e.task_id FROM execution_current e WHERE e.project_id=? AND NOT EXISTS "
-            "(SELECT 1 FROM start_publications p WHERE p.run_id=e.run_id AND p.assignment_id=e.task_id)",
-            (self.project_id,),
+            query, (self.project_id, assignment.get("run_id", ""), assignment["id"])
         )
         inputs = ContextContractInputs()
         matcher = ScopeConflictService(self.project, project_reservations=True)
@@ -556,7 +602,7 @@ class StartStore:
                     )
                 ) as rows:
                     known.update(_scope_text(row, "assignment_id") for row in rows)
-            return known, self.conflicts(session, assignment, predecessor)
+            return known, self.admission_conflicts(session, assignment, predecessor)
 
     def conflicts(
         self, session: SqlSession, assignment: dict[str, Any], predecessor: str
@@ -757,9 +803,7 @@ class StartStore:
                 )
             )
 
-    def _require_quiescent(
-        self, session: SqlSession, run_id: str, assignment_id: str
-    ) -> None:
+    def _require_worker_coverage(self, session: SqlSession) -> None:
         state = session.fetch_one(
             SqlStatement(
                 "SELECT 1 FROM execution_state WHERE singleton=1 AND project_id=? AND authority='sql' AND readiness='ready' AND active_coverage='complete'",
@@ -768,6 +812,11 @@ class StartStore:
         )
         if state is None:
             raise StartIntentError("worker_quiescence_unknown")
+
+    def _require_quiescent(
+        self, session: SqlSession, run_id: str, assignment_id: str
+    ) -> None:
+        self._require_worker_coverage(session)
         if (
             session.fetch_one(
                 SqlStatement(
