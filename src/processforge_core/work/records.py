@@ -17,14 +17,23 @@ if TYPE_CHECKING:
 
 __all__ = ()
 
-_PROJECT_DOCUMENTS = YamlDocumentReader(_parse_simple_yaml)
 
-
-@dataclass(frozen=True)
-class YamlWorkRecordReader:
+@dataclass(frozen=True, init=False)
+class _ProjectWorkDocuments:
     project_root: Path
-    documents: YamlDocumentReader = _PROJECT_DOCUMENTS
+    documents: YamlDocumentReader
+    _use_project_history: bool = field(init=False, repr=False)
 
+    def __init__(self, project_root: Path, documents: YamlDocumentReader | None = None):
+        object.__setattr__(self, "project_root", project_root)
+        object.__setattr__(self, "_use_project_history", documents is None)
+        if documents is None:
+            documents = YamlDocumentReader(_parse_simple_yaml)
+        object.__setattr__(self, "documents", documents)
+
+
+@dataclass(frozen=True, init=False)
+class YamlWorkRecordReader(_ProjectWorkDocuments):
     @property
     def flow_root(self) -> Path:
         return self.project_root / ".pf"
@@ -35,7 +44,7 @@ class YamlWorkRecordReader:
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
         from .history_catalog import WorkHistoryCatalog
 
-        if self.documents is _PROJECT_DOCUMENTS:
+        if self._use_project_history:
             archive = WorkHistoryCatalog.published(self.project_root, self.flow_root)
             if archive is not None:
                 with archive.snapshot() as snapshot:
@@ -54,20 +63,28 @@ class YamlWorkRecordReader:
 
     def _load(self, path: Path, kind: str, identifier: str) -> dict[str, Any]:
         value = self.documents.load(path)
-        if value or self.documents is not _PROJECT_DOCUMENTS or path.exists():
+        if value or not self._use_project_history or path.exists():
             return value
         from .history_catalog import archived_terminal
 
         return archived_terminal(self.project_root, self.flow_root, kind, identifier)
 
 
-@dataclass(frozen=True)
-class CurrentWorkService:
-    project_root: Path
-    documents: YamlDocumentReader = _PROJECT_DOCUMENTS
+@dataclass(frozen=True, init=False)
+class CurrentWorkService(_ProjectWorkDocuments):
     work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
+
+    def __init__(
+        self,
+        project_root: Path,
+        documents: YamlDocumentReader | None = None,
+        *,
+        work_metadata: Callable[[], WorkMetadataReadPass] | None = None,
+    ):
+        super().__init__(project_root, documents)
+        object.__setattr__(self, "work_metadata", work_metadata)
 
     def summary(self) -> dict[str, Any]:
         active = self.active_items()
@@ -109,7 +126,7 @@ class CurrentWorkService:
 
         if self.work_metadata is not None:
             return self._items(self.work_metadata())
-        if self.documents is _PROJECT_DOCUMENTS:
+        if self._use_project_history:
             archive = WorkHistoryCatalog.published(
                 self.project_root, self.project_root / ".pf"
             )

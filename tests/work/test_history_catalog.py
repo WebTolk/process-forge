@@ -171,9 +171,18 @@ def test_catalog_readers_see_pending_writes_and_offline_terminal_documents(
     assert reader.load_assignment("standalone") == {}
 
     # An explicitly supplied document source controls even an empty result.
+    from dataclasses import replace
     from unittest.mock import Mock
 
+    from processforge_core.composition import build_current_work_service
     from processforge_core.documents.reader import YamlDocumentReader
+
+    default_documents = build_current_work_service(tmp_path).documents
+    for explicit in (default_documents, replace(default_documents)):
+        assert explicit.load(task_path) == {}
+        assert list(YamlWorkRecordReader(tmp_path, explicit).runs()) == []
+        assert YamlWorkRecordReader(tmp_path, explicit).load_assignment("own") == {}
+        assert build_current_work_service(tmp_path, documents=explicit).items() == []
 
     documents = Mock(spec=YamlDocumentReader)
     documents.load.return_value = {}
