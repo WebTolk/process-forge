@@ -263,6 +263,59 @@ def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "outcome", ["committed", "rolled-back", "no-start", "closed-again"]
+)
+def test_upgrade_preserves_ordered_standalone_admission(tmp_path, outcome):
+    from processforge_core.process_event_journal import ProcessEventJournal
+
+    store, catalog = legacy_history(tmp_path)
+    run_path = store.flow / "runs/old/run.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    task["status"] = run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(assignment, task)
+    write_yaml_file(run_path, run)
+    with store.database.transaction() as sql:
+        # Older task-start indexed the new Assignment while checking its paths.
+        catalog.owners_for_admission(sql, ("in_progress",))
+        if outcome != "rolled-back":
+            sql.execute(
+                SqlStatement(
+                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+                )
+            )
+        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
+    kinds = ["task.completed", "assignment.completed"]
+    if outcome != "no-start":
+        kinds.extend(["task.started", "assignment.started"])
+    if outcome == "closed-again":
+        kinds.append("task.completed")
+    events = [
+        {
+            "event_id": str(index),
+            "event_type": kind,
+            "source": "processforge.cli",
+            "subject": "own",
+            "data": {"run_id": "old", "task_id": "own"},
+        }
+        for index, kind in enumerate(kinds)
+    ]
+    ProcessEventJournal().append_many(
+        store.flow / "runtime/events/events.sqlite3", events
+    )
+    catalog.synchronize()
+    catalog.synchronize(rescan=True)
+    reason = store.pending_reason(
+        run_path, task, required=False, active=True, executing=True
+    )
+    assert reason == ("" if outcome == "committed" else "work_write_scope_released")
+
+
 @pytest.mark.parametrize("mode", ["changes", "admission", "full-import"])
 def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
     tmp_path, mode

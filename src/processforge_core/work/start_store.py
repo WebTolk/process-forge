@@ -583,6 +583,20 @@ class StartStore:
 
         if not self.fence.is_file():
             return
+        publication = session.fetch_one(
+            SqlStatement(
+                "SELECT assignment_id,applied,released FROM start_publications WHERE run_id=?",
+                (run_id,),
+            )
+        )
+        if publication is not None:
+            if not publication["applied"]:
+                raise ExecutionError("work_start_publication_pending")
+            if (
+                publication["assignment_id"] == assignment_id
+                and publication["released"]
+            ):
+                raise ExecutionError("work_write_scope_released")
         if (
             history_root(self.flow) / "ready"
         ).is_file() and not admission_history_ready(session):
@@ -1032,6 +1046,11 @@ class StartStore:
                 or self._external_conflicts(session, assignment)
             ):
                 raise StartIntentError("write_scope_overlap")
+            from .history_catalog import WorkHistoryCatalog
+
+            WorkHistoryCatalog(self.database, self.flow).archive_reopened_run(
+                session, owner[0]
+            )
             session.execute(
                 SqlStatement(
                     "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0",

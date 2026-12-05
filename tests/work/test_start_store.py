@@ -517,11 +517,27 @@ def test_corrupt_legacy_import_publishes_no_owner(tmp_path):
 
 
 def test_verified_handoff_retires_prior_capsule_atomically(tmp_path):
+    from processforge_core.executions.composition import _ProjectExecutionRepository
+    from processforge_core.executions.model import ExecutionError
+    from tests.executions.test_repository import payload
+
     store = make_store(tmp_path)
     store.initialize()
     old = plan("old", "src/**")
     store.prepare(old, "")
     store.finish(old)
+    repo = _ProjectExecutionRepository(
+        store.database, store.project_id, tmp_path, store.flow
+    )
+    request = json.loads(payload("old"))
+    request["run_id"] = "run-old"
+    request["status"] = "planned"
+    encoded = json.dumps(request)
+    generation = repo.readiness().generation
+    first = repo.allocate_attempt("run-old", "old", encoded, generation=generation)
+    request["status"] = "manual_required"
+    first = repo._finalize_prepared(first, json.dumps(request))
+    collected = repo._collect_manual(first, "collected")
     new = plan("new", "src/change.py")
     prior = dict(
         run_id="run-old",
@@ -534,6 +550,19 @@ def test_verified_handoff_retires_prior_capsule_atomically(tmp_path):
     new["checksum"] = fingerprint({k: v for k, v in new.items() if k != "checksum"})
     store.prepare(new, "old")
     store.finish(new)
+    with pytest.raises(ExecutionError, match="work_write_scope_released"):
+        repo.allocate_attempt("run-old", "old", encoded, generation=generation)
+    assert repo.load_latest("run-old", "old") == collected
+    with store.database.read() as sql:
+        head = sql.fetch_one(
+            SqlStatement(
+                "SELECT latest_attempt,next_attempt FROM execution_heads WHERE run_id='run-old' AND task_id='old'"
+            )
+        )
+        assert head is not None and (head["latest_attempt"], head["next_attempt"]) == (
+            1,
+            2,
+        )
     old_path = store.flow / "runs/run-old/run.yaml"
     assert (
         store.pending_reason(old_path, old["assignment"], required=True, active=True)
