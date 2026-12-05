@@ -13,6 +13,7 @@ from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
 from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
+from .projection import HISTORICAL_STATUSES
 from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
 from .start_intent import (
@@ -404,6 +405,14 @@ class StartStore:
                     if managed and row is not None and not row["released"]:
                         return "work_terminal_release_pending"
                     return "work_write_scope_released"
+            # A standalone assignment completed before migration has no per-task fence.
+            if (
+                executing
+                and not managed
+                and not reopening
+                and assignment.get("status") in HISTORICAL_STATUSES
+            ):
+                return "work_write_scope_released"
             if row is None:
                 return "work_start_intent_invalid" if required else ""
             if row["assignment_id"] != assignment.get("id"):

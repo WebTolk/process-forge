@@ -180,6 +180,49 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def check_legacy_completion(project: Path) -> None:
+    """Read a pre-release-journal assignment through the public worker commands."""
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.work.paths import WorkPaths
+
+    task_id = "legacy-completed"
+    create_task(project, task_id)
+    status, output = call(project, task_id, "prepare")
+    require(status == 0, output)
+    paths, state, _ = prepared_paths(project, task_id)
+    receipt = (project / state["prepared_input"]["path"]).with_name(
+        "collection-receipt.json"
+    )
+    assignment = WorkPaths().assignment_document(project, task_id)
+    # Older standalone assignments persisted their final status only in YAML.
+    task = core.load_yaml_document(assignment)
+    task["status"] = "done"
+    write_yaml_file(assignment, task)
+    original = assignment.read_bytes()
+    pf("work-start-storage", "--project-root", str(project), "--apply")
+    report = project / ".pf" / "artifacts" / f"{task_id}.md"
+    history = b"Archived collection diagnostics\n"
+    paths["collection"].write_bytes(history)
+    status, output = call(project, task_id, "collect")
+    require(status != 0 and "work_write_scope_released" in output, output)
+    require(paths["collection"].read_bytes() == history, "archived diagnostics changed")
+    report.write_text("Archived fixture report\n", encoding="utf-8")
+    for operation in ("prepare", "collect"):
+        status, output = call(project, task_id, operation)
+        require(status != 0 and "work_write_scope_released" in output, output)
+        current = core.load_agent_run_state(project, RUN_ID, task_id)
+        require(current == state, "terminal refusal changed the prepared attempt")
+        require(assignment.read_bytes() == original and not receipt.exists(), operation)
+        require(
+            paths["collection"].read_bytes() == history, "archived diagnostics changed"
+        )
+    pf("task-start", "--project-root", str(project), "--task", task_id)
+    status, output = call(project, task_id, "prepare")
+    require(status == 0, output)
+    _, reopened, _ = prepared_paths(project, task_id)
+    require(reopened["attempt"] == state["attempt"] + 1, "readmitted attempt missing")
+
+
 def prepared_paths(
     project: Path, task: str
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
@@ -831,6 +874,7 @@ def main() -> int:
         create_task(project, "source-task", sources=source_paths)
         create_task(project, "shell-task")
         create_task(project, "manual-task")
+        check_legacy_completion(project)
         create_task(project, "intent-task")
         create_task(project, "resource-task", resources=[full_id, meta_id])
 

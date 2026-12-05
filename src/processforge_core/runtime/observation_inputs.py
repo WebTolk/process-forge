@@ -164,3 +164,29 @@ class WorkerObservationInputService:
             status in TERMINAL_ASSIGNMENT_STATUSES
             or str(run.get("status") or "") in TERMINAL_RUN_STATUSES
         )
+
+    def worker_run_admission_refusal(
+        self, project_root: Path, task: dict[str, Any]
+    ) -> str:
+        if self.worker_run_work_is_terminal(project_root, task):
+            return "work_is_terminal"
+        return self.historical_publication_refusal(project_root, task)
+
+    def historical_publication_refusal(
+        self, project_root: Path, task: dict[str, Any]
+    ) -> str:
+        from ..work.projection import HISTORICAL_STATUSES
+
+        if task.get("status") in HISTORICAL_STATUSES:
+            from ..project.metadata import ProjectMetadataReader
+            from ..work.start_boundaries import check_publication
+
+            run = self._work_paths.run_root(project_root, task["run_id"]) / "run.yaml"
+            return check_publication(
+                project_root,
+                run,
+                ProjectMetadataReader(project_root).project_id(),
+                task,
+                executing=True,
+            )
+        return ""

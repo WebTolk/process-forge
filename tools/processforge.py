@@ -10705,8 +10705,10 @@ def _retry_priority(project_root: Path, task: dict[str, Any]) -> None:
         )
     ):
         raise SystemExit("FAIL: cancellation_recovery_pending")
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        project_root, task
+    ):
+        raise SystemExit(f"FAIL: {reason}")
 
 
 def _retry_paths(
@@ -11412,8 +11414,10 @@ def prepare_worker_run(
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile, is_codex_exec_driver
     from processforge_core.executions.model import ExecutionError
 
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        project_root, task
+    ):
+        raise SystemExit(f"FAIL: {reason}")
     _retry_priority(project_root, task)
     options = (driver_arg, executable_override, model_arg, reasoning_effort_arg)
     driver, request = _retry_request(project_root, task, *options)
@@ -12085,8 +12089,10 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     ):
         output.write("FAIL: cancellation_recovery_pending")
         return 1
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        output.write("FAIL: work_is_terminal")
+    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        project_root, task
+    ):
+        output.write(f"FAIL: {reason}")
         return 1
     _storage_first_write(project_root)
     if _retry_pending(project_root, run_id, task_id) is not None:
@@ -12129,8 +12135,10 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-            output.write("FAIL: work_is_terminal")
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
+            project_root, task
+        ):
+            output.write(f"FAIL: {reason}")
             return 1
         if running:
             state, driver, paths = running
@@ -12723,8 +12731,10 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-            output.write("FAIL: work_is_terminal")
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
+            project_root, task
+        ):
+            output.write(f"FAIL: {reason}")
             return 1
         _host, configuration = _storage_first_write(project_root)
         _retry_refuse_pending(project_root, run_id, task_id)
@@ -12791,10 +12801,10 @@ def _sql_worker_run_start(
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
             project_root, task
         ):
-            output.write("FAIL: work_is_terminal")
+            output.write(f"FAIL: {reason}")
             return 1
         record = repository.load_latest(run_id, task_id)
         if record is not None and record.phase in {
@@ -13055,10 +13065,10 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
         ):
             print("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
             project_root, task
         ):
-            print("FAIL: work_is_terminal")
+            print(f"FAIL: {reason}")
             return 1
         running = existing_running_worker_run(
             project_root, task, getattr(args, "driver", None)
@@ -13582,6 +13592,38 @@ def _collect_worker_run_plan(
         ):
             output.write("FAIL: execution_activity_unknown")
             return 1
+    import processforge_core.prepared.input as prepared_input
+
+    def refuse_collection(exc: Exception) -> int:
+        from processforge_core.prepared.collection import CollectionRecoveryStore
+
+        # Only a proved semantic refusal may suspend automatic retries.
+        if CollectionRecoveryStore(project_root).record(
+            task, state, run_id=run_id, error=exc
+        ):
+            if repository is not None:
+                with publish(expected):
+                    _sql_collection_locked(
+                        project_root, repository, captured, "refused", str(exc)
+                    )
+            output.write(
+                f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
+            )
+        output.write("FAIL: collection blocked: " + str(exc))
+        return 1
+
+    receipt_plan = None
+    if (
+        _worker_observation_inputs.historical_publication_refusal(project_root, task)
+        == "work_write_scope_released"
+    ):
+        # Validate a historical replay before inspecting or recording missing outputs.
+        try:
+            receipt_plan = prepared_input.plan_collection_receipt(
+                project_root, task, state, sys.modules[__name__]
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            return refuse_collection(exc)
     missing: list[str] = []
     for required_output in _context_contract_inputs.normalize_required_outputs(
         task.get("required_outputs")
@@ -13647,15 +13689,15 @@ def _collect_worker_run_plan(
                 )
             output.write("FAIL: " + "; ".join(reasons))
             return 1
-    import processforge_core.prepared.input as prepared_input
-
     try:
+        if receipt_plan is None:
+            receipt_plan = prepared_input.plan_collection_receipt(
+                project_root, task, state, sys.modules[__name__]
+            )
+        receipt_path, receipt, needs_publication = receipt_plan
         report_raw = prepared_input.bounded_read(report_path, 2 * 1024 * 1024)
         report_content = (
             report_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        )
-        receipt_path, receipt = prepared_input.collection_receipt(
-            project_root, task, state, sys.modules[__name__]
         )
         report_record = next(
             item
@@ -13664,24 +13706,10 @@ def _collect_worker_run_plan(
         )
         if prepared_input.digest(report_raw) != report_record["checksum"]:
             raise ValueError("collected_output_changed")
+        if needs_publication:
+            prepared_input.write_once(receipt_path, receipt)
     except (OSError, ValueError, RuntimeError) as exc:
-        from processforge_core.prepared.collection import CollectionRecoveryStore
-
-        # Only a proved semantic refusal may suspend automatic retries. This
-        # optional historical record never replaces the full checks above.
-        if CollectionRecoveryStore(project_root).record(
-            task, state, run_id=run_id, error=exc
-        ):
-            if repository is not None:
-                with publish(expected):
-                    _sql_collection_locked(
-                        project_root, repository, captured, "refused", str(exc)
-                    )
-            output.write(
-                f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
-            )
-        output.write("FAIL: collection blocked: " + str(exc))
-        return 1
+        return refuse_collection(exc)
     completion_path = receipt_path.with_name("collection-complete.json")
     try:
         prepared_input.private_file(project_root, rel(completion_path, project_root))

@@ -404,9 +404,10 @@ def load(
     return doc
 
 
-def collection_receipt(
+def plan_collection_receipt(
     project: Path, task: dict, state: dict, core: Any
-) -> tuple[Path, dict]:
+) -> tuple[Path, dict, bool]:
+    """Validate the attempt and its outputs before publishing a first receipt."""
     doc, capsule = _bound_input(project, task, state, core)
     receipt_path = private_file(project, state["prepared_input"]["path"]).with_name(
         "collection-receipt.json"
@@ -445,12 +446,22 @@ def collection_receipt(
             or bounded_read(receipt_path) != saved_raw
         ):
             raise ValueError("collected_output_changed")
-        return receipt_path, receipt
+        return receipt_path, receipt, False
     baseline = {item["path"]: item for item in doc["output_baseline"]}
     for item in outputs:
         if item["status"] == "present" and item == baseline.get(item["path"]):
             raise ValueError("output_not_attributable_to_attempt:" + item["path"])
-    write_once(receipt_path, receipt)
+    return receipt_path, receipt, True
+
+
+def collection_receipt(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[Path, dict]:
+    receipt_path, receipt, needs_publication = plan_collection_receipt(
+        project, task, state, core
+    )
+    if needs_publication:
+        write_once(receipt_path, receipt)
     return receipt_path, receipt
 
 
