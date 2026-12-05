@@ -150,17 +150,69 @@ class WorkerObservationInputService:
             TERMINAL_RUN_STATUSES,
         )
 
-        status = str(task.get("status") or "")
-        if status == "cancelled" or (
-            "process_execution" in task and status in TERMINAL_ASSIGNMENT_STATUSES
-        ):
-            return True
+        from ..executions.model import ExecutionError
+        from ..work.history_changes import tracks_work_documents
+        from ..work.start_boundaries import observe_locked_work
+        from ..work.start_intent import StartIntentError
+        from .execution_admission import registry_file_lock
+
         run_id = safe_id(str(task.get("run_id") or "run"), "run")
         path = self._work_paths.run_root(project_root, run_id) / "run.yaml"
-        run = self._yaml_documents.load(path) if path.is_file() else {}
-        if "process_execution" not in task and "process_execution" not in run:
-            return False
-        return (
-            status in TERMINAL_ASSIGNMENT_STATUSES
-            or str(run.get("status") or "") in TERMINAL_RUN_STATUSES
+        if tracks_work_documents(path.parents[2]) and path.parent.is_dir():
+            # A concurrent explicit start takes this same lock before updating either document.
+            with registry_file_lock(path, stale_after_seconds=0):
+                task_path = self._work_paths.assignment_document(
+                    project_root, task["id"]
+                )
+                current = self._yaml_documents.load(task_path)
+                if current and (
+                    current.get("id") != task["id"]
+                    or current.get("run_id", run_id) != run_id
+                ):
+                    raise ExecutionError("execution_identity_conflict")
+                task = current or task
+                run = self._yaml_documents.load(path)
+                try:
+                    observe_locked_work(project_root, path, run, task)
+                except StartIntentError as error:
+                    raise ExecutionError(error.code) from error
+        else:
+            run = self._yaml_documents.load(path) if path.is_file() else {}
+        status = str(task.get("status") or "")
+        return status == "cancelled" or (
+            ("process_execution" in task or "process_execution" in run)
+            and (
+                status in TERMINAL_ASSIGNMENT_STATUSES
+                or run.get("status") in TERMINAL_RUN_STATUSES
+            )
+        )
+
+    def worker_run_admission_refusal(
+        self, project_root: Path, task: dict[str, Any]
+    ) -> str:
+        if self.worker_run_work_is_terminal(project_root, task):
+            return "work_is_terminal"
+        return self.worker_run_publication_refusal(project_root, task)
+
+    def worker_run_publication_refusal(
+        self, project_root: Path, task: dict[str, Any]
+    ) -> str:
+        from ..project.metadata import ProjectMetadataReader
+        from ..work.projection import HISTORICAL_STATUSES
+        from ..work.start_boundaries import check_publication
+
+        run = self._work_paths.run_document(project_root, task["run_id"])
+        if (
+            task.get("status") not in HISTORICAL_STATUSES
+            and not (
+                run.parent.parent / ".work-start-storage/start-intent.json"
+            ).exists()
+        ):
+            return ""
+        return check_publication(
+            project_root,
+            run,
+            ProjectMetadataReader(project_root).project_id(),
+            task,
+            executing=True,
         )

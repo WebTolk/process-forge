@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from .work.automation_readiness import AutomationReadinessService
     from .work.boundary_advisory import WorkBoundaryAdvisoryService
     from .work.events import WorkEventPublisher
+    from .work.history_catalog import HistorySnapshot
     from .work.metadata import WorkMetadataReadPass
     from .work.publication import WorkDocumentPublisher
     from .work.record_catalog import WorkRecordCatalogService
@@ -77,55 +78,17 @@ SAFE_ID_RE = re.compile(r"^(?:[a-z0-9]|[a-z0-9][a-z0-9-]*[a-z0-9])$")
 def scope_handoff_predecessor(
     project: Path, metadata: dict[str, Any], core: Any
 ) -> str:
-    """Recognize only the exact immutable predecessor of an explicit local handoff."""
-    import yaml
+    from .work.creation_scope import verified_handoff
 
-    from .prepared.input import bounded_read
-    from .work.context import ContextContractError, portable_path
-
-    coordination = metadata.get("coordination_requirements") or {}
-    if not isinstance(coordination, dict):
+    coordination = metadata.get("coordination_requirements")
+    if not isinstance(coordination, dict) or not coordination.get("scope_handoff"):
         return ""
-    prior = coordination.get("scope_predecessor")
-    handoff = coordination.get("scope_handoff")
-    if not prior or not handoff:
-        return ""
-    try:
-        CreationScopeService.validate(
-            {
-                "schema_version": 1,
-                "assignment": {},
-                "predecessor": prior,
-                "predecessor_handoff": handoff["path"],
-            }
-        )
-        source = bounded_read(
-            core.assignment_capsule_path(project, prior["assignment_id"])
-        )
-        note = bounded_read(project / portable_path(handoff["path"]))
-        identity = yaml.safe_load(source.decode("utf-8-sig"))["execution_contract"][
-            "identity"
-        ]
-        if (
-            isinstance(identity, dict)
-            and "sha256:" + hashlib.sha256(source).hexdigest()
-            == prior["capsule_checksum"]
-            and "sha256:" + hashlib.sha256(note).hexdigest() == handoff["checksum"]
-            and identity.get("project_id") == core.project_id(project)
-            and identity.get("run_id") == prior["run_id"]
-            and identity.get("assignment_id") == prior["assignment_id"]
-        ):
-            return prior["assignment_id"]
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        TypeError,
-        yaml.YAMLError,
-        ContextContractError,
-    ):
-        pass
-    return ""
+    return verified_handoff(
+        project,
+        metadata,
+        core.project_id(project),
+        lambda assignment_id: core.assignment_capsule_path(project, assignment_id),
+    )
 
 
 def _stable_ids(value: Any) -> list[str]:
@@ -294,6 +257,7 @@ class ProcessExecutionService:
     # Instance composition preserves the original dataclass field contract.
     _process_events = None  # type: ProcessEventRecorder | None
     _work_summaries = None  # type: WorkSummaryRenderer | None
+    _use_project_history = False
     observer: Logger | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
@@ -309,7 +273,7 @@ class ProcessExecutionService:
     snapshots: ProjectSnapshotReadPort | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
-    work_metadata: Callable[[], WorkMetadataReadPass] | None = field(
+    work_metadata: Callable[[], WorkMetadataReadPass | HistorySnapshot] | None = field(
         default=None, kw_only=True, repr=False, compare=False
     )
     output_checks: Callable[[Path, dict[str, Any]], list[Check]] | None = field(
@@ -339,15 +303,31 @@ class ProcessExecutionService:
         storage_blocker = self._storage_write_blocker()
         if storage_blocker is not None:
             return storage_blocker
-        with self._start_lock():
-            return self._start_locked(
-                objective=objective,
-                process_id=process_id,
-                session_id=session_id,
-                stage_override=stage_override,
-                security=security,
-                scope_intent=scope_intent,
-            )
+        from .database import DatabaseError
+        from .executions.model import ExecutionError
+        from .maintenance.contracts import MaintenanceError
+        from .work.start_intent import StartIntentError
+        from .work.start_store import ScopeOverlap, conflict_details
+
+        try:
+            with self._start_lock():
+                return self._start_locked(
+                    objective=objective,
+                    process_id=process_id,
+                    session_id=session_id,
+                    stage_override=stage_override,
+                    security=security,
+                    scope_intent=scope_intent,
+                )
+        except ScopeOverlap as error:
+            return self._blocked(error.code, **conflict_details(error.conflicts))
+        except (
+            DatabaseError,
+            ExecutionError,
+            MaintenanceError,
+            StartIntentError,
+        ) as error:
+            return self._blocked(error.code)
 
     def _start_locked(
         self,
@@ -368,11 +348,20 @@ class ProcessExecutionService:
             normalized_assignment_contract,
         )
 
+        raw_reservations = None
         if scope_intent is not None:
             import yaml
 
             try:
                 scope_intent = CreationScopeService.validate(scope_intent)
+                from .work.reservation_paths import explicit_paths
+
+                declaration = scope_intent["assignment"]
+                if "reservation_paths" in declaration:
+                    raw_reservations = declaration["reservation_paths"]
+                    declaration["reservation_paths"] = explicit_paths(
+                        self.project_root, declaration
+                    )
                 prior = scope_intent.get("predecessor")
                 if prior:
                     from .prepared.input import bounded_read
@@ -441,17 +430,27 @@ class ProcessExecutionService:
                     "recommended_action": check.get("recommended_action"),
                 },
             )
-        from .work.start_intent import StartIntentError, find_pending
+        from .work.reservation_paths import (
+            RESERVATION_PATHS_VERSION,
+            retry_reservation_scope,
+        )
+        from .work.start_store import StartStore, conflict_details
 
-        try:
-            pending = find_pending(
-                self._flow_root(), objective, self.core.project_id(self.project_root)
-            )
-        except StartIntentError as exc:
-            return self._blocked(exc.code)
+        store = StartStore.open(self.project_root, self.workplace_root)
+        store.initialize()
+        from .work.history_catalog import WorkHistoryCatalog
+
+        history = WorkHistoryCatalog(store.database, store.flow)
+        history.synchronize(mode="admission")
+        pending = store.pending(objective)
         if pending is not None:
             request = {
-                "scope_intent": scope_intent,
+                "scope_intent": retry_reservation_scope(
+                    self.project_root,
+                    scope_intent,
+                    raw_reservations,
+                    pending["assignment"],
+                ),
                 "security": security,
                 "stage_override": stage_override,
             }
@@ -464,20 +463,23 @@ class ProcessExecutionService:
                 )
             return self._start_publication_service().replay(
                 pending,
+                store=store,
+                predecessor=scope_handoff_predecessor(
+                    self.project_root, pending["assignment"], self.core
+                ),
                 session_id=session_id,
                 admission=lambda: self._start_admission(pending["run"]),
             )
         duplicate = self._find_by_objective(objective)
         if duplicate.get("active"):
+            path = self._assignment_path(str(duplicate["active"]["assignment_id"]))
+            active = self.core.load_yaml_document(path)
+            scope_intent = retry_reservation_scope(
+                self.project_root, scope_intent, raw_reservations, active
+            )
             if scope_intent is not None:
-                active = self.core.load_yaml_document(
-                    self._assignment_path(
-                        str(duplicate["active"].get("assignment_id") or "")
-                    )
-                )
                 try:
                     desired = self._with_creation_scope(active, scope_intent)
-                    path = self._assignment_path(str(active["id"]))
                     if assignment_intent(
                         self.project_root, path, active, self.core
                     ) != assignment_intent(self.project_root, path, desired, self.core):
@@ -488,11 +490,6 @@ class ProcessExecutionService:
                 except ContextContractError as exc:
                     return self._blocked(exc.code, **exc.details)
             if security is not None:
-                active = self.core.load_yaml_document(
-                    self._assignment_path(
-                        str(duplicate["active"].get("assignment_id") or "")
-                    )
-                )
                 if (
                     active.get("egress") != security["egress"]
                     or sorted(active.get("allowed_read_files") or [])
@@ -508,10 +505,36 @@ class ProcessExecutionService:
                 assignment_id=str(duplicate["active"].get("assignment_id") or ""),
                 session_id=session_id,
             )
+            if (
+                state.get("context", {}).get("validation", {}).get("reason")
+                == "work_write_scope_released"
+            ):
+                return self._blocked(
+                    "work_write_scope_released", remediation="revise_task_scope"
+                )
+            admitted = state.get("context", {}).get("validation", {}).get(
+                "status"
+            ) == "valid" and state.get("action") in {"work_ready", "work_incomplete"}
+            if admitted:
+                from .work.start_boundaries import direct_terminal_reason
+
+                pending_terminal = direct_terminal_reason(
+                    self._run_path(str(active["run_id"]))
+                )
+                if pending_terminal:
+                    return self._blocked(pending_terminal)
+                overlap = self.core.validate_assignment_scope_overlaps(
+                    self.project_root, active, assignment_path=path
+                )
+                if overlap["status"] != "pass":
+                    return self._blocked(
+                        "write_scope_overlap", **conflict_details(overlap["conflicts"])
+                    )
             return {
                 "schema_version": 1,
                 "kind": "pf.work.start",
                 "action": "continue_existing",
+                **({"write_scope_admission": "allowed"} if admitted else {}),
                 "project": state.get("project", {}),
                 "run_id": state.get("run", {}).get("id"),
                 "assignment_id": state.get("assignment", {}).get("id"),
@@ -576,12 +599,17 @@ class ProcessExecutionService:
 
         now = self._clock()
         flow_root = self._flow_root()
-        run_id = self._unique_id(
-            flow_root / "runs", "garage-" + self.core.safe_id(objective, "work")
-        )
-        assignment_id = self._unique_id(
-            flow_root / "assignments", self.core.safe_id(objective, "task")
-        )
+        with store.database.read() as session:
+            run_id = self._unique_id(
+                flow_root / "runs",
+                "garage-" + self.core.safe_id(objective, "work"),
+                lambda identifier: store.has_work_id(session, "run", identifier),
+            )
+            assignment_id = self._unique_id(
+                flow_root / "assignments",
+                self.core.safe_id(objective, "task"),
+                lambda identifier: store.has_work_id(session, "assignment", identifier),
+            )
         specialization_selection = project_specialization_selection(
             self._manifest(), process
         )
@@ -604,6 +632,9 @@ class ProcessExecutionService:
             pin=pin,
             stage_id=stage_id,
         )
+        from .work.start_intent import storage_owner
+
+        assignment["start_storage"] = storage_owner(assignment)
         if session_id:
             assignment["session"] = {"status": "bound", "id": session_id}
         if security is not None:
@@ -625,6 +656,8 @@ class ProcessExecutionService:
         try:
             if scope_intent is not None:
                 assignment = self._with_creation_scope(assignment, scope_intent)
+                if "reservation_paths" in assignment:
+                    assignment["reservation_paths_version"] = RESERVATION_PATHS_VERSION
                 normalized = normalized_assignment_contract(
                     self.project_root,
                     self._assignment_path(assignment_id),
@@ -638,10 +671,11 @@ class ProcessExecutionService:
                     self.project_root,
                     assignment,
                     assignment_path=self._assignment_path(assignment_id),
+                    verify_external=False,
                 )
                 if overlap["status"] != "pass":
                     return self._blocked(
-                        "write_scope_overlap", conflicts=overlap["conflicts"]
+                        "write_scope_overlap", **conflict_details(overlap["conflicts"])
                     )
                 # Preflight readiness before the immutable capsule is published.
                 from .work.context import build_context_fields
@@ -691,6 +725,10 @@ class ProcessExecutionService:
         )
 
         return self._start_publication_service().publish(
+            store=store,
+            predecessor=scope_handoff_predecessor(
+                self.project_root, assignment, self.core
+            ),
             run_id=run_id,
             assignment_id=assignment_id,
             run=run,
@@ -876,6 +914,26 @@ class ProcessExecutionService:
         trace.__enter__()
         try:
             contract_validation = self._contract_validation(assignment)
+            if (
+                run.get("status") in TERMINAL_RUN_STATUSES
+                and contract_validation.get("status") != "blocked"
+            ):
+                from .work.start_boundaries import terminal_run_reason
+
+                reason = terminal_run_reason(
+                    self.project_root, self._run_path(str(run["id"])), run
+                )
+                if reason:
+                    contract_validation = {"status": "blocked", "reason": reason}
+            elif (
+                contract_validation.get("status") != "blocked"
+                and assignment.get("status") in {"done", "completed"}
+                and self._completion_intent_path(str(run["id"])).is_file()
+            ):
+                contract_validation = {
+                    "status": "blocked",
+                    "reason": "completion_recovery_pending",
+                }
         finally:
             trace.__exit__(None, None, None)
         decision = policy.decide(run, assignment, contract_validation, incomplete)
@@ -976,23 +1034,26 @@ class ProcessExecutionService:
             ):
                 if not pending_cancel.with_suffix(".applied.json").is_file():
                     return self._blocked("cancellation_recovery_pending")
-            contract_validation = self._contract_validation(assignment)
-            if contract_validation.get("status") == "blocked":
-                return self._blocked(
-                    contract_validation.get("reason") or "execution_contract_invalid",
-                    remediation="create_successor_work",
-                )
             pending_intent, intent_error = self._load_completion_intent(run, assignment)
-            if pending_intent is not None:
-                return self._replay_completion_intent(
-                    pending_intent, session_id=session_id
-                )
             if intent_error:
                 return self._blocked(
                     "completion_intent_invalid",
                     run_id=run.get("id"),
                     assignment_id=assignment.get("id"),
                     detail=intent_error,
+                )
+            contract_validation = self._contract_validation(assignment)
+            reason = contract_validation.get("reason") or "execution_contract_invalid"
+            terminal_replay = (
+                pending_intent is not None
+                and pending_intent.get("transition") is None
+                and reason == "work_terminal_release_pending"
+            )
+            if contract_validation.get("status") == "blocked" and not terminal_replay:
+                return self._blocked(reason, remediation="create_successor_work")
+            if pending_intent is not None:
+                return self._replay_completion_intent(
+                    pending_intent, session_id=session_id
                 )
             if (
                 str(run.get("status") or "") in TERMINAL_RUN_STATUSES
@@ -1455,13 +1516,28 @@ class ProcessExecutionService:
             intent_path=self._completion_intent_path,
         )
 
-    def _work_records(self, *, include_historical: bool) -> list[dict[str, Any]]:
-        return self._work_record_catalog_service().records(
-            include_historical=include_historical
-        )
+    def _work_records(
+        self, *, include_historical: bool, objective: str | None = None
+    ) -> list[dict[str, Any]]:
+        from .work.history_catalog import WorkHistoryCatalog
+
+        service = self._work_record_catalog_service()
+        if self._use_project_history or (
+            self.records is None and self.work_metadata is None
+        ):
+            history = WorkHistoryCatalog.published(self.project_root, self._flow_root())
+            if history is not None:
+                with history.snapshot(objective) as snapshot:
+                    return service.records(
+                        include_historical=include_historical, history=snapshot
+                    )
+        return service.records(include_historical=include_historical)
 
     def _find_by_objective(self, objective: str) -> dict[str, Any]:
-        return self._work_selection_service().find_by_objective(objective)
+        records = self._work_records(include_historical=True, objective=objective)
+        return self._work_selection_service().find_by_objective(
+            objective, records=records
+        )
 
     def _current_evidence(self, assignment: dict[str, Any]) -> list[dict[str, Any]]:
         return EvidenceCollectionPolicy().current(assignment)
@@ -1721,9 +1797,22 @@ class ProcessExecutionService:
         session_id: str = "",
         remove_intent: bool = True,
     ) -> dict[str, Any]:
-        return self._completion_intent_replay_service().replay(
-            intent, session_id=session_id, remove_intent=remove_intent
-        )
+        from .runtime.execution_admission import registry_file_lock
+        from .work.start_intent import StartIntentError, intent_path
+
+        run_path = self._run_path(intent["run_id"])
+        gate: contextlib.AbstractContextManager[Any] = contextlib.nullcontext()
+        if intent.get("transition") is None and intent_path(run_path).is_file():
+            gate = registry_file_lock(
+                run_path.parent.parent / ".work-start-import", stale_after_seconds=0
+            )
+        try:
+            with gate:
+                return self._completion_intent_replay_service().replay(
+                    intent, session_id=session_id, remove_intent=remove_intent
+                )
+        except StartIntentError as error:
+            return self._blocked(error.code)
 
     def _complete_locked(
         self,
@@ -1884,7 +1973,8 @@ class ProcessExecutionService:
     def _start_lock(self) -> Iterator[None]:
         if hasattr(self.core, "registry_file_lock"):
             with self.core.registry_file_lock(
-                self._flow_root() / "runs" / ".process-execution-start.yaml"
+                self._flow_root() / "runs" / ".process-execution-start.yaml",
+                stale_after_seconds=0,
             ):
                 yield
         else:
@@ -1953,11 +2043,15 @@ class ProcessExecutionService:
     def _flow_root(self) -> Path:
         return self.project_root / ".pf"
 
-    def _unique_id(self, root: Path, seed: str) -> str:
+    def _unique_id(self, root: Path, seed: str, occupied: Callable[[str], bool]) -> str:
         base = "-".join(str(seed or "work").lower().split())[:72].strip("-") or "work"
         candidate = base
         index = 2
-        while (root / candidate).exists() or (root / f"{candidate}.yaml").exists():
+        while (
+            (root / candidate).exists()
+            or (root / f"{candidate}.yaml").exists()
+            or occupied(candidate)
+        ):
             suffix = f"-{index}"
             candidate = base[: 72 - len(suffix)] + suffix
             index += 1

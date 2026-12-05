@@ -75,9 +75,17 @@ class WorkSelectionService:
                 records = bound
         return max(records, key=lambda item: (item.get('updated_at', ''), item.get('created_at', ''), item.get('assignment_id', ''))) if records else None
 
-    def find_by_objective(self, objective: str) -> dict[str, Any]:
-        normalized = ' '.join(objective.casefold().split())
-        matches = [item for item in self.records(include_historical=True) if ' '.join(item['objective'].casefold().split()) == normalized]
-        active = self.prefer([item for item in matches if item['active']], '')
-        historical = [item for item in matches if not item['active']]
+    def find_by_objective(
+        self, objective: str, *, records: list[dict[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        normalized = " ".join(objective.casefold().split())
+        if records is None:
+            records = self.records(include_historical=True)
+        matches = [
+            item
+            for item in records
+            if " ".join(item["objective"].casefold().split()) == normalized
+        ]
+        active = self.prefer([item for item in matches if item["active"]], "")
+        historical = [item for item in matches if not item["active"]]
         return {'active': active, 'historical': historical}

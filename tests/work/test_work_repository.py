@@ -86,6 +86,9 @@ class ObservedDriver(SQLiteDriver):
         driver = self
 
         class Session:
+            def savepoint(self):
+                return sql.savepoint()
+
             def fetch_one(self, statement):
                 driver.statements.append(statement.text)
                 return sql.fetch_one(statement)

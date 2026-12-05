@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +88,42 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
     return data
 
 
-def write_yaml_file(path: Path, data: dict[str, Any]) -> None:
+def yaml_file_bytes(data: dict[str, Any], *, newline: str = os.linesep) -> bytes:
+    return (
+        ensure_trailing_newline(dump_yaml(data)).replace("\n", newline).encode("utf-8")
+    )
+
+
+def write_yaml_file(
+    path: Path,
+    data: dict[str, Any],
+    *,
+    before_write: Callable[[bytes], None] | None = None,
+    before_replace: Callable[[bytes, Path], None] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(ensure_trailing_newline(dump_yaml(data)), encoding="utf-8")
+    from ..work.history_changes import track_history_write
+
+    raw = yaml_file_bytes(data)
+    if before_write is not None:
+        before_write(raw)
+    if before_replace is not None:
+        from ..maintenance.temporary_disposal import atomic_staging
+
+        # Pin the physical file before publication. Acquire the database writer
+        # before the journal lock, in the same order used by synchronization.
+        with atomic_staging(path) as temporary:
+            temporary.write_bytes(raw)
+            before_replace(raw, temporary)
+            with track_history_write(path):
+                temporary.replace(path)
+        return
+    with track_history_write(path) as tracked:
+        if tracked:
+            from ..maintenance.temporary_disposal import atomic_staging
+
+            with atomic_staging(path) as temporary:
+                temporary.write_bytes(raw)
+                temporary.replace(path)
+        else:
+            path.write_bytes(raw)

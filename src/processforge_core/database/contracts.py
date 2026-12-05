@@ -132,6 +132,8 @@ class DatabaseCapabilities:
 class SqlSession(Protocol):
     """Operation/thread-bound repository DML and query access."""
 
+    def savepoint(self) -> AbstractContextManager[None]: ...
+
     def fetch_one(self, statement: SqlStatement) -> SqlRow | None: ...
 
     def stream(

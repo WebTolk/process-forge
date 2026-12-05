@@ -180,6 +180,154 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def check_legacy_completion(project: Path) -> None:
+    """Read a pre-release-journal assignment through the public worker commands."""
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.work.paths import WorkPaths
+
+    task_id = "legacy-completed"
+    create_task(project, task_id)
+    status, output = call(project, task_id, "prepare")
+    require(status == 0, output)
+    paths, state, _ = prepared_paths(project, task_id)
+    receipt = (project / state["prepared_input"]["path"]).with_name(
+        "collection-receipt.json"
+    )
+    assignment = WorkPaths().assignment_document(project, task_id)
+    # Older standalone assignments persisted their final status only in YAML.
+    task = core.load_yaml_document(assignment)
+    task["status"] = "done"
+    write_yaml_file(assignment, task)
+    original = assignment.read_bytes()
+    pf("work-start-storage", "--project-root", str(project), "--apply")
+    report = project / ".pf" / "artifacts" / f"{task_id}.md"
+    history = b"Archived collection diagnostics\n"
+    paths["collection"].write_bytes(history)
+    status, output = call(project, task_id, "collect")
+    require(status != 0 and "work_write_scope_released" in output, output)
+    require(paths["collection"].read_bytes() == history, "archived diagnostics changed")
+    report.write_text("Archived fixture report\n", encoding="utf-8")
+    for operation in ("prepare", "collect"):
+        status, output = call(project, task_id, operation)
+        require(status != 0 and "work_write_scope_released" in output, output)
+        current = core.load_agent_run_state(project, RUN_ID, task_id)
+        require(current == state, "terminal refusal changed the prepared attempt")
+        require(assignment.read_bytes() == original and not receipt.exists(), operation)
+        require(
+            paths["collection"].read_bytes() == history, "archived diagnostics changed"
+        )
+    pf(
+        "iteration-add",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        "--kind",
+        "work",
+        "--status",
+        "in_progress",
+        "--summary",
+        "Archived fixture",
+        "--apply",
+        expect=1,
+    )
+    require(
+        assignment.read_bytes() == original, "iteration changed a closed assignment"
+    )
+    start = argparse.Namespace(project_root=str(project), task=task_id)
+
+    def interrupted_start() -> None:
+        with patch.object(
+            core,
+            "update_run_task_status_locked",
+            side_effect=OSError("interrupted run write"),
+        ):
+            try:
+                core.command_task_start(start)
+            except OSError as error:
+                require(str(error) == "interrupted run write", error)
+            else:
+                raise AssertionError("test did not interrupt the Run write")
+
+    def owns_path() -> bool:
+        check = core.validate_assignment_scope_overlaps(
+            project,
+            {
+                "id": "prospective-owner",
+                "allowed_files": [f".pf/artifacts/{task_id}.md"],
+            },
+        )
+        return any(item["other_assignment"] == task_id for item in check["conflicts"])
+
+    interrupted_start()
+    require(
+        core.load_yaml_document(assignment)["status"] == "in_progress",
+        "partial readmission fixture",
+    )
+    require(not owns_path(), "partial readmission claimed the path")
+    pf(
+        "iteration-add",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        "--id",
+        "archived-note",
+        "--kind",
+        "work",
+        "--status",
+        "completed",
+        "--summary",
+        "Historical note",
+        "--apply",
+    )
+    require(not owns_path(), "a historical iteration claimed an unfinished readmission")
+    for operation in ("prepare", "start", "collect"):
+        status, output = call(project, task_id, operation)
+        require(status != 0 and "work_write_scope_released" in output, output)
+        require(core.load_agent_run_state(project, RUN_ID, task_id) == state, operation)
+        require(
+            not receipt.exists() and paths["collection"].read_bytes() == history,
+            operation,
+        )
+    pf("task-start", "--project-root", str(project), "--task", task_id)
+    require(owns_path(), "successful readmission omitted the owner")
+    status, output = call(project, task_id, "prepare")
+    require(status == 0, output)
+    _, reopened, _ = prepared_paths(project, task_id)
+    require(reopened["attempt"] == state["attempt"] + 1, "readmitted attempt missing")
+    report.write_text("New accepted fixture report\n", encoding="utf-8")
+    status, output = call(project, task_id, "collect")
+    require(status == 0, output)
+    if core.load_yaml_document(assignment)["status"] != "done":
+        pf(
+            "task-complete",
+            "--project-root",
+            str(project),
+            "--task",
+            task_id,
+            "--summary",
+            "Fixture complete",
+        )
+    manifest = project / reopened["prepared_input"]["path"]
+    protected = (
+        manifest,
+        manifest.with_name("collection-receipt.json"),
+        manifest.with_name("collection-complete.json"),
+        paths["collection"],
+    )
+    accepted = {path: path.read_bytes() for path in protected}
+    interrupted_start()
+    require(not owns_path(), "partial readmission claimed a previously collected path")
+    status, output = call(project, task_id, "collect")
+    require(status == 0 and "already collected" in output, output)
+    require(
+        accepted == {path: path.read_bytes() for path in protected},
+        "accepted attempt changed",
+    )
+    pf("task-start", "--project-root", str(project), "--task", task_id)
+
+
 def prepared_paths(
     project: Path, task: str
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
@@ -831,6 +979,7 @@ def main() -> int:
         create_task(project, "source-task", sources=source_paths)
         create_task(project, "shell-task")
         create_task(project, "manual-task")
+        check_legacy_completion(project)
         create_task(project, "intent-task")
         create_task(project, "resource-task", resources=[full_id, meta_id])
 
@@ -1122,7 +1271,11 @@ def main() -> int:
         )
         status, output = call(project, "manual-task", "collect")
         require(status == 0, {"status": status, "output": output})
-        manual_events = event_rows(project, workplace)
+        manual_events = [
+            row
+            for row in event_rows(project, workplace)
+            if row.get("subject") == "manual-task"
+        ]
         for event_type, expected_count in (
             ("worker.run.collected", 1),
             ("task.completed", 1),
@@ -1138,12 +1291,23 @@ def main() -> int:
             or run_path.read_bytes() != run_before,
             "legacy collection did not perform its compatibility completion transition",
         )
+        held_receipt = receipt_path.with_suffix(".offline")
+        receipt_path.rename(held_receipt)
+        try:
+            status, output = call(project, "manual-task", "collect")
+            require(status != 0 and "work_write_scope_released" in output, output)
+            require(not receipt_path.exists(), "released task created a new receipt")
+        finally:
+            held_receipt.replace(receipt_path)
         report_path_manual.write_text("# Mutated after collection\n", encoding="utf-8")
         status, output = call(project, "manual-task", "collect")
         require(
             status != 0 and "collected_output_changed" in output,
             {"status": status, "output": output},
         )
+        status, output = call(project, "manual-task", "prepare")
+        require(status != 0 and "work_write_scope_released" in output, output)
+        pf("task-start", "--project-root", str(project), "--task", "manual-task")
         status, output = call(project, "manual-task", "prepare")
         require(status == 0, output)
         _, retry_state, retry_doc = prepared_paths(project, "manual-task")
