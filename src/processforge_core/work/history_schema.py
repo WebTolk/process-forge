@@ -71,6 +71,12 @@ HISTORY_SCHEMAS = (
     HISTORY_FILES,
     HISTORY_RETIREMENTS,
     HISTORY_READMISSIONS,
+    _schema(
+        "work_journal_readmission_sources",
+        (
+            "CREATE TABLE journal_readmission_source_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+        ),
+    ),
 )
 
 
@@ -89,20 +95,25 @@ def retirements_ready(sql: SqlSession) -> bool:
     )
 
 
-def admission_history_ready(sql: SqlSession) -> bool:
+def readmission_sources_ready(sql: SqlSession) -> bool:
     return (
-        retirements_ready(sql)
-        and sql.fetch_one(
+        sql.fetch_one(
             SqlStatement(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_readmission_state'"
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_readmission_source_state'"
             )
         )
         is not None
         and sql.fetch_one(
-            SqlStatement("SELECT 1 FROM journal_readmission_state WHERE singleton=1")
+            SqlStatement(
+                "SELECT 1 FROM journal_readmission_source_state WHERE singleton=1"
+            )
         )
         is not None
     )
+
+
+def admission_history_ready(sql: SqlSession) -> bool:
+    return retirements_ready(sql) and readmission_sources_ready(sql)
 
 
 def stage_readmission(

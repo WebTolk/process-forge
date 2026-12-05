@@ -155,8 +155,10 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
         )
     assert repo.load_latest("old", "own") is None
     with store.database.read() as sql:
-        assert assignment not in dict(
-            catalog.standalone_assignments(sql, ("in_progress",))
+        # A cold archive has no prior bytes proving who published this active file.
+        assert (
+            dict(catalog.standalone_assignments(sql, ("in_progress",)))[assignment]
+            == task
         )
 
     # A distinct external publication is still a live owner after the upgrade.
@@ -168,6 +170,71 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
             dict(catalog.standalone_assignments(sql, ("in_progress",)))[assignment]
             == external
         )
+
+
+@pytest.mark.parametrize(
+    "publication",
+    [
+        "pending",
+        "pending-external",
+        "archived",
+        "replacement",
+        "cold-open",
+        "archived-external",
+        "archived-external-active",
+    ],
+)
+def test_upgrade_distinguishes_core_projection_from_external_owner(
+    tmp_path, publication
+):
+    store, catalog = legacy_history(tmp_path)
+    path = store.flow / "assignments/own.yaml"
+    run_path = store.flow / "runs/old/run.yaml"
+    task = yaml.safe_load(path.read_bytes())
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    if publication != "cold-open":
+        catalog.synchronize()
+        active = {**task, "status": "in_progress", "updated_at": "2026-12-05T00:00:00Z"}
+        if publication == "archived-external-active":
+            active["allowed_files"] = ["src/new-scope.py"]
+        write_yaml_file(path, active)
+        if publication != "archived-external":
+            run["tasks"][0]["status"] = "in_progress"
+            run["updated_at"] = active["updated_at"]
+            write_yaml_file(run_path, run)
+        if publication == "pending-external":
+            path.write_bytes(b"# external publication\n" + path.read_bytes())
+        if publication not in {"pending", "pending-external"}:
+            catalog.synchronize()
+        with store.database.transaction() as sql:
+            sql.execute(SqlStatement("DELETE FROM journal_readmission_source_state"))
+            # An earlier import could mark arbitrary archived bytes as provisional.
+            sql.execute(
+                SqlStatement(
+                    "INSERT INTO journal_readmission_projections SELECT run_id,id,digest FROM journal_assignments WHERE id='own'"
+                )
+            )
+    if publication in {"replacement", "cold-open"}:
+        external = {
+            **task,
+            "status": "in_progress" if publication == "replacement" else "open",
+            "allowed_files": ["src/external.py"],
+            "updated_at": "2026-12-05T00:00:01Z",
+        }
+        staged = path.with_suffix(".external")
+        staged.write_text(yaml.safe_dump(external), encoding="utf-8")
+        staged.replace(path)
+    catalog.synchronize(mode="admission")
+    with store.database.read() as sql:
+        owners = dict(catalog.standalone_assignments(sql, ("open", "in_progress")))
+        if publication == "pending":
+            assert path not in owners
+        elif publication in {"replacement", "cold-open"}:
+            assert owners[path] == external
+        else:
+            assert owners[path] == active
 
 
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):

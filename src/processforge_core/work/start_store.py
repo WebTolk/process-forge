@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from ..common.request_scope import safe_load
 from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
 from ..executions.composition import select_execution_storage
@@ -946,6 +947,37 @@ class StartStore:
                 checksum,
                 hashlib.sha256(raw).hexdigest(),
             )
+
+    def carry_standalone_projection(
+        self, assignment: dict[str, Any], path: Path, raw: bytes
+    ) -> None:
+        """A Core metadata edit of an unfinished start keeps that projection provisional."""
+        owner = (assignment["id"], assignment["run_id"])
+        query = "SELECT 1 FROM journal_readmission_projections WHERE assignment_id=? AND run_id=?"
+        with self.database.read() as sql:
+            if (
+                not admission_history_ready(sql)
+                or sql.fetch_one(SqlStatement(query + " LIMIT 1", owner)) is None
+            ):
+                return
+        with self.database.transaction() as sql:
+            prior_bytes = path.read_bytes()
+            previous = hashlib.sha256(prior_bytes).hexdigest()
+            if sql.fetch_one(
+                SqlStatement(query + " AND digest=?", (*owner, previous))
+            ) is not None and declared_paths(
+                self.project, safe_load(prior_bytes.decode("utf-8-sig"))
+            ) == declared_paths(self.project, assignment):
+                checksum = (assignment.get("process_execution") or {}).get(
+                    "assignment_capsule_checksum"
+                ) or ""
+                stage_readmission(
+                    sql,
+                    assignment["run_id"],
+                    assignment["id"],
+                    checksum,
+                    hashlib.sha256(raw).hexdigest(),
+                )
 
     def resume_standalone(self, assignment: dict[str, Any]) -> None:
         owner = (assignment["run_id"], assignment["id"])

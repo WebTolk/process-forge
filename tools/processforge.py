@@ -7067,6 +7067,13 @@ def save_task(
     require_work_document_mutation(project_root, str(task["run_id"]), str(task["id"]))
     task["updated_at"] = _core_common_clock.now_utc()
     path = _work_paths.assignment_document(project_root, str(task.get("id", "task")))
+    if before_write is None and task.get("status") in ACTIVE_ASSIGNMENT_STATUSES:
+        from processforge_core.work.start_intent import owns_publication
+        from processforge_core.work.start_store import StartStore
+
+        flow = locate_flow_root(project_root)
+        if not owns_publication(task) and (flow / "runs/.work-start-storage/start-intent.json").is_file():
+            before_write = partial(StartStore.open(project_root).carry_standalone_projection, task, path)
     if before_write is None:
         _core_common_yaml_io.write_yaml_file(path, task)
     else:
@@ -13695,7 +13702,8 @@ def _collect_worker_run_plan(
         receipt_path, completion_path = prepared_input.collection_paths(
             project_root, task, state, sys.modules[__name__]
         )
-        saved_receipt = receipt_path.is_file()
+        receipt_before = prepared_input.bounded_read(receipt_path) if receipt_path.is_file() else None
+        saved_receipt = receipt_before is not None
         completion_raw = (
             prepared_input.bounded_read(completion_path)
             if completion_path.exists()
@@ -13762,7 +13770,7 @@ def _collect_worker_run_plan(
         receipt_path, receipt, verified_raw = prepared_input.plan_collection_receipt(
             project_root, task, state, sys.modules[__name__]
         )
-        if saved_receipt != (verified_raw is not None):
+        if receipt_before != verified_raw:
             raise ValueError("collected_output_changed")
         report_raw = prepared_input.bounded_read(report_path, 2 * 1024 * 1024)
         report_content = (
@@ -13776,19 +13784,29 @@ def _collect_worker_run_plan(
         if prepared_input.digest(report_raw) != report_record["checksum"]:
             raise ValueError("collected_output_changed")
     except (OSError, ValueError, RuntimeError) as exc:
-        from processforge_core.prepared.collection import CollectionRecoveryStore
+        from processforge_core.prepared.collection import (
+            CollectionRecoveryStore,
+            collection_refusal_reason,
+        )
 
-        if CollectionRecoveryStore(project_root).record(
-            task, state, run_id=run_id, error=exc
-        ):
-            if not completed and repository is not None:
-                with publish(expected):
+        if collection_refusal_reason(exc) is not None:
+            expected[receipt_path] = receipt_before
+            expected[completion_path] = completion_raw
+            with publish(expected), (
+                contextlib.nullcontext() if saved_receipt
+                else _first_collection_admission(project_root, task, expected)
+            ):
+                recorded = CollectionRecoveryStore(project_root).record(
+                    task, state, run_id=run_id, error=exc
+                )
+                if recorded and not completed and repository is not None:
                     _sql_collection_locked(
                         project_root, repository, captured, "refused", str(exc)
                     )
-            output.write(
-                f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
-            )
+            if recorded:
+                output.write(
+                    f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
+                )
         output.write("FAIL: collection blocked: " + str(exc))
         return 1
     expected[receipt_path] = verified_raw
@@ -14139,6 +14157,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
                     else:
                         failed.append(task_id)
                         if recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                            observed.append(task_id)
                             recovery_required.append(recovery)
             elif state.get("status") in AGENT_RUN_FAILURE_TERMINAL_STATUSES:
                 sync_failed_worker_lifecycle(project_root, task, state)

@@ -765,6 +765,7 @@ def collection_refusal_checks(project: Path, task_id: str, run_id: str, driver: 
                 first, first_output = tick()
                 second, second_output = tick()
             require(first == second == 1 and collect.call_count == 1, (first_output, second_output))
+            require('observed=1' in first_output and 'observed=1' in second_output, (first_output, second_output))
             refusal = store.read(task, state, run_id=run_id)
             require(refusal is not None and refusal.reason == 'required_source_changed', second_output)
         finally:

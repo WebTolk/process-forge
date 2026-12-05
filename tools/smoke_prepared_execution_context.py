@@ -265,6 +265,23 @@ def check_legacy_completion(project: Path) -> None:
         "partial readmission fixture",
     )
     require(not owns_path(), "partial readmission claimed the path")
+    pf(
+        "iteration-add",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        "--id",
+        "archived-note",
+        "--kind",
+        "work",
+        "--status",
+        "completed",
+        "--summary",
+        "Historical note",
+        "--apply",
+    )
+    require(not owns_path(), "a historical iteration claimed an unfinished readmission")
     for operation in ("prepare", "start", "collect"):
         status, output = call(project, task_id, operation)
         require(status != 0 and "work_write_scope_released" in output, output)

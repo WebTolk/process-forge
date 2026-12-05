@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..common.request_scope import safe_load
+from ..common.yaml_io import yaml_file_bytes
 from ..database import Database, SchemaManager, SqlSession, SqlStatement
 from ..database.contracts import SqlRow
 from ..runtime.execution_admission import registry_file_lock
@@ -29,6 +30,7 @@ from .history_schema import (
     HISTORY_SCHEMA,
     HISTORY_SCHEMAS,
     admission_history_ready,
+    readmission_sources_ready,
     retirements_ready,
     stage_readmission,
 )
@@ -332,10 +334,12 @@ class WorkHistoryCatalog:
                 pending = self._pending()
                 observed = assignment_stamp(self.flow)
                 seed_retirements = not retirements_ready(sql)
-                seed_readmissions = not admission_history_ready(sql)
+                seed_readmissions = not readmission_sources_ready(sql)
                 if seed_retirements:
                     # Preserve the last archived status before newer YAML is read.
                     self._backfill_retirements(sql)
+                if seed_readmissions:
+                    self._recover_archived_readmissions(sql, pending)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -360,8 +364,14 @@ class WorkHistoryCatalog:
                         self._refresh_external(sql, discovery=discovery)
                 if reconciled and observed != assignment_stamp(self.flow):
                     raise StartIntentError("work_history_source_changed")
-                if seed_readmissions:
+                if seed_readmissions or seed_retirements:
                     self._backfill_terminal_members(sql)
+                if seed_readmissions:
+                    sql.execute(
+                        SqlStatement(
+                            "INSERT OR IGNORE INTO journal_readmission_source_state VALUES(1)"
+                        )
+                    )
                     sql.execute(
                         SqlStatement(
                             "INSERT OR IGNORE INTO journal_readmission_state VALUES(1)"
@@ -431,6 +441,49 @@ class WorkHistoryCatalog:
                     sql, str(row["id"]), str(row["run_id"]), _document(row)
                 )
 
+    def _recover_archived_readmissions(
+        self, sql: SqlSession, pending: list[tuple[str, Path]]
+    ) -> None:
+        """Recover pending Core writes before their terminal preimages are overwritten."""
+        # Older imports marked active files solely from Run status. Rebuild that
+        # derived cache while preserving every archived source and release fence.
+        sql.execute(SqlStatement("DELETE FROM journal_readmission_projections"))
+        query = """SELECT a.id,a.source,a.digest,f.run_id FROM journal_assignments a
+            JOIN start_terminal_fences f ON f.assignment_id=a.id AND a.run_id IN ('',f.run_id)
+            WHERE a.id=? AND a.status IN ('done','completed') AND f.handoff=0
+            AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)"""
+        for kind, marker in pending:
+            if kind != "assignment":
+                continue
+            archived = sql.fetch_one(SqlStatement(query, (marker.name,)))
+            path = self._path(kind, marker.name)
+            if archived is None or not source_signature(path, optional=True):
+                continue
+            previous = _document(archived)
+            raw, _, current = _read_source(path)
+            # Old Core updates precisely status and updated_at while holding the
+            # Run lock. A different scope or task body is an external publication.
+            if not isinstance(current.get("updated_at"), str):
+                continue
+            expected = {
+                **previous,
+                "status": "in_progress",
+                "updated_at": current["updated_at"],
+            }
+            if raw.replace(b"\r\n", b"\n") == yaml_file_bytes(expected).replace(
+                b"\r\n", b"\n"
+            ):
+                checksum = (previous.get("process_execution") or {}).get(
+                    "assignment_capsule_checksum"
+                ) or ""
+                stage_readmission(
+                    sql,
+                    str(archived["run_id"]),
+                    marker.name,
+                    checksum,
+                    hashlib.sha256(raw).hexdigest(),
+                )
+
     def _backfill_terminal_members(self, sql: SqlSession) -> None:
         """Recover releases from the Run if an older writer only reopened its Assignment."""
         from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
@@ -460,19 +513,8 @@ class WorkHistoryCatalog:
                         )
                     )
                     if task is not None:
-                        document = _document(task)
                         self._record_retirement(
-                            sql, str(task["id"]), str(task["run_id"]), document
-                        )
-                        checksum = (document.get("process_execution") or {}).get(
-                            "assignment_capsule_checksum"
-                        ) or ""
-                        stage_readmission(
-                            sql,
-                            str(row["id"]),
-                            str(task["id"]),
-                            checksum,
-                            str(task["digest"]),
+                            sql, str(task["id"]), str(task["run_id"]), _document(task)
                         )
 
     @staticmethod

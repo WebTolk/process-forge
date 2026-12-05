@@ -88,6 +88,14 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
     return data
 
 
+def yaml_file_bytes(data: dict[str, Any]) -> bytes:
+    return (
+        ensure_trailing_newline(dump_yaml(data))
+        .replace("\n", os.linesep)
+        .encode("utf-8")
+    )
+
+
 def write_yaml_file(
     path: Path,
     data: dict[str, Any],
@@ -97,11 +105,7 @@ def write_yaml_file(
     path.parent.mkdir(parents=True, exist_ok=True)
     from ..work.history_changes import track_history_write
 
-    raw = (
-        ensure_trailing_newline(dump_yaml(data))
-        .replace("\n", os.linesep)
-        .encode("utf-8")
-    )
+    raw = yaml_file_bytes(data)
     if before_write is not None:
         before_write(raw)
     with track_history_write(path) as tracked:

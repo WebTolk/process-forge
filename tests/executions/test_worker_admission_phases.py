@@ -304,9 +304,9 @@ def test_first_receipt_rechecks_run_after_worker_commit(
     assert core._worker_assignment_service.load(root, task["id"])["status"] == "done"
 
 
-@pytest.mark.parametrize("has_report", [True, False])
+@pytest.mark.parametrize("scenario", ["report", "no-report", "updated-context"])
 def test_terminal_run_refuses_first_collection_of_nonblocking_task(
-    sql_manual: Any, has_report: bool
+    sql_manual: Any, scenario: str
 ) -> None:
     root, args, paths, task, state = sql_manual
     run_path = core._work_paths.run_document(root, "run")
@@ -316,10 +316,15 @@ def test_terminal_run_refuses_first_collection_of_nonblocking_task(
         tasks=[{"id": task["id"], "status": task["status"], "blocking": False}],
     )
     write_yaml_file(run_path, run)
-    if has_report:
+    if scenario != "no-report":
         report = root / ".pf/artifacts/report.md"
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text("finished nonblocking task\n", encoding="utf-8")
+    if scenario == "updated-context":
+        capsule_path = core.assignment_capsule_path(root, task["id"])
+        capsule = core.load_yaml_document(capsule_path)
+        capsule["execution_contract"]["identity"]["context_id"] = "next-fixture-context"
+        write_yaml_file(capsule_path, capsule)
     existing = core._observation_bytes(paths["collection"])
     repository = core._execution_storage(root).repository
     before = repository.load_latest("run", "task")
@@ -328,6 +333,7 @@ def test_terminal_run_refuses_first_collection_of_nonblocking_task(
     attempt = (root / state["prepared_input"]["path"]).parent
     assert not (attempt / "collection-receipt.json").exists()
     assert not (attempt / "collection-complete.json").exists()
+    assert not list(attempt.glob("collect-block-*.json"))
     assert core._observation_bytes(paths["collection"]) == existing
     assert repository.load_latest("run", "task") == before
 
