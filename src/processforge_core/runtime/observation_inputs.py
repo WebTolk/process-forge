@@ -170,23 +170,27 @@ class WorkerObservationInputService:
     ) -> str:
         if self.worker_run_work_is_terminal(project_root, task):
             return "work_is_terminal"
-        return self.historical_publication_refusal(project_root, task)
+        return self.worker_run_publication_refusal(project_root, task)
 
-    def historical_publication_refusal(
+    def worker_run_publication_refusal(
         self, project_root: Path, task: dict[str, Any]
     ) -> str:
+        from ..project.metadata import ProjectMetadataReader
         from ..work.projection import HISTORICAL_STATUSES
+        from ..work.start_boundaries import check_publication
 
-        if task.get("status") in HISTORICAL_STATUSES:
-            from ..project.metadata import ProjectMetadataReader
-            from ..work.start_boundaries import check_publication
-
-            run = self._work_paths.run_root(project_root, task["run_id"]) / "run.yaml"
-            return check_publication(
-                project_root,
-                run,
-                ProjectMetadataReader(project_root).project_id(),
-                task,
-                executing=True,
-            )
-        return ""
+        run = self._work_paths.run_document(project_root, task["run_id"])
+        if (
+            task.get("status") not in HISTORICAL_STATUSES
+            and not (
+                run.parent.parent / ".work-start-storage/start-intent.json"
+            ).exists()
+        ):
+            return ""
+        return check_publication(
+            project_root,
+            run,
+            ProjectMetadataReader(project_root).project_id(),
+            task,
+            executing=True,
+        )

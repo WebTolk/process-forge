@@ -351,9 +351,9 @@ def write_once(path: Path, document: dict) -> str:
     return digest(raw)
 
 
-def _bound_input(
+def _attempt_input_path(
     project: Path, task: dict, state: dict, core: Any
-) -> tuple[dict, dict]:
+) -> tuple[Path, int]:
     reference = state.get("prepared_input") or {}
     attempt = state.get("attempt")
     if isinstance(attempt, str) and attempt.isdigit():
@@ -370,7 +370,26 @@ def _bound_input(
     )
     if reference.get("path") != core.rel(expected, project):
         raise ValueError("prepared_input_reference_mismatch")
-    raw = bounded_read(private_file(project, reference["path"]))
+    return private_file(project, reference["path"]), attempt
+
+
+def collection_paths(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[Path, Path]:
+    path, _ = _attempt_input_path(project, task, state, core)
+    directory = path.parent.relative_to(project)
+    return (
+        private_file(project, (directory / "collection-receipt.json").as_posix()),
+        private_file(project, (directory / "collection-complete.json").as_posix()),
+    )
+
+
+def _bound_input(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[dict, dict]:
+    path, attempt = _attempt_input_path(project, task, state, core)
+    reference = state["prepared_input"]
+    raw = bounded_read(path)
     if digest(raw) != reference.get("checksum"):
         raise ValueError("prepared_input_checksum_mismatch")
     doc = json.loads(raw)
@@ -406,13 +425,10 @@ def load(
 
 def plan_collection_receipt(
     project: Path, task: dict, state: dict, core: Any
-) -> tuple[Path, dict, bool]:
+) -> tuple[Path, dict, bytes | None]:
     """Validate the attempt and its outputs before publishing a first receipt."""
     doc, capsule = _bound_input(project, task, state, core)
-    receipt_path = private_file(project, state["prepared_input"]["path"]).with_name(
-        "collection-receipt.json"
-    )
-    private_file(project, receipt_path.relative_to(project).as_posix())
+    receipt_path, _ = collection_paths(project, task, state, core)
     saved_raw = bounded_read(receipt_path) if receipt_path.exists() else None
     saved = _collection_json(saved_raw) if saved_raw is not None else None
     if saved is not None and (
@@ -446,21 +462,21 @@ def plan_collection_receipt(
             or bounded_read(receipt_path) != saved_raw
         ):
             raise ValueError("collected_output_changed")
-        return receipt_path, receipt, False
+        return receipt_path, receipt, saved_raw
     baseline = {item["path"]: item for item in doc["output_baseline"]}
     for item in outputs:
         if item["status"] == "present" and item == baseline.get(item["path"]):
             raise ValueError("output_not_attributable_to_attempt:" + item["path"])
-    return receipt_path, receipt, True
+    return receipt_path, receipt, None
 
 
 def collection_receipt(
     project: Path, task: dict, state: dict, core: Any
 ) -> tuple[Path, dict]:
-    receipt_path, receipt, needs_publication = plan_collection_receipt(
+    receipt_path, receipt, saved_raw = plan_collection_receipt(
         project, task, state, core
     )
-    if needs_publication:
+    if saved_raw is None:
         write_once(receipt_path, receipt)
     return receipt_path, receipt
 
@@ -514,6 +530,18 @@ def _collection_checksum(value: Any) -> bool:
         and len(value) == 71
         and all(char in "0123456789abcdef" for char in value[7:])
     )
+
+
+def collection_completion(raw: bytes, receipt_id: str) -> dict[str, Any]:
+    completion = _collection_json(raw)
+    if (
+        set(completion) != {"schema_version", "receipt_id"}
+        or type(completion["schema_version"]) is not int
+        or completion["schema_version"] != 1
+        or completion["receipt_id"] != receipt_id
+    ):
+        raise ValueError("accepted_collection_completion_invalid")
+    return completion
 
 
 def _collection_outputs(outputs: Any, records: Any) -> None:
@@ -689,14 +717,7 @@ def verify_accepted_collection(
     _collection_outputs(saved["outputs"], receipt["outputs"])
     if completion_raw is None:
         return {"status": "not_accepted", "snapshot": snapshot}
-    completion = _collection_json(completion_raw)
-    if (
-        set(completion) != {"schema_version", "receipt_id"}
-        or type(completion["schema_version"]) is not int
-        or completion["schema_version"] != 1
-        or completion["receipt_id"] != receipt["receipt_id"]
-    ):
-        raise ValueError("accepted_collection_completion_invalid")
+    completion = collection_completion(completion_raw, receipt["receipt_id"])
     return {
         "status": "accepted",
         "identity": copy.deepcopy(strict_document["identity"]),

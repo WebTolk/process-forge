@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+from argparse import Namespace
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -191,6 +192,7 @@ def test_real_collection_proof_releases_global_gate_and_revalidates_commit(
     if drift:
         assert results == [1] and not captures
         assert not completion.exists()
+        assert not completion.with_name("collection-receipt.json").exists()
         assert {
             path: core._observation_bytes(path) for path in expected_new
         } == expected_new
@@ -215,6 +217,91 @@ def sql_manual(sql_cli_fixture: Any) -> Any:
     task = core._worker_assignment_service.load(root, "task")
     state = core.load_agent_run_state(root, "run", "task")
     return root, args, paths, task, state
+
+
+def test_accepted_collection_replay_preserves_history(
+    sql_manual: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, args, paths, _task, state = sql_manual
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("accepted fixture body\n", encoding="utf-8")
+    monkeypatch.setattr(
+        host,
+        "ingest_event",
+        lambda *_args: {"accepted": True, "chat_message_ids": ["one"]},
+    )
+    assert core.command_worker_run_collect(args) == 0
+    receipt = (root / state["prepared_input"]["path"]).with_name(
+        "collection-receipt.json"
+    )
+    history = {
+        path: path.read_bytes()
+        for path in (
+            receipt,
+            receipt.with_name("collection-complete.json"),
+            paths["collection"],
+        )
+    }
+    repository = core._execution_storage(root).repository
+    accepted = repository.load_latest("run", "task")
+    assert accepted.collection == "collected"
+
+    def finished_checks(*_args: Any) -> Any:
+        pytest.fail("validated replay repeated the original subagent-directory check")
+
+    monkeypatch.setattr(
+        core._worker_plan_validation_service, "subagent_outputs", finished_checks
+    )
+    assert core.command_worker_run_collect(args) == 0
+    report.write_text("changed fixture body\n", encoding="utf-8")
+    assert core.command_worker_run_collect(args) == 1
+    assert repository.load_latest("run", "task") == accepted
+    assert {path: path.read_bytes() for path in history} == history
+
+    # Older collectors could downgrade an accepted manual attempt during replay.
+    repository._collect_manual(
+        accepted, "failed", failure_reason="historical directory check"
+    )
+    assert core.command_worker_run_collect(args) == 1
+    assert repository.load_latest("run", "task").collection == "failed"
+    report.write_text("accepted fixture body\n", encoding="utf-8")
+    assert core.command_worker_run_collect(args) == 0
+    restored = repository.load_latest("run", "task")
+    assert restored.collection == "collected" and restored.phase == accepted.phase
+    assert {path: path.read_bytes() for path in history} == history
+
+
+def test_first_receipt_rechecks_run_after_worker_commit(
+    sql_manual: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, args, _paths, task, state = sql_manual
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    original_commit = core._worker_phase_commit
+
+    @contextmanager
+    def complete_before_receipt(
+        *commit_args: Any, **commit_kwargs: Any
+    ) -> Iterator[None]:
+        with original_commit(*commit_args, **commit_kwargs):
+            final = Namespace(
+                project_root=str(root),
+                task=task["id"],
+                summary="explicit fixture completion",
+                artifact=[".pf/artifacts/report.md"],
+                dry_run=False,
+            )
+            assert core.command_task_complete(final) == 0
+            yield
+
+    monkeypatch.setattr(core, "_worker_phase_commit", complete_before_receipt)
+    assert core.command_worker_run_collect(args) == 1
+    attempt = (root / state["prepared_input"]["path"]).parent
+    assert not (attempt / "collection-receipt.json").exists()
+    assert not (attempt / "collection-complete.json").exists()
+    assert core._worker_assignment_service.load(root, task["id"])["status"] == "done"
 
 
 @pytest.mark.parametrize("stopping", [False, True])

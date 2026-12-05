@@ -243,4 +243,4 @@ def reopen_standalone(project: Path, assignment: dict[str, Any]) -> None:
         if error.code == "storage_migration_required":
             return
         raise
-    store.resume_standalone(assignment["run_id"], assignment["id"])
+    store.resume_standalone(assignment)

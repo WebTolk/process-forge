@@ -216,6 +216,48 @@ def check_legacy_completion(project: Path) -> None:
         require(
             paths["collection"].read_bytes() == history, "archived diagnostics changed"
         )
+    pf(
+        "iteration-add",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        "--kind",
+        "work",
+        "--status",
+        "in_progress",
+        "--summary",
+        "Archived fixture",
+        "--apply",
+        expect=1,
+    )
+    require(
+        assignment.read_bytes() == original, "iteration changed a closed assignment"
+    )
+    start = argparse.Namespace(project_root=str(project), task=task_id)
+    with patch.object(
+        core,
+        "update_run_task_status_locked",
+        side_effect=OSError("interrupted run write"),
+    ):
+        try:
+            core.command_task_start(start)
+        except OSError as error:
+            require(str(error) == "interrupted run write", error)
+        else:
+            raise AssertionError("test did not interrupt the Run write")
+    require(
+        core.load_yaml_document(assignment)["status"] == "in_progress",
+        "partial readmission fixture",
+    )
+    for operation in ("prepare", "start", "collect"):
+        status, output = call(project, task_id, operation)
+        require(status != 0 and "work_write_scope_released" in output, output)
+        require(core.load_agent_run_state(project, RUN_ID, task_id) == state, operation)
+        require(
+            not receipt.exists() and paths["collection"].read_bytes() == history,
+            operation,
+        )
     pf("task-start", "--project-root", str(project), "--task", task_id)
     status, output = call(project, task_id, "prepare")
     require(status == 0, output)

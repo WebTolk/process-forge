@@ -1,5 +1,6 @@
 """Lossless archive of project Work documents and their ordered relationships."""
 
+from ..database import SqlSession, SqlStatement
 from .start_schema import _schema
 
 HISTORY_SCHEMA = _schema(
@@ -37,3 +38,31 @@ HISTORY_FILES = _schema(
         "CREATE TABLE journal_file_tracking_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
     ),
 )
+
+HISTORY_RETIREMENTS = _schema(
+    "work_journal_standalone_retirements",
+    (
+        "CREATE TABLE journal_retirement_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+        """CREATE TRIGGER journal_retired_allocation BEFORE INSERT ON execution_attempts
+            WHEN NEW.phase='prepared' AND NEW.source_path IS NULL AND (
+                NOT EXISTS(SELECT 1 FROM journal_retirement_state WHERE singleton=1)
+                OR EXISTS(SELECT 1 FROM start_terminal_fences
+                          WHERE run_id=NEW.run_id AND assignment_id=NEW.task_id))
+            BEGIN SELECT RAISE(ABORT,'Work is not admitted for an attempt'); END""",
+    ),
+)
+
+
+def retirements_ready(sql: SqlSession) -> bool:
+    return (
+        sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_retirement_state'"
+            )
+        )
+        is not None
+        and sql.fetch_one(
+            SqlStatement("SELECT 1 FROM journal_retirement_state WHERE singleton=1")
+        )
+        is not None
+    )

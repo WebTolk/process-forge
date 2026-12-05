@@ -90,6 +90,72 @@ def test_archive_keeps_originals_and_reads_only_matching_members(tmp_path):
         assert list(snapshot.runs()) == []
 
 
+def test_existing_archive_backfills_release_before_reading_new_status(tmp_path):
+    store, catalog = legacy_history(tmp_path)
+    catalog.synchronize()
+    run = store.flow / "runs/old/run.yaml"
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    with store.database.transaction() as sql:
+        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
+        sql.execute(
+            SqlStatement(
+                "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+            )
+        )
+    task["status"] = "in_progress"
+    write_yaml_file(assignment, task)
+    assert (
+        store.pending_reason(run, task, required=False, active=True, executing=True)
+        == "work_history_migration_required"
+    )
+    catalog.synchronize()
+    assert (
+        store.pending_reason(run, task, required=False, active=True, executing=True)
+        == "work_write_scope_released"
+    )
+    store.resume_standalone(task)
+    catalog.synchronize(rescan=True)
+    assert (
+        store.pending_reason(run, task, required=False, active=True, executing=True)
+        == ""
+    )
+
+
+def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
+    import json
+
+    from processforge_core.executions.composition import _ProjectExecutionRepository
+    from processforge_core.executions.model import ExecutionError
+    from tests.executions.test_repository import payload
+
+    store, catalog = legacy_history(tmp_path)
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    task["status"] = "in_progress"
+    write_yaml_file(assignment, task)
+    run = store.flow / "runs/old/run.yaml"
+    document = yaml.safe_load(run.read_bytes())
+    document["status"] = "in_progress"
+    write_yaml_file(run, document)
+
+    catalog.synchronize()
+    assert (
+        store.pending_reason(run, task, required=False, active=True, executing=True)
+        == "work_write_scope_released"
+    )
+    repo = _ProjectExecutionRepository(
+        store.database, store.project_id, tmp_path, store.flow
+    )
+    planned = json.loads(payload("own"))
+    planned["run_id"] = "old"
+    with pytest.raises(ExecutionError, match="work_write_scope_released"):
+        repo.allocate_attempt(
+            "old", "own", json.dumps(planned), generation=repo.readiness().generation
+        )
+    assert repo.load_latest("old", "own") is None
+
+
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):
     from types import SimpleNamespace
 

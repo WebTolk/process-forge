@@ -13,6 +13,8 @@ from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
 from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
+from .history_changes import history_root
+from .history_schema import retirements_ready
 from .projection import HISTORICAL_STATUSES
 from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
@@ -386,6 +388,13 @@ class StartStore:
                 return "work_start_paths_migration_required"
             managed = row is not None and row["assignment_id"] == assignment.get("id")
             if (
+                executing
+                and not managed
+                and (history_root(self.flow) / "ready").is_file()
+                and not retirements_ready(session)
+            ):
+                return "work_history_migration_required"
+            if (
                 managed
                 and row is not None
                 and row["capsule_checksum"]
@@ -405,7 +414,7 @@ class StartStore:
                     if managed and row is not None and not row["released"]:
                         return "work_terminal_release_pending"
                     return "work_write_scope_released"
-            # A standalone assignment completed before migration has no per-task fence.
+            # A new external terminal document can precede its first catalog import.
             if (
                 executing
                 and not managed
@@ -544,6 +553,30 @@ class StartStore:
                         )
                     )
             self._insert(session, intent, False, False)
+
+    def admit_allocation(
+        self, session: SqlSession, run_id: str, assignment_id: str
+    ) -> None:
+        """Report the Work decision behind a rejected attempt allocation."""
+        from ..executions.model import ExecutionError
+
+        if not self.fence.is_file():
+            return
+        if (history_root(self.flow) / "ready").is_file() and not retirements_ready(
+            session
+        ):
+            raise ExecutionError("work_history_migration_required")
+        if (
+            self._has_terminal_fences(session)
+            and session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
+                    (run_id, assignment_id),
+                )
+            )
+            is not None
+        ):
+            raise ExecutionError("work_write_scope_released")
 
     def admit_execution(
         self, session: SqlSession, run_id: str, assignment_id: str
@@ -888,15 +921,35 @@ class StartStore:
         if fence is None or fence["capsule_checksum"] != checksum:
             raise StartIntentError("work_start_concurrent_change")
 
-    def resume_standalone(self, run_id: str, assignment_id: str) -> None:
+    def resume_standalone(self, assignment: dict[str, Any]) -> None:
+        owner = (assignment["run_id"], assignment["id"])
         with self.database.transaction() as session:
-            if self._has_terminal_fences(session):
-                session.execute(
-                    SqlStatement(
-                        "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND handoff=0",
-                        (run_id, assignment_id),
-                    )
+            if not self._has_terminal_fences(session):
+                return
+            fence = session.fetch_one(
+                SqlStatement(
+                    "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
+                    owner,
                 )
+            )
+            if fence is None:
+                return
+            checksum = (assignment.get("process_execution") or {}).get(
+                "assignment_capsule_checksum"
+            ) or ""
+            if fence["handoff"] or fence["capsule_checksum"] != checksum:
+                raise StartIntentError("work_write_scope_released")
+            if self.fence.is_file() and (
+                self.admission_conflicts(session, assignment, "")
+                or self._external_conflicts(session, assignment)
+            ):
+                raise StartIntentError("write_scope_overlap")
+            session.execute(
+                SqlStatement(
+                    "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0",
+                    (*owner, checksum),
+                )
+            )
 
     @staticmethod
     def _has_current_path_keys(session: SqlSession) -> bool:

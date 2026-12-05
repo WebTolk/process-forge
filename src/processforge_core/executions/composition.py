@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from ..configuration import ConfigurationProvider
@@ -89,6 +89,24 @@ class _ProjectExecutionRepository(SQLiteExecutionRepository):
         self._project = project
         self._flow = flow
 
+    def allocate_attempt(
+        self, run_id: str, task_id: str, payload_json: str, *, generation: int
+    ) -> ExecutionRecord:
+        try:
+            return super().allocate_attempt(
+                run_id, task_id, payload_json, generation=generation
+            )
+        except DatabaseError as error:
+            if error.code == "database_constraint_failed":
+                from ..work.start_store import StartStore
+
+                store = StartStore(
+                    self.database, self._project, self._flow, self.project_id
+                )
+                with self.database.read() as sql:
+                    store.admit_allocation(sql, run_id, task_id)
+            raise
+
     def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:
         if record.phase == "starting":
             from ..work.start_store import StartStore
@@ -105,6 +123,38 @@ class _ProjectExecutionRepository(SQLiteExecutionRepository):
                     self.database, self._project, self._flow, self.project_id
                 ).admit_execution(session, key.run_id, key.task_id)
         return super()._save(session, record)
+
+
+def restore_collected_manual(
+    repository: SQLiteExecutionRepository, expected: ExecutionRecord
+) -> ExecutionRecord:
+    """Restore a legacy projection after its original completion proof was verified."""
+    from .projection import canonical_json, compatibility_payload
+
+    with repository.database.transaction() as session:
+        repository._writable(session, expected.generation)
+        record = repository._cas(
+            session, expected.key, expected.revision, expected.generation
+        )
+        payload = compatibility_payload(record.payload_json, record.key)
+        if (
+            record.phase != "prepared"
+            or record.launch_token is not None
+            or record.process is not None
+            or record.collection != "failed"
+            or payload["status"] != "failed"
+        ):
+            raise ExecutionError("execution_activity_unknown")
+        payload.update(status="manual_required", failure_reason=None)
+        return repository._save(
+            session,
+            replace(
+                record,
+                collection="collected",
+                revision=record.revision + 1,
+                payload_json=canonical_json(payload),
+            ),
+        )
 
 
 def _execution_profile(config: DatabaseConfig | None) -> tuple[str, str, int]:

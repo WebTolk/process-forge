@@ -12644,12 +12644,22 @@ def _sql_collection_locked(
         from processforge_core.executions.model import ExecutionError
 
         raise ExecutionError("execution_identity_conflict")
-    if record.phase == "prepared":
+    if (
+        record.phase == "prepared"
+        and record.collection == "failed"
+        and result == "collected"
+    ):
+        from processforge_core.executions.composition import restore_collected_manual
+
+        updated = restore_collected_manual(repository, record)
+    elif record.phase == "prepared":
         updated = repository._collect_manual(record, result, failure_reason=reason)
     else:
         payload = projected_payload(record)
         if reason is not None:
             payload["failure_reason"] = reason
+        elif result == "collected" and record.collection == "failed":
+            payload["failure_reason"] = None
         updated = repository.record_collection(
             record.key,
             result,
@@ -13557,6 +13567,67 @@ def _collect_worker_run_locked(
         return _collect_worker_run_plan(project_root, task, state, publish, expected, output)
 
 
+def _collection_output_diagnostics(
+    project_root: Path, task: dict[str, Any], state: dict[str, Any], report_path: Path
+) -> tuple[str, list[str]]:
+    missing: list[str] = []
+    for required in _context_contract_inputs.normalize_required_outputs(
+        task.get("required_outputs")
+    ):
+        if required.get("required", True):
+            path = _work_output_policy.task_path(project_root, required)
+            if path is None or not path.is_file():
+                missing.append(
+                    _context_contract_inputs.normalize_assignment_path(
+                        str(required.get("path", ""))
+                    )
+                )
+    report = _work_output_policy.expected_report(task)
+    if not report_path.is_file():
+        missing.append(report)
+    policy_failures = _worker_plan_validation_service.subagent_outputs(
+        project_root, task
+    )
+    lines = [
+        f"# Worker Run Collection: {task['id']}",
+        "",
+        f"- status: `{state.get('status', 'unknown')}`",
+        f"- expected_report: `{report}`",
+        f"- missing_outputs: `{len(missing)}`",
+        *(f"- missing: `{item}`" for item in missing),
+        f"- subagent_policy_failures: `{len(policy_failures)}`",
+        *(f"- subagent_policy_failure: `{item}`" for item in policy_failures),
+    ]
+    failures = []
+    if missing:
+        failures.append("missing outputs: " + ", ".join(missing))
+    if policy_failures:
+        failures.append("subagent policy failures: " + "; ".join(policy_failures))
+    return "\n".join(lines) + "\n", failures
+
+
+@contextlib.contextmanager
+def _first_collection_admission(
+    project_root: Path, task: dict[str, Any], expected: dict[Path, bytes | None]
+) -> Iterator[None]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_boundaries import check_publication
+
+    run = _work_paths.run_document(project_root, task["run_id"])
+    assignment = _work_paths.assignment_document(project_root, task["id"])
+    # Terminal publication uses this same Run lock. Pin the first receipt before
+    # a terminal transition can release the assignment's current write scope.
+    with registry_file_lock(run, stale_after_seconds=0):
+        if _observation_bytes(assignment) != expected[assignment]:
+            raise ExecutionError("execution_identity_conflict")
+        reason = check_publication(
+            project_root, run, project_id(project_root), task, executing=True
+        )
+        if reason:
+            raise ExecutionError(reason)
+        yield
+
+
 def _collect_worker_run_plan(
     project_root: Path,
     task: dict[str, Any],
@@ -13571,7 +13642,7 @@ def _collect_worker_run_plan(
     if not state:
         output.write(f"FAIL: worker run is not prepared: {task_id}")
         return 1
-    if state.get("status") not in {"completed", "manual_required"}:
+    if state.get("status") not in {"completed", "manual_required", "failed"}:
         output.write(
             f"FAIL: worker run is not collectible: {task_id} status={state.get('status', 'unknown')}"
         )
@@ -13587,18 +13658,106 @@ def _collect_worker_run_plan(
         if captured is None or (
             captured.phase != "absent"
             and not (
-                captured.phase == "prepared" and state["status"] == "manual_required"
+                captured.phase == "prepared"
+                and state["status"] in {"manual_required", "failed"}
             )
         ):
             output.write("FAIL: execution_activity_unknown")
             return 1
     import processforge_core.prepared.input as prepared_input
 
-    def refuse_collection(exc: Exception) -> int:
+    paths = _work_paths.worker_run(project_root, run_id, task_id)
+    try:
+        receipt_path, completion_path = prepared_input.collection_paths(
+            project_root, task, state, sys.modules[__name__]
+        )
+        saved_receipt = receipt_path.is_file()
+        completion_raw = (
+            prepared_input.bounded_read(completion_path)
+            if completion_path.exists()
+            else None
+        )
+        if state["status"] == "failed" and not (
+            saved_receipt
+            and completion_raw is not None
+            and captured is not None
+            and captured.collection == "failed"
+            and (captured.phase == "prepared" or captured.outcome == "completed")
+        ):
+            output.write(
+                f"FAIL: worker run is not collectible: {task_id} status=failed"
+            )
+            return 1
+        report_path = _work_output_policy.path(
+            project_root, _work_output_policy.expected_report(task)
+        )
+    except (OSError, ValueError, RuntimeError) as exc:
+        output.write("FAIL: collection blocked: " + str(exc))
+        return 1
+    completed = completion_raw is not None or (
+        captured is not None and captured.collection == "collected"
+    )
+    diagnostics = ""
+    if not saved_receipt:
+        refusal = _worker_observation_inputs.worker_run_publication_refusal(
+            project_root, task
+        )
+        if refusal:
+            output.write("FAIL: collection blocked: " + refusal)
+            return 1
+        if completed:
+            output.write("FAIL: collection completion identity mismatch")
+            return 1
+        diagnostics, failures = _collection_output_diagnostics(
+            project_root, task, state, report_path
+        )
+        if failures:
+            reason = "; ".join(failures)
+            with (
+                publish(expected),
+                _first_collection_admission(project_root, task, expected),
+            ):
+                paths["collection"].write_text(diagnostics, encoding="utf-8")
+                if repository is not None:
+                    _sql_collection_locked(
+                        project_root, repository, captured, "failed", reason
+                    )
+                else:
+                    driver = _runtime_driver_selection_service.for_worker_state(
+                        project_root, task, state
+                    )
+                    write_agent_run_state(
+                        project_root,
+                        task,
+                        driver,
+                        "failed",
+                        failure_reason=reason,
+                        paths=paths,
+                    )
+            output.write("FAIL: " + reason)
+            return 1
+
+    try:
+        receipt_path, receipt, verified_raw = prepared_input.plan_collection_receipt(
+            project_root, task, state, sys.modules[__name__]
+        )
+        if saved_receipt != (verified_raw is not None):
+            raise ValueError("collected_output_changed")
+        report_raw = prepared_input.bounded_read(report_path, 2 * 1024 * 1024)
+        report_content = (
+            report_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+        )
+        report_record = next(
+            item
+            for item in receipt["outputs"]
+            if item["path"] == _work_output_policy.expected_report(task)
+        )
+        if prepared_input.digest(report_raw) != report_record["checksum"]:
+            raise ValueError("collected_output_changed")
+    except (OSError, ValueError, RuntimeError) as exc:
         from processforge_core.prepared.collection import CollectionRecoveryStore
 
-        # Only a proved semantic refusal may suspend automatic retries.
-        if CollectionRecoveryStore(project_root).record(
+        if not completed and CollectionRecoveryStore(project_root).record(
             task, state, run_id=run_id, error=exc
         ):
             if repository is not None:
@@ -13611,116 +13770,23 @@ def _collect_worker_run_plan(
             )
         output.write("FAIL: collection blocked: " + str(exc))
         return 1
-
-    receipt_plan = None
-    if (
-        _worker_observation_inputs.historical_publication_refusal(project_root, task)
-        == "work_write_scope_released"
-    ):
-        # Validate a historical replay before inspecting or recording missing outputs.
-        try:
-            receipt_plan = prepared_input.plan_collection_receipt(
-                project_root, task, state, sys.modules[__name__]
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            return refuse_collection(exc)
-    missing: list[str] = []
-    for required_output in _context_contract_inputs.normalize_required_outputs(
-        task.get("required_outputs")
-    ):
-        if not bool(required_output.get("required", True)):
-            continue
-        raw_path = required_output.get("path") if isinstance(required_output, dict) else ""
-        out_path = _work_output_policy.task_path(project_root, required_output)
-        if out_path is None or not out_path.is_file():
-            missing.append(
-                _context_contract_inputs.normalize_assignment_path(str(raw_path))
-            )
-    try:
-        report_path = _work_output_policy.path(
-            project_root, _work_output_policy.expected_report(task)
-        )
-    except (OSError, ValueError) as exc:
-        output.write(f"FAIL: invalid expected report path: {exc}")
-        return 1
-    if not report_path.is_file():
-        missing.append(_work_output_policy.expected_report(task))
-    paths = _work_paths.worker_run(project_root, run_id, task_id)
-    lines = [
-        f"# Worker Run Collection: {task_id}",
-        "",
-        f"- status: `{state.get('status', 'unknown')}`",
-        f"- expected_report: `{_work_output_policy.expected_report(task)}`",
-        f"- missing_outputs: `{len(missing)}`",
-    ]
-    for item in missing:
-        lines.append(f"- missing: `{item}`")
-    subagent_failures = _worker_plan_validation_service.subagent_outputs(
-        project_root, task
-    )
-    lines.append(f"- subagent_policy_failures: `{len(subagent_failures)}`")
-    for item in subagent_failures:
-        lines.append(f"- subagent_policy_failure: `{item}`")
-    paths["collection"].write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if missing or subagent_failures:
-        with publish(expected):
-            driver = _runtime_driver_selection_service.for_worker_state(
-                project_root, task, state
-            )
-            reasons = []
-            if missing:
-                reasons.append("missing outputs: " + ", ".join(missing))
-            if subagent_failures:
-                reasons.append(
-                    "subagent policy failures: " + "; ".join(subagent_failures)
-                )
-            if repository is not None:
-                _sql_collection_locked(
-                    project_root, repository, captured, "failed", "; ".join(reasons)
-                )
-            else:
-                write_agent_run_state(
-                    project_root,
-                    task,
-                    driver,
-                    "failed",
-                    failure_reason="; ".join(reasons),
-                    paths=paths,
-                )
-            output.write("FAIL: " + "; ".join(reasons))
-            return 1
-    try:
-        if receipt_plan is None:
-            receipt_plan = prepared_input.plan_collection_receipt(
-                project_root, task, state, sys.modules[__name__]
-            )
-        receipt_path, receipt, needs_publication = receipt_plan
-        report_raw = prepared_input.bounded_read(report_path, 2 * 1024 * 1024)
-        report_content = (
-            report_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        )
-        report_record = next(
-            item
-            for item in receipt["outputs"]
-            if item["path"] == _work_output_policy.expected_report(task)
-        )
-        if prepared_input.digest(report_raw) != report_record["checksum"]:
-            raise ValueError("collected_output_changed")
-        if needs_publication:
-            prepared_input.write_once(receipt_path, receipt)
-    except (OSError, ValueError, RuntimeError) as exc:
-        return refuse_collection(exc)
-    completion_path = receipt_path.with_name("collection-complete.json")
-    try:
-        prepared_input.private_file(project_root, rel(completion_path, project_root))
-    except (OSError, ValueError, RuntimeError) as exc:
-        output.write("FAIL: collection completion path invalid: " + str(exc))
-        return 1
-    expected[receipt_path] = _observation_bytes(receipt_path)
-    expected[completion_path] = _observation_bytes(completion_path)
+    expected[receipt_path] = verified_raw
+    expected[completion_path] = completion_raw
     with publish(expected):
-        if completion_path.is_file():
-            if json_read(completion_path).get("receipt_id") != receipt["receipt_id"]:
+        if verified_raw is None:
+            with _first_collection_admission(project_root, task, expected):
+                try:
+                    prepared_input.write_once(receipt_path, receipt)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    output.write("FAIL: collection blocked: " + str(exc))
+                    return 1
+                paths["collection"].write_text(diagnostics, encoding="utf-8")
+        if completion_raw is not None:
+            try:
+                prepared_input.collection_completion(
+                    completion_raw, receipt["receipt_id"]
+                )
+            except ValueError:
                 output.write("FAIL: collection completion identity mismatch")
                 return 1
             if (
@@ -15149,7 +15215,9 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
+    from processforge_core.work.projection import HISTORICAL_STATUSES
     from processforge_core.work.start_boundaries import (
+        begin_direct_terminal,
         check_publication,
         reopen_standalone,
     )
@@ -15158,9 +15226,10 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     standalone = not owns_publication(task)
     run_path = _work_paths.run_document(project_root, str(task["run_id"]))
     require_work_document_mutation(project_root, str(task["run_id"]), task_id)
-    if task.get("status") in {"cancelled", "failed"} or load_run(
-        project_root, task["run_id"]
-    ).get("status") in {"completed", "cancelled", "failed"}:
+    run = load_run(project_root, task["run_id"])
+    if task.get("status") in {"cancelled", "failed"} or run.get("status") in {
+        "done", "completed", "cancelled", "failed"
+    }:
         raise SystemExit("FAIL: work_is_terminal")
     reason = check_publication(
         project_root,
@@ -15176,13 +15245,22 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
         check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
         if check["status"] == "fail":
             raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
+    if standalone and (
+        run_path.parent.parent / ".work-start-storage/start-intent.json"
+    ).is_file():
+        members = [item for item in run.get("tasks", []) if item.get("id") == task_id]
+        if len(members) != 1:
+            raise SystemExit("FAIL: work_history_members_invalid")
+        if task.get("status") in HISTORICAL_STATUSES or members[0].get("status") in HISTORICAL_STATUSES:
+            # A standalone document may have appeared since the last catalog refresh.
+            begin_direct_terminal(project_root, run_path, task)
     task["status"] = "in_progress"
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
-    if standalone:
-        reopen_standalone(project_root, task)
     for event_type in ["task.started", "assignment.started"]:
         _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")
+    if standalone:
+        reopen_standalone(project_root, task)
     print(f"STARTED: {task_id}")
     return 0
 
@@ -15254,10 +15332,28 @@ def command_task_doctor(args: argparse.Namespace) -> int:
     return result
 
 
-def command_iteration_add(args: argparse.Namespace) -> int:
+def _update_iteration(
+    args: argparse.Namespace,
+    operation: Callable[[argparse.Namespace, Path, str, dict[str, Any]], int],
+) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
+    run_id = str(task["run_id"])
+    with registry_file_lock(
+        _work_paths.run_document(project_root, run_id), stale_after_seconds=0
+    ):
+        task = _worker_assignment_service.load(project_root, task_id)
+        if task.get("run_id") != run_id:
+            raise SystemExit("FAIL: execution_identity_conflict")
+        return operation(args, project_root, task_id, task)
+
+
+def command_iteration_add(args: argparse.Namespace) -> int:
+    return _update_iteration(args, _iteration_add_locked)
+
+
+def _iteration_add_locked(args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]) -> int:
     kind = safe_id(args.kind, "work")
     if kind not in ITERATION_KINDS:
         raise SystemExit(f"FAIL: invalid iteration kind: {kind}")
@@ -15265,7 +15361,9 @@ def command_iteration_add(args: argparse.Namespace) -> int:
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
     iter_id = safe_id(args.id, "iter") if args.id else _run_task_inputs.next_iteration_id(task)
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iterations = task.get("iterations")
+    if not isinstance(iterations, list):
+        iterations = []
     if any(isinstance(item, dict) and item.get("id") == iter_id for item in iterations):
         raise SystemExit(f"FAIL: duplicate iteration id: {iter_id}")
     artifact_kind = "debug-log.md" if kind == "debug" else "work-log.md"
@@ -15276,6 +15374,12 @@ def command_iteration_add(args: argparse.Namespace) -> int:
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would add {iter_id} to {task_id}")
         return 0
+    if status == "in_progress":
+        refusal = _worker_observation_inputs.worker_run_publication_refusal(
+            project_root, task
+        )
+        if refusal:
+            raise SystemExit("FAIL: " + refusal)
     _work_paths.task_artifacts(project_root, str(task.get("run_id", "")), task_id).mkdir(parents=True, exist_ok=True)
     iterations.append(iteration)
     task["iterations"] = iterations
@@ -15288,13 +15392,16 @@ def command_iteration_add(args: argparse.Namespace) -> int:
 
 
 def command_iteration_complete(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve()
-    task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    return _update_iteration(args, _iteration_complete_locked)
+
+
+def _iteration_complete_locked(args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iterations = task.get("iterations")
+    if not isinstance(iterations, list):
+        iterations = []
     found = False
     for item in iterations:
         if isinstance(item, dict) and item.get("id") == args.iteration:
