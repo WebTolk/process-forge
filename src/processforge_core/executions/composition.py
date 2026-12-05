@@ -11,6 +11,7 @@ import stat
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TYPE_CHECKING
 
 from ..configuration import ConfigurationProvider
 from ..configuration.database import DatabaseConfig
@@ -23,12 +24,15 @@ from ..database import (
     SchemaManager,
     SqlStatement,
 )
-from ..database.contracts import SqlSession
+from ..database.contracts import SqlRow, SqlSession
 from ..project.configuration_inputs import ProjectConfigurationReader
 from ..project.metadata import ProjectMetadataReader
 from .model import ExecutionError, ExecutionRecord
 from .schema import EXECUTION_SCHEMA
 from .sqlite_repository import SQLiteExecutionRepository
+
+if TYPE_CHECKING:
+    from ..work.start_store import StartStore
 
 
 def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -79,6 +83,27 @@ class ExecutionStorage:
     repository: SQLiteExecutionRepository | None = None
 
 
+class _WorkAttemptAllocator(SQLiteExecutionRepository):
+    """Bind one Work to the existing SQLite allocation transaction."""
+
+    def __init__(self, store: StartStore, run_id: str, task_id: str) -> None:
+        super().__init__(store.database, store.project_id)
+        self._store = store
+        self._run_id = run_id
+        self._task_id = task_id
+
+    def allocate(self, payload_json: str, generation: int) -> ExecutionRecord:
+        return super().allocate_attempt(
+            self._run_id, self._task_id, payload_json, generation=generation
+        )
+
+    def _writable(self, session: SqlSession, generation: int) -> SqlRow:
+        state = super()._writable(session, generation)
+        if state["active_coverage"] == "complete":
+            self._store.admit_allocation(session, self._run_id, self._task_id)
+        return state
+
+
 class _ProjectExecutionRepository(SQLiteExecutionRepository):
     """Check project write reservations when an attempt first becomes current."""
 
@@ -89,12 +114,15 @@ class _ProjectExecutionRepository(SQLiteExecutionRepository):
         self._project = project
         self._flow = flow
 
-    def _admit_allocation(self, session: SqlSession, run_id: str, task_id: str) -> None:
+    def allocate_attempt(
+        self, run_id: str, task_id: str, payload_json: str, *, generation: int
+    ) -> ExecutionRecord:
         from ..work.start_store import StartStore
 
-        StartStore(
-            self.database, self._project, self._flow, self.project_id
-        ).admit_allocation(session, run_id, task_id)
+        store = StartStore(self.database, self._project, self._flow, self.project_id)
+        return _WorkAttemptAllocator(store, run_id, task_id).allocate(
+            payload_json, generation
+        )
 
     def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:
         if record.phase == "starting":
