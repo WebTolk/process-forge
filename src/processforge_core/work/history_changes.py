@@ -95,6 +95,10 @@ def history_root(flow: Path) -> Path:
     return flow / "runs/.work-start-storage/history"
 
 
+def tracks_work_documents(flow: Path) -> bool:
+    return (history_root(flow).parent / "start-intent.json").exists()
+
+
 def assignment_stamp(flow: Path) -> str:
     try:
         return str((flow / "assignments").stat().st_mtime_ns)
@@ -130,7 +134,7 @@ def track_history_write(path: Path) -> Iterator[bool]:
         yield False
         return
     root = history_root(flow)
-    if not (root.parent / "start-intent.json").exists():
+    if not tracks_work_documents(flow):
         yield False
         return
     if not identifier or identifier in {".", ".."} or root.is_symlink():

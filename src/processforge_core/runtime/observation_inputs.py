@@ -151,14 +151,14 @@ class WorkerObservationInputService:
         )
 
         from ..executions.model import ExecutionError
-        from ..work.history_changes import history_root
+        from ..work.history_changes import tracks_work_documents
         from ..work.start_boundaries import observe_locked_work
         from ..work.start_intent import StartIntentError
         from .execution_admission import registry_file_lock
 
         run_id = safe_id(str(task.get("run_id") or "run"), "run")
         path = self._work_paths.run_root(project_root, run_id) / "run.yaml"
-        if (history_root(path.parents[2]) / "ready").is_file() and path.parent.is_dir():
+        if tracks_work_documents(path.parents[2]) and path.parent.is_dir():
             # A concurrent explicit start takes this same lock before updating either document.
             with registry_file_lock(path, stale_after_seconds=0):
                 task_path = self._work_paths.assignment_document(

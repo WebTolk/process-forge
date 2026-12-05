@@ -23,6 +23,7 @@ from .history_changes import (
     history_root,
     source_signature,
     stamp_matches,
+    tracks_work_documents,
     write_stamp,
 )
 from .history_schema import (
@@ -215,14 +216,19 @@ class WorkHistoryCatalog:
 
     @classmethod
     def published(cls, project: Path, flow: Path) -> WorkHistoryCatalog | None:
-        if not (history_root(flow) / "ready").is_file():
+        if (
+            not tracks_work_documents(flow)
+            and not (history_root(flow) / "ready").exists()
+        ):
             return None
         from .start_store import StartStore
 
         store = StartStore.open(project)
         if store.flow != flow or not store.ready():
             raise StartIntentError("work_history_store_mismatch")
-        return cls(store.database, flow)
+        catalog = cls(store.database, flow)
+        with store.database.read() as sql:
+            return catalog if catalog.execution_ready(sql) else None
 
     @property
     def root(self) -> Path:
@@ -237,6 +243,14 @@ class WorkHistoryCatalog:
 
     def _ready(self, sql: SqlSession) -> bool:
         return admission_history_ready(sql, self.database.target.identity.owner_id)
+
+    def execution_ready(self, sql: SqlSession) -> bool:
+        ready = admission_history_ready(
+            sql, self.database.target.identity.owner_id, require_completed_import=True
+        )
+        if not ready and (self.root / "ready").exists():
+            raise StartIntentError("work_history_store_mismatch")
+        return ready
 
     def _schema_state(self) -> str:
         state = SchemaManager().inspect(self.database, (HISTORY_SCHEMA,)).state
@@ -387,7 +401,7 @@ class WorkHistoryCatalog:
     ) -> None:
         """Commit terminal facts read under the caller's Run lock, before returning a refusal."""
         flow = run_path.parents[2]
-        if not (history_root(flow) / "ready").is_file():
+        if not tracks_work_documents(flow):
             return
         retired = _terminal_member_ids(run)
         if (
@@ -412,7 +426,7 @@ class WorkHistoryCatalog:
 
     def observe_execution(self, run_id: str, task_id: str) -> None:
         """Commit terminal evidence before returning an execution decision."""
-        if not (self.root / "ready").is_file():
+        if not tracks_work_documents(self.flow):
             return
         with ExitStack() as locks, self.database.transaction() as sql:
             reason = self.observe_execution_sources(sql, locks, run_id, task_id)
@@ -429,7 +443,7 @@ class WorkHistoryCatalog:
         documents: dict[str, dict[str, Any]] | None = None,
     ) -> str:
         """Pin the two current files through SQL commit and retain every readable terminal observation."""
-        if not (self.root / "ready").is_file():
+        if not self.execution_ready(sql):
             return ""
         if any(
             not identifier
@@ -441,8 +455,6 @@ class WorkHistoryCatalog:
         locks.enter_context(
             registry_file_lock(self.root / "publication", stale_after_seconds=0)
         )
-        if not self._ready(sql):
-            return "work_history_migration_required"
         reason = ""
         closed_run = False
         for kind, identifier in (("run", run_id), ("assignment", task_id)):
@@ -512,9 +524,7 @@ class WorkHistoryCatalog:
         run_id, task_id = assignment["run_id"], assignment["id"]
         run_path = self._path("run", run_id)
         task_path = self._path("assignment", task_id)
-        history = self._ready(sql)
-        if history != (self.root / "ready").is_file():
-            raise StartIntentError("work_history_migration_required")
+        history = self.execution_ready(sql)
         try:
             run_source = _read_source(run_path)
             if history:
@@ -650,12 +660,10 @@ class WorkHistoryCatalog:
     ) -> list[tuple[Path, dict[str, Any]]]:
         """Read current external owners under the caller's claim transaction."""
         observed = assignment_stamp(self.flow)
-        if self._ready(sql):
+        if self.execution_ready(sql):
             self._refresh_external(sql, discovery=True)
             result = self.standalone_assignments(sql, statuses)
         else:
-            if (self.root / "ready").exists():
-                raise StartIntentError("work_history_migration_required")
             # An execution can be started before this project has ever used Work.
             # These legacy sources have no archived fingerprints yet.
             managed: set[str] = set()

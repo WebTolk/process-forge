@@ -52,7 +52,9 @@ HISTORY_SCHEMA = _schema(
 )
 
 
-def admission_history_ready(sql: SqlSession, project_id: str) -> bool:
+def admission_history_ready(
+    sql: SqlSession, project_id: str, *, require_completed_import: bool = False
+) -> bool:
     """The first import publishes its project identity in the same transaction as the documents."""
     registered = sql.fetch_one(
         SqlStatement(
@@ -65,6 +67,8 @@ def admission_history_ready(sql: SqlSession, project_id: str) -> bool:
     row = sql.fetch_one(
         SqlStatement("SELECT project_id FROM journal_history_state WHERE singleton=1")
     )
+    if row is None and require_completed_import:
+        raise StartIntentError("work_history_migration_required")
     if row is not None and row["project_id"] != project_id:
         raise StartIntentError("work_history_store_mismatch")
     return row is not None

@@ -647,6 +647,90 @@ def test_first_receipt_rechecks_run_after_worker_commit(
     assert core._worker_assignment_service.load(root, task["id"])["status"] == "done"
 
 
+def test_first_receipt_holds_the_project_writer_before_history_import(
+    sql_manual: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    from processforge_core.database import DatabaseError
+    from processforge_core.work.start_store import StartStore
+
+    root, _, _, task, state = sql_manual
+    store = StartStore.open(root)
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    write_once = prepared_input.write_once
+    checked = []
+
+    def write(path: Path, contents: dict[str, Any]) -> str:
+        if path.name == "collection-receipt.json":
+            with pytest.raises(DatabaseError) as occupied:
+                with store.database.transaction(deadline=time.monotonic() + 0.1):
+                    pytest.fail("the first import could overtake the receipt")
+            checked.append(occupied.value.code)
+        return write_once(path, contents)
+
+    monkeypatch.setattr(prepared_input, "write_once", write)
+    prepared_input.collection_receipt(root, task, state, core)
+    assert len(checked) == 1 and checked[0] in {
+        "database_busy",
+        "database_deadline_exceeded",
+    }
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["rolled-back", "committed"])
+def test_first_collection_and_allocation_use_the_import_transaction(
+    sql_manual: Any, committed: bool
+) -> None:
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.start_intent import StartIntentError
+    from processforge_core.work.start_store import StartStore
+
+    root, args, _, task, state = sql_manual
+    store = StartStore.open(root)
+    store.initialize()
+    catalog = WorkHistoryCatalog(store.database, store.flow)
+    run_path = core._work_paths.run_document(root, "run")
+    run = {
+        "id": "run",
+        "status": "in_progress",
+        "tasks": [{"id": task["id"], "status": "in_progress"}],
+    }
+    write_yaml_file(run_path, run)
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    if committed:
+        catalog.synchronize()
+        (catalog.root / "ready").unlink()
+        write_yaml_file(run_path, {**run, "status": "completed"})
+        reason = "work_write_scope_released"
+    else:
+        broken = store.flow / "assignments/broken.yaml"
+        broken.write_text("[", encoding="utf-8")
+        with pytest.raises(StartIntentError):
+            catalog.synchronize()
+        broken.unlink()
+        reason = "work_history_migration_required"
+    repository = core._execution_storage(root).repository
+    attempt = repository.load_latest("run", task["id"])
+    code, output = core.run_command_capture(core.command_worker_run_collect, args)
+    assert code == 1 and reason in output
+    with pytest.raises(ExecutionError, match=reason):
+        repository.allocate_attempt(
+            "run", task["id"], attempt.payload_json, generation=attempt.generation
+        )
+    assert repository.load_latest("run", task["id"]) == attempt
+    assert (
+        not (root / state["prepared_input"]["path"])
+        .with_name("collection-receipt.json")
+        .exists()
+    )
+    catalog.synchronize()
+    assert catalog.status()["status"] == "ready"
+
+
 @pytest.mark.parametrize("entry", ["cli", "direct"])
 @pytest.mark.parametrize("first", ["receipt", "completion"])
 def test_first_receipt_and_tracked_run_publication_are_serialized(

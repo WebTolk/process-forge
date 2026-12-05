@@ -33,20 +33,30 @@ def first_receipt_publication(
 ) -> Iterator[None]:
     """Keep the project writer and tracked YAML stable through the first receipt's atomic link."""
     from .history_catalog import WorkHistoryCatalog
-    from .history_changes import history_root
+    from .history_changes import tracks_work_documents
     from .projection import HISTORICAL_STATUSES
 
     flow = run_path.parents[2]
-    if not (history_root(flow) / "ready").is_file():
+    if not (
+        flow / "data/execution-storage.json"
+    ).is_file() and not tracks_work_documents(flow):
         yield
         return
     store = StartStore.open(project)
-    if not store.ready():
-        raise ExecutionError("work_start_storage_unavailable")
     documents: dict[str, dict[str, Any]] = {}
     failure: Exception | None = None
     with ExitStack() as locks, store.database.transaction() as session:
         catalog = WorkHistoryCatalog(store.database, flow)
+        try:
+            uses_history = catalog.execution_ready(session)
+        except StartIntentError as error:
+            raise ExecutionError(error.code) from error
+        if not uses_history:
+            # The first import takes this writer too and cannot overtake the link.
+            yield
+            return
+        if not store.ready():
+            raise ExecutionError("work_start_storage_unavailable")
         reason = catalog.observe_execution_sources(
             session, locks, run_path.parent.name, assignment["id"], documents=documents
         )
