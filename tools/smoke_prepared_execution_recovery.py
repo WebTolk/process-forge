@@ -754,6 +754,23 @@ def collection_refusal_checks(project: Path, task_id: str, run_id: str, driver: 
         with patch.object(core, 'command_worker_run_collect', side_effect=AssertionError('recovered capture recollected')):
             code, output = tick()
         require(code == 0 and 'observed=1' in output, output)
+        # A torn completion file leaves SQLite's accepted collection intact. A
+        # stable refusal for this exact progress must stop repeated automatic collection.
+        completion = attempt / 'collection-complete.json'
+        accepted_completion = completion.read_bytes()
+        try:
+            completion.write_bytes(b'')
+            source.write_bytes(original_source + b'new edition\n')
+            with patch.object(core, 'command_worker_run_collect', wraps=real_collect) as collect:
+                first, first_output = tick()
+                second, second_output = tick()
+            require(first == second == 1 and collect.call_count == 1, (first_output, second_output))
+            require('observed=1' in first_output and 'observed=1' in second_output, (first_output, second_output))
+            refusal = store.read(task, state, run_id=run_id)
+            require(refusal is not None and refusal.reason == 'required_source_changed', second_output)
+        finally:
+            completion.write_bytes(accepted_completion)
+            source.write_bytes(original_source)
         code, output = call(project, task_id, 'prepare', driver=str(driver))
         require(code == 0, output)
         from processforge_core.common.json_io import json_read

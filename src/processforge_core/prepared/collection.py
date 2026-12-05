@@ -15,6 +15,7 @@ from ..common.request_scope import safe_load
 from ..project.metadata import ProjectMetadataReader
 from ..work.context import fingerprint
 from .input import (
+    _bound_input,
     _collection_json,
     _collection_outputs,
     bounded_read,
@@ -22,6 +23,7 @@ from .input import (
     encoded,
     load,
     local_file,
+    plan_collection_receipt,
     private_file,
     semantic_input,
     write_once,
@@ -36,9 +38,9 @@ _STABLE_REFUSALS = frozenset(
     }
 )
 _REFUSAL_ORIGINS = {
-    load.__code__: frozenset(
-        {"prepared_input_changed", "prepared_input_context_mismatch"}
-    ),
+    _bound_input.__code__: frozenset({"prepared_input_context_mismatch"}),
+    load.__code__: frozenset({"prepared_input_changed"}),
+    plan_collection_receipt.__code__: frozenset({"prepared_input_changed"}),
     semantic_input.__code__: frozenset(
         {"required_source_changed", "work_context_mismatch"}
     ),

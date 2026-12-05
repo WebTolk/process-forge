@@ -37,7 +37,6 @@ TERMINAL_OPERATIONS = [
     "intent-path",
     "intent-write",
     "replay-intent",
-    "state",
     "advisory",
 ]
 
@@ -142,9 +141,11 @@ class RecordingOperations:
                 "replay-intent",
                 lambda *args, **kwargs: {
                     "opaque_state": True,
-                    "action": "stage_transitioned",
+                    "action": "stage_transitioned"
+                    if self.intent.get("next_stage_id")
+                    else "run_completed",
                     "previous_stage_id": "old",
-                    "next_stage_id": "next",
+                    "next_stage_id": self.intent["next_stage_id"],
                 },
             ),
             "state": self.callback(
@@ -168,6 +169,7 @@ class RecordingOperations:
         }
 
     def inputs(self, *, terminal=False):
+        self.intent["next_stage_id"] = "" if terminal else "next"
         return {
             "run": self.run,
             "assignment": self.assignment,
@@ -226,7 +228,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
         self.assertIs(ops.calls[-1][1][0], ops.intent)
         self.assertEqual(ops.calls[-1][2], {"session_id": "session"})
 
-    def test_terminal_intent_precedes_replay_and_fresh_state(self):
+    def test_terminal_intent_returns_replayed_state_and_advisory(self):
         ops = RecordingOperations()
         result = build_work_transition_commit_service(**ops.dependencies()).commit(
             **ops.inputs(terminal=True)
@@ -240,10 +242,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
         self.assertEqual(json.loads(text), ops.intent)
         self.assertIs(ops.calls[4][1][0], ops.intent)
         self.assertEqual(ops.calls[4][2], {"session_id": "session"})
-        self.assertEqual(
-            ops.calls[5][2],
-            {"run_id": "run", "assignment_id": "assignment", "session_id": "session"},
-        )
+        self.assertTrue(result["opaque_state"])
         self.assertEqual(result["action"], "run_completed")
         self.assertEqual(result["next"], {"advisory": True})
         self.assertEqual(result["next_stage_id"], "")
@@ -328,10 +327,13 @@ class WorkTransitionCommitTests(unittest.TestCase):
         service = facade._work_transition_commit_service()
         self.assertFalse(ops.calls)
 
-        def replacement_state(**selectors):
-            return {**dependencies["state"](**selectors), "replacement": True}
+        def replacement_replay(intent, **selectors):
+            return {
+                **dependencies["replay_completion_intent"](intent, **selectors),
+                "replacement": True,
+            }
 
-        object.__setattr__(facade, "state", replacement_state)
+        object.__setattr__(facade, "_replay_completion_intent", replacement_replay)
         self.assertTrue(service.commit(**ops.inputs(terminal=True))["replacement"])
 
     def test_leaf_import_has_no_transport_or_legacy_load(self):

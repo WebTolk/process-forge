@@ -69,7 +69,6 @@ class WorkTransitionCommitService:
             }
         )
         assignment["stage_history"] = history
-        previous_stage_id = stage_id
         if next_stage_id:
             assignment["stage"] = next_stage_id
             assignment["stage_status"] = "in_progress"
@@ -81,52 +80,21 @@ class WorkTransitionCommitService:
             assignment["updated_at"] = now
             run["updated_at"] = now
             self.set_run_task_status(run, str(assignment["id"]), "in_progress")
-            intent = self.build_completion_intent(
-                run,
-                assignment,
-                process,
-                outcome=outcome,
-                notes=notes,
-                completed_at=now,
-                next_stage_id=next_stage_id,
-            )
-            self.atomic_text(
-                self.completion_intent_path(str(run["id"])),
-                json.dumps(intent, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-            )
-            # Return the replay's state: another fallible state read after
-            # retiring the intent would reopen the lost-transition window.
-            result = self.replay_completion_intent(intent, session_id=session_id)
-            return {key: value for key, value in result.items() if key != "recovered"}
-        else:
-            intent = self.build_completion_intent(
-                run,
-                assignment,
-                process,
-                outcome=outcome,
-                notes=notes,
-                completed_at=now,
-            )
-            # JSON is valid YAML and preserves multiline payloads exactly;
-            # the generic YAML formatter folds quoted multiline strings.
-            self.atomic_text(
-                self.completion_intent_path(str(run["id"])),
-                json.dumps(intent, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-            )
-            self.replay_completion_intent(intent, session_id=session_id)
-            action = "run_completed"
-
-        result_state = self.state(
-            run_id=str(run["id"]),
-            assignment_id=str(assignment["id"]),
-            session_id=session_id,
+        intent = self.build_completion_intent(
+            run,
+            assignment,
+            process,
+            outcome=outcome,
+            notes=notes,
+            completed_at=now,
+            **({"next_stage_id": next_stage_id} if next_stage_id else {}),
         )
-        result = {
-            **result_state,
-            "action": action,
-            "previous_stage_id": previous_stage_id,
-            "next_stage_id": next_stage_id,
-        }
-        if action == "run_completed":
+        self.atomic_text(
+            self.completion_intent_path(str(run["id"])),
+            json.dumps(intent, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+        )
+        result = self.replay_completion_intent(intent, session_id=session_id)
+        result = {key: value for key, value in result.items() if key != "recovered"}
+        if result.get("action") == "run_completed":
             result.update(self.next_work_advisory(process, run))
         return result

@@ -27,6 +27,24 @@ class WorkCommandParser:
     def register_start(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        from pf_cli.commands.start_storage import work_start_storage
+
+        storage = add_parser(
+            "work-start-storage",
+            help="Inspect or import the project Work start journal.",
+        )
+        storage.add_argument("--project-root", required=True)
+        storage.add_argument("--workplace")
+        storage.add_argument(
+            "--apply", action="store_true", help="Import validated legacy publications."
+        )
+        storage.add_argument(
+            "--rebuild-paths",
+            action="store_true",
+            help="Rebuild path indexes from verified publications with --apply.",
+        )
+        storage.set_defaults(func=work_start_storage)
+
         work_start = add_parser(
             "work-start", help="Start or continue declarative governed work."
         )

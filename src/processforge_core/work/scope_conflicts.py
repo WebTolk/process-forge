@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import fnmatch
-import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .context_documents import ContextContractInputs
+from .reservation_paths import native_pattern_matches, path_key
 
 
 @dataclass
@@ -18,6 +18,7 @@ class ScopeConflictService:
 
     project_root: Path
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
+    project_reservations: bool = field(default=False, kw_only=True)
     _keys: dict[str, str] = field(default_factory=dict, init=False)
     _pairs: dict[tuple[str, str], tuple[bool, str]] = field(
         default_factory=dict, init=False
@@ -25,8 +26,11 @@ class ScopeConflictService:
 
     def _key(self, value: str) -> str:
         if value not in self._keys:
-            text = self.inputs.normalize_assignment_path(value)
-            self._keys[value] = text.lower() if os.name == "nt" else text
+            # Path folds historical "." segments and preserves native volume roots.
+            if self.project_reservations:
+                self._keys[value] = path_key(Path(value).as_posix())
+            else:
+                self._keys[value] = self.inputs.assignment_path_key(value)
         return self._keys[value]
 
     def overlap(self, left: str, right: str) -> tuple[bool, str]:
@@ -37,14 +41,41 @@ class ScopeConflictService:
         return self._pairs[pair]
 
     def _overlap(self, left: str, right: str) -> tuple[bool, str]:
+        matches = (
+            native_pattern_matches if self.project_reservations else fnmatch.fnmatch
+        )
         left_glob = any(char in left for char in "*?[")
         right_glob = any(char in right for char in "*?[")
+        if (
+            self.project_reservations
+            and Path(left).is_absolute() != Path(right).is_absolute()
+        ):
+            outside_left = Path(left).is_absolute()
+            outside, inside = (left, right) if outside_left else (right, left)
+            outside_glob = left_glob if outside_left else right_glob
+            inside_name = path_key((self.project_root / inside).as_posix())
+            if left_glob and right_glob:
+                # The project directory is literal even if its own name contains brackets.
+                inside_prefix = (
+                    path_key(self.project_root.as_posix()).rstrip("/")
+                    + "/"
+                    + re.split(r"[*?\[]", inside, maxsplit=1)[0]
+                )
+                outside_prefix = re.split(r"[*?\[]", outside, maxsplit=1)[0]
+                possible = inside_prefix.startswith(
+                    outside_prefix
+                ) or outside_prefix.startswith(inside_prefix)
+                return possible, "possible_glob_overlap" if possible else ""
+            if left_glob or right_glob:
+                reason = "glob_matches_file" if left_glob else "file_matches_glob"
+                return outside_glob and matches(inside_name, outside), reason
+            return False, "same_file"
         if not left_glob and not right_glob:
             return left == right, "same_file"
         if left_glob and not right_glob:
-            return fnmatch.fnmatch(right, left), "glob_matches_file"
+            return matches(right, left), "glob_matches_file"
         if right_glob and not left_glob:
-            return fnmatch.fnmatch(left, right), "file_matches_glob"
+            return matches(left, right), "file_matches_glob"
         if left == right:
             return True, "same_glob"
         left_prefix = re.split(r"[*?\[]", left, maxsplit=1)[0]

@@ -66,11 +66,100 @@ normal immutable capsule and pinned Run are created. The UTF-8 JSON is at most
 `allowed_files`, `allowed_read_files`, `forbidden_files`, `allowed_actions`,
 `forbidden_actions`, `execution_mode` (legacy mode name or Assignment mode object), `required_sources`,
 `required_outputs`, `expected_report`, `ownership` (owner_id, role, writer),
-`workspace_access`.
+`workspace_access`, `reservation_paths`.
+
+Use `assignment.reservation_paths` for additional files or masks. A path is
+relative to the project root or absolute on the current device. An absolute
+path inside the project and its project-relative spelling share one reservation.
+An external file or mask competes only with other Work in the same project.
+Each new reservation rejects `.` and `..` components, including `src/./a.php`,
+with `reservation_path_invalid`. Matching is lexical and also covers future files.
+Reserving a path grants no read or write access. Capsule permission paths remain
+project-relative.
+
 Output records require an id and project-relative path. Actions are read,
 write_artifact and write_product. Existing normalization, readiness and overlap
 checks apply. Omitted input retains conservative defaults; objectives imply no
 file grants. MCP `pf.work.start.scope_intent` forwards the same declaration to Core.
+
+Core admits the complete write scope in the project database. A successful scoped
+start returns `write_scope_admission: allowed`. If another Assignment holds a
+matching path or glob, Core returns `action: blocked`, `reason: write_scope_overlap`,
+the requested `blocked_paths` and the matching owner and scope in `conflicts`.
+Wait for the owner to finish or revise the task scope. Retry through the normal
+Work entry point. Core reserves and releases the paths automatically. Read-only
+references can coexist. Intermediate stages and retries retain ownership.
+
+Core commits the immutable start intent and active paths before publishing the
+Run, Assignment and capsule. An interrupted start resumes the same identities.
+Terminal completion and verified cancellation release paths by owner and
+capsule checksum. Historical path declarations remain queryable. An active
+physical execution keeps its paths until Core can confirm release. An explicit
+verified handoff of overlapping paths retires the previous capsule’s write
+authority in the same transaction that grants the successor its scope. The operator
+can then cancel the retired Work with its original selectors and capsule checksum.
+Core refuses a transfer from an untracked standalone Assignment. Complete it before
+retrying. Unknown physical execution coverage also keeps the reservation in place.
+A blocked final transition retains its completion intent for retry.
+
+During start recovery, task commands cannot create the reserved identity or change
+its Run or Assignment until publication finishes. Import validates historical handoffs
+before assigning live owners. A path rebuild checks overlaps across all active owners
+before committing. On the first Work start or project context refresh under the updated
+Core, PF imports the existing Run and Assignment YAML journals into the project
+database, including standalone assignments. The archive keeps the original bytes,
+their checksums and ordered membership. Starts look up normalized objectives and
+active standalone writers through SQL indexes. Current Core writers publish changes
+through the same project archive. Legacy YAML files remain available for backup.
+An operator can migrate a specific project with `work-start-storage --project-root .
+--apply`; the `history` section reports Run, Assignment and membership counts.
+An unreadable directory or malformed source blocks migration. Restoring access or
+correcting the source permits an atomic retry. External integrations can atomically
+replace a standalone Assignment file under its original ID and Run. Core detects
+the replacement before the next admission, including completion and reopening.
+Before admitting a write scope or reserving a physical execution slot, Core checks
+the Assignment names and external file identities even if the directory timestamp
+has repeated. Unchanged archived documents need only filesystem metadata. A change
+during reconciliation can defer admission until the next consistent read.
+Use the Core API for coordinated publication. For an in-place edit to an already
+completed Assignment, use the Core writer or an explicit `--apply --rebuild-paths` rescan.
+
+At import, a terminal Run or member records which standalone Assignments need a
+new `task-start`. Core uses the Assignment’s `run_id` and existing attempts when
+an older Run has an incomplete member list. An active external Assignment keeps
+its declared paths. If a member’s file is missing from an active Run, restoring
+that file preserves the recorded completion.
+
+Each affected Assignment can make its first collection or obtain a new attempt
+after its own successful start. Other active members keep their admission.
+Repeating a previously accepted collection verifies the original receipt.
+Core serializes a first receipt with closure of the Run. If the Run closes
+first, collection is refused. Retrying an interrupted start commits the staged
+Assignment and its Run member together.
+
+Operator `--apply` can recover an interrupted readiness marker
+when its matching database and storage fence are intact.
+
+Before publishing terminal state or events, Core verifies physical quiescence and
+fences late launches in SQLite. An interrupted terminal operation can replay the
+same decision. Standalone physical launches check managed reservations in the
+transaction that claims the execution slot. Standalone capsule creation also
+respects a pending Work identity. A reviewer with artifact-only write access
+reserves reports inside `.pf/artifacts/` and can share source files for reading.
+
+The first start on an upgraded project imports existing start journals under
+the project start lock. Run all writers on the upgraded Core. Operators can use
+`work-start-storage --project-root .` to inspect legacy journals or audit the
+SQL history, `--apply` to import explicitly and `--apply --rebuild-paths` to
+repair derived path rows. Back up and restore the project database together
+with its matching private Work files and capsules.
+
+Older Windows versions could store the same reservation spelling for both `İ`
+and `i` followed by a combining dot. During upgrade, Core retains every
+possible spelling for that owner. For very long ambiguous names it uses a
+conservative pattern. New reservations preserve the distinction. If two old
+owners overlap, Core reports the conflict and blocks physical starts. Once a
+quiescent owner completes or is cancelled, retrying the start completes migration.
 
 Optional `assignment.workspace_access` records resource requests and advisory MCP
 declarations in immutable intent and the capsule. It accepts only

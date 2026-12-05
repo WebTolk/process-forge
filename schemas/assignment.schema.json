@@ -139,6 +139,15 @@
         "type": "string"
       }
     },
+    "reservation_paths_version": {
+      "const": 2
+    },
+    "reservation_paths": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"type": "string", "minLength": 1, "maxLength": 1024},
+      "description": "Additional project-local reservations. Accepts project-relative and native absolute paths. Grants no permissions."
+    },
     "allowed_read_files": {
       "type": "array",
       "items": {

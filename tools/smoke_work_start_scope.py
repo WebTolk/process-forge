@@ -293,10 +293,15 @@ def assert_scope_conflict_contract():
         ):
             print("SKIP: directory symlink qualification unavailable")
         else:
-            assert ScopeConflictService(project).overlap("linked/*.txt", "*.txt") == (
-                True,
-                "possible_glob_overlap",
-            )
+            try:
+                assert ScopeConflictService(project).overlap(
+                    "linked/*.txt", "*.txt"
+                ) == (
+                    True,
+                    "possible_glob_overlap",
+                )
+            finally:
+                (project / "linked").unlink()
 
 
 def assert_future_scope_admission():
@@ -469,10 +474,11 @@ def main():
     assert_scope_conflict_contract()
     assert_future_scope_admission()
     with fixture() as (workplace, project, initial):
+        events = ProcessEventRecorder()
         service = bind_work_summaries(
             bind_process_events(
                 ProcessExecutionService(project, workplace, core),
-                ProcessEventRecorder(),
+                events,
             ),
             WorkSummaryRenderer(),
         )
@@ -910,6 +916,23 @@ def main():
             == "continue_existing"
         )
         assert pin.read_bytes() == raw
+        from processforge_core.work.continuation import ContinuationService
+
+        cancelled = ContinuationService(
+            project, workplace, core, events=events
+        ).cancel_work(
+            run_id=result["run_id"],
+            assignment_id=result["assignment_id"],
+            context_id=result["context"]["id"],
+            capsule_checksum=result["context"]["checksum"],
+            reason="close transferred predecessor",
+            apply=True,
+        )
+        assert cancelled["action"] == "cancelled", cancelled
+        assert (
+            service.start(objective="Contested transfer", scope_intent=spec)["reason"]
+            == "write_scope_overlap"
+        )
         note.write_text("Changed handoff\n", encoding="utf-8")
         assert (
             service.start(objective="Serial writer transfer", scope_intent=transfer)[

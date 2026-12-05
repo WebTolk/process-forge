@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     )
     from processforge_core.executions.sqlite_repository import SQLiteExecutionRepository
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
+    from processforge_core.ports import WorkRecordReadPort
     from processforge_core.project.bootstrap_binding import ProjectBootstrapBinding
     from processforge_core.resources.local_search import ResourceSearchIndex
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile
@@ -6186,6 +6187,16 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
         correlation_id=session_id,
     )
     workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root, getattr(args, "workplace", None))
+    from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.work.start_maintenance import upgrade_project_history
+
+    try:
+        upgrade_project_history(
+            project_root, workplace_manifest.parent if workplace_manifest else None
+        )
+    except MaintenanceError as error:
+        print(f"FAIL: {error.code}")
+        return 1
     maintenance: dict[str, Any] | None = None
     if workplace_manifest:
         maintenance = observe_search_index_for_project(
@@ -6379,41 +6390,71 @@ def validate_assignment_scope_overlaps(
     metadata: dict[str, Any],
     *,
     assignment_path: Path | None = None,
+    verify_external: bool = True,
 ) -> dict[str, Any]:
     current_id = safe_id(str(metadata.get("id") or (assignment_path.stem if assignment_path else "assignment")), "assignment")
     from processforge_core.process_execution import scope_handoff_predecessor
     handed_off_predecessor = scope_handoff_predecessor(project_root, metadata, sys.modules[__name__])
-    current_scope = _context_contract_inputs.assignment_write_scope(metadata)
+    from processforge_core.work.reservation_paths import declared_paths
+    current_scope = declared_paths(project_root, metadata)
     forbidden_scope = _context_contract_inputs.assignment_scope_items(metadata.get("forbidden_files"))
-    scope_conflicts = ScopeConflictService(project_root)
+    scope_conflicts = ScopeConflictService(project_root, project_reservations=True)
     conflicts = scope_conflicts.conflicts(
         current_id,
-        current_scope,
+        _context_contract_inputs.assignment_write_scope(metadata),
         current_id,
         forbidden_scope,
         reason_prefix="assignment_forbidden_wins:",
     )
     flow_root = locate_flow_root(project_root)
     current_resolved = assignment_path.resolve() if assignment_path else None
-    for candidate in sorted((flow_root / "assignments").glob("*.yaml")):
-        if current_resolved and candidate.resolve() == current_resolved:
+    candidates: list[tuple[Path, dict[str, Any]]] | None = None
+    active: list[dict[str, str]] = []
+    if not current_scope:
+        return {"status": "pass", "conflicts": []}
+    managed = (flow_root / "runs/.work-start-storage/start-intent.json").exists()
+    if managed:
+        from processforge_core.work.start_intent import StartIntentError
+        from processforge_core.work.start_store import StartStore
+
+        store = StartStore.open(project_root)
+        if not store.ready():
+            raise StartIntentError("work_start_storage_unavailable")
+        candidates, active = store.overlap_candidates(metadata, handed_off_predecessor, verify_external=verify_external)
+    elif (flow_root / "data/execution-storage.json").is_file():
+        from processforge_core.work.start_store import StartStore
+
+        active = StartStore.open(project_root).standalone_conflicts(metadata)
+    known = {item["other_assignment"] for item in active}
+    conflicts.extend(active)
+    if candidates is None:
+        candidates = [
+            (path, load_yaml_document(path))
+            for path in sorted((flow_root / "assignments").glob("*.yaml"))
+            if path.stem not in known
+            and not (current_resolved and path.resolve() == current_resolved)
+        ]
+    for candidate, other in candidates:
+        if candidate.stem in known or (current_resolved and candidate.resolve() == current_resolved):
             continue
-        other = load_yaml_document(candidate)
         if yaml_error(other):
             continue
         status = str(other.get("status", "")).strip()
         if status not in ACTIVE_ASSIGNMENT_STATUSES:
             continue
-        other_scope = _context_contract_inputs.assignment_write_scope(other)
+        other_scope = declared_paths(project_root, other)
         if not other_scope:
             continue
         other_id = safe_id(str(other.get("id") or candidate.stem), "assignment")
-        if other_id == handed_off_predecessor:
-            continue
-        current_deps = _context_contract_inputs.assignment_dependency_set(metadata)
-        other_deps = _context_contract_inputs.assignment_dependency_set(other)
-        if other_id in current_deps or current_id in other_deps:
-            continue
+        if not managed:
+            current_deps = _context_contract_inputs.assignment_dependency_set(metadata)
+            other_deps = _context_contract_inputs.assignment_dependency_set(other)
+            if (
+                other_id == handed_off_predecessor
+                or other_id in current_deps
+                or current_id in other_deps
+            ):
+                continue
         conflicts.extend(scope_conflicts.conflicts(current_id, current_scope, other_id, other_scope))
     return {"status": "fail" if conflicts else "pass", "conflicts": conflicts}
 
@@ -6461,6 +6502,8 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         raise SystemExit("FAIL: project context snapshot is not fresh: " + (", ".join(reasons) if reasons else status))
     assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
     capsule_path = locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{assn_id}.capsule.yaml"
+    run_id = safe_id(str(metadata.get("run_id") or "run"), "run")
+    require_work_document_mutation(project_root, run_id, assn_id)
     if capsule_path.exists():
         raise SystemExit("FAIL: immutable_context_exists; create_successor_work; --force cannot replace a pinned capsule")
     if (metadata.get("process_execution") or {}).get("assignment_capsule"):
@@ -6570,8 +6613,14 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
     capsule_dir.mkdir(parents=True, exist_ok=True)
     capsule_path = capsule_dir / f"{assn_id}.capsule.yaml"
     try:
-        with capsule_path.open("x", encoding="utf-8") as stream:
-            stream.write(ensure_trailing_newline(dump_yaml(capsule)))
+        from processforge_core.work.capsule_publication import (
+            capsule_admission,
+            publish_capsule_bytes,
+        )
+
+        with capsule_admission(capsule_path):
+            require_work_document_mutation(project_root, run_id, assn_id, creating=True)
+            publish_capsule_bytes(capsule_path, ensure_trailing_newline(dump_yaml(capsule)).encode("utf-8"))
     except FileExistsError as exc:
         raise SystemExit("FAIL: immutable_context_exists; create_successor_work") from exc
     _process_event_recorder.emit_process_event(project_root, "assignment.started", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"path": rel(assignment, project_root)}, correlation_id=f"assignment-{assn_id}")
@@ -6654,8 +6703,9 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
 def write_yaml_file_atomic(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     from processforge_core.maintenance.temporary_disposal import atomic_staging
+    from processforge_core.work.history_changes import track_history_write
 
-    with atomic_staging(path) as temporary:
+    with track_history_write(path), atomic_staging(path) as temporary:
         temporary.write_text(ensure_trailing_newline(dump_yaml(data)), encoding="utf-8")
         os.replace(temporary, path)
 
@@ -6983,6 +7033,22 @@ def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
     return read_yaml_file(path)
 
 
+def require_work_document_mutation(
+    project_root: Path, run_id: str, task_id: str = "", *, creating: bool = False
+) -> None:
+    from processforge_core.work.start_boundaries import check_mutation
+
+    reason = check_mutation(
+        project_root,
+        _work_paths.run_document(project_root, run_id),
+        project_id(project_root),
+        task_id,
+        creating=creating,
+    )
+    if reason:
+        raise SystemExit("FAIL: " + reason)
+
+
 def save_run(project_root: Path, run: dict[str, Any]) -> None:
     run_id = str(run.get("id", "run"))
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
@@ -6990,13 +7056,45 @@ def save_run(project_root: Path, run: dict[str, Any]) -> None:
 
 
 def save_run_locked(project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False) -> None:
+    require_work_document_mutation(project_root, str(run["id"]))
     run["updated_at"] = _core_common_clock.now_utc()
     write_run_artifact_bundle(project_root, run, include_summary_handoff=include_summary_handoff)
 
 
-def save_task(project_root: Path, task: dict[str, Any]) -> None:
+def save_task(
+    project_root: Path,
+    task: dict[str, Any],
+    *,
+    before_write: Callable[[bytes], None] | None = None,
+    before_replace: Callable[[bytes, Path], None] | None = None,
+) -> None:
+    require_work_document_mutation(project_root, str(task["run_id"]), str(task["id"]))
     task["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(_work_paths.assignment_document(project_root, str(task.get("id", "task"))), task)
+    path = _work_paths.assignment_document(project_root, str(task.get("id", "task")))
+    if (
+        before_write is None
+        and before_replace is None
+        and task.get("status") in ACTIVE_ASSIGNMENT_STATUSES
+    ):
+        from processforge_core.work.start_intent import owns_publication
+        from processforge_core.work.start_store import StartStore
+
+        flow = locate_flow_root(project_root)
+        if (
+            not owns_publication(task)
+            and (flow / "runs/.work-start-storage/start-intent.json").is_file()
+        ):
+            before_replace = partial(
+                StartStore.open(project_root).carry_standalone_projection, task, path
+            )
+    if before_replace is not None:
+        _core_common_yaml_io.write_yaml_file(
+            path, task, before_write=before_write, before_replace=before_replace
+        )
+    elif before_write is None:
+        _core_common_yaml_io.write_yaml_file(path, task)
+    else:
+        _core_common_yaml_io.write_yaml_file(path, task, before_write=before_write)
 
 
 def update_run_task_status(project_root: Path, run_id: str, task_id: str, status: str) -> None:
@@ -10637,8 +10735,10 @@ def _retry_priority(project_root: Path, task: dict[str, Any]) -> None:
         )
     ):
         raise SystemExit("FAIL: cancellation_recovery_pending")
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        project_root, task
+    ):
+        raise SystemExit(f"FAIL: {reason}")
 
 
 def _retry_paths(
@@ -11344,8 +11444,10 @@ def prepare_worker_run(
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile, is_codex_exec_driver
     from processforge_core.executions.model import ExecutionError
 
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        project_root, task
+    ):
+        raise SystemExit(f"FAIL: {reason}")
     _retry_priority(project_root, task)
     options = (driver_arg, executable_override, model_arg, reasoning_effort_arg)
     driver, request = _retry_request(project_root, task, *options)
@@ -12021,6 +12123,11 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         output.write("FAIL: work_is_terminal")
         return 1
     _storage_first_write(project_root)
+    if reason := _worker_observation_inputs.worker_run_publication_refusal(
+        project_root, task
+    ):
+        output.write(f"FAIL: {reason}")
+        return 1
     if _retry_pending(project_root, run_id, task_id) is not None:
         task, driver, paths = prepare_worker_run(
             project_root, task_id, *_worker_launch_options(args), output=output
@@ -12061,8 +12168,10 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-            output.write("FAIL: work_is_terminal")
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
+            project_root, task
+        ):
+            output.write(f"FAIL: {reason}")
             return 1
         if running:
             state, driver, paths = running
@@ -12568,12 +12677,22 @@ def _sql_collection_locked(
         from processforge_core.executions.model import ExecutionError
 
         raise ExecutionError("execution_identity_conflict")
-    if record.phase == "prepared":
+    if (
+        record.phase == "prepared"
+        and record.collection == "failed"
+        and result == "collected"
+    ):
+        from processforge_core.executions.composition import restore_collected_manual
+
+        updated = restore_collected_manual(repository, record)
+    elif record.phase == "prepared":
         updated = repository._collect_manual(record, result, failure_reason=reason)
     else:
         payload = projected_payload(record)
         if reason is not None:
             payload["failure_reason"] = reason
+        elif result == "collected" and record.collection == "failed":
+            payload["failure_reason"] = None
         updated = repository.record_collection(
             record.key,
             result,
@@ -12659,8 +12778,15 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
             output.write("FAIL: work_is_terminal")
             return 1
         _host, configuration = _storage_first_write(project_root)
+        if reason := _worker_observation_inputs.worker_run_publication_refusal(
+            project_root, task
+        ):
+            output.write(f"FAIL: {reason}")
+            return 1
         _retry_refuse_pending(project_root, run_id, task_id)
-        if not _finalize_worker_scratch(project_root, task, trigger="before_retry", output=output):
+        if not _finalize_worker_scratch(
+            project_root, task, trigger="before_retry", output=output
+        ):
             return 1
         repository = _execution_storage(
             project_root, configuration=configuration
@@ -12723,10 +12849,10 @@ def _sql_worker_run_start(
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
             project_root, task
         ):
-            output.write("FAIL: work_is_terminal")
+            output.write(f"FAIL: {reason}")
             return 1
         record = repository.load_latest(run_id, task_id)
         if record is not None and record.phase in {
@@ -12987,10 +13113,10 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
         ):
             print("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
+        if reason := _worker_observation_inputs.worker_run_admission_refusal(
             project_root, task
         ):
-            print("FAIL: work_is_terminal")
+            print(f"FAIL: {reason}")
             return 1
         running = existing_running_worker_run(
             project_root, task, getattr(args, "driver", None)
@@ -13479,6 +13605,80 @@ def _collect_worker_run_locked(
         return _collect_worker_run_plan(project_root, task, state, publish, expected, output)
 
 
+def _collection_output_diagnostics(
+    project_root: Path, task: dict[str, Any], state: dict[str, Any], report_path: Path
+) -> tuple[str, list[str]]:
+    missing: list[str] = []
+    for required in _context_contract_inputs.normalize_required_outputs(
+        task.get("required_outputs")
+    ):
+        if required.get("required", True):
+            path = _work_output_policy.task_path(project_root, required)
+            if path is None or not path.is_file():
+                missing.append(
+                    _context_contract_inputs.normalize_assignment_path(
+                        str(required.get("path", ""))
+                    )
+                )
+    report = _work_output_policy.expected_report(task)
+    if not report_path.is_file():
+        missing.append(report)
+    policy_failures = _worker_plan_validation_service.subagent_outputs(
+        project_root, task
+    )
+    lines = [
+        f"# Worker Run Collection: {task['id']}",
+        "",
+        f"- status: `{state.get('status', 'unknown')}`",
+        f"- expected_report: `{report}`",
+        f"- missing_outputs: `{len(missing)}`",
+        *(f"- missing: `{item}`" for item in missing),
+        f"- subagent_policy_failures: `{len(policy_failures)}`",
+        *(f"- subagent_policy_failure: `{item}`" for item in policy_failures),
+    ]
+    failures = []
+    if missing:
+        failures.append("missing outputs: " + ", ".join(missing))
+    if policy_failures:
+        failures.append("subagent policy failures: " + "; ".join(policy_failures))
+    return "\n".join(lines) + "\n", failures
+
+
+@contextlib.contextmanager
+def _first_collection_admission(
+    project_root: Path, task: dict[str, Any], expected: dict[Path, bytes | None]
+) -> Iterator[None]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.projection import HISTORICAL_STATUSES
+    from processforge_core.work.start_boundaries import (
+        check_publication,
+        observe_locked_work,
+    )
+
+    run = _work_paths.run_document(project_root, task["run_id"])
+    assignment = _work_paths.assignment_document(project_root, task["id"])
+    # Terminal publication uses this same Run lock. Pin the first receipt before
+    # a terminal transition can release the assignment's current write scope.
+    with registry_file_lock(run, stale_after_seconds=0):
+        reason = check_publication(
+            project_root, run, project_id(project_root), task, executing=True
+        )
+        if _observation_bytes(assignment) != expected[assignment]:
+            raise ExecutionError("execution_identity_conflict")
+        if reason:
+            raise ExecutionError(reason)
+        current_run = load_run(project_root, task["run_id"])
+        observe_locked_work(project_root, run, current_run, task)
+        if current_run.get("status") in HISTORICAL_STATUSES:
+            raise ExecutionError("work_is_terminal")
+        if any(
+            member.get("id") == task["id"] and member.get("status") in HISTORICAL_STATUSES
+            for member in current_run.get("tasks", []) if isinstance(member, dict)
+        ):
+            raise ExecutionError("work_write_scope_released")
+        yield
+
+
 def _collect_worker_run_plan(
     project_root: Path,
     task: dict[str, Any],
@@ -13493,7 +13693,7 @@ def _collect_worker_run_plan(
     if not state:
         output.write(f"FAIL: worker run is not prepared: {task_id}")
         return 1
-    if state.get("status") not in {"completed", "manual_required"}:
+    if state.get("status") not in {"completed", "manual_required", "failed"}:
         output.write(
             f"FAIL: worker run is not collectible: {task_id} status={state.get('status', 'unknown')}"
         )
@@ -13509,23 +13709,15 @@ def _collect_worker_run_plan(
         if captured is None or (
             captured.phase != "absent"
             and not (
-                captured.phase == "prepared" and state["status"] == "manual_required"
+                captured.phase == "prepared"
+                and state["status"] in {"manual_required", "failed"}
             )
         ):
             output.write("FAIL: execution_activity_unknown")
             return 1
-    missing: list[str] = []
-    for required_output in _context_contract_inputs.normalize_required_outputs(
-        task.get("required_outputs")
-    ):
-        if not bool(required_output.get("required", True)):
-            continue
-        raw_path = required_output.get("path") if isinstance(required_output, dict) else ""
-        out_path = _work_output_policy.task_path(project_root, required_output)
-        if out_path is None or not out_path.is_file():
-            missing.append(
-                _context_contract_inputs.normalize_assignment_path(str(raw_path))
-            )
+    import processforge_core.prepared.input as prepared_input
+
+    paths = _work_paths.worker_run(project_root, run_id, task_id)
     try:
         report_path = _work_output_policy.path(
             project_root, _work_output_policy.expected_report(task)
@@ -13533,61 +13725,83 @@ def _collect_worker_run_plan(
     except (OSError, ValueError) as exc:
         output.write(f"FAIL: invalid expected report path: {exc}")
         return 1
-    if not report_path.is_file():
-        missing.append(_work_output_policy.expected_report(task))
-    paths = _work_paths.worker_run(project_root, run_id, task_id)
-    lines = [
-        f"# Worker Run Collection: {task_id}",
-        "",
-        f"- status: `{state.get('status', 'unknown')}`",
-        f"- expected_report: `{_work_output_policy.expected_report(task)}`",
-        f"- missing_outputs: `{len(missing)}`",
-    ]
-    for item in missing:
-        lines.append(f"- missing: `{item}`")
-    subagent_failures = _worker_plan_validation_service.subagent_outputs(
-        project_root, task
-    )
-    lines.append(f"- subagent_policy_failures: `{len(subagent_failures)}`")
-    for item in subagent_failures:
-        lines.append(f"- subagent_policy_failure: `{item}`")
-    paths["collection"].write_text("\n".join(lines) + "\n", encoding="utf-8")
-    if missing or subagent_failures:
-        with publish(expected):
-            driver = _runtime_driver_selection_service.for_worker_state(
-                project_root, task, state
+    try:
+        receipt_path, completion_path = prepared_input.collection_paths(
+            project_root, task, state, sys.modules[__name__]
+        )
+        receipt_before = prepared_input.bounded_read(receipt_path) if receipt_path.is_file() else None
+        saved_receipt = receipt_before is not None
+        completion_raw = (
+            prepared_input.bounded_read(completion_path)
+            if completion_path.exists()
+            else None
+        )
+        if state["status"] == "failed" and not (
+            saved_receipt
+            and completion_raw is not None
+            and captured is not None
+            and captured.collection == "failed"
+            and (captured.phase == "prepared" or captured.outcome == "completed")
+        ):
+            output.write(
+                f"FAIL: worker run is not collectible: {task_id} status=failed"
             )
-            reasons = []
-            if missing:
-                reasons.append("missing outputs: " + ", ".join(missing))
-            if subagent_failures:
-                reasons.append(
-                    "subagent policy failures: " + "; ".join(subagent_failures)
-                )
-            if repository is not None:
-                _sql_collection_locked(
-                    project_root, repository, captured, "failed", "; ".join(reasons)
-                )
-            else:
-                write_agent_run_state(
-                    project_root,
-                    task,
-                    driver,
-                    "failed",
-                    failure_reason="; ".join(reasons),
-                    paths=paths,
-                )
-            output.write("FAIL: " + "; ".join(reasons))
             return 1
-    import processforge_core.prepared.input as prepared_input
+    except (OSError, ValueError, RuntimeError) as exc:
+        output.write("FAIL: collection blocked: " + str(exc))
+        return 1
+    completed = completion_raw is not None or (
+        captured is not None and captured.collection == "collected"
+    )
+    diagnostics = ""
+    if not saved_receipt:
+        refusal = _worker_observation_inputs.worker_run_publication_refusal(
+            project_root, task
+        )
+        if refusal:
+            output.write("FAIL: collection blocked: " + refusal)
+            return 1
+        if completed:
+            output.write("FAIL: collection completion identity mismatch")
+            return 1
+        diagnostics, failures = _collection_output_diagnostics(
+            project_root, task, state, report_path
+        )
+        if failures:
+            reason = "; ".join(failures)
+            with (
+                publish(expected),
+                _first_collection_admission(project_root, task, expected),
+            ):
+                paths["collection"].write_text(diagnostics, encoding="utf-8")
+                if repository is not None:
+                    _sql_collection_locked(
+                        project_root, repository, captured, "failed", reason
+                    )
+                else:
+                    driver = _runtime_driver_selection_service.for_worker_state(
+                        project_root, task, state
+                    )
+                    write_agent_run_state(
+                        project_root,
+                        task,
+                        driver,
+                        "failed",
+                        failure_reason=reason,
+                        paths=paths,
+                    )
+            output.write("FAIL: " + reason)
+            return 1
 
     try:
+        receipt_path, receipt, verified_raw = prepared_input.plan_collection_receipt(
+            project_root, task, state, sys.modules[__name__]
+        )
+        if receipt_before != verified_raw:
+            raise ValueError("collected_output_changed")
         report_raw = prepared_input.bounded_read(report_path, 2 * 1024 * 1024)
         report_content = (
             report_raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        )
-        receipt_path, receipt = prepared_input.collection_receipt(
-            project_root, task, state, sys.modules[__name__]
         )
         report_record = next(
             item
@@ -13597,34 +13811,51 @@ def _collect_worker_run_plan(
         if prepared_input.digest(report_raw) != report_record["checksum"]:
             raise ValueError("collected_output_changed")
     except (OSError, ValueError, RuntimeError) as exc:
-        from processforge_core.prepared.collection import CollectionRecoveryStore
+        from processforge_core.prepared.collection import (
+            CollectionRecoveryStore,
+            collection_refusal_reason,
+        )
 
-        # Only a proved semantic refusal may suspend automatic retries. This
-        # optional historical record never replaces the full checks above.
-        if CollectionRecoveryStore(project_root).record(
-            task, state, run_id=run_id, error=exc
-        ):
-            if repository is not None:
-                with publish(expected):
+        if collection_refusal_reason(exc) is not None:
+            expected[receipt_path] = receipt_before
+            expected[completion_path] = completion_raw
+            with publish(expected), (
+                contextlib.nullcontext() if saved_receipt
+                else _first_collection_admission(project_root, task, expected)
+            ):
+                recorded = CollectionRecoveryStore(project_root).record(
+                    task, state, run_id=run_id, error=exc
+                )
+                if recorded and not completed and repository is not None:
                     _sql_collection_locked(
                         project_root, repository, captured, "refused", str(exc)
                     )
-            output.write(
-                f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
-            )
+            if recorded:
+                output.write(
+                    f"RECOVERY-REQUIRED: {task_id}; explicit collect or a new prepared attempt is required"
+                )
         output.write("FAIL: collection blocked: " + str(exc))
         return 1
-    completion_path = receipt_path.with_name("collection-complete.json")
-    try:
-        prepared_input.private_file(project_root, rel(completion_path, project_root))
-    except (OSError, ValueError, RuntimeError) as exc:
-        output.write("FAIL: collection completion path invalid: " + str(exc))
-        return 1
-    expected[receipt_path] = _observation_bytes(receipt_path)
-    expected[completion_path] = _observation_bytes(completion_path)
+    expected[receipt_path] = verified_raw
+    expected[completion_path] = completion_raw
     with publish(expected):
-        if completion_path.is_file():
-            if json_read(completion_path).get("receipt_id") != receipt["receipt_id"]:
+        if verified_raw is None:
+            with _first_collection_admission(project_root, task, expected):
+                try:
+                    assignment = _work_paths.assignment_document(project_root, task_id)
+                    prepared_input.publish_first_receipt(
+                        project_root, task, receipt_path, receipt, expected_assignment=expected[assignment]
+                    )
+                except (OSError, ValueError, RuntimeError) as exc:
+                    output.write("FAIL: collection blocked: " + str(exc))
+                    return 1
+                paths["collection"].write_text(diagnostics, encoding="utf-8")
+        if completion_raw is not None:
+            try:
+                prepared_input.collection_completion(
+                    completion_raw, receipt["receipt_id"]
+                )
+            except ValueError:
                 output.write("FAIL: collection completion identity mismatch")
                 return 1
             if (
@@ -13956,6 +14187,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
                     else:
                         failed.append(task_id)
                         if recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                            observed.append(task_id)
                             recovery_required.append(recovery)
             elif state.get("status") in AGENT_RUN_FAILURE_TERMINAL_STATUSES:
                 sync_failed_worker_lifecycle(project_root, task, state)
@@ -14677,31 +14909,69 @@ def command_run_create(args: argparse.Namespace) -> int:
         print_plan("run-create dry run", planned, project_root)
         return 0
     root = _work_paths.run_root(project_root, run_id)
-    root.mkdir(parents=True, exist_ok=True)
-    save_run(project_root, run)
+    with (
+        registry_file_lock(
+            locate_flow_root(project_root) / "runs/.process-execution-start.yaml",
+            stale_after_seconds=0,
+        ),
+        registry_file_lock(path),
+    ):
+        if path.exists():
+            raise SystemExit(f"FAIL: run already exists: {rel(path, project_root)}")
+        require_work_document_mutation(project_root, run_id, creating=True)
+        save_run_locked(project_root, run)
     (root / "plan.md").write_text(f"# Run Plan: {args.title}\n\nObjective: {args.objective or 'TBD'}\n", encoding="utf-8")
     _process_event_recorder.emit_process_event(project_root, "run.created", process_id=run["process"], subject=run_id, payload={"run_id": run_id, "path": rel(path, project_root)}, correlation_id=f"run-{run_id}")
     print(f"WROTE: {rel(path, project_root)}")
     return 0
 
 
+@contextlib.contextmanager
+def _listed_work(project_root: Path) -> Iterator[WorkRecordReadPort]:
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.records import YamlWorkRecordReader
+
+    history = WorkHistoryCatalog.published(project_root, locate_flow_root(project_root))
+    if history is None:
+        yield YamlWorkRecordReader(project_root, _yaml_documents)
+    else:
+        with history.snapshot() as snapshot:
+            yield snapshot
+
+
+def _listed_run(
+    records: WorkRecordReadPort, project_root: Path, identifier: str
+) -> dict[str, Any]:
+    run_id = _work_paths.run_root(project_root, identifier).name
+    run = records.load_run(run_id)
+    if not run:
+        raise SystemExit(f"FAIL: run not found: {run_id}")
+    return run
+
+
 def command_run_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    root = locate_flow_root(project_root) / "runs"
-    runs = sorted(root.glob("*/run.yaml")) if root.is_dir() else []
-    if not runs:
+    found = False
+    with _listed_work(project_root) as records:
+        for path, data in records.runs():
+            found = True
+            print(
+                f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}"
+            )
+    if not found:
         print("No runs found.")
-        return 0
-    for path in runs:
-        data = load_yaml_document(path)
-        print(f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}")
     return 0
 
 
 def command_run_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    with _listed_work(project_root) as records:
+        run = _listed_run(records, project_root, args.run)
+        return _print_run_status(records, project_root, run)
+
+
+def _print_run_status(records: WorkRecordReadPort, project_root: Path, run: dict[str, Any]) -> int:
     tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
     counts: dict[str, int] = {}
     for item in tasks:
@@ -14711,7 +14981,10 @@ def command_run_status(args: argparse.Namespace) -> int:
     print(f"STATUS: {run.get('status')}")
     print("TASKS: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())) if counts else "TASKS: none")
     for item in sorted(tasks, key=lambda value: int(value.get("order", 0) or 0)):
-        task = load_yaml_document(_work_paths.assignment_document(project_root, str(item.get("id", ""))))
+        assignment_id = _work_paths.assignment_document(
+            project_root, str(item.get("id", ""))
+        ).stem
+        task = records.load_assignment(assignment_id)
         iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
         latest = iterations[-1] if iterations and isinstance(iterations[-1], dict) else {}
         latest_text = f" latest={latest.get('id')}:{latest.get('kind')}:{latest.get('status')}" if latest else ""
@@ -14763,13 +15036,18 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
 def command_run_complete(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"),
+    ):
         return _command_run_complete_locked(args)
 
 
 def _command_run_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
+    if run.get("status") in {"cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     run_id = str(run.get("id", safe_id(args.run, "run")))
     tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
     incomplete = [str(item.get("id")) for item in tasks if item.get("blocking", True) is not False and str(item.get("status")) != "done"]
@@ -14778,6 +15056,20 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would complete run {run_id}")
         return 0
+    from processforge_core.work.start_boundaries import (
+        begin_run_terminal,
+        release_paths,
+    )
+    from processforge_core.work.start_intent import StartIntentError
+
+    require_work_document_mutation(project_root, run_id)
+    run_path = _work_paths.run_document(project_root, run_id)
+    try:
+        members = begin_run_terminal(project_root, run_path, run)
+        for task in members:
+            release_paths(project_root, run_path, task)
+    except StartIntentError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     run["status"] = "completed"
     emitted = run.setdefault("events", {}).setdefault("emitted", []) if isinstance(run.setdefault("events", {}), dict) else []
     if isinstance(emitted, list) and "run.completed" not in emitted:
@@ -14789,6 +15081,9 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     if isinstance(emitted, list) and "run.summary.created" not in emitted:
         emitted.append("run.summary.created")
     save_run_locked(project_root, run, include_summary_handoff=True)
+    from processforge_core.work.history_catalog import flush_history
+
+    flush_history(project_root, locate_flow_root(project_root))
     _process_event_recorder.emit_process_event(project_root, "run.completed", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id}, correlation_id=f"run-{run_id}")
     _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
     print(f"COMPLETED: {run_id}")
@@ -14798,13 +15093,19 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
 def command_task_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
+        require_work_document_mutation(project_root, run_id, safe_id(args.id, "task"), creating=True)
         return _command_task_create_locked(args)
 
 
 def _command_task_create_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
+    if run.get("status") in {"completed", "cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     run_id = str(run.get("id", safe_id(args.run, "run")))
     task_id = safe_id(args.id, "task")
     process_id = safe_id(args.process, "task")
@@ -14841,7 +15142,11 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     }
     if stage_id:
         task["stage"] = stage_id
-    allowed_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "allowed_file", [])), *as_list(getattr(args, "allowed_glob", []))])
+    raw_files = [
+        *as_list(getattr(args, "allowed_file", [])),
+        *as_list(getattr(args, "allowed_glob", [])),
+    ]
+    allowed_files = _context_contract_inputs.assignment_scope_items(raw_files)
     allowed_read_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "read_file", [])), *as_list(getattr(args, "allowed_read_file", []))])
     context_artifacts = normalize_context_artifacts(getattr(args, "context_artifact", []))
     required_sources = _context_contract_inputs.assignment_scope_items(getattr(args, "required_source", []))
@@ -14914,7 +15219,22 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         expected_report.setdefault("format", "concise_markdown")
         expected_report.setdefault("include", [item["id"] for item in required_outputs])
         task["expected_report"] = expected_report
+    from processforge_core.work.context import ContextContractError
+    from processforge_core.work.reservation_paths import check_new_reservations
+
+    try:
+        check_new_reservations(project_root, {**task, "allowed_files": raw_files})
+    except ContextContractError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     overlap_check = validate_assignment_scope_overlaps(project_root, task, assignment_path=path)
+    if overlap_check["status"] == "fail" and getattr(args, "force_with_handoff", False) and (locate_flow_root(project_root) / "runs/.work-start-storage/start-intent.json").exists():
+        from processforge_core.work.start_store import StartStore, conflict_details
+
+        store = StartStore.open(project_root)
+        with store.database.read() as session:
+            held = store.conflicts(session, task, "")
+        if held:
+            raise SystemExit("FAIL: " + dump_yaml(conflict_details(held)))
     if overlap_check["status"] == "fail" and not getattr(args, "force_with_handoff", False):
         raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(overlap_check))
     if overlap_check["status"] == "fail":
@@ -14941,7 +15261,8 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
 
 def command_task_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    with _listed_work(project_root) as records:
+        run = _listed_run(records, project_root, args.run)
     for item in sorted([task for task in run.get("tasks", []) if isinstance(task, dict)], key=lambda value: int(value.get("order", 0) or 0)):
         print(f"{item.get('order')}\t{item.get('id')}\t{item.get('status')}\t{item.get('assignment')}")
     return 0
@@ -14952,7 +15273,10 @@ def command_task_start(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with (
+        registry_file_lock(locate_flow_root(project_root) / "runs/.process-execution-start.yaml", stale_after_seconds=0),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_task_start_locked(args)
 
 
@@ -14960,12 +15284,59 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
+    from processforge_core.work.projection import HISTORICAL_STATUSES
+    from processforge_core.work.start_boundaries import (
+        begin_direct_terminal,
+        check_publication,
+        observe_locked_work,
+        reopen_standalone,
+    )
+    from processforge_core.work.start_intent import owns_publication
+
+    standalone = not owns_publication(task)
+    run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+    run = load_run(project_root, task["run_id"])
+    observe_locked_work(project_root, run_path, run, task)
     require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
+    require_work_document_mutation(project_root, str(task["run_id"]), task_id)
+    if task.get("status") in {"cancelled", "failed"} or run.get("status") in {
+        "done", "completed", "cancelled", "failed"
+    }:
+        raise SystemExit("FAIL: work_is_terminal")
+    reason = check_publication(
+        project_root,
+        run_path,
+        project_id(project_root),
+        task,
+        executing=True,
+        reopening=standalone,
+    )
+    if reason:
+        raise SystemExit("FAIL: " + reason)
+    if standalone or str(task.get("status", "")) not in ACTIVE_ASSIGNMENT_STATUSES:
+        check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
+        if check["status"] == "fail":
+            raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
+    before_replace = None
+    if standalone and (
+        run_path.parent.parent / ".work-start-storage/start-intent.json"
+    ).is_file():
+        from processforge_core.work.start_store import StartStore
+
+        members = [item for item in run.get("tasks", []) if item.get("id") == task_id]
+        if len(members) != 1:
+            raise SystemExit("FAIL: work_history_members_invalid")
+        if task.get("status") in HISTORICAL_STATUSES or members[0].get("status") in HISTORICAL_STATUSES:
+            # A standalone document may have appeared since the last catalog refresh.
+            begin_direct_terminal(project_root, run_path, task)
+        before_replace = partial(StartStore.open(project_root).stage_standalone_projection, task)
     task["status"] = "in_progress"
-    save_task(project_root, task)
+    save_task(project_root, task, before_replace=before_replace)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
     for event_type in ["task.started", "assignment.started"]:
         _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")
+    if standalone:
+        reopen_standalone(project_root, task)
     print(f"STARTED: {task_id}")
     return 0
 
@@ -14976,6 +15347,7 @@ def command_task_complete(args: argparse.Namespace) -> int:
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml", stale_after_seconds=0 if getattr(args, "completion_id", None) else 300):
+        require_work_document_mutation(project_root, run_id, task_id)
         return _command_task_complete_locked(args)
 
 
@@ -14983,6 +15355,10 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
+    if task.get("status") in {"cancelled", "failed"} or load_run(
+        project_root, task["run_id"]
+    ).get("status") in {"cancelled", "failed"}:
+        raise SystemExit("FAIL: work_is_terminal")
     if getattr(args, "dry_run", False):
         command_output(args).write(f"DRY-RUN: would complete task {task_id}")
         return 0
@@ -14991,12 +15367,27 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
     if output_failures:
         raise SystemExit("FAIL: task required outputs are not complete: " + "; ".join(output_failures))
     artifacts = [item for item in (args.artifact or [])]
+    from processforge_core.work.start_boundaries import (
+        begin_direct_terminal,
+        release_paths,
+    )
+    from processforge_core.work.start_intent import StartIntentError
+
+    run_path = _work_paths.run_document(project_root, str(task["run_id"]))
+    try:
+        begin_direct_terminal(project_root, run_path, task)
+    except StartIntentError as error:
+        raise SystemExit("FAIL: " + error.code) from error
     task["status"] = "done"
     task["result"] = {"status": "done", "summary": args.summary, "artifacts": artifacts}
     if waivers:
         task["result"]["waivers"] = waivers
     save_task(project_root, task)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "done")
+    from processforge_core.work.history_catalog import flush_history
+
+    flush_history(project_root, locate_flow_root(project_root))
+    release_paths(project_root, run_path, task)
     for event_type in ["task.completed", "assignment.completed"]:
         event_kwargs = dict(process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "summary": args.summary}, correlation_id=f"run-{task.get('run_id')}")
         if getattr(args, "completion_id", None):
@@ -15017,10 +15408,28 @@ def command_task_doctor(args: argparse.Namespace) -> int:
     return result
 
 
-def command_iteration_add(args: argparse.Namespace) -> int:
+def _update_iteration(
+    args: argparse.Namespace,
+    operation: Callable[[argparse.Namespace, Path, str, dict[str, Any]], int],
+) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
+    run_id = str(task["run_id"])
+    with registry_file_lock(
+        _work_paths.run_document(project_root, run_id), stale_after_seconds=0
+    ):
+        task = _worker_assignment_service.load(project_root, task_id)
+        if task.get("run_id") != run_id:
+            raise SystemExit("FAIL: execution_identity_conflict")
+        return operation(args, project_root, task_id, task)
+
+
+def command_iteration_add(args: argparse.Namespace) -> int:
+    return _update_iteration(args, _iteration_add_locked)
+
+
+def _iteration_add_locked(args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]) -> int:
     kind = safe_id(args.kind, "work")
     if kind not in ITERATION_KINDS:
         raise SystemExit(f"FAIL: invalid iteration kind: {kind}")
@@ -15028,7 +15437,9 @@ def command_iteration_add(args: argparse.Namespace) -> int:
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
     iter_id = safe_id(args.id, "iter") if args.id else _run_task_inputs.next_iteration_id(task)
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iterations = task.get("iterations")
+    if not isinstance(iterations, list):
+        iterations = []
     if any(isinstance(item, dict) and item.get("id") == iter_id for item in iterations):
         raise SystemExit(f"FAIL: duplicate iteration id: {iter_id}")
     artifact_kind = "debug-log.md" if kind == "debug" else "work-log.md"
@@ -15039,6 +15450,12 @@ def command_iteration_add(args: argparse.Namespace) -> int:
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would add {iter_id} to {task_id}")
         return 0
+    if status == "in_progress":
+        refusal = _worker_observation_inputs.worker_run_publication_refusal(
+            project_root, task
+        )
+        if refusal:
+            raise SystemExit("FAIL: " + refusal)
     _work_paths.task_artifacts(project_root, str(task.get("run_id", "")), task_id).mkdir(parents=True, exist_ok=True)
     iterations.append(iteration)
     task["iterations"] = iterations
@@ -15051,13 +15468,16 @@ def command_iteration_add(args: argparse.Namespace) -> int:
 
 
 def command_iteration_complete(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve()
-    task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    return _update_iteration(args, _iteration_complete_locked)
+
+
+def _iteration_complete_locked(args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iterations = task.get("iterations")
+    if not isinstance(iterations, list):
+        iterations = []
     found = False
     for item in iterations:
         if isinstance(item, dict) and item.get("id") == args.iteration:
@@ -19340,6 +19760,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
     from processforge_core.maintenance.contracts import MaintenanceError
     from processforge_core.maintenance.package_publication import PackageUnavailable
     from processforge_core.resources.index_maintenance import IndexMaintenanceError
+    from processforge_core.work.start_intent import StartIntentError
 
     try:
         return CliApplication(
@@ -19347,7 +19768,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
             project_id_resolver=project_id,
             entry_file=__file__,
         ).run(argv, output=output)
-    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable) as error:
+    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable, StartIntentError) as error:
         (output or CommandOutput(sys.stdout)).write(f"FAIL: {error.code}")
         return 1
     except OSError as error:

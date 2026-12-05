@@ -129,7 +129,14 @@ def output_records(
     return result
 
 
-def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
+def semantic_input(
+    project: Path,
+    task: dict,
+    capsule: dict,
+    core: Any,
+    *,
+    replaying_receipt: bool = False,
+) -> dict:
     from processforge_core.work.paths import WorkPaths
 
     from .resources import authorize_resources
@@ -143,7 +150,13 @@ def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
         ) != core.rel(core.assignment_capsule_path(project, task["id"]), project):
             raise ValueError("work_context_mismatch")
     validation = validate_execution_contract(
-        project, assignment, task, capsule, core, require_ready=True
+        project,
+        assignment,
+        task,
+        capsule,
+        core,
+        require_ready=True,
+        allow_released=replaying_receipt,
     )
     if validation["status"] != "valid":
         raise ValueError(validation.get("reason") or "execution_contract_invalid")
@@ -338,9 +351,9 @@ def write_once(path: Path, document: dict) -> str:
     return digest(raw)
 
 
-def load(
-    project: Path, task: dict, state: dict, core: Any, *, current: bool = True
-) -> dict:
+def _attempt_input_path(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[Path, int]:
     reference = state.get("prepared_input") or {}
     attempt = state.get("attempt")
     if isinstance(attempt, str) and attempt.isdigit():
@@ -357,7 +370,26 @@ def load(
     )
     if reference.get("path") != core.rel(expected, project):
         raise ValueError("prepared_input_reference_mismatch")
-    raw = bounded_read(private_file(project, reference["path"]))
+    return private_file(project, reference["path"]), attempt
+
+
+def collection_paths(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[Path, Path]:
+    path, _ = _attempt_input_path(project, task, state, core)
+    directory = path.parent.relative_to(project)
+    return (
+        private_file(project, (directory / "collection-receipt.json").as_posix()),
+        private_file(project, (directory / "collection-complete.json").as_posix()),
+    )
+
+
+def _bound_input(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[dict, dict]:
+    path, attempt = _attempt_input_path(project, task, state, core)
+    reference = state["prepared_input"]
+    raw = bounded_read(path)
     if digest(raw) != reference.get("checksum"):
         raise ValueError("prepared_input_checksum_mismatch")
     doc = json.loads(raw)
@@ -379,19 +411,39 @@ def load(
         "attempt": attempt,
     }:
         raise ValueError("prepared_input_context_mismatch")
+    return doc, capsule
+
+
+def load(
+    project: Path, task: dict, state: dict, core: Any, *, current: bool = True
+) -> dict:
+    doc, capsule = _bound_input(project, task, state, core)
     if current and semantic_input(project, task, capsule, core) != doc["input"]:
         raise ValueError("prepared_input_changed")
     return doc
 
 
-def collection_receipt(
+def plan_collection_receipt(
     project: Path, task: dict, state: dict, core: Any
-) -> tuple[Path, dict]:
-    doc = load(project, task, state, core)
-    receipt_path = private_file(project, state["prepared_input"]["path"]).with_name(
-        "collection-receipt.json"
-    )
-    private_file(project, receipt_path.relative_to(project).as_posix())
+) -> tuple[Path, dict, bytes | None]:
+    """Validate the attempt and its outputs before publishing a first receipt."""
+    doc, capsule = _bound_input(project, task, state, core)
+    receipt_path, _ = collection_paths(project, task, state, core)
+    saved_raw = bounded_read(receipt_path) if receipt_path.exists() else None
+    saved = _collection_json(saved_raw) if saved_raw is not None else None
+    if saved is not None and (
+        saved.get("receipt_id")
+        != fingerprint({k: v for k, v in saved.items() if k != "receipt_id"})
+        or saved.get("identity") != doc["identity"]
+        or saved.get("prepared_input") != state["prepared_input"]
+    ):
+        raise ValueError("collected_output_changed")
+    if saved is not None:
+        current = semantic_input(project, task, capsule, core, replaying_receipt=True)
+    else:
+        current = semantic_input(project, task, capsule, core)
+    if current != doc["input"]:
+        raise ValueError("prepared_input_changed")
     outputs = output_records(project, doc["input"]["outputs"], required=True)
     pinned_outputs = [
         {key: value for key, value in item.items() if key != "mtime_ns"}
@@ -404,15 +456,56 @@ def collection_receipt(
         "outputs": pinned_outputs,
     }
     receipt["receipt_id"] = fingerprint(receipt)
-    if receipt_path.exists():
-        if json.loads(bounded_read(receipt_path)) != receipt:
+    if saved is not None:
+        if (
+            fingerprint(saved) != fingerprint(receipt)
+            or bounded_read(receipt_path) != saved_raw
+        ):
             raise ValueError("collected_output_changed")
-        return receipt_path, receipt
+        return receipt_path, receipt, saved_raw
     baseline = {item["path"]: item for item in doc["output_baseline"]}
     for item in outputs:
         if item["status"] == "present" and item == baseline.get(item["path"]):
             raise ValueError("output_not_attributable_to_attempt:" + item["path"])
-    write_once(receipt_path, receipt)
+    return receipt_path, receipt, None
+
+
+def publish_first_receipt(
+    project: Path,
+    task: dict,
+    receipt_path: Path,
+    receipt: dict,
+    *,
+    expected_assignment: bytes | None = None,
+) -> None:
+    from ..executions.model import ExecutionError
+    from ..work.paths import WorkPaths
+    from ..work.start_boundaries import first_receipt_publication
+
+    paths = WorkPaths()
+    run = paths.run_document(project, task["run_id"])
+    with first_receipt_publication(project, run, task):
+        if expected_assignment is not None:
+            try:
+                current = bounded_read(
+                    paths.assignment_document(project, task["id"]),
+                    len(expected_assignment),
+                )
+            except (FileNotFoundError, ValueError):
+                raise ExecutionError("execution_identity_conflict") from None
+            if current != expected_assignment:
+                raise ExecutionError("execution_identity_conflict")
+        write_once(receipt_path, receipt)
+
+
+def collection_receipt(
+    project: Path, task: dict, state: dict, core: Any
+) -> tuple[Path, dict]:
+    receipt_path, receipt, saved_raw = plan_collection_receipt(
+        project, task, state, core
+    )
+    if saved_raw is None:
+        publish_first_receipt(project, task, receipt_path, receipt)
     return receipt_path, receipt
 
 
@@ -465,6 +558,18 @@ def _collection_checksum(value: Any) -> bool:
         and len(value) == 71
         and all(char in "0123456789abcdef" for char in value[7:])
     )
+
+
+def collection_completion(raw: bytes, receipt_id: str) -> dict[str, Any]:
+    completion = _collection_json(raw)
+    if (
+        set(completion) != {"schema_version", "receipt_id"}
+        or type(completion["schema_version"]) is not int
+        or completion["schema_version"] != 1
+        or completion["receipt_id"] != receipt_id
+    ):
+        raise ValueError("accepted_collection_completion_invalid")
+    return completion
 
 
 def _collection_outputs(outputs: Any, records: Any) -> None:
@@ -640,14 +745,7 @@ def verify_accepted_collection(
     _collection_outputs(saved["outputs"], receipt["outputs"])
     if completion_raw is None:
         return {"status": "not_accepted", "snapshot": snapshot}
-    completion = _collection_json(completion_raw)
-    if (
-        set(completion) != {"schema_version", "receipt_id"}
-        or type(completion["schema_version"]) is not int
-        or completion["schema_version"] != 1
-        or completion["receipt_id"] != receipt["receipt_id"]
-    ):
-        raise ValueError("accepted_collection_completion_invalid")
+    completion = collection_completion(completion_raw, receipt["receipt_id"])
     return {
         "status": "accepted",
         "identity": copy.deepcopy(strict_document["identity"]),

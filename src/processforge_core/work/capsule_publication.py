@@ -6,6 +6,8 @@ import hashlib
 import os
 import stat
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
@@ -202,3 +204,12 @@ def publish_capsule_bytes(path: Path, raw: bytes) -> None:
                 else:
                     BaseException.add_note(cleanup, note)
                     raise
+
+
+@contextmanager
+def capsule_admission(path: Path) -> Iterator[None]:
+    """Serialize a standalone capsule publication with the durable claim of its ID."""
+    from ..runtime.execution_admission import registry_file_lock
+
+    with registry_file_lock(path.with_suffix(".publication"), stale_after_seconds=0):
+        yield
