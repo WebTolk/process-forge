@@ -26,10 +26,11 @@ from .history_changes import (
     write_stamp,
 )
 from .history_schema import (
-    HISTORY_FILES,
-    HISTORY_RETIREMENTS,
     HISTORY_SCHEMA,
+    HISTORY_SCHEMAS,
+    admission_history_ready,
     retirements_ready,
+    stage_readmission,
 )
 from .projection import HISTORICAL_STATUSES
 from .selection_contract import SelectionError, normalize_objective
@@ -236,9 +237,7 @@ class WorkHistoryCatalog:
 
     def _schema_state(self) -> str:
         manager = SchemaManager()
-        state = manager.inspect(
-            self.database, (HISTORY_SCHEMA, HISTORY_FILES, HISTORY_RETIREMENTS)
-        ).state
+        state = manager.inspect(self.database, HISTORY_SCHEMAS).state
         if (
             state != "ready"
             and _safe(self.root / "ready").exists()
@@ -255,7 +254,7 @@ class WorkHistoryCatalog:
             if (
                 not self._ready(sql)
                 or not self._tracking_ready(sql)
-                or not retirements_ready(sql)
+                or not admission_history_ready(sql)
             ):
                 return {"status": "migration_required"}
             counts = sql.fetch_one(
@@ -289,16 +288,14 @@ class WorkHistoryCatalog:
         mode: Literal["changes", "admission", "publication"] = "changes",
     ) -> None:
         if self._schema_state() != "ready":
-            SchemaManager().apply(
-                self.database, (HISTORY_SCHEMA, HISTORY_FILES, HISTORY_RETIREMENTS)
-            )
+            SchemaManager().apply(self.database, HISTORY_SCHEMAS)
         _safe(self.root).mkdir(exist_ok=True)
         discover = self.root / "discover"
         with self.database.read() as sql:
             if (
                 self._ready(sql)
                 and self._tracking_ready(sql)
-                and retirements_ready(sql)
+                and admission_history_ready(sql)
                 and (self.root / "ready").is_file()
                 and not rescan
                 and not self._pending()
@@ -335,6 +332,7 @@ class WorkHistoryCatalog:
                 pending = self._pending()
                 observed = assignment_stamp(self.flow)
                 seed_retirements = not retirements_ready(sql)
+                seed_readmissions = not admission_history_ready(sql)
                 if seed_retirements:
                     # Preserve the last archived status before newer YAML is read.
                     self._backfill_retirements(sql)
@@ -362,8 +360,14 @@ class WorkHistoryCatalog:
                         self._refresh_external(sql, discovery=discovery)
                 if reconciled and observed != assignment_stamp(self.flow):
                     raise StartIntentError("work_history_source_changed")
-                if seed_retirements:
+                if seed_readmissions:
                     self._backfill_terminal_members(sql)
+                    sql.execute(
+                        SqlStatement(
+                            "INSERT OR IGNORE INTO journal_readmission_state VALUES(1)"
+                        )
+                    )
+                if seed_retirements:
                     sql.execute(
                         SqlStatement("INSERT INTO journal_retirement_state VALUES(1)")
                     )
@@ -456,8 +460,19 @@ class WorkHistoryCatalog:
                         )
                     )
                     if task is not None:
+                        document = _document(task)
                         self._record_retirement(
-                            sql, str(task["id"]), str(task["run_id"]), _document(task)
+                            sql, str(task["id"]), str(task["run_id"]), document
+                        )
+                        checksum = (document.get("process_execution") or {}).get(
+                            "assignment_capsule_checksum"
+                        ) or ""
+                        stage_readmission(
+                            sql,
+                            str(row["id"]),
+                            str(task["id"]),
+                            checksum,
+                            str(task["digest"]),
                         )
 
     @staticmethod
@@ -469,7 +484,8 @@ class WorkHistoryCatalog:
         if not run_id:
             owner = sql.fetch_one(
                 SqlStatement(
-                    "SELECT min(run_id) AS owner FROM journal_members WHERE assignment_id=? HAVING min(run_id)=max(run_id)",
+                    """SELECT min(run_id) AS owner FROM journal_members WHERE assignment_id=?
+                       GROUP BY assignment_id HAVING min(run_id)=max(run_id)""",
                     (identifier,),
                 )
             )
@@ -543,7 +559,7 @@ class WorkHistoryCatalog:
             and self._tracking_ready(sql)
             and self._ready(sql)
         ):
-            if not retirements_ready(sql):
+            if not admission_history_ready(sql):
                 raise StartIntentError("work_history_migration_required")
             self._refresh_external(sql, discovery=True)
             result = self.standalone_assignments(sql, statuses)
@@ -683,7 +699,9 @@ class WorkHistoryCatalog:
             f"""SELECT a.id,a.source,a.digest FROM journal_assignments a WHERE a.status IN ({slots})
             AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)
             AND NOT EXISTS(SELECT 1 FROM start_terminal_fences f WHERE f.run_id=a.run_id
-                AND f.assignment_id=a.id AND f.handoff=1) ORDER BY a.id""",
+                AND f.assignment_id=a.id AND f.handoff=1)
+            AND NOT EXISTS(SELECT 1 FROM journal_readmission_projections i WHERE i.assignment_id=a.id
+                AND i.digest=a.digest AND (a.run_id='' OR i.run_id=a.run_id)) ORDER BY a.id""",
             statuses,
         )
         with sql.stream(statement) as rows:

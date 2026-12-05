@@ -154,6 +154,20 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
             "old", "own", json.dumps(planned), generation=repo.readiness().generation
         )
     assert repo.load_latest("old", "own") is None
+    with store.database.read() as sql:
+        assert assignment not in dict(
+            catalog.standalone_assignments(sql, ("in_progress",))
+        )
+
+    # A distinct external publication is still a live owner after the upgrade.
+    external = {**task, "allowed_files": ["src/external.py"]}
+    write_yaml_file(assignment, external)
+    catalog.synchronize(mode="admission")
+    with store.database.read() as sql:
+        assert (
+            dict(catalog.standalone_assignments(sql, ("in_progress",)))[assignment]
+            == external
+        )
 
 
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):

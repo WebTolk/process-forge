@@ -438,7 +438,7 @@ def plan_collection_receipt(
         or saved.get("prepared_input") != state["prepared_input"]
     ):
         raise ValueError("collected_output_changed")
-    if saved is not None and task.get("status") == "done":
+    if saved is not None:
         current = semantic_input(project, task, capsule, core, replaying_receipt=True)
     else:
         current = semantic_input(project, task, capsule, core)

@@ -7061,10 +7061,16 @@ def save_run_locked(project_root: Path, run: dict[str, Any], *, include_summary_
     write_run_artifact_bundle(project_root, run, include_summary_handoff=include_summary_handoff)
 
 
-def save_task(project_root: Path, task: dict[str, Any]) -> None:
+def save_task(
+    project_root: Path, task: dict[str, Any], *, before_write: Callable[[bytes], None] | None = None
+) -> None:
     require_work_document_mutation(project_root, str(task["run_id"]), str(task["id"]))
     task["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(_work_paths.assignment_document(project_root, str(task.get("id", "task"))), task)
+    path = _work_paths.assignment_document(project_root, str(task.get("id", "task")))
+    if before_write is None:
+        _core_common_yaml_io.write_yaml_file(path, task)
+    else:
+        _core_common_yaml_io.write_yaml_file(path, task, before_write=before_write)
 
 
 def update_run_task_status(project_root: Path, run_id: str, task_id: str, status: str) -> None:
@@ -12089,12 +12095,15 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     ):
         output.write("FAIL: cancellation_recovery_pending")
         return 1
-    if reason := _worker_observation_inputs.worker_run_admission_refusal(
+    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
+        output.write("FAIL: work_is_terminal")
+        return 1
+    _storage_first_write(project_root)
+    if reason := _worker_observation_inputs.worker_run_publication_refusal(
         project_root, task
     ):
         output.write(f"FAIL: {reason}")
         return 1
-    _storage_first_write(project_root)
     if _retry_pending(project_root, run_id, task_id) is not None:
         task, driver, paths = prepare_worker_run(
             project_root, task_id, *_worker_launch_options(args), output=output
@@ -12741,14 +12750,19 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if reason := _worker_observation_inputs.worker_run_admission_refusal(
+        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
+            output.write("FAIL: work_is_terminal")
+            return 1
+        _host, configuration = _storage_first_write(project_root)
+        if reason := _worker_observation_inputs.worker_run_publication_refusal(
             project_root, task
         ):
             output.write(f"FAIL: {reason}")
             return 1
-        _host, configuration = _storage_first_write(project_root)
         _retry_refuse_pending(project_root, run_id, task_id)
-        if not _finalize_worker_scratch(project_root, task, trigger="before_retry", output=output):
+        if not _finalize_worker_scratch(
+            project_root, task, trigger="before_retry", output=output
+        ):
             return 1
         repository = _execution_storage(
             project_root, configuration=configuration
@@ -13611,6 +13625,7 @@ def _first_collection_admission(
     project_root: Path, task: dict[str, Any], expected: dict[Path, bytes | None]
 ) -> Iterator[None]:
     from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.projection import HISTORICAL_STATUSES
     from processforge_core.work.start_boundaries import check_publication
 
     run = _work_paths.run_document(project_root, task["run_id"])
@@ -13625,6 +13640,8 @@ def _first_collection_admission(
         )
         if reason:
             raise ExecutionError(reason)
+        if load_run(project_root, task["run_id"]).get("status") in HISTORICAL_STATUSES:
+            raise ExecutionError("work_is_terminal")
         yield
 
 
@@ -13761,10 +13778,10 @@ def _collect_worker_run_plan(
     except (OSError, ValueError, RuntimeError) as exc:
         from processforge_core.prepared.collection import CollectionRecoveryStore
 
-        if not completed and CollectionRecoveryStore(project_root).record(
+        if CollectionRecoveryStore(project_root).record(
             task, state, run_id=run_id, error=exc
         ):
-            if repository is not None:
+            if not completed and repository is not None:
                 with publish(expected):
                     _sql_collection_locked(
                         project_root, repository, captured, "refused", str(exc)
@@ -15249,17 +15266,21 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
         check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
         if check["status"] == "fail":
             raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
+    before_write = None
     if standalone and (
         run_path.parent.parent / ".work-start-storage/start-intent.json"
     ).is_file():
+        from processforge_core.work.start_store import StartStore
+
         members = [item for item in run.get("tasks", []) if item.get("id") == task_id]
         if len(members) != 1:
             raise SystemExit("FAIL: work_history_members_invalid")
         if task.get("status") in HISTORICAL_STATUSES or members[0].get("status") in HISTORICAL_STATUSES:
             # A standalone document may have appeared since the last catalog refresh.
             begin_direct_terminal(project_root, run_path, task)
+        before_write = partial(StartStore.open(project_root).stage_standalone_projection, task)
     task["status"] = "in_progress"
-    save_task(project_root, task)
+    save_task(project_root, task, before_write=before_write)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
     for event_type in ["task.started", "assignment.started"]:
         _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")

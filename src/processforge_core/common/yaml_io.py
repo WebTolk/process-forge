@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -86,17 +88,28 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
     return data
 
 
-def write_yaml_file(path: Path, data: dict[str, Any]) -> None:
+def write_yaml_file(
+    path: Path,
+    data: dict[str, Any],
+    *,
+    before_write: Callable[[bytes], None] | None = None,
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     from ..work.history_changes import track_history_write
 
-    text = ensure_trailing_newline(dump_yaml(data))
+    raw = (
+        ensure_trailing_newline(dump_yaml(data))
+        .replace("\n", os.linesep)
+        .encode("utf-8")
+    )
+    if before_write is not None:
+        before_write(raw)
     with track_history_write(path) as tracked:
         if tracked:
             from ..maintenance.temporary_disposal import atomic_staging
 
             with atomic_staging(path) as temporary:
-                temporary.write_text(text, encoding="utf-8")
+                temporary.write_bytes(raw)
                 temporary.replace(path)
         else:
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(raw)

@@ -235,21 +235,36 @@ def check_legacy_completion(project: Path) -> None:
         assignment.read_bytes() == original, "iteration changed a closed assignment"
     )
     start = argparse.Namespace(project_root=str(project), task=task_id)
-    with patch.object(
-        core,
-        "update_run_task_status_locked",
-        side_effect=OSError("interrupted run write"),
-    ):
-        try:
-            core.command_task_start(start)
-        except OSError as error:
-            require(str(error) == "interrupted run write", error)
-        else:
-            raise AssertionError("test did not interrupt the Run write")
+
+    def interrupted_start() -> None:
+        with patch.object(
+            core,
+            "update_run_task_status_locked",
+            side_effect=OSError("interrupted run write"),
+        ):
+            try:
+                core.command_task_start(start)
+            except OSError as error:
+                require(str(error) == "interrupted run write", error)
+            else:
+                raise AssertionError("test did not interrupt the Run write")
+
+    def owns_path() -> bool:
+        check = core.validate_assignment_scope_overlaps(
+            project,
+            {
+                "id": "prospective-owner",
+                "allowed_files": [f".pf/artifacts/{task_id}.md"],
+            },
+        )
+        return any(item["other_assignment"] == task_id for item in check["conflicts"])
+
+    interrupted_start()
     require(
         core.load_yaml_document(assignment)["status"] == "in_progress",
         "partial readmission fixture",
     )
+    require(not owns_path(), "partial readmission claimed the path")
     for operation in ("prepare", "start", "collect"):
         status, output = call(project, task_id, operation)
         require(status != 0 and "work_write_scope_released" in output, output)
@@ -259,10 +274,41 @@ def check_legacy_completion(project: Path) -> None:
             operation,
         )
     pf("task-start", "--project-root", str(project), "--task", task_id)
+    require(owns_path(), "successful readmission omitted the owner")
     status, output = call(project, task_id, "prepare")
     require(status == 0, output)
     _, reopened, _ = prepared_paths(project, task_id)
     require(reopened["attempt"] == state["attempt"] + 1, "readmitted attempt missing")
+    report.write_text("New accepted fixture report\n", encoding="utf-8")
+    status, output = call(project, task_id, "collect")
+    require(status == 0, output)
+    if core.load_yaml_document(assignment)["status"] != "done":
+        pf(
+            "task-complete",
+            "--project-root",
+            str(project),
+            "--task",
+            task_id,
+            "--summary",
+            "Fixture complete",
+        )
+    manifest = project / reopened["prepared_input"]["path"]
+    protected = (
+        manifest,
+        manifest.with_name("collection-receipt.json"),
+        manifest.with_name("collection-complete.json"),
+        paths["collection"],
+    )
+    accepted = {path: path.read_bytes() for path in protected}
+    interrupted_start()
+    require(not owns_path(), "partial readmission claimed a previously collected path")
+    status, output = call(project, task_id, "collect")
+    require(status == 0 and "already collected" in output, output)
+    require(
+        accepted == {path: path.read_bytes() for path in protected},
+        "accepted attempt changed",
+    )
+    pf("task-start", "--project-root", str(project), "--task", task_id)
 
 
 def prepared_paths(
@@ -1208,7 +1254,11 @@ def main() -> int:
         )
         status, output = call(project, "manual-task", "collect")
         require(status == 0, {"status": status, "output": output})
-        manual_events = event_rows(project, workplace)
+        manual_events = [
+            row
+            for row in event_rows(project, workplace)
+            if row.get("subject") == "manual-task"
+        ]
         for event_type, expected_count in (
             ("worker.run.collected", 1),
             ("task.completed", 1),

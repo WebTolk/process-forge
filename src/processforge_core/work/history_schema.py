@@ -53,6 +53,27 @@ HISTORY_RETIREMENTS = _schema(
 )
 
 
+HISTORY_READMISSIONS = _schema(
+    "work_journal_readmissions",
+    (
+        "CREATE TABLE journal_readmission_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+        """CREATE TABLE journal_readmission_projections(
+            run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, digest TEXT NOT NULL,
+            PRIMARY KEY(assignment_id,digest,run_id),
+            FOREIGN KEY(run_id,assignment_id) REFERENCES start_terminal_fences(run_id,assignment_id)
+                ON DELETE CASCADE
+        ) WITHOUT ROWID""",
+    ),
+)
+
+HISTORY_SCHEMAS = (
+    HISTORY_SCHEMA,
+    HISTORY_FILES,
+    HISTORY_RETIREMENTS,
+    HISTORY_READMISSIONS,
+)
+
+
 def retirements_ready(sql: SqlSession) -> bool:
     return (
         sql.fetch_one(
@@ -65,4 +86,34 @@ def retirements_ready(sql: SqlSession) -> bool:
             SqlStatement("SELECT 1 FROM journal_retirement_state WHERE singleton=1")
         )
         is not None
+    )
+
+
+def admission_history_ready(sql: SqlSession) -> bool:
+    return (
+        retirements_ready(sql)
+        and sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_readmission_state'"
+            )
+        )
+        is not None
+        and sql.fetch_one(
+            SqlStatement("SELECT 1 FROM journal_readmission_state WHERE singleton=1")
+        )
+        is not None
+    )
+
+
+def stage_readmission(
+    sql: SqlSession, run_id: str, assignment_id: str, checksum: str, digest: str
+) -> None:
+    sql.execute(
+        SqlStatement(
+            """INSERT INTO journal_readmission_projections(run_id,assignment_id,digest)
+           SELECT run_id,assignment_id,? FROM start_terminal_fences
+           WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0
+           ON CONFLICT DO NOTHING""",
+            (digest, run_id, assignment_id, checksum),
+        )
     )

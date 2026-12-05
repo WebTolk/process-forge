@@ -304,6 +304,34 @@ def test_first_receipt_rechecks_run_after_worker_commit(
     assert core._worker_assignment_service.load(root, task["id"])["status"] == "done"
 
 
+@pytest.mark.parametrize("has_report", [True, False])
+def test_terminal_run_refuses_first_collection_of_nonblocking_task(
+    sql_manual: Any, has_report: bool
+) -> None:
+    root, args, paths, task, state = sql_manual
+    run_path = core._work_paths.run_document(root, "run")
+    run = core.load_run(root, "run")
+    run.update(
+        status="completed",
+        tasks=[{"id": task["id"], "status": task["status"], "blocking": False}],
+    )
+    write_yaml_file(run_path, run)
+    if has_report:
+        report = root / ".pf/artifacts/report.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("finished nonblocking task\n", encoding="utf-8")
+    existing = core._observation_bytes(paths["collection"])
+    repository = core._execution_storage(root).repository
+    before = repository.load_latest("run", "task")
+    code, output = core.run_command_capture(core.command_worker_run_collect, args)
+    assert code == 1 and "work_is_terminal" in output
+    attempt = (root / state["prepared_input"]["path"]).parent
+    assert not (attempt / "collection-receipt.json").exists()
+    assert not (attempt / "collection-complete.json").exists()
+    assert core._observation_bytes(paths["collection"]) == existing
+    assert repository.load_latest("run", "task") == before
+
+
 @pytest.mark.parametrize("stopping", [False, True])
 def test_actual_start_waits_for_heavy_planner_without_holding_workplace_gate(
     sql_manual: Any, monkeypatch: pytest.MonkeyPatch, stopping: bool
