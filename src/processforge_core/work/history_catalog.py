@@ -6,13 +6,11 @@ import hashlib
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from heapq import merge
 from pathlib import Path
 from typing import Any, Literal
 
 from ..common.request_scope import safe_load
-from ..common.yaml_io import yaml_file_bytes
 from ..database import Database, SchemaManager, SqlSession, SqlStatement
 from ..database.contracts import SqlRow
 from ..runtime.execution_admission import registry_file_lock
@@ -23,7 +21,6 @@ from .history_changes import (
     directory_entry,
     entries,
     history_root,
-    publication_key,
     source_signature,
     stamp_matches,
     write_stamp,
@@ -34,7 +31,6 @@ from .history_schema import (
     admission_history_ready,
     readmission_sources_ready,
     retirements_ready,
-    stage_readmission,
 )
 from .projection import HISTORICAL_STATUSES
 from .selection_contract import SelectionError, normalize_objective
@@ -96,12 +92,6 @@ def _document(row: SqlRow) -> dict[str, Any]:
     if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != row["digest"]:
         raise StartIntentError("work_history_integrity_failed")
     return _source(raw)
-
-
-def _legacy_write_time(marker_ns: int) -> str:
-    return datetime.fromtimestamp(marker_ns // 1_000_000_000, timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
 
 
 @dataclass(frozen=True)
@@ -346,8 +336,6 @@ class WorkHistoryCatalog:
                 if seed_retirements:
                     # Preserve the last archived status before newer YAML is read.
                     self._backfill_retirements(sql)
-                if seed_readmissions:
-                    self._recover_archived_readmissions(sql, pending)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -453,85 +441,6 @@ class WorkHistoryCatalog:
                 self._record_retirement(
                     sql, str(row["id"]), str(row["run_id"]), _document(row)
                 )
-
-    def _recover_archived_readmissions(
-        self, sql: SqlSession, pending: list[tuple[str, Path]]
-    ) -> None:
-        """Recover pending Core writes before their terminal preimages are overwritten."""
-        # A legacy dirty marker has no digest. Only the original two-write
-        # sequence can corroborate an unpublished start without trusting the
-        # current Assignment to supply its own timestamp or serialization.
-        run_markers = {path.name: path for kind, path in pending if kind == "run"}
-        query = """SELECT a.id,a.source,a.digest,f.run_id FROM journal_assignments a
-            JOIN start_terminal_fences f ON f.assignment_id=a.id AND a.run_id IN ('',f.run_id)
-            WHERE a.id=? AND a.status IN ('done','completed') AND f.handoff=0
-            AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)"""
-        for kind, marker in pending:
-            if kind != "assignment":
-                continue
-            archived = sql.fetch_one(SqlStatement(query, (marker.name,)))
-            path = self._path(kind, marker.name)
-            if archived is None or not source_signature(path, optional=True):
-                continue
-            run_id = str(archived["run_id"])
-            run_marker = run_markers.get(run_id)
-            if run_marker is None:
-                continue
-            start = _safe(marker).stat().st_mtime_ns
-            end = _safe(run_marker).stat().st_mtime_ns
-            raw, signature, _ = _read_source(path)
-            written = int(signature.rsplit(":", 2)[1])
-            if (
-                not start <= written <= end
-                or _safe(path.parent).stat().st_mtime_ns > end
-            ):
-                continue
-            newline = self._legacy_run_newline(sql, run_id, marker.name, end)
-            if newline is None:
-                continue
-            previous = _document(archived)
-            expected = {
-                **previous,
-                "status": "in_progress",
-                "updated_at": _legacy_write_time(start),
-            }
-            if raw == yaml_file_bytes(expected, newline=newline):
-                checksum = (previous.get("process_execution") or {}).get(
-                    "assignment_capsule_checksum"
-                ) or ""
-                stage_readmission(
-                    sql,
-                    run_id,
-                    marker.name,
-                    checksum,
-                    hashlib.sha256(raw).hexdigest(),
-                    publication_key(signature),
-                )
-
-    def _legacy_run_newline(
-        self, sql: SqlSession, run_id: str, task_id: str, marker_ns: int
-    ) -> str | None:
-        row = sql.fetch_one(
-            SqlStatement("SELECT source,digest FROM journal_runs WHERE id=?", (run_id,))
-        )
-        path = self._path("run", run_id)
-        if row is None or not source_signature(path, optional=True):
-            return None
-        run = _document(row)
-        members = [item for item in run.get("tasks", []) if item.get("id") == task_id]
-        if len(members) != 1 or members[0].get("status") not in {"done", "completed"}:
-            return None
-        members[0]["status"] = "in_progress"
-        run["updated_at"] = _legacy_write_time(marker_ns)
-        raw, _, _ = _read_source(path)
-        return next(
-            (
-                ending
-                for ending in ("\n", "\r\n")
-                if raw == yaml_file_bytes(run, newline=ending)
-            ),
-            None,
-        )
 
     def _backfill_terminal_members(self, sql: SqlSession) -> None:
         """Recover releases from the Run if an older writer only reopened its Assignment."""
@@ -792,7 +701,7 @@ class WorkHistoryCatalog:
             AND NOT EXISTS(SELECT 1 FROM start_terminal_fences f WHERE f.run_id=a.run_id
                 AND f.assignment_id=a.id AND f.handoff=1)
             AND NOT EXISTS(SELECT 1 FROM journal_provisional_files i JOIN journal_assignment_files af
-                ON af.assignment_id=i.assignment_id WHERE i.assignment_id=a.id AND i.digest=a.digest
+                ON af.assignment_id=i.assignment_id WHERE i.witnessed=1 AND i.assignment_id=a.id AND i.digest=a.digest
                 AND substr(af.signature,1,length(i.file_key)+1)=i.file_key||':'
                 AND (a.run_id='' OR i.run_id=a.run_id)) ORDER BY a.id""",
             statuses,

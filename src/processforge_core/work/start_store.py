@@ -954,9 +954,7 @@ class StartStore:
     ) -> None:
         """A Core metadata edit of an unfinished start keeps that projection provisional."""
         owner = (assignment["id"], assignment["run_id"])
-        query = (
-            "SELECT 1 FROM journal_provisional_files WHERE assignment_id=? AND run_id=?"
-        )
+        query = "SELECT 1 FROM journal_provisional_files WHERE witnessed=1 AND assignment_id=? AND run_id=?"
         with self.database.read() as sql:
             if (
                 not admission_history_ready(sql)

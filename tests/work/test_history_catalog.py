@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from test_start_store import make_store
 from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.database import SqlStatement
 from processforge_core.work.history_catalog import HistorySnapshot, WorkHistoryCatalog
+from processforge_core.work.history_changes import publication_key, source_signature
 from processforge_core.work.start_intent import StartIntentError
 
 
@@ -178,6 +180,7 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
     [
         "pending",
         "pending-external",
+        "restored",
         "external-revision",
         "exported-source",
         "archived",
@@ -187,7 +190,7 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
         "archived-external-active",
     ],
 )
-def test_upgrade_distinguishes_core_projection_from_external_owner(
+def test_upgrade_preserves_active_files_without_prepublication_identity(
     tmp_path, publication
 ):
     store, catalog = legacy_history(tmp_path)
@@ -218,6 +221,7 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
         if publication in {
             "pending",
             "pending-external",
+            "restored",
             "external-revision",
             "exported-source",
         }:
@@ -235,6 +239,14 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
             ):
                 tick = second + offset * 10_000_000
                 os.utime(recorded, ns=(tick, tick))
+            if publication == "restored":
+                file_time = path.stat().st_mtime_ns
+                directory_time = path.parent.stat().st_mtime_ns
+                restored = path.with_suffix(".backup")
+                restored.write_bytes(path.read_bytes())
+                os.utime(restored, ns=(file_time, file_time))
+                restored.replace(path)
+                os.utime(path.parent, ns=(directory_time, directory_time))
         else:
             catalog.synchronize()
         with store.database.transaction() as sql:
@@ -243,6 +255,16 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
             sql.execute(
                 SqlStatement(
                     "INSERT INTO journal_readmission_projections SELECT run_id,id,digest FROM journal_assignments WHERE id='own'"
+                )
+            )
+            # The intermediate format also cached inferred physical identities.
+            sql.execute(
+                SqlStatement(
+                    "INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key) VALUES('old','own',?,?)",
+                    (
+                        hashlib.sha256(path.read_bytes()).hexdigest(),
+                        publication_key(source_signature(path)),
+                    ),
                 )
             )
     if publication in {"replacement", "cold-open"}:
@@ -258,22 +280,24 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
     catalog.synchronize(mode="admission")
     with store.database.read() as sql:
         owners = dict(catalog.standalone_assignments(sql, ("open", "in_progress")))
-        if publication == "pending":
-            assert path not in owners
-        elif publication in {"replacement", "cold-open"}:
+        if publication in {"replacement", "cold-open"}:
             assert owners[path] == external
         else:
             assert owners[path] == active
-    if publication == "pending":
-        restored = path.with_suffix(".restored")
-        restored.write_bytes(path.read_bytes())
-        restored.replace(path)
-        catalog.synchronize(mode="admission")
-        with store.database.read() as sql:
-            assert (
-                dict(catalog.standalone_assignments(sql, ("in_progress",)))[path]
-                == active
+    if publication in {"pending", "restored"}:
+        assert (
+            store.pending_reason(
+                run_path, active, required=False, active=True, executing=True
             )
+            == "work_write_scope_released"
+        )
+        store.resume_standalone(active)
+        assert (
+            store.pending_reason(
+                run_path, active, required=False, active=True, executing=True
+            )
+            == ""
+        )
 
 
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):

@@ -66,6 +66,15 @@ HISTORY_READMISSIONS = _schema(
     ),
 )
 
+PREPUBLICATION_IDENTITY = _schema(
+    "work_journal_prepublication_identity",
+    (
+        # Older rows mix staged files with identities inferred during import.
+        # Only the writer can attest to the file before its atomic publication.
+        "ALTER TABLE journal_provisional_files ADD COLUMN witnessed INTEGER NOT NULL DEFAULT 0 CHECK(witnessed IN (0,1))",
+    ),
+)
+
 HISTORY_SCHEMAS = (
     HISTORY_SCHEMA,
     HISTORY_FILES,
@@ -89,6 +98,7 @@ HISTORY_SCHEMAS = (
             ) WITHOUT ROWID""",
         ),
     ),
+    PREPUBLICATION_IDENTITY,
 )
 
 
@@ -111,7 +121,12 @@ def readmission_sources_ready(sql: SqlSession) -> bool:
     return (
         sql.fetch_one(
             SqlStatement(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_provisional_file_state'"
+                "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
+                (
+                    PREPUBLICATION_IDENTITY.namespace,
+                    PREPUBLICATION_IDENTITY.version,
+                    PREPUBLICATION_IDENTITY.checksum,
+                ),
             )
         )
         is not None
@@ -138,10 +153,10 @@ def stage_readmission(
 ) -> None:
     sql.execute(
         SqlStatement(
-            """INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key)
-           SELECT run_id,assignment_id,?,? FROM start_terminal_fences
+            """INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key,witnessed)
+           SELECT run_id,assignment_id,?,?,1 FROM start_terminal_fences
            WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0
-           ON CONFLICT DO NOTHING""",
+            ON CONFLICT(assignment_id,digest,file_key,run_id) DO UPDATE SET witnessed=1""",
             (digest, file_key, run_id, assignment_id, checksum),
         )
     )
