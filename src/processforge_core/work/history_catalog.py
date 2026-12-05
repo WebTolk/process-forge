@@ -333,9 +333,13 @@ class WorkHistoryCatalog:
                 observed = assignment_stamp(self.flow)
                 seed_retirements = not retirements_ready(sql)
                 seed_readmissions = not readmission_sources_ready(sql)
+                seed_members = seed_retirements or seed_readmissions
                 if seed_retirements:
-                    # Preserve the last archived status before newer YAML is read.
                     self._backfill_retirements(sql)
+                if ready and seed_members:
+                    # The archived Run may hold the last terminal status of a member.
+                    # Preserve it in this transaction before importing pending files.
+                    self._backfill_terminal_members(sql)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -360,7 +364,7 @@ class WorkHistoryCatalog:
                         self._refresh_external(sql, discovery=discovery)
                 if reconciled and observed != assignment_stamp(self.flow):
                     raise StartIntentError("work_history_source_changed")
-                if seed_readmissions or seed_retirements:
+                if seed_members:
                     self._backfill_terminal_members(sql)
                 if seed_readmissions:
                     sql.execute(

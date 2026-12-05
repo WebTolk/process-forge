@@ -93,12 +93,30 @@ def test_archive_keeps_originals_and_reads_only_matching_members(tmp_path):
         assert list(snapshot.runs()) == []
 
 
-def test_existing_archive_backfills_release_before_reading_new_status(tmp_path):
+@pytest.mark.parametrize(
+    ("run_status", "member_status", "assignment_status"),
+    [
+        ("in_progress", "in_progress", "done"),
+        ("in_progress", "done", "in_progress"),
+        ("completed", "in_progress", "in_progress"),
+    ],
+    ids=["archived-assignment", "archived-member", "archived-run"],
+)
+@pytest.mark.parametrize("rescan", [False, True], ids=["pending-files", "full-import"])
+def test_existing_archive_backfills_release_before_reading_new_status(
+    tmp_path, run_status, member_status, assignment_status, rescan
+):
     store, catalog = legacy_history(tmp_path)
-    catalog.synchronize()
     run = store.flow / "runs/old/run.yaml"
     assignment = store.flow / "assignments/own.yaml"
     task = yaml.safe_load(assignment.read_bytes())
+    document = yaml.safe_load(run.read_bytes())
+    task["status"] = assignment_status
+    document["status"] = run_status
+    document["tasks"][0]["status"] = member_status
+    write_yaml_file(assignment, task)
+    write_yaml_file(run, document)
+    catalog.synchronize()
     with store.database.transaction() as sql:
         sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
         sql.execute(
@@ -107,12 +125,14 @@ def test_existing_archive_backfills_release_before_reading_new_status(tmp_path):
             )
         )
     task["status"] = "in_progress"
+    document["status"] = document["tasks"][0]["status"] = "in_progress"
     write_yaml_file(assignment, task)
+    write_yaml_file(run, document)
     assert (
         store.pending_reason(run, task, required=False, active=True, executing=True)
         == "work_history_migration_required"
     )
-    catalog.synchronize()
+    catalog.synchronize(rescan=rescan)
     assert (
         store.pending_reason(run, task, required=False, active=True, executing=True)
         == "work_write_scope_released"
