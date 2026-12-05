@@ -5,6 +5,7 @@ from typing import Any
 
 from ..configuration import ConfigurationError
 from ..database import DatabaseError
+from ..diagnostics import refuse_project_write
 from ..executions.model import ExecutionError
 from .context_documents import ContextContractInputs
 from .start_intent import (
@@ -62,12 +63,10 @@ def check_publication(
                 not in {"done", "completed", "cancelled", "failed"}
             ),
         )
-    except (
-        ConfigurationError,
-        DatabaseError,
-        ExecutionError,
-        StartIntentError,
-    ) as error:
+    except DatabaseError as error:
+        refuse_project_write()
+        return error.code
+    except (ConfigurationError, ExecutionError, StartIntentError) as error:
         return error.code
 
 
