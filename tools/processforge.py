@@ -13668,6 +13668,13 @@ def _collect_worker_run_plan(
 
     paths = _work_paths.worker_run(project_root, run_id, task_id)
     try:
+        report_path = _work_output_policy.path(
+            project_root, _work_output_policy.expected_report(task)
+        )
+    except (OSError, ValueError) as exc:
+        output.write(f"FAIL: invalid expected report path: {exc}")
+        return 1
+    try:
         receipt_path, completion_path = prepared_input.collection_paths(
             project_root, task, state, sys.modules[__name__]
         )
@@ -13688,9 +13695,6 @@ def _collect_worker_run_plan(
                 f"FAIL: worker run is not collectible: {task_id} status=failed"
             )
             return 1
-        report_path = _work_output_policy.path(
-            project_root, _work_output_policy.expected_report(task)
-        )
     except (OSError, ValueError, RuntimeError) as exc:
         output.write("FAIL: collection blocked: " + str(exc))
         return 1
