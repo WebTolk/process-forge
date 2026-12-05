@@ -155,7 +155,7 @@ def test_import_audit_and_rebuild(tmp_path):
     store.finish(pending)
     assert _audit(store, False)["active_paths"] == 1
     with store.database.transaction() as session:
-        session.execute(SqlStatement("DELETE FROM start_active_paths"))
+        session.execute(SqlStatement("DELETE FROM start_declared_paths"))
     with pytest.raises(StartIntentError, match="work_start_paths_invalid"):
         _audit(store, False)
     assert _audit(store, True)["active_paths"] == 1
@@ -512,7 +512,9 @@ def test_corrupt_legacy_import_publishes_no_owner(tmp_path):
     assert not store.ready()
     assert not store.fence.exists()
     with store.database.read() as session:
-        row = session.fetch_one(SqlStatement("SELECT count(*) FROM start_active_paths"))
+        row = session.fetch_one(
+            SqlStatement("SELECT count(*) FROM start_declared_paths")
+        )
         assert row is not None and row[0] == 0
 
 
@@ -639,23 +641,23 @@ def signed(intent):
     return intent
 
 
-def test_rebuild_refuses_duplicate_owners_and_missing_cache_cannot_admit(tmp_path):
+def test_rebuild_refuses_duplicate_active_owners(tmp_path):
     store = make_store(tmp_path)
     store.initialize()
     old, new = plan("first", "src/**"), plan("second", "src/a.php")
     store.prepare(old, "")
-    with store.database.transaction() as session:
-        session.execute(SqlStatement("DELETE FROM start_active_paths"))
     with pytest.raises(ScopeOverlap):
         store.prepare(new, "")
-    # Simulate the inconsistent persisted pair an earlier version could admit.
+    # A rebuild must refuse conflicting declarations without changing either owner.
     with store.database.transaction() as session:
         store._insert(session, new, False, False)
     with pytest.raises(ScopeOverlap):
         _audit(store, True)
     with store.database.read() as session:
-        row = session.fetch_one(SqlStatement("SELECT count(*) FROM start_active_paths"))
-        assert row is not None and row[0] == 1
+        row = session.fetch_one(
+            SqlStatement("SELECT count(*) FROM start_declared_paths")
+        )
+        assert row is not None and row[0] == 2
 
 
 def test_marker_health_and_interrupted_publication(tmp_path, monkeypatch):
@@ -889,161 +891,6 @@ def test_task_commands_cannot_change_a_pending_start(monkeypatch):
         recovered = service.start(objective=objective)
         assert recovered["action"] == "created_new"
         assert recovered["assignment_id"] == task
-
-
-def test_sql_upgrade_recomputes_existing_read_only_declarations(tmp_path):
-    from processforge_core.work.start_schema import LEGACY_PATH_INDEX, START_SCHEMA
-
-    store = make_store(tmp_path)
-    SchemaManager().apply(store.database, (START_SCHEMA, LEGACY_PATH_INDEX))
-    reader = plan("reader", "shared.php")
-    reader["assignment"]["execution_mode"] = {
-        "kind": "read_only",
-        "code_changes_allowed": False,
-        "artifact_changes_allowed": False,
-    }
-    signed(reader)
-    with store.database.transaction() as session:
-        store._insert(session, reader, True, False)
-        session.execute(
-            SqlStatement(
-                "INSERT INTO start_declared_paths VALUES('run-reader','shared.php','shared.php')"
-            )
-        )
-        session.execute(
-            SqlStatement(
-                "INSERT INTO start_active_paths VALUES('run-reader','shared.php','shared.php',0)"
-            )
-        )
-        session.execute(
-            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
-        )
-    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
-    store.fence.parent.mkdir(parents=True)
-    store.fence.write_bytes(marker)
-    store.ready_stamp.write_bytes(marker)
-    store.initialize()
-    store.prepare(plan("writer", "shared.php"), "")
-    assert _audit(store, False) == {
-        "status": "ready",
-        "publications": 2,
-        "pending": 1,
-        "active_paths": 1,
-    }
-
-
-def test_upgrade_rekeys_historical_declarations_without_losing_their_owner(
-    tmp_path, monkeypatch
-):
-    import os
-
-    from processforge_core.work import start_store
-    from processforge_core.work.start_schema import (
-        ACTIVE_OWNER_INDEX,
-        LEGACY_PATH_INDEX,
-        START_SCHEMA,
-        TERMINAL_SCHEMA,
-    )
-
-    store = make_store(tmp_path)
-    SchemaManager().apply(
-        store.database,
-        (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
-    )
-    owner = plan("older", "src/İ.py")
-    request = plan("next", "src/İ.py")["assignment"]
-    with monkeypatch.context() as patch, store.database.transaction() as session:
-        if os.name == "nt":
-            patch.setattr(start_store, "path_key", str.lower)
-        store._insert(session, owner, True, False)
-        session.execute(
-            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
-        )
-    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
-    store.fence.parent.mkdir(parents=True)
-    store.fence.write_bytes(marker)
-    store.ready_stamp.write_bytes(marker)
-    with store.database.read() as session:
-        if os.name == "nt":
-            with pytest.raises(StartIntentError, match="work_start_paths_invalid"):
-                store.conflicts(session, request, "")
-        else:
-            assert store.conflicts(session, request, "")
-    store.initialize()
-    with store.database.read() as session:
-        assert store.conflicts(session, request, "")[0]["other_assignment"] == "older"
-        assert store.conflicts(session, plan("mask", "src/?.py")["assignment"], "")
-    assert _audit(store, False)["active_paths"] == 1
-
-
-def test_failed_upgrade_fences_both_existing_workers_until_one_retires(
-    tmp_path, monkeypatch
-):
-    from processforge_core.executions.model import ExecutionError
-    from processforge_core.work.start_boundaries import (
-        begin_terminal_members,
-        check_publication,
-        release_paths,
-    )
-    from processforge_core.work.start_intent import storage_owner
-    from processforge_core.work.start_schema import (
-        ACTIVE_OWNER_INDEX,
-        LEGACY_PATH_INDEX,
-        START_SCHEMA,
-        TERMINAL_SCHEMA,
-    )
-
-    store = make_store(tmp_path)
-    SchemaManager().apply(
-        store.database,
-        (START_SCHEMA, LEGACY_PATH_INDEX, ACTIVE_OWNER_INDEX, TERMINAL_SCHEMA),
-    )
-    marker = json.dumps(store.fence_record(), sort_keys=True).encode() + b"\n"
-    store.fence.parent.mkdir(parents=True)
-    store.fence.write_bytes(marker)
-    store.ready_stamp.write_bytes(marker)
-    monkeypatch.setattr(StartStore, "open", classmethod(lambda cls, project: store))
-    owners = [plan("mask", "src/?.py"), plan("literal", "src/İ.py")]
-    with store.database.transaction() as session:
-        session.execute(
-            SqlStatement("INSERT INTO start_storage_state VALUES(1,'test')")
-        )
-        for intent in owners:
-            task = intent["assignment"]
-            task["allowed_actions"] = ["read", "write_product"]
-            task["execution_mode"] = {
-                "kind": "implementation",
-                "code_changes_allowed": True,
-            }
-            task["start_storage"] = storage_owner(task)
-            store._insert(session, signed(intent), True, False)
-    with pytest.raises(ScopeOverlap):
-        store.initialize()
-    for intent in owners:
-        task = intent["assignment"]
-        run_path = store.flow / "runs" / task["run_id"] / "run.yaml"
-        assert (
-            check_publication(tmp_path, run_path, "test", task, executing=True)
-            == "work_start_paths_migration_required"
-        )
-        with (
-            pytest.raises(ExecutionError, match="work_start_paths_migration_required"),
-            store.database.transaction() as session,
-        ):
-            store.admit_execution(session, task["run_id"], task["id"])
-    retiring, survivor = (intent["assignment"] for intent in owners)
-    run_path = store.flow / "runs" / retiring["run_id"] / "run.yaml"
-    begin_terminal_members(tmp_path, run_path, [retiring])
-    release_paths(tmp_path, run_path, {**retiring, "status": "cancelled"})
-    store.initialize()
-    with store.database.transaction() as session:
-        store.admit_execution(session, survivor["run_id"], survivor["id"])
-        with pytest.raises(ExecutionError, match="work_write_scope_released"):
-            store.admit_execution(session, retiring["run_id"], retiring["id"])
-        history = session.fetch_one(
-            SqlStatement("SELECT count(*) FROM start_declared_paths")
-        )
-        assert history is not None and history[0] == 2
 
 
 def test_legacy_explicit_reservation_preserves_possible_spellings_and_exact_retry(

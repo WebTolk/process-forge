@@ -997,7 +997,11 @@ def test_sql_start_recovers_after_each_document_and_receipt(case, monkeypatch, t
     pending = store.pending(case.run["objective"])
     assert pending is not None
     with db.read() as sql:
-        row = sql.fetch_one(SqlStatement("SELECT count(*) FROM start_active_paths"))
+        row = sql.fetch_one(
+            SqlStatement(
+                "SELECT count(*) FROM start_declared_paths p JOIN start_publications s ON s.run_id=p.run_id WHERE s.released=0"
+            )
+        )
         assert row is not None and row[0] == 1
         row = sql.fetch_one(SqlStatement("SELECT code FROM start_failures"))
         assert row is not None and row[0] == "OSError"

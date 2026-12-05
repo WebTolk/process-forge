@@ -7,7 +7,6 @@ from typing import Any
 
 from ..database import SqlStatement
 from ..runtime.execution_admission import registry_file_lock
-from .context_documents import ContextContractInputs
 from .history_catalog import WorkHistoryCatalog
 from .reservation_paths import declared_paths, path_key
 from .start_import import legacy_publications
@@ -71,7 +70,6 @@ def inspect_storage(
 
 def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
     counts = {"publications": 0, "pending": 0, "active_paths": 0}
-    inputs = ContextContractInputs()
     with store.database.transaction() if repair else store.database.read() as session:
         with session.stream(SqlStatement("SELECT * FROM start_publications")) as rows:
             for row in rows:
@@ -85,17 +83,7 @@ def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
                     (path_key(p), p)
                     for p in declared_paths(store.project, intent["assignment"])
                 }
-                active = {
-                    (k, p, int(inputs.assignment_has_glob(p)))
-                    for k, p in declared
-                    if not row["released"]
-                }
                 if repair:
-                    session.execute(
-                        SqlStatement(
-                            "DELETE FROM start_active_paths WHERE run_id=?", (run_id,)
-                        )
-                    )
                     session.execute(
                         SqlStatement(
                             "DELETE FROM start_declared_paths WHERE run_id=?", (run_id,)
@@ -108,13 +96,6 @@ def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
                                 (run_id, key, path),
                             )
                         )
-                    for key, path, pattern in active:
-                        session.execute(
-                            SqlStatement(
-                                "INSERT INTO start_active_paths VALUES(?,?,?,?)",
-                                (run_id, key, path, pattern),
-                            )
-                        )
                 with session.stream(
                     SqlStatement(
                         "SELECT path_key,path FROM start_declared_paths WHERE run_id=?",
@@ -123,15 +104,8 @@ def _audit(store: StartStore, repair: bool) -> dict[str, Any]:
                 ) as paths:
                     if {p.values for p in paths} != declared:
                         raise StartIntentError("work_start_paths_invalid")
-                with session.stream(
-                    SqlStatement(
-                        "SELECT path_key,path,pattern FROM start_active_paths WHERE run_id=?",
-                        (run_id,),
-                    )
-                ) as paths:
-                    if {p.values for p in paths} != active:
-                        raise StartIntentError("work_start_paths_invalid")
-                counts["active_paths"] += len(active)
+                if not row["released"]:
+                    counts["active_paths"] += len(declared)
         with session.stream(
             SqlStatement("SELECT * FROM start_publications WHERE released=0")
         ) as owners:

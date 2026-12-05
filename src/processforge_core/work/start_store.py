@@ -34,14 +34,7 @@ from .start_intent import (
     owns_publication,
     validate,
 )
-from .start_schema import (
-    ACTIVE_OWNER_INDEX,
-    LEGACY_PATH_INDEX,
-    PATTERN_KEYS,
-    SPECIAL_DECLARATION,
-    START_SCHEMA,
-    TERMINAL_SCHEMA,
-)
+from .start_schema import SPECIAL_DECLARATION, START_SCHEMA, TERMINAL_SCHEMA
 
 
 def _scope_text(row: SqlRow, column: str) -> str:
@@ -183,22 +176,6 @@ class StartStore:
                     self.ready_stamp.unlink()
             if not self.ready_stamp.exists():
                 self._publish_marker(self.ready_stamp, marker)
-            indexes = (
-                LEGACY_PATH_INDEX,
-                ACTIVE_OWNER_INDEX,
-                TERMINAL_SCHEMA,
-                PATTERN_KEYS,
-            )
-            if any(
-                (i.namespace, i.version, i.checksum) not in status.versions
-                for i in indexes
-            ):
-                # Upgrade persisted declarations to the capsule's effective actions.
-                # A crash before recording the new indexes safely repeats the audit.
-                from .start_maintenance import _audit
-
-                _audit(self, repair=True)
-                manager.apply(self.database, indexes)
             return
         if self.ready_stamp.exists():
             raise StartIntentError("work_start_storage_unavailable")
@@ -214,16 +191,7 @@ class StartStore:
             self.check_fence()
         if self.fence.parent.is_symlink():
             raise StartIntentError("work_start_storage_unavailable")
-        SchemaManager().apply(
-            self.database,
-            (
-                START_SCHEMA,
-                LEGACY_PATH_INDEX,
-                ACTIVE_OWNER_INDEX,
-                TERMINAL_SCHEMA,
-                PATTERN_KEYS,
-            ),
-        )
+        SchemaManager().apply(self.database, (START_SCHEMA, TERMINAL_SCHEMA))
         with self.database.transaction() as session:
             if (
                 session.fetch_one(
@@ -405,8 +373,6 @@ class StartStore:
                     (run_path.parent.name,),
                 )
             )
-            if executing and not self._has_current_path_keys(session):
-                return "work_start_paths_migration_required"
             managed = row is not None and row["assignment_id"] == assignment.get("id")
             if (
                 executing
@@ -504,7 +470,6 @@ class StartStore:
                 ),
             )
         )
-        inputs = ContextContractInputs()
         for path in declared_paths(self.project, assignment):
             key = path_key(path)
             session.execute(
@@ -513,13 +478,6 @@ class StartStore:
                     (run["id"], key, path),
                 )
             )
-            if not released:
-                session.execute(
-                    SqlStatement(
-                        "INSERT INTO start_active_paths VALUES(?,?,?,?)",
-                        (run["id"], key, path, int(inputs.assignment_has_glob(path))),
-                    )
-                )
 
     def prepare(self, intent: dict[str, Any], predecessor: str) -> None:
         run_id = intent["run"]["id"]
@@ -583,12 +541,6 @@ class StartStore:
                     )
                     if retired.affected_rows != 1:
                         raise StartIntentError("predecessor_changed")
-                    session.execute(
-                        SqlStatement(
-                            "DELETE FROM start_active_paths WHERE run_id=?",
-                            (prior["run_id"],),
-                        )
-                    )
             self._insert(session, intent, False, False)
 
     def admit_allocation(
@@ -651,13 +603,17 @@ class StartStore:
         if managed:
             state = session.fetch_one(
                 SqlStatement(
-                    "SELECT project_id FROM start_storage_state WHERE singleton=1"
+                    """SELECT project_id FROM start_storage_state WHERE singleton=1 AND EXISTS(
+                       SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?)""",
+                    (
+                        START_SCHEMA.namespace,
+                        START_SCHEMA.version,
+                        START_SCHEMA.checksum,
+                    ),
                 )
             )
             if state is None or state["project_id"] != self.project_id:
                 raise ExecutionError("work_start_storage_unavailable")
-            if not self._has_current_path_keys(session):
-                raise ExecutionError("work_start_paths_migration_required")
             owner = session.fetch_one(
                 SqlStatement(
                     "SELECT * FROM start_publications WHERE run_id=? AND assignment_id=?",
@@ -814,8 +770,6 @@ class StartStore:
         history = WorkHistoryCatalog(self.database, self.flow)
         history.synchronize(mode="admission" if verify_external else "publication")
         with self.database.read() as session:
-            if not self._has_current_path_keys(session):
-                raise StartIntentError("work_start_paths_migration_required")
             return history.standalone_assignments(
                 session, tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
             ), self.admission_conflicts(session, assignment, predecessor)
@@ -827,30 +781,15 @@ class StartStore:
         matches = ScopeConflictService(self.project, project_reservations=True)
         conflicts = []
         exempt = {predecessor, assignment["id"]}
-        layout = session.fetch_one(
-            SqlStatement(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='start_declared_special') AS special_index, "
-                "EXISTS(SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?) AS character_keys",
-                (PATTERN_KEYS.namespace, PATTERN_KEYS.version, PATTERN_KEYS.checksum),
-            )
-        )
-        assert layout is not None
-        # The publication owns the declarations. The active cache is repairable.
         sources = (
             "SELECT owner.assignment_id,p.path,p.path_key FROM start_publications owner "
             "CROSS JOIN start_declared_paths p"
         )
         live = " ON owner.run_id=p.run_id WHERE owner.released=0"
         select = sources + live
-        special = (
-            sources
-            + (" INDEXED BY start_declared_special" if layout["special_index"] else "")
-            + live
-        )
+        special = sources + " INDEXED BY start_declared_special" + live
         for path in declared_paths(self.project, assignment):
-            # A pre-upgrade key may differ even for an exact name. Until its
-            # declarations have been rebuilt, compare every live declaration.
-            if inputs.assignment_has_glob(path) or not layout["character_keys"]:
+            if inputs.assignment_has_glob(path):
                 query = SqlStatement(select)
             else:
                 query = SqlStatement(
@@ -1114,22 +1053,6 @@ class StartStore:
             return ""
 
     @staticmethod
-    def _has_current_path_keys(session: SqlSession) -> bool:
-        return (
-            session.fetch_one(
-                SqlStatement(
-                    "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
-                    (
-                        PATTERN_KEYS.namespace,
-                        PATTERN_KEYS.version,
-                        PATTERN_KEYS.checksum,
-                    ),
-                )
-            )
-            is not None
-        )
-
-    @staticmethod
     def _has_terminal_fences(session: SqlSession) -> bool:
         return (
             session.fetch_one(
@@ -1181,11 +1104,6 @@ class StartStore:
             )
             if result.affected_rows != 1:
                 raise StartIntentError("work_start_concurrent_change")
-            session.execute(
-                SqlStatement(
-                    "DELETE FROM start_active_paths WHERE run_id=?", (owner[0],)
-                )
-            )
 
     def _require_worker_coverage(self, session: SqlSession) -> None:
         state = session.fetch_one(
