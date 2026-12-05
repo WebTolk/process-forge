@@ -34,7 +34,6 @@ def first_receipt_publication(
     """Keep the project writer and tracked YAML stable through the first receipt's atomic link."""
     from .history_catalog import WorkHistoryCatalog
     from .history_changes import history_root
-    from .history_schema import admission_history_ready
     from .projection import HISTORICAL_STATUSES
 
     flow = run_path.parents[2]
@@ -51,8 +50,6 @@ def first_receipt_publication(
         reason = catalog.observe_execution_sources(
             session, locks, run_path.parent.name, assignment["id"], documents=documents
         )
-        if not reason and not admission_history_ready(session):
-            reason = "work_history_migration_required"
         if not reason:
             reason = store.pending_reason(
                 run_path,

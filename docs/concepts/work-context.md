@@ -124,34 +124,18 @@ during reconciliation can defer admission until the next consistent read.
 Use the Core API for coordinated publication. For an in-place edit to an already
 completed Assignment, use the Core writer or an explicit `--apply --rebuild-paths` rescan.
 
-On the first import, a terminal Run member establishes that its previous attempt
-was released. If its Assignment file is missing from an active Run, the journal
-keeps that release by Run and Assignment ID and binds it to the restored
-Assignment when the file becomes available. An active standalone file can also
-come from an external writer.
-Older versions left no record distinguishing a file prepared by Core from a
-restored copy with the same bytes and timestamps. On upgrade, an active legacy
-Assignment keeps its declared paths, including after an interrupted start.
-Retry the original `task-start` to complete readmission and enable a new attempt.
-If the older catalog has already saved the reopened Run member and cleared its
-release, the upgrade preserves that admission. If SQLite still records its completion, run `task-start`
-once after upgrading, even if the files are active and the event log shows a
-previous start. Older start events did not identify the Run revision they reopened.
-Core now archives the active Run member and its Assignment in the transaction
-that releases the fence, including for Assignments with no declared paths.
-When Core observes a completed Run, each associated standalone Assignment needs
-its own successful `task-start` before its first collection or next attempt.
-Core also identifies owners through the Assignment's `run_id` and existing
-attempts when an older Run has an incomplete member list. A refused worker
-operation preserves any completion it observed, including another member's.
-When only one member completes, the other active members keep their admission.
-The first receipt is published while Core holds both the SQLite writer and the
-tracked document lock. A concurrent Run closure either precedes that receipt
-and blocks it or follows the accepted receipt.
-Core records the identity and digest of each temporary file before its
-atomic publication. A pending start and subsequent iteration notes therefore
-stay provisional until readmission succeeds. A restored copy owns its declared
-paths even when its bytes match.
+At import, a terminal Run or member records which standalone Assignments need a
+new `task-start`. Core uses the Assignment’s `run_id` and existing attempts when
+an older Run has an incomplete member list. An active external Assignment keeps
+its declared paths. If a member’s file is missing from an active Run, restoring
+that file preserves the recorded completion.
+
+Each affected Assignment can make its first collection or obtain a new attempt
+after its own successful start. Other active members keep their admission.
+Repeating a previously accepted collection verifies the original receipt.
+Core serializes a first receipt with closure of the Run. If the Run closes
+first, collection is refused. Retrying an interrupted start commits the staged
+Assignment and its Run member together.
 
 Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.

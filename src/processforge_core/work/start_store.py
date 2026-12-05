@@ -412,7 +412,9 @@ class StartStore:
                 executing
                 and not managed
                 and (history_root(self.flow) / "ready").is_file()
-                and not admission_history_ready(session)
+                and not admission_history_ready(
+                    session, self.database.target.identity.owner_id
+                )
             ):
                 return "work_history_migration_required"
             if (
@@ -613,7 +615,9 @@ class StartStore:
                 raise ExecutionError("work_write_scope_released")
         if (
             history_root(self.flow) / "ready"
-        ).is_file() and not admission_history_ready(session):
+        ).is_file() and not admission_history_ready(
+            session, self.database.target.identity.owner_id
+        ):
             raise ExecutionError("work_history_migration_required")
         if (
             self._has_terminal_fences(session)
@@ -979,7 +983,9 @@ class StartStore:
             "assignment_capsule_checksum"
         ) or ""
         with self.database.transaction() as session:
-            if not admission_history_ready(session):
+            if not admission_history_ready(
+                session, self.database.target.identity.owner_id
+            ):
                 raise StartIntentError("work_history_migration_required")
             bind_missing_member(
                 session, assignment["run_id"], assignment["id"], checksum
@@ -998,10 +1004,12 @@ class StartStore:
     ) -> None:
         """A Core metadata edit of an unfinished start keeps that projection provisional."""
         owner = (assignment["id"], assignment["run_id"])
-        query = "SELECT 1 FROM journal_provisional_files WHERE witnessed=1 AND assignment_id=? AND run_id=?"
+        query = (
+            "SELECT 1 FROM journal_provisional_files WHERE assignment_id=? AND run_id=?"
+        )
         with self.database.read() as sql:
             if (
-                not admission_history_ready(sql)
+                not admission_history_ready(sql, self.database.target.identity.owner_id)
                 or sql.fetch_one(SqlStatement(query + " LIMIT 1", owner)) is None
             ):
                 return

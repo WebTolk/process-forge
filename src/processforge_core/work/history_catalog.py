@@ -27,13 +27,9 @@ from .history_changes import (
 )
 from .history_schema import (
     HISTORY_SCHEMA,
-    HISTORY_SCHEMAS,
     admission_history_ready,
     bind_missing_member,
-    missing_members_ready,
-    readmission_sources_ready,
     remember_missing_member,
-    retirements_ready,
 )
 from .projection import HISTORICAL_STATUSES
 from .selection_contract import SelectionError, normalize_objective
@@ -240,26 +236,11 @@ class WorkHistoryCatalog:
         ]
 
     def _ready(self, sql: SqlSession) -> bool:
-        row = sql.fetch_one(
-            SqlStatement(
-                "SELECT project_id FROM journal_history_state WHERE singleton=1"
-            )
-        )
-        if (
-            row is not None
-            and row["project_id"] != self.database.target.identity.owner_id
-        ):
-            raise StartIntentError("work_history_store_mismatch")
-        return row is not None
+        return admission_history_ready(sql, self.database.target.identity.owner_id)
 
     def _schema_state(self) -> str:
-        manager = SchemaManager()
-        state = manager.inspect(self.database, HISTORY_SCHEMAS).state
-        if (
-            state != "ready"
-            and _safe(self.root / "ready").exists()
-            and manager.inspect(self.database, (HISTORY_SCHEMA,)).state != "ready"
-        ):
+        state = SchemaManager().inspect(self.database, (HISTORY_SCHEMA,)).state
+        if state != "ready" and _safe(self.root / "ready").exists():
             raise StartIntentError("work_history_store_mismatch")
         return state
 
@@ -268,11 +249,7 @@ class WorkHistoryCatalog:
         if state != "ready":
             return {"status": state}
         with self.database.read() as sql:
-            if (
-                not self._ready(sql)
-                or not self._tracking_ready(sql)
-                or not admission_history_ready(sql)
-            ):
+            if not self._ready(sql):
                 return {"status": "migration_required"}
             counts = sql.fetch_one(
                 SqlStatement(
@@ -305,16 +282,12 @@ class WorkHistoryCatalog:
         mode: Literal["changes", "admission", "publication"] = "changes",
     ) -> None:
         if self._schema_state() != "ready":
-            SchemaManager().apply(self.database, HISTORY_SCHEMAS)
+            SchemaManager().apply(self.database, (HISTORY_SCHEMA,))
         _safe(self.root).mkdir(exist_ok=True)
         discover = self.root / "discover"
         with self.database.read() as sql:
-            ready = self._ready(sql)
-            admitted = admission_history_ready(sql)
             if (
-                ready
-                and self._tracking_ready(sql)
-                and admitted
+                self._ready(sql)
                 and (self.root / "ready").is_file()
                 and not rescan
                 and not self._pending()
@@ -350,25 +323,10 @@ class WorkHistoryCatalog:
                         raise StartIntentError("work_history_store_mismatch")
                 pending = self._pending()
                 observed = assignment_stamp(self.flow)
-                seed_retirements = not retirements_ready(sql)
-                seed_readmissions = not readmission_sources_ready(sql)
-                seed_missing_members = not missing_members_ready(sql)
-                seed_members = (
-                    seed_retirements or seed_readmissions or seed_missing_members
-                )
-                if ready and seed_members:
-                    if seed_retirements:
-                        self._backfill_assignment_retirements(sql)
-                    self._backfill_terminal_members(sql)
-                reimport = not ready or rescan or not self._tracking_ready(sql)
+                reimport = not ready or rescan
                 reconciled = reimport or mode != "publication"
                 if reimport:
                     self._import_all(sql)
-                    sql.execute(
-                        SqlStatement(
-                            "INSERT OR IGNORE INTO journal_file_tracking_state VALUES(1)"
-                        )
-                    )
                 else:
                     for kind, marker in pending:
                         _safe(marker)
@@ -384,34 +342,6 @@ class WorkHistoryCatalog:
                         self._refresh_external(sql, discovery=discovery)
                 if reconciled and observed != assignment_stamp(self.flow):
                     raise StartIntentError("work_history_source_changed")
-                if seed_members:
-                    self._backfill_terminal_members(sql)
-                if seed_readmissions:
-                    sql.execute(
-                        SqlStatement(
-                            "INSERT INTO journal_provisional_file_state VALUES(1)"
-                        )
-                    )
-                    sql.execute(
-                        SqlStatement(
-                            "INSERT OR IGNORE INTO journal_readmission_source_state VALUES(1)"
-                        )
-                    )
-                    sql.execute(
-                        SqlStatement(
-                            "INSERT OR IGNORE INTO journal_readmission_state VALUES(1)"
-                        )
-                    )
-                if seed_retirements:
-                    sql.execute(
-                        SqlStatement("INSERT INTO journal_retirement_state VALUES(1)")
-                    )
-                if seed_missing_members:
-                    sql.execute(
-                        SqlStatement(
-                            "INSERT INTO journal_missing_member_state VALUES(1)"
-                        )
-                    )
                 if not ready:
                     sql.execute(
                         SqlStatement(
@@ -451,32 +381,6 @@ class WorkHistoryCatalog:
         if missing is not None:
             raise StartIntentError("work_history_members_invalid")
 
-    @staticmethod
-    def _tracking_ready(sql: SqlSession) -> bool:
-        return (
-            sql.fetch_one(SqlStatement("SELECT 1 FROM journal_file_tracking_state"))
-            is not None
-        )
-
-    def _backfill_assignment_retirements(self, sql: SqlSession) -> None:
-        checkpoint = SqlStatement(
-            "SELECT 1 FROM journal_assignment_retirement_checkpoint"
-        )
-        if sql.fetch_one(checkpoint) is not None:
-            return
-        statuses = tuple(sorted(HISTORICAL_STATUSES))
-        slots = ",".join("?" for _ in statuses)
-        with sql.stream(
-            SqlStatement(
-                f"SELECT id,run_id,source,digest FROM journal_assignments WHERE status IN ({slots})",
-                statuses,
-            )
-        ) as rows:
-            for row in rows:
-                self._record_retirement(
-                    sql, str(row["id"]), str(row["run_id"]), _document(row)
-                )
-
     @classmethod
     def observe_locked_documents(
         cls, project: Path, run_path: Path, run: dict[str, Any], task: dict[str, Any]
@@ -496,7 +400,7 @@ class WorkHistoryCatalog:
         if catalog is not None:
             run_id = run_path.parent.name
             with catalog.database.transaction() as sql:
-                if catalog._ready(sql) and admission_history_ready(sql):
+                if catalog._ready(sql):
                     catalog._observe_run(sql, run_id, run, retired)
                     catalog._observe_assignment(
                         sql,
@@ -537,8 +441,8 @@ class WorkHistoryCatalog:
         locks.enter_context(
             registry_file_lock(self.root / "publication", stale_after_seconds=0)
         )
-        if not self._ready(sql) or not admission_history_ready(sql):
-            return ""
+        if not self._ready(sql):
+            return "work_history_migration_required"
         reason = ""
         closed_run = False
         for kind, identifier in (("run", run_id), ("assignment", task_id)):
@@ -608,14 +512,8 @@ class WorkHistoryCatalog:
         run_id, task_id = assignment["run_id"], assignment["id"]
         run_path = self._path("run", run_id)
         task_path = self._path("assignment", task_id)
-        history = sql.fetch_one(
-            SqlStatement(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_history_state'"
-            )
-        ) is not None and self._ready(sql)
-        if history != (self.root / "ready").is_file() or (
-            history and not admission_history_ready(sql)
-        ):
+        history = self._ready(sql)
+        if history != (self.root / "ready").is_file():
             raise StartIntentError("work_history_migration_required")
         try:
             run_source = _read_source(run_path)
@@ -653,18 +551,6 @@ class WorkHistoryCatalog:
             self._archive(sql, "run", run_path, source=run_source)
             self._archive(sql, "assignment", task_path, source=task_source)
         return ""
-
-    def _backfill_terminal_members(self, sql: SqlSession) -> None:
-        """Recover every standalone release observed by earlier journal versions."""
-        statement = SqlStatement(
-            """SELECT r.id,r.source,r.digest FROM journal_runs r
-               WHERE r.status IN ('completed','done','cancelled','failed') OR EXISTS(
-               SELECT 1 FROM journal_members m WHERE m.run_id=r.id
-               AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=m.assignment_id))"""
-        )
-        with sql.stream(statement) as runs:
-            for row in runs:
-                self._observe_run(sql, str(row["id"]), _document(row))
 
     def _record_member_retirement(
         self, sql: SqlSession, run_id: str, member_id: str
@@ -764,18 +650,7 @@ class WorkHistoryCatalog:
     ) -> list[tuple[Path, dict[str, Any]]]:
         """Read current external owners under the caller's claim transaction."""
         observed = assignment_stamp(self.flow)
-        if (
-            sql.fetch_one(
-                SqlStatement(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_file_tracking_state'"
-                )
-            )
-            is not None
-            and self._tracking_ready(sql)
-            and self._ready(sql)
-        ):
-            if not admission_history_ready(sql):
-                raise StartIntentError("work_history_migration_required")
+        if self._ready(sql):
             self._refresh_external(sql, discovery=True)
             result = self.standalone_assignments(sql, statuses)
         else:
@@ -940,7 +815,7 @@ class WorkHistoryCatalog:
             AND NOT EXISTS(SELECT 1 FROM start_terminal_fences f WHERE f.run_id=a.run_id
                 AND f.assignment_id=a.id AND f.handoff=1)
             AND NOT EXISTS(SELECT 1 FROM journal_provisional_files i JOIN journal_assignment_files af
-                ON af.assignment_id=i.assignment_id WHERE i.witnessed=1 AND i.assignment_id=a.id AND i.digest=a.digest
+                ON af.assignment_id=i.assignment_id WHERE i.assignment_id=a.id AND i.digest=a.digest
                 AND substr(af.signature,1,length(i.file_key)+1)=i.file_key||':'
                 AND (a.run_id='' OR i.run_id=a.run_id)) ORDER BY a.id""",
             statuses,

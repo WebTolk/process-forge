@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
 from pathlib import Path
 
 import pytest
@@ -13,32 +11,7 @@ from test_start_store import make_store
 from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.database import SqlStatement
 from processforge_core.work.history_catalog import HistorySnapshot, WorkHistoryCatalog
-from processforge_core.work.history_changes import publication_key, source_signature
 from processforge_core.work.start_intent import StartIntentError
-
-
-def use_previous_readmission_schema(monkeypatch):
-    from processforge_core.work import history_catalog, history_schema
-
-    upgrades = {
-        history_schema.ASSIGNMENT_RETIREMENT_CHECKPOINT,
-        history_schema.VERIFIED_MEMBER_READMISSIONS,
-        history_schema.CLOSED_RUN_OWNERS,
-    }
-    monkeypatch.setattr(
-        history_catalog,
-        "HISTORY_SCHEMAS",
-        tuple(
-            schema
-            for schema in history_schema.HISTORY_SCHEMAS
-            if schema not in upgrades
-        ),
-    )
-    monkeypatch.setattr(
-        history_schema,
-        "CLOSED_RUN_OWNERS",
-        history_schema.ARCHIVED_MEMBER_RETIREMENTS,
-    )
 
 
 def legacy_history(project: Path):
@@ -118,12 +91,7 @@ def test_archive_keeps_originals_and_reads_only_matching_members(tmp_path):
 
 
 @pytest.mark.parametrize("rescan", [False, True])
-@pytest.mark.parametrize("archived", [False, True], ids=["cold", "prior-ready"])
-def test_closed_run_retires_unlisted_owners_by_assignment_run_id(
-    tmp_path, monkeypatch, archived, rescan
-):
-    from processforge_core.work import history_catalog, history_schema
-
+def test_closed_run_retires_unlisted_owners_by_assignment_run_id(tmp_path, rescan):
     store, catalog = legacy_history(tmp_path)
     run_path = store.flow / "runs/old/run.yaml"
     run = yaml.safe_load(run_path.read_bytes())
@@ -140,24 +108,6 @@ def test_closed_run_retires_unlisted_owners_by_assignment_run_id(
         "status": "in_progress",
         "tasks": [{"id": name, "status": "in_progress"} for name in owners],
     }
-    if archived:
-        # A previous ready catalog retained a closed Run and both Assignment
-        # documents, but its retirement records only covered explicitly listed members.
-        with monkeypatch.context() as older:
-            older.setattr(
-                history_catalog, "HISTORY_SCHEMAS", history_schema.HISTORY_SCHEMAS[:-1]
-            )
-            older.setattr(
-                history_schema,
-                "CLOSED_RUN_OWNERS",
-                history_schema.VERIFIED_MEMBER_READMISSIONS,
-            )
-            catalog.synchronize()
-        with store.database.transaction() as sql:
-            sql.execute(
-                SqlStatement("DELETE FROM start_terminal_fences WHERE run_id='old'")
-            )
-        write_yaml_file(run_path, active)
     catalog.synchronize(rescan=rescan)
     write_yaml_file(run_path, active)
     catalog.synchronize(rescan=rescan)
@@ -180,58 +130,6 @@ def test_closed_run_retires_unlisted_owners_by_assignment_run_id(
             run_path, tasks[1], required=False, active=True, executing=True
         )
         == "work_write_scope_released"
-    )
-
-
-@pytest.mark.parametrize(
-    ("run_status", "member_status", "assignment_status"),
-    [
-        ("in_progress", "in_progress", "done"),
-        ("in_progress", "done", "in_progress"),
-        ("completed", "in_progress", "in_progress"),
-    ],
-    ids=["archived-assignment", "archived-member", "archived-run"],
-)
-@pytest.mark.parametrize("rescan", [False, True], ids=["pending-files", "full-import"])
-def test_existing_archive_backfills_release_before_reading_new_status(
-    tmp_path, run_status, member_status, assignment_status, rescan
-):
-    store, catalog = legacy_history(tmp_path)
-    run = store.flow / "runs/old/run.yaml"
-    assignment = store.flow / "assignments/own.yaml"
-    task = yaml.safe_load(assignment.read_bytes())
-    document = yaml.safe_load(run.read_bytes())
-    task["status"] = assignment_status
-    document["status"] = run_status
-    document["tasks"][0]["status"] = member_status
-    write_yaml_file(assignment, task)
-    write_yaml_file(run, document)
-    catalog.synchronize()
-    with store.database.transaction() as sql:
-        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
-        sql.execute(
-            SqlStatement(
-                "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-            )
-        )
-    task["status"] = "in_progress"
-    document["status"] = document["tasks"][0]["status"] = "in_progress"
-    write_yaml_file(assignment, task)
-    write_yaml_file(run, document)
-    assert (
-        store.pending_reason(run, task, required=False, active=True, executing=True)
-        == "work_history_migration_required"
-    )
-    catalog.synchronize(rescan=rescan)
-    assert (
-        store.pending_reason(run, task, required=False, active=True, executing=True)
-        == "work_write_scope_released"
-    )
-    store.resume_standalone(task)
-    catalog.synchronize(rescan=True)
-    assert (
-        store.pending_reason(run, task, required=False, active=True, executing=True)
-        == ""
     )
 
 
@@ -303,55 +201,8 @@ def test_readmission_confirms_current_run_and_assignment_before_releasing(
     )
 
 
-@pytest.mark.parametrize("mode", ["changes", "publication", "admission", "rescan"])
-def test_ready_assignment_admission_survives_run_migration(tmp_path, monkeypatch, mode):
-    status = SqlStatement("SELECT status FROM journal_assignments WHERE id='own'")
-    with monkeypatch.context() as previous:
-        use_previous_readmission_schema(previous)
-        store, catalog = legacy_history(tmp_path)
-        run_path = store.flow / "runs/old/run.yaml"
-        task_path = store.flow / "assignments/own.yaml"
-        run = yaml.safe_load(run_path.read_bytes())
-        run["status"] = "in_progress"
-        write_yaml_file(run_path, run)
-        catalog.synchronize()
-        task = yaml.safe_load(task_path.read_bytes())
-        task["status"] = run["tasks"][0]["status"] = "in_progress"
-        write_yaml_file(task_path, task)
-        write_yaml_file(run_path, run)
-        # A previous pathless start archived the active Run and released the fence.
-        # It had no reason to reload Assignment paths in the same transaction.
-        with store.database.transaction() as sql:
-            catalog._archive(sql, "run", run_path)
-            sql.execute(
-                SqlStatement(
-                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-                )
-            )
-            previous_task = sql.fetch_one(status)
-            assert previous_task is not None and previous_task["status"] == "done"
-
-    if mode == "rescan":
-        catalog.synchronize(rescan=True)
-    else:
-        catalog.synchronize(mode=mode)
-    with store.database.read() as sql:
-        store.admit_allocation(sql, "old", "own")
-        current_task = sql.fetch_one(status)
-        assert current_task is not None and current_task["status"] == "in_progress"
-        assert (
-            sql.fetch_one(
-                SqlStatement("SELECT 1 FROM journal_assignment_retirement_checkpoint")
-            )
-            is None
-        )
-
-
-@pytest.mark.parametrize("old_catalog", [False, True], ids=["cold", "existing-archive"])
 @pytest.mark.parametrize("rescan", [False, True], ids=["pending-files", "full-import"])
-def test_terminal_member_survives_late_assignment_restore(
-    tmp_path, old_catalog, rescan
-):
+def test_terminal_member_survives_late_assignment_restore(tmp_path, rescan):
     store, catalog = legacy_history(tmp_path)
     assignment = store.flow / "assignments/own.yaml"
     task = yaml.safe_load(assignment.read_bytes())
@@ -366,17 +217,9 @@ def test_terminal_member_survives_late_assignment_restore(
     fence = SqlStatement(
         "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
     )
-    with store.database.transaction() as sql:
+    with store.database.read() as sql:
         row = sql.fetch_one(fence)
         assert row is not None and (row["capsule_checksum"], row["handoff"]) == ("", 0)
-        if old_catalog:
-            # The earlier catalog retained the Run bytes without a separate member fence.
-            sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
-            sql.execute(
-                SqlStatement(
-                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-                )
-            )
 
     run["tasks"][0]["status"] = "in_progress"
     write_yaml_file(run_path, run)
@@ -465,206 +308,6 @@ def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
     )
 
 
-@pytest.mark.parametrize(
-    "outcome",
-    [
-        "archived-start",
-        "pending-run",
-        "restored-run",
-        "rolled-back",
-        "no-start",
-        "closed-again",
-    ],
-)
-def test_upgrade_uses_the_archived_member_for_standalone_admission(
-    tmp_path, outcome, monkeypatch
-):
-    from processforge_core.process_event_journal import ProcessEventJournal
-
-    if outcome == "restored-run":
-        use_previous_readmission_schema(monkeypatch)
-    store, catalog = legacy_history(tmp_path)
-    run_path = store.flow / "runs/old/run.yaml"
-    run = yaml.safe_load(run_path.read_bytes())
-    run["status"] = "in_progress"
-    write_yaml_file(run_path, run)
-    catalog.synchronize()
-    assignment = store.flow / "assignments/own.yaml"
-    task = yaml.safe_load(assignment.read_bytes())
-    task["status"] = run["tasks"][0]["status"] = "in_progress"
-    write_yaml_file(assignment, task)
-    write_yaml_file(run_path, run)
-    with store.database.transaction() as sql:
-        # Older task-start indexed the new Assignment while checking its paths.
-        catalog.owners_for_admission(sql, ("in_progress",))
-        if outcome != "rolled-back":
-            sql.execute(
-                SqlStatement(
-                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-                )
-            )
-    if outcome in {"archived-start", "restored-run"}:
-        # A previous catalog had stored the active Run as well as the admission.
-        store.resume_standalone(task)
-    kinds = ["task.completed", "assignment.completed"]
-    if outcome != "no-start":
-        kinds.extend(["task.started", "assignment.started"])
-    if outcome == "closed-again":
-        kinds.append("task.completed")
-    events = [
-        {
-            "event_id": str(index),
-            "event_type": kind,
-            "source": "processforge.cli",
-            "subject": "own",
-            "data": {"run_id": "old", "task_id": "own"},
-        }
-        for index, kind in enumerate(kinds)
-    ]
-    ProcessEventJournal().append_many(
-        store.flow / "runtime/events/events.sqlite3", events
-    )
-    if outcome == "restored-run":
-        # A previous catalog imported another terminal revision while the Assignment
-        # was offline. The earlier start events still refer to the first cycle.
-        offline = assignment.with_suffix(".offline")
-        assignment.rename(offline)
-        run["tasks"][0]["status"] = "done"
-        write_yaml_file(run_path, run)
-        catalog.synchronize()
-        offline.rename(assignment)
-        run["tasks"][0]["status"] = "in_progress"
-        write_yaml_file(run_path, run)
-        write_yaml_file(assignment, task)
-        with store.database.transaction() as sql:
-            sql.execute(
-                SqlStatement(
-                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-                )
-            )
-            catalog.owners_for_admission(sql, ("in_progress",))
-    with store.database.transaction() as sql:
-        if outcome == "restored-run":
-            # The predecessor had all readiness flags, but lacked this upgrade.
-            assert sql.fetch_one(SqlStatement("SELECT 1 FROM journal_retirement_state"))
-            monkeypatch.undo()
-        else:
-            sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
-    catalog.synchronize()
-    catalog.synchronize(rescan=True)
-    reason = store.pending_reason(
-        run_path, task, required=False, active=True, executing=True
-    )
-    assert reason == (
-        "" if outcome == "archived-start" else "work_write_scope_released"
-    )
-    if reason:
-        store.resume_standalone(task)
-        assert (
-            store.pending_reason(
-                run_path, task, required=False, active=True, executing=True
-            )
-            == ""
-        )
-
-
-@pytest.mark.parametrize("mode", ["changes", "admission", "publication", "full-import"])
-@pytest.mark.parametrize("previous", ["missing-member", "ready-readmission"])
-def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
-    tmp_path, mode, previous, monkeypatch
-):
-    import json
-
-    from processforge_core.executions.composition import _ProjectExecutionRepository
-    from processforge_core.executions.model import ExecutionError
-    from tests.executions.test_repository import payload
-
-    if previous == "ready-readmission":
-        use_previous_readmission_schema(monkeypatch)
-    store, catalog = legacy_history(tmp_path)
-    assignment = store.flow / "assignments/own.yaml"
-    task = yaml.safe_load(assignment.read_bytes())
-    task.update(
-        status="in_progress",
-        process_execution={"assignment_capsule_checksum": "sha256:" + "1" * 64},
-    )
-    write_yaml_file(assignment, task)
-    run_path = store.flow / "runs/old/run.yaml"
-    run = yaml.safe_load(run_path.read_bytes())
-    run["status"] = run["tasks"][0]["status"] = "in_progress"
-    write_yaml_file(run_path, run)
-    catalog.synchronize()
-    repo = _ProjectExecutionRepository(
-        store.database, store.project_id, tmp_path, store.flow
-    )
-    planned = json.loads(payload("own"))
-    planned["run_id"] = "old"
-    encoded = json.dumps(planned)
-    generation = repo.readiness().generation
-    assert (
-        repo.allocate_attempt("old", "own", encoded, generation=generation).key.attempt
-        == 1
-    )
-
-    offline = assignment.with_suffix(".offline")
-    assignment.rename(offline)
-    run["tasks"][0]["status"] = "done"
-    write_yaml_file(run_path, run)
-    catalog.synchronize()
-    with store.database.transaction() as sql:
-        # A ready older catalog retained these Run bytes and the active cached Assignment.
-        if previous == "missing-member":
-            sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
-        else:
-            monkeypatch.undo()
-            for table in (
-                "journal_retirement_state",
-                "journal_provisional_file_state",
-                "journal_missing_member_state",
-            ):
-                assert sql.fetch_one(
-                    SqlStatement(f"SELECT 1 FROM {table} WHERE singleton=1")
-                )
-        sql.execute(
-            SqlStatement(
-                "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
-            )
-        )
-    run["tasks"][0]["status"] = "in_progress"
-    write_yaml_file(run_path, run)
-    with pytest.raises(ExecutionError, match="work_history_migration_required"):
-        repo.allocate_attempt("old", "own", encoded, generation=generation)
-    if mode == "full-import":
-        catalog.synchronize(rescan=True)
-    else:
-        catalog.synchronize(mode=mode)
-    offline.rename(assignment)
-    catalog.synchronize()
-    assert (
-        store.pending_reason(
-            run_path, task, required=False, active=True, executing=True
-        )
-        == "work_write_scope_released"
-    )
-    with pytest.raises(ExecutionError, match="work_write_scope_released"):
-        repo.allocate_attempt("old", "own", encoded, generation=generation)
-    with store.database.read() as sql:
-        head = sql.fetch_one(
-            SqlStatement(
-                "SELECT latest_attempt,next_attempt FROM execution_heads WHERE run_id='old' AND task_id='own'"
-            )
-        )
-        assert head is not None and (head["latest_attempt"], head["next_attempt"]) == (
-            1,
-            2,
-        )
-    store.resume_standalone(task)
-    assert (
-        repo.allocate_attempt("old", "own", encoded, generation=generation).key.attempt
-        == 2
-    )
-
-
 def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
     import json
 
@@ -715,129 +358,23 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
         )
 
 
-@pytest.mark.parametrize(
-    "publication",
-    [
-        "pending",
-        "pending-external",
-        "restored",
-        "external-revision",
-        "exported-source",
-        "archived",
-        "replacement",
-        "cold-open",
-        "archived-external",
-        "archived-external-active",
-    ],
-)
-def test_upgrade_preserves_active_files_without_prepublication_identity(
-    tmp_path, publication
-):
+def test_first_import_preserves_paths_declared_by_an_external_assignment(tmp_path):
     store, catalog = legacy_history(tmp_path)
     path = store.flow / "assignments/own.yaml"
     run_path = store.flow / "runs/old/run.yaml"
-    task = yaml.safe_load(path.read_bytes())
     run = yaml.safe_load(run_path.read_bytes())
-    run["status"] = "in_progress"
-    write_yaml_file(run_path, run)
-    if publication != "cold-open":
-        catalog.synchronize()
-        active = {**task, "status": "in_progress", "updated_at": "2026-12-05T00:00:00Z"}
-        if publication == "external-revision":
-            active["updated_at"] = "2026-12-05T00:00:01Z"
-        if publication == "archived-external-active":
-            active["allowed_files"] = ["src/new-scope.py"]
-        write_yaml_file(path, active)
-        if publication != "archived-external":
-            run["tasks"][0]["status"] = "in_progress"
-            run["updated_at"] = "2026-12-05T00:00:00Z"
-            write_yaml_file(run_path, run)
-        if publication == "pending-external":
-            path.write_bytes(b"# external publication\n" + path.read_bytes())
-        if publication == "exported-source":
-            path.write_bytes(
-                path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n", 1)
-            )
-        if publication in {
-            "pending",
-            "pending-external",
-            "restored",
-            "external-revision",
-            "exported-source",
-        }:
-            # Fixed native write times give this simulated archived generation
-            # the same two independent publication markers on both platforms.
-            second = 1796428800 * 1_000_000_000
-            for offset, recorded in enumerate(
-                (
-                    catalog.root / "assignment/own",
-                    path,
-                    path.parent,
-                    catalog.root / "run/old",
-                    run_path,
-                )
-            ):
-                tick = second + offset * 10_000_000
-                os.utime(recorded, ns=(tick, tick))
-            if publication == "restored":
-                file_time = path.stat().st_mtime_ns
-                directory_time = path.parent.stat().st_mtime_ns
-                restored = path.with_suffix(".backup")
-                restored.write_bytes(path.read_bytes())
-                os.utime(restored, ns=(file_time, file_time))
-                restored.replace(path)
-                os.utime(path.parent, ns=(directory_time, directory_time))
-        else:
-            catalog.synchronize()
-        with store.database.transaction() as sql:
-            sql.execute(SqlStatement("DELETE FROM journal_provisional_file_state"))
-            # An earlier import could mark arbitrary archived bytes as provisional.
-            sql.execute(
-                SqlStatement(
-                    "INSERT INTO journal_readmission_projections SELECT run_id,id,digest FROM journal_assignments WHERE id='own'"
-                )
-            )
-            # The intermediate format also cached inferred physical identities.
-            sql.execute(
-                SqlStatement(
-                    "INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key) VALUES('old','own',?,?)",
-                    (
-                        hashlib.sha256(path.read_bytes()).hexdigest(),
-                        publication_key(source_signature(path)),
-                    ),
-                )
-            )
-    if publication in {"replacement", "cold-open"}:
-        external = {
-            **task,
-            "status": "in_progress" if publication == "replacement" else "open",
-            "allowed_files": ["src/external.py"],
-            "updated_at": "2026-12-05T00:00:01Z",
-        }
-        staged = path.with_suffix(".external")
-        staged.write_text(yaml.safe_dump(external), encoding="utf-8")
-        staged.replace(path)
+    write_yaml_file(run_path, {**run, "status": "in_progress"})
+    external = {
+        **yaml.safe_load(path.read_bytes()),
+        "status": "open",
+        "allowed_files": ["src/external.py"],
+    }
+    write_yaml_file(path, external)
+
     catalog.synchronize(mode="admission")
     with store.database.read() as sql:
         owners = dict(catalog.standalone_assignments(sql, ("open", "in_progress")))
-        if publication in {"replacement", "cold-open"}:
-            assert owners[path] == external
-        else:
-            assert owners[path] == active
-    if publication in {"pending", "restored"}:
-        assert (
-            store.pending_reason(
-                run_path, active, required=False, active=True, executing=True
-            )
-            == "work_write_scope_released"
-        )
-        store.resume_standalone(active)
-        assert (
-            store.pending_reason(
-                run_path, active, required=False, active=True, executing=True
-            )
-            == ""
-        )
+    assert owners[path] == external
 
 
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):
