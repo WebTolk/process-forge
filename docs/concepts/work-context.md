@@ -133,7 +133,12 @@ Older versions left no record distinguishing a file prepared by Core from a
 restored copy with the same bytes and timestamps. On upgrade, an active legacy
 Assignment keeps its declared paths, including after an interrupted start.
 Retry the original `task-start` to complete readmission and enable a new attempt.
-Current Core records the identity and digest of each temporary file before its
+If the older catalog has already saved the reopened Run member and cleared its
+release, the upgrade preserves that admission. If SQLite still records its completion, run `task-start`
+once after upgrading, even if the files are active and the event log shows a
+previous start. Older start events did not identify the Run revision they reopened.
+Core now archives the active Run member in the transaction that releases its fence.
+It records the identity and digest of each temporary file before its
 atomic publication. A pending start and subsequent iteration notes therefore
 stay provisional until readmission succeeds. A restored copy owns its declared
 paths even when its bytes match.

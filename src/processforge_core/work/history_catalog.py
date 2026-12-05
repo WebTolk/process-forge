@@ -331,16 +331,6 @@ class WorkHistoryCatalog:
                 )
             ):
                 return
-            previous_files = (
-                self._pending_active_files(sql, self._pending())
-                if ready and not admitted and readmission_sources_ready(sql)
-                else {}
-            )
-        reopened: set[tuple[str, str]] = set()
-        if previous_files:
-            from .history_readmission import recorded_readmissions
-
-            reopened = recorded_readmissions(self.flow, set(previous_files))
         # Event publication takes the database writer before writing Work files.
         # Take locks in the same order. Keep the file lock until after SQL commit,
         # so a later invalidation cannot be cleared with the previous generation.
@@ -369,14 +359,7 @@ class WorkHistoryCatalog:
                 if ready and seed_members:
                     # Preserve every terminal source before replacing either projection.
                     self._backfill_retirements(sql)
-                    if reopened:
-                        current_files = self._pending_active_files(sql, pending)
-                        reopened = {
-                            pair
-                            for pair in reopened
-                            if current_files.get(pair) == previous_files[pair]
-                        }
-                    self._backfill_terminal_members(sql, reopened)
+                    self._backfill_terminal_members(sql)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -489,66 +472,13 @@ class WorkHistoryCatalog:
                     sql, str(row["id"]), str(row["run_id"]), _document(row)
                 )
 
-    def _pending_active_files(
-        self, sql: SqlSession, pending: list[tuple[str, Path]]
-    ) -> dict[tuple[str, str], tuple[str, str]]:
-        """A committed old start indexed the active Assignment before dropping its fence."""
-        runs = {marker.name for kind, marker in pending if kind == "run"}
-        owners = {}
-        live_runs: dict[str, tuple[str, set[str]]] = {}
-        for kind, marker in pending:
-            if kind != "assignment":
-                continue
-            task = marker.name
-            row = sql.fetch_one(
-                SqlStatement(
-                    """SELECT a.run_id,f.signature FROM journal_assignments a
-                JOIN journal_assignment_files f ON f.assignment_id=a.id
-                WHERE a.id=? AND a.status='in_progress'
-                AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id)
-                AND NOT EXISTS(SELECT 1 FROM start_terminal_fences t WHERE t.run_id=a.run_id AND t.assignment_id=a.id)""",
-                    (task,),
-                )
-            )
-            if row is not None and row["run_id"] in runs:
-                run_id = str(row["run_id"])
-                signature = source_signature(
-                    self._path("assignment", task), optional=True
-                )
-                if not signature or row["signature"] != signature:
-                    continue
-                if run_id not in live_runs:
-                    path = self._path("run", run_id)
-                    if not source_signature(path, optional=True):
-                        continue
-                    raw, _, run = _read_source(path)
-                    members = {
-                        entry["id"]
-                        for entry in run.get("tasks", [])
-                        if isinstance(entry, dict)
-                        and entry.get("status") == "in_progress"
-                        and isinstance(entry.get("id"), str)
-                    }
-                    if (
-                        run.get("id") != run_id
-                        or run.get("status") in HISTORICAL_STATUSES
-                    ):
-                        members.clear()
-                    live_runs[run_id] = (hashlib.sha256(raw).hexdigest(), members)
-                digest, members = live_runs[run_id]
-                if task in members:
-                    owners[run_id, task] = (signature, digest)
-        return owners
-
     def archive_reopened_run(self, sql: SqlSession, run_id: str) -> None:
         """Commit the Run projection with the release decision made by task-start."""
         if (self.root / "ready").is_file() and (self.root / "run" / run_id).is_file():
             with registry_file_lock(self.root / "publication", stale_after_seconds=0):
                 self._archive(sql, "run", self._path("run", run_id))
 
-    def _backfill_terminal_members(
-        self, sql: SqlSession, reopened: set[tuple[str, str]] | None = None
-    ) -> None:
+    def _backfill_terminal_members(self, sql: SqlSession) -> None:
         """Recover every standalone release observed by earlier journal versions."""
         statement = SqlStatement(
             """SELECT r.id,r.source,r.digest FROM journal_runs r WHERE EXISTS(
@@ -558,9 +488,7 @@ class WorkHistoryCatalog:
         with sql.stream(statement) as runs:
             for row in runs:
                 for member_id in _terminal_member_ids(_document(row)):
-                    run_id = str(row["id"])
-                    if not reopened or (run_id, member_id) not in reopened:
-                        self._record_member_retirement(sql, run_id, member_id)
+                    self._record_member_retirement(sql, str(row["id"]), member_id)
 
     def _record_member_retirement(
         self, sql: SqlSession, run_id: str, member_id: str

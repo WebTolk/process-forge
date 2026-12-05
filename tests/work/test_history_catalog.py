@@ -264,9 +264,17 @@ def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "outcome", ["committed", "rolled-back", "no-start", "closed-again"]
+    "outcome",
+    [
+        "archived-start",
+        "pending-run",
+        "restored-run",
+        "rolled-back",
+        "no-start",
+        "closed-again",
+    ],
 )
-def test_upgrade_preserves_ordered_standalone_admission(tmp_path, outcome):
+def test_upgrade_uses_the_archived_member_for_standalone_admission(tmp_path, outcome):
     from processforge_core.process_event_journal import ProcessEventJournal
 
     store, catalog = legacy_history(tmp_path)
@@ -289,7 +297,8 @@ def test_upgrade_preserves_ordered_standalone_admission(tmp_path, outcome):
                     "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
                 )
             )
-        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
+    if outcome in {"archived-start", "restored-run"}:
+        catalog.synchronize()
     kinds = ["task.completed", "assignment.completed"]
     if outcome != "no-start":
         kinds.extend(["task.started", "assignment.started"])
@@ -308,12 +317,43 @@ def test_upgrade_preserves_ordered_standalone_admission(tmp_path, outcome):
     ProcessEventJournal().append_many(
         store.flow / "runtime/events/events.sqlite3", events
     )
+    if outcome == "restored-run":
+        # A previous catalog imported another terminal revision while the Assignment
+        # was offline. The earlier start events still refer to the first cycle.
+        offline = assignment.with_suffix(".offline")
+        assignment.rename(offline)
+        run["tasks"][0]["status"] = "done"
+        write_yaml_file(run_path, run)
+        catalog.synchronize()
+        offline.rename(assignment)
+        run["tasks"][0]["status"] = "in_progress"
+        write_yaml_file(run_path, run)
+        write_yaml_file(assignment, task)
+        with store.database.transaction() as sql:
+            sql.execute(
+                SqlStatement(
+                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+                )
+            )
+            catalog.owners_for_admission(sql, ("in_progress",))
+    with store.database.transaction() as sql:
+        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
     catalog.synchronize()
     catalog.synchronize(rescan=True)
     reason = store.pending_reason(
         run_path, task, required=False, active=True, executing=True
     )
-    assert reason == ("" if outcome == "committed" else "work_write_scope_released")
+    assert reason == (
+        "" if outcome == "archived-start" else "work_write_scope_released"
+    )
+    if reason:
+        store.resume_standalone(task)
+        assert (
+            store.pending_reason(
+                run_path, task, required=False, active=True, executing=True
+            )
+            == ""
+        )
 
 
 @pytest.mark.parametrize("mode", ["changes", "admission", "full-import"])
