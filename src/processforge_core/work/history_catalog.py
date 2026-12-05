@@ -351,15 +351,13 @@ class WorkHistoryCatalog:
                 seed_retirements = not retirements_ready(sql)
                 seed_readmissions = not readmission_sources_ready(sql)
                 seed_missing_members = not missing_members_ready(sql)
-                seed_members = seed_retirements or seed_readmissions
-                if seed_retirements:
-                    self._backfill_retirements(sql)
+                seed_members = (
+                    seed_retirements or seed_readmissions or seed_missing_members
+                )
                 if ready and seed_members:
-                    # The archived Run may hold the last terminal status of a member.
-                    # Preserve it in this transaction before importing pending files.
+                    # Preserve every terminal source before replacing either projection.
+                    self._backfill_retirements(sql)
                     self._backfill_terminal_members(sql)
-                if ready and seed_missing_members:
-                    self._backfill_missing_members(sql)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -473,43 +471,32 @@ class WorkHistoryCatalog:
                 )
 
     def _backfill_terminal_members(self, sql: SqlSession) -> None:
-        """Recover releases from the Run if an older writer only reopened its Assignment."""
-        from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES
-
-        statuses = tuple(sorted(ACTIVE_ASSIGNMENT_STATUSES))
-        slots = ",".join("?" for _ in statuses)
-        statement = SqlStatement(
-            f"""SELECT r.id,r.source,r.digest FROM journal_runs r WHERE EXISTS(
-                SELECT 1 FROM journal_members m JOIN journal_assignments a ON a.id=m.assignment_id
-                WHERE m.run_id=r.id AND a.run_id IN ('',r.id) AND a.status IN ({slots})
-                AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=a.id))""",
-            statuses,
-        )
-        with sql.stream(statement) as runs:
-            for row in runs:
-                for member_id in _terminal_member_ids(_document(row)):
-                    task = sql.fetch_one(
-                        SqlStatement(
-                            f"SELECT id,run_id,source,digest FROM journal_assignments WHERE id=? AND run_id IN ('',?) AND status IN ({slots})",
-                            (member_id, row["id"], *statuses),
-                        )
-                    )
-                    if task is not None:
-                        self._record_retirement(
-                            sql, str(task["id"]), str(task["run_id"]), _document(task)
-                        )
-
-    @staticmethod
-    def _backfill_missing_members(sql: SqlSession) -> None:
+        """Recover every standalone release observed by earlier journal versions."""
         statement = SqlStatement(
             """SELECT r.id,r.source,r.digest FROM journal_runs r WHERE EXISTS(
-               SELECT 1 FROM journal_members m LEFT JOIN journal_assignments a ON a.id=m.assignment_id
-               WHERE m.run_id=r.id AND a.id IS NULL)"""
+               SELECT 1 FROM journal_members m WHERE m.run_id=r.id
+               AND NOT EXISTS(SELECT 1 FROM start_publications p WHERE p.assignment_id=m.assignment_id))"""
         )
         with sql.stream(statement) as runs:
             for row in runs:
                 for member_id in _terminal_member_ids(_document(row)):
-                    remember_missing_member(sql, str(row["id"]), member_id)
+                    self._record_member_retirement(sql, str(row["id"]), member_id)
+
+    def _record_member_retirement(
+        self, sql: SqlSession, run_id: str, member_id: str
+    ) -> None:
+        task = sql.fetch_one(
+            SqlStatement(
+                "SELECT run_id,source,digest FROM journal_assignments WHERE id=?",
+                (member_id,),
+            )
+        )
+        if task is None:
+            remember_missing_member(sql, run_id, member_id)
+        elif task["run_id"] in ("", run_id):
+            self._record_retirement(sql, member_id, run_id, _document(task))
+        else:
+            raise StartIntentError("work_history_identity_mismatch")
 
     @staticmethod
     def _new_terminal_members(
@@ -736,18 +723,7 @@ class WorkHistoryCatalog:
                     )
                 )
             for member_id in newly_terminal:
-                task = sql.fetch_one(
-                    SqlStatement(
-                        "SELECT run_id,source,digest FROM journal_assignments WHERE id=? AND run_id IN ('',?)",
-                        (member_id, identifier),
-                    )
-                )
-                if task is None:
-                    remember_missing_member(sql, identifier, member_id)
-                else:
-                    self._record_retirement(
-                        sql, member_id, str(task["run_id"]), _document(task)
-                    )
+                self._record_member_retirement(sql, identifier, member_id)
 
     @contextmanager
     def snapshot(self, objective: str | None = None) -> Iterator[HistorySnapshot]:

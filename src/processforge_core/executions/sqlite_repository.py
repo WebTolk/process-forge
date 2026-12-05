@@ -326,6 +326,9 @@ class SQLiteExecutionRepository:
                 )
             )
 
+    def _admit_allocation(self, session: SqlSession, run_id: str, task_id: str) -> None:
+        """Project-bound repositories can check Work admission in this transaction."""
+
     def allocate_attempt(
         self, run_id: str, task_id: str, payload_json: str, *, generation: int
     ) -> ExecutionRecord:
@@ -349,6 +352,7 @@ class SQLiteExecutionRepository:
             state = self._writable(session, generation)
             if state["active_coverage"] != "complete":
                 raise ExecutionError("execution_activity_unknown")
+            self._admit_allocation(session, run_id, task_id)
             task = (self.project_id, run_id, task_id)
             current = session.fetch_one(
                 SqlStatement(

@@ -578,7 +578,7 @@ class StartStore:
     def admit_allocation(
         self, session: SqlSession, run_id: str, assignment_id: str
     ) -> None:
-        """Report the Work decision behind a rejected attempt allocation."""
+        """Check Work readiness and retirement inside the attempt-allocation transaction."""
         from ..executions.model import ExecutionError
 
         if not self.fence.is_file():

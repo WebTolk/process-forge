@@ -263,6 +263,89 @@ def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
     )
 
 
+@pytest.mark.parametrize("mode", ["changes", "admission", "full-import"])
+def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
+    tmp_path, mode
+):
+    import json
+
+    from processforge_core.executions.composition import _ProjectExecutionRepository
+    from processforge_core.executions.model import ExecutionError
+    from tests.executions.test_repository import payload
+
+    store, catalog = legacy_history(tmp_path)
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    task.update(
+        status="in_progress",
+        process_execution={"assignment_capsule_checksum": "sha256:" + "1" * 64},
+    )
+    write_yaml_file(assignment, task)
+    run_path = store.flow / "runs/old/run.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    repo = _ProjectExecutionRepository(
+        store.database, store.project_id, tmp_path, store.flow
+    )
+    planned = json.loads(payload("own"))
+    planned["run_id"] = "old"
+    encoded = json.dumps(planned)
+    generation = repo.readiness().generation
+    assert (
+        repo.allocate_attempt("old", "own", encoded, generation=generation).key.attempt
+        == 1
+    )
+
+    offline = assignment.with_suffix(".offline")
+    assignment.rename(offline)
+    run["tasks"][0]["status"] = "done"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    with store.database.transaction() as sql:
+        # A ready older catalog retained these Run bytes and the active cached Assignment.
+        sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
+        sql.execute(
+            SqlStatement(
+                "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+            )
+        )
+    run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    with pytest.raises(ExecutionError, match="work_history_migration_required"):
+        repo.allocate_attempt("old", "own", encoded, generation=generation)
+    if mode == "full-import":
+        catalog.synchronize(rescan=True)
+    else:
+        catalog.synchronize(mode=mode)
+    offline.rename(assignment)
+    catalog.synchronize()
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
+    with pytest.raises(ExecutionError, match="work_write_scope_released"):
+        repo.allocate_attempt("old", "own", encoded, generation=generation)
+    with store.database.read() as sql:
+        head = sql.fetch_one(
+            SqlStatement(
+                "SELECT latest_attempt,next_attempt FROM execution_heads WHERE run_id='old' AND task_id='own'"
+            )
+        )
+        assert head is not None and (head["latest_attempt"], head["next_attempt"]) == (
+            1,
+            2,
+        )
+    store.resume_standalone(task)
+    assert (
+        repo.allocate_attempt("old", "own", encoded, generation=generation).key.attempt
+        == 2
+    )
+
+
 def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
     import json
 

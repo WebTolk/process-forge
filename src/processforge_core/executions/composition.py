@@ -89,23 +89,12 @@ class _ProjectExecutionRepository(SQLiteExecutionRepository):
         self._project = project
         self._flow = flow
 
-    def allocate_attempt(
-        self, run_id: str, task_id: str, payload_json: str, *, generation: int
-    ) -> ExecutionRecord:
-        try:
-            return super().allocate_attempt(
-                run_id, task_id, payload_json, generation=generation
-            )
-        except DatabaseError as error:
-            if error.code == "database_constraint_failed":
-                from ..work.start_store import StartStore
+    def _admit_allocation(self, session: SqlSession, run_id: str, task_id: str) -> None:
+        from ..work.start_store import StartStore
 
-                store = StartStore(
-                    self.database, self._project, self._flow, self.project_id
-                )
-                with self.database.read() as sql:
-                    store.admit_allocation(sql, run_id, task_id)
-            raise
+        StartStore(
+            self.database, self._project, self._flow, self.project_id
+        ).admit_allocation(session, run_id, task_id)
 
     def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:
         if record.phase == "starting":

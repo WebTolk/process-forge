@@ -87,6 +87,12 @@ MISSING_MEMBERS = _schema(
     ),
 )
 
+ARCHIVED_MEMBER_RETIREMENTS = _schema(
+    "work_journal_archived_member_retirements",
+    # Reconcile both sides of existing catalogs before the allocation trigger reopens.
+    ("DELETE FROM journal_retirement_state",),
+)
+
 HISTORY_SCHEMAS = (
     HISTORY_SCHEMA,
     HISTORY_FILES,
@@ -112,6 +118,7 @@ HISTORY_SCHEMAS = (
     ),
     PREPUBLICATION_IDENTITY,
     MISSING_MEMBERS,
+    ARCHIVED_MEMBER_RETIREMENTS,
 )
 
 
@@ -156,7 +163,12 @@ def missing_members_ready(sql: SqlSession) -> bool:
     return (
         sql.fetch_one(
             SqlStatement(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_missing_member_state'"
+                "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
+                (
+                    ARCHIVED_MEMBER_RETIREMENTS.namespace,
+                    ARCHIVED_MEMBER_RETIREMENTS.version,
+                    ARCHIVED_MEMBER_RETIREMENTS.checksum,
+                ),
             )
         )
         is not None
