@@ -16,7 +16,12 @@ from ..project.metadata import ProjectMetadataReader
 from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
 from .history_changes import history_root, publication_key, source_signature
-from .history_schema import admission_history_ready, stage_readmission
+from .history_schema import (
+    admission_history_ready,
+    bind_missing_member,
+    missing_member_fence,
+    stage_readmission,
+)
 from .projection import HISTORICAL_STATUSES
 from .reservation_paths import check_new_reservations, declared_paths, path_key
 from .scope_conflicts import ScopeConflictService
@@ -416,11 +421,18 @@ class StartStore:
                     if managed and row is not None and not row["released"]:
                         return "work_terminal_release_pending"
                     return "work_write_scope_released"
-                if fence is not None and fence["capsule_checksum"] != (
-                    (assignment.get("process_execution") or {}).get(
-                        "assignment_capsule_checksum"
+                if (
+                    fence is not None
+                    and fence["capsule_checksum"]
+                    != (
+                        (assignment.get("process_execution") or {}).get(
+                            "assignment_capsule_checksum"
+                        )
+                        or ""
                     )
-                    or ""
+                    and not missing_member_fence(
+                        session, run_path.parent.name, assignment["id"]
+                    )
                 ):
                     return "work_write_scope_released"
             # A new external terminal document can precede its first catalog import.
@@ -915,6 +927,7 @@ class StartStore:
         elif owns_publication(assignment):
             raise StartIntentError("work_start_concurrent_change")
         self._require_quiescent(session, run_id, task_id)
+        bind_missing_member(session, run_id, task_id, checksum)
         session.execute(
             SqlStatement(
                 "INSERT INTO start_terminal_fences VALUES(?,?,?,?) ON CONFLICT(run_id,assignment_id) DO UPDATE SET handoff=max(handoff,excluded.handoff) WHERE capsule_checksum=excluded.capsule_checksum",
@@ -940,6 +953,9 @@ class StartStore:
         with self.database.transaction() as session:
             if not admission_history_ready(session):
                 raise StartIntentError("work_history_migration_required")
+            bind_missing_member(
+                session, assignment["run_id"], assignment["id"], checksum
+            )
             stage_readmission(
                 session,
                 assignment["run_id"],
@@ -997,6 +1013,10 @@ class StartStore:
         with self.database.transaction() as session:
             if not self._has_terminal_fences(session):
                 return
+            checksum = (assignment.get("process_execution") or {}).get(
+                "assignment_capsule_checksum"
+            ) or ""
+            bind_missing_member(session, *owner, checksum)
             fence = session.fetch_one(
                 SqlStatement(
                     "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
@@ -1005,9 +1025,6 @@ class StartStore:
             )
             if fence is None:
                 return
-            checksum = (assignment.get("process_execution") or {}).get(
-                "assignment_capsule_checksum"
-            ) or ""
             if fence["handoff"] or fence["capsule_checksum"] != checksum:
                 raise StartIntentError("work_write_scope_released")
             if self.fence.is_file() and (

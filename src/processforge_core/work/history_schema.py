@@ -75,6 +75,18 @@ PREPUBLICATION_IDENTITY = _schema(
     ),
 )
 
+MISSING_MEMBERS = _schema(
+    "work_journal_missing_terminal_members",
+    (
+        "CREATE TABLE journal_missing_member_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+        """CREATE TABLE journal_missing_terminal_members(
+            run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, PRIMARY KEY(run_id,assignment_id),
+            FOREIGN KEY(run_id,assignment_id) REFERENCES start_terminal_fences(run_id,assignment_id)
+                ON DELETE CASCADE
+        ) WITHOUT ROWID""",
+    ),
+)
+
 HISTORY_SCHEMAS = (
     HISTORY_SCHEMA,
     HISTORY_FILES,
@@ -99,6 +111,7 @@ HISTORY_SCHEMAS = (
         ),
     ),
     PREPUBLICATION_IDENTITY,
+    MISSING_MEMBERS,
 )
 
 
@@ -139,8 +152,84 @@ def readmission_sources_ready(sql: SqlSession) -> bool:
     )
 
 
+def missing_members_ready(sql: SqlSession) -> bool:
+    return (
+        sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_missing_member_state'"
+            )
+        )
+        is not None
+        and sql.fetch_one(
+            SqlStatement("SELECT 1 FROM journal_missing_member_state WHERE singleton=1")
+        )
+        is not None
+    )
+
+
 def admission_history_ready(sql: SqlSession) -> bool:
-    return retirements_ready(sql) and readmission_sources_ready(sql)
+    return (
+        retirements_ready(sql)
+        and readmission_sources_ready(sql)
+        and missing_members_ready(sql)
+    )
+
+
+def remember_missing_member(sql: SqlSession, run_id: str, assignment_id: str) -> None:
+    """Keep the ordinary execution fence even before its Assignment can supply a capsule."""
+    created = sql.execute(
+        SqlStatement(
+            """INSERT INTO start_terminal_fences(run_id,assignment_id,capsule_checksum,handoff)
+           SELECT ?,?,'',0 WHERE NOT EXISTS(SELECT 1 FROM journal_assignments WHERE id=?)
+           AND NOT EXISTS(SELECT 1 FROM start_publications WHERE assignment_id=?)
+           ON CONFLICT(run_id,assignment_id) DO NOTHING""",
+            (run_id, assignment_id, assignment_id, assignment_id),
+        )
+    )
+    if created.affected_rows == 1:
+        sql.execute(
+            SqlStatement(
+                "INSERT INTO journal_missing_terminal_members VALUES(?,?)",
+                (run_id, assignment_id),
+            )
+        )
+
+
+def missing_member_fence(sql: SqlSession, run_id: str, assignment_id: str) -> bool:
+    # Terminal publication is supported on projects that have never imported a journal.
+    return (
+        sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_missing_terminal_members'"
+            )
+        )
+        is not None
+        and sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM journal_missing_terminal_members WHERE run_id=? AND assignment_id=?",
+                (run_id, assignment_id),
+            )
+        )
+        is not None
+    )
+
+
+def bind_missing_member(
+    sql: SqlSession, run_id: str, assignment_id: str, checksum: str
+) -> None:
+    if missing_member_fence(sql, run_id, assignment_id):
+        sql.execute(
+            SqlStatement(
+                "UPDATE start_terminal_fences SET capsule_checksum=? WHERE run_id=? AND assignment_id=? AND handoff=0",
+                (checksum, run_id, assignment_id),
+            )
+        )
+        sql.execute(
+            SqlStatement(
+                "DELETE FROM journal_missing_terminal_members WHERE run_id=? AND assignment_id=?",
+                (run_id, assignment_id),
+            )
+        )
 
 
 def stage_readmission(

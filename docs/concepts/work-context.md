@@ -125,7 +125,10 @@ Use the Core API for coordinated publication. For an in-place edit to an already
 completed Assignment, use the Core writer or an explicit `--apply --rebuild-paths` rescan.
 
 On the first import, a terminal Run member establishes that its previous attempt
-was released. An active standalone file can also come from an external writer.
+was released. If its Assignment file is missing from an active Run, the journal
+keeps that release by Run and Assignment ID and binds it to the restored
+Assignment when the file becomes available. An active standalone file can also
+come from an external writer.
 Older versions left no record distinguishing a file prepared by Core from a
 restored copy with the same bytes and timestamps. On upgrade, an active legacy
 Assignment keeps its declared paths, including after an interrupted start.

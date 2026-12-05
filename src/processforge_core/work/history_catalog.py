@@ -29,7 +29,10 @@ from .history_schema import (
     HISTORY_SCHEMA,
     HISTORY_SCHEMAS,
     admission_history_ready,
+    bind_missing_member,
+    missing_members_ready,
     readmission_sources_ready,
+    remember_missing_member,
     retirements_ready,
 )
 from .projection import HISTORICAL_STATUSES
@@ -92,6 +95,20 @@ def _document(row: SqlRow) -> dict[str, Any]:
     if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != row["digest"]:
         raise StartIntentError("work_history_integrity_failed")
     return _source(raw)
+
+
+def _terminal_member_ids(run: dict[str, Any]) -> set[str]:
+    members = run.get("tasks", [])
+    if not isinstance(members, list):
+        raise StartIntentError("work_history_members_invalid")
+    retired = set()
+    run_closed = run.get("status") in HISTORICAL_STATUSES
+    for member in members:
+        if not isinstance(member, dict) or not isinstance(member.get("id"), str):
+            raise StartIntentError("work_history_members_invalid")
+        if run_closed or member.get("status") in HISTORICAL_STATUSES:
+            retired.add(member["id"])
+    return retired
 
 
 @dataclass(frozen=True)
@@ -333,6 +350,7 @@ class WorkHistoryCatalog:
                 observed = assignment_stamp(self.flow)
                 seed_retirements = not retirements_ready(sql)
                 seed_readmissions = not readmission_sources_ready(sql)
+                seed_missing_members = not missing_members_ready(sql)
                 seed_members = seed_retirements or seed_readmissions
                 if seed_retirements:
                     self._backfill_retirements(sql)
@@ -340,6 +358,8 @@ class WorkHistoryCatalog:
                     # The archived Run may hold the last terminal status of a member.
                     # Preserve it in this transaction before importing pending files.
                     self._backfill_terminal_members(sql)
+                if ready and seed_missing_members:
+                    self._backfill_missing_members(sql)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
                 if reimport:
@@ -385,6 +405,12 @@ class WorkHistoryCatalog:
                 if seed_retirements:
                     sql.execute(
                         SqlStatement("INSERT INTO journal_retirement_state VALUES(1)")
+                    )
+                if seed_missing_members:
+                    sql.execute(
+                        SqlStatement(
+                            "INSERT INTO journal_missing_member_state VALUES(1)"
+                        )
                     )
                 if not ready:
                     sql.execute(
@@ -461,17 +487,11 @@ class WorkHistoryCatalog:
         )
         with sql.stream(statement) as runs:
             for row in runs:
-                run = _document(row)
-                for member in run.get("tasks", []):
-                    if (
-                        run.get("status") not in HISTORICAL_STATUSES
-                        and member.get("status") not in HISTORICAL_STATUSES
-                    ):
-                        continue
+                for member_id in _terminal_member_ids(_document(row)):
                     task = sql.fetch_one(
                         SqlStatement(
                             f"SELECT id,run_id,source,digest FROM journal_assignments WHERE id=? AND run_id IN ('',?) AND status IN ({slots})",
-                            (member["id"], row["id"], *statuses),
+                            (member_id, row["id"], *statuses),
                         )
                     )
                     if task is not None:
@@ -480,8 +500,42 @@ class WorkHistoryCatalog:
                         )
 
     @staticmethod
+    def _backfill_missing_members(sql: SqlSession) -> None:
+        statement = SqlStatement(
+            """SELECT r.id,r.source,r.digest FROM journal_runs r WHERE EXISTS(
+               SELECT 1 FROM journal_members m LEFT JOIN journal_assignments a ON a.id=m.assignment_id
+               WHERE m.run_id=r.id AND a.id IS NULL)"""
+        )
+        with sql.stream(statement) as runs:
+            for row in runs:
+                for member_id in _terminal_member_ids(_document(row)):
+                    remember_missing_member(sql, str(row["id"]), member_id)
+
+    @staticmethod
+    def _new_terminal_members(
+        sql: SqlSession, run_id: str, run: dict[str, Any], digest: str
+    ) -> set[str]:
+        retired = _terminal_member_ids(run)
+        if retired:
+            prior = sql.fetch_one(
+                SqlStatement(
+                    "SELECT source,digest FROM journal_runs WHERE id=?", (run_id,)
+                )
+            )
+            if prior is not None:
+                if prior["digest"] == digest:
+                    return set()
+                retired.difference_update(_terminal_member_ids(_document(prior)))
+        return retired
+
+    @staticmethod
     def _record_retirement(
-        sql: SqlSession, identifier: str, run_id: str, task: dict[str, Any]
+        sql: SqlSession,
+        identifier: str,
+        run_id: str,
+        task: dict[str, Any],
+        *,
+        terminal: bool = True,
     ) -> None:
         if owns_publication(task):
             return
@@ -499,6 +553,9 @@ class WorkHistoryCatalog:
         checksum = (task.get("process_execution") or {}).get(
             "assignment_capsule_checksum"
         ) or ""
+        bind_missing_member(sql, run_id, identifier, checksum)
+        if not terminal:
+            return
         sql.execute(
             SqlStatement(
                 """INSERT INTO start_terminal_fences(run_id,assignment_id,capsule_checksum,handoff)
@@ -642,10 +699,13 @@ class WorkHistoryCatalog:
             )
             if stored.affected_rows != 1:
                 raise StartIntentError("work_history_identity_mismatch")
-            if status in HISTORICAL_STATUSES:
-                self._record_retirement(
-                    sql, identifier, str(value.get("run_id") or ""), value
-                )
+            self._record_retirement(
+                sql,
+                identifier,
+                str(value.get("run_id") or ""),
+                value,
+                terminal=status in HISTORICAL_STATUSES,
+            )
             sql.execute(
                 SqlStatement(
                     """INSERT INTO journal_assignment_files VALUES(?,?) ON CONFLICT(assignment_id)
@@ -654,6 +714,7 @@ class WorkHistoryCatalog:
                 )
             )
         else:
+            newly_terminal = self._new_terminal_members(sql, identifier, value, digest)
             sql.execute(
                 SqlStatement(
                     """INSERT INTO journal_runs VALUES(?,?,?,?,?)
@@ -667,18 +728,26 @@ class WorkHistoryCatalog:
                     "DELETE FROM journal_members WHERE run_id=?", (identifier,)
                 )
             )
-            members = value.get("tasks", [])
-            if not isinstance(members, list):
-                raise StartIntentError("work_history_members_invalid")
-            for ordinal, entry in enumerate(members):
-                if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
-                    raise StartIntentError("work_history_members_invalid")
+            for ordinal, entry in enumerate(value.get("tasks", [])):
                 sql.execute(
                     SqlStatement(
                         "INSERT INTO journal_members VALUES(?,?,?)",
                         (identifier, ordinal, entry["id"]),
                     )
                 )
+            for member_id in newly_terminal:
+                task = sql.fetch_one(
+                    SqlStatement(
+                        "SELECT run_id,source,digest FROM journal_assignments WHERE id=? AND run_id IN ('',?)",
+                        (member_id, identifier),
+                    )
+                )
+                if task is None:
+                    remember_missing_member(sql, identifier, member_id)
+                else:
+                    self._record_retirement(
+                        sql, member_id, str(task["run_id"]), _document(task)
+                    )
 
     @contextmanager
     def snapshot(self, objective: str | None = None) -> Iterator[HistorySnapshot]:

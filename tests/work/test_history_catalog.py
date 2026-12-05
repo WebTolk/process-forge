@@ -145,6 +145,124 @@ def test_existing_archive_backfills_release_before_reading_new_status(
     )
 
 
+@pytest.mark.parametrize("old_catalog", [False, True], ids=["cold", "existing-archive"])
+@pytest.mark.parametrize("rescan", [False, True], ids=["pending-files", "full-import"])
+def test_terminal_member_survives_late_assignment_restore(
+    tmp_path, old_catalog, rescan
+):
+    store, catalog = legacy_history(tmp_path)
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    assignment.rename(assignment.with_suffix(".offline"))
+    run_path = store.flow / "runs/old/run.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = "in_progress"
+    run["tasks"][1]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+
+    fence = SqlStatement(
+        "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+    )
+    with store.database.transaction() as sql:
+        row = sql.fetch_one(fence)
+        assert row is not None and (row["capsule_checksum"], row["handoff"]) == ("", 0)
+        if old_catalog:
+            # The earlier catalog retained the Run bytes without a separate member fence.
+            sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
+            sql.execute(
+                SqlStatement(
+                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+                )
+            )
+
+    run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize(rescan=rescan)
+    with store.database.read() as sql:
+        row = sql.fetch_one(fence)
+        assert row is not None and (row["capsule_checksum"], row["handoff"]) == ("", 0)
+    checksum = "sha256:" + "1" * 64
+    task.update(
+        status="in_progress",
+        process_execution={"assignment_capsule_checksum": checksum},
+    )
+    write_yaml_file(assignment, task)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True, reopening=True
+        )
+        == ""
+    )
+    catalog.synchronize(rescan=rescan)
+    with store.database.read() as sql:
+        row = sql.fetch_one(fence)
+        assert row is not None and (row["capsule_checksum"], row["handoff"]) == (
+            checksum,
+            0,
+        )
+        assert (
+            dict(catalog.standalone_assignments(sql, ("in_progress",)))[assignment]
+            == task
+        )
+    store.resume_standalone(task)
+    catalog.synchronize(rescan=True)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == ""
+    )
+
+
+def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
+    store, catalog = legacy_history(tmp_path)
+    assignment = store.flow / "assignments/own.yaml"
+    task = yaml.safe_load(assignment.read_bytes())
+    task["status"] = "in_progress"
+    write_yaml_file(assignment, task)
+    run_path = store.flow / "runs/old/run.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == ""
+    )
+
+    offline = assignment.with_suffix(".offline")
+    assignment.rename(offline)
+    run["tasks"][0]["status"] = "done"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    offline.rename(assignment)
+    run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize(rescan=True)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
+    store.resume_standalone(task)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == ""
+    )
+
+
 def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
     import json
 
