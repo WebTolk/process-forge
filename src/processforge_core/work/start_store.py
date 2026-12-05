@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -385,15 +385,20 @@ class StartStore:
         terminal_view: bool = True,
         reopening: bool = False,
         executing: bool = False,
+        observed_session: SqlSession | None = None,
     ) -> str:
-        if executing:
+        if executing and observed_session is None:
             from .history_catalog import WorkHistoryCatalog
 
             WorkHistoryCatalog(self.database, self.flow).observe_execution(
                 run_path.parent.name,
                 assignment["id"],
             )
-        with self.database.read() as session:
+        with (
+            self.database.read()
+            if observed_session is None
+            else nullcontext(observed_session)
+        ) as session:
             row = session.fetch_one(
                 SqlStatement(
                     "SELECT checksum, assignment_id, capsule_checksum, applied, released FROM start_publications WHERE run_id=?",

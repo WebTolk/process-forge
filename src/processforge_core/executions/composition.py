@@ -106,6 +106,7 @@ class _WorkAllocationDatabase(Database):
 
         store = self._store
         reason = ""
+        allocation_error: Exception | None = None
         with (
             ExitStack() as locks,
             store.database.transaction(deadline=deadline) as session,
@@ -123,10 +124,16 @@ class _WorkAllocationDatabase(Database):
                 except (ExecutionError, StartIntentError) as error:
                     reason = error.code
             if not reason:
-                yield session
-                return
-        # A refusal commits the observed releases without yielding a writer for an attempt.
-        raise ExecutionError(reason)
+                try:
+                    with session.savepoint():
+                        yield session
+                except Exception as error:
+                    allocation_error = error
+        # A refused attempt can roll back its own writes while retiring another owner.
+        if allocation_error is not None:
+            raise allocation_error
+        if reason:
+            raise ExecutionError(reason)
 
 
 class _ProjectExecutionRepository(SQLiteExecutionRepository):

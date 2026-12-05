@@ -139,10 +139,16 @@ once after upgrading, even if the files are active and the event log shows a
 previous start. Older start events did not identify the Run revision they reopened.
 Core now archives the active Run member and its Assignment in the transaction
 that releases the fence, including for Assignments with no declared paths.
-If a start finds that the Run has completed, each standalone member needs its
-own successful explicit start before its first collection or next attempt.
+When Core observes a completed Run, each associated standalone Assignment needs
+its own successful `task-start` before its first collection or next attempt.
+Core also identifies owners through the Assignment's `run_id` and existing
+attempts when an older Run has an incomplete member list. A refused worker
+operation preserves any completion it observed, including another member's.
 When only one member completes, the other active members keep their admission.
-It records the identity and digest of each temporary file before its
+The first receipt is published while Core holds both the SQLite writer and the
+tracked document lock. A concurrent Run closure either precedes that receipt
+and blocks it or follows the accepted receipt.
+Core records the identity and digest of each temporary file before its
 atomic publication. A pending start and subsequent iteration notes therefore
 stay provisional until readmission succeeds. A restored copy owns its declared
 paths even when its bytes match.

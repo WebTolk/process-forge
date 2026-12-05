@@ -113,6 +113,18 @@ VERIFIED_MEMBER_READMISSIONS = _schema(
     ("DELETE FROM journal_retirement_state",),
 )
 
+CLOSED_RUN_OWNERS = _schema(
+    "work_journal_closed_run_owners",
+    (
+        "CREATE INDEX journal_assignment_run ON journal_assignments(run_id,id)",
+        # Replay the archived Run before importing newer files. Previously confirmed
+        # Assignment readmissions must survive this Run-only repair.
+        """INSERT OR IGNORE INTO journal_assignment_retirement_checkpoint
+           SELECT singleton FROM journal_retirement_state""",
+        "DELETE FROM journal_retirement_state",
+    ),
+)
+
 HISTORY_SCHEMAS = (
     HISTORY_SCHEMA,
     HISTORY_FILES,
@@ -141,6 +153,7 @@ HISTORY_SCHEMAS = (
     ASSIGNMENT_RETIREMENT_CHECKPOINT,
     ARCHIVED_MEMBER_RETIREMENTS,
     VERIFIED_MEMBER_READMISSIONS,
+    CLOSED_RUN_OWNERS,
 )
 
 
@@ -187,9 +200,9 @@ def missing_members_ready(sql: SqlSession) -> bool:
             SqlStatement(
                 "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
                 (
-                    VERIFIED_MEMBER_READMISSIONS.namespace,
-                    VERIFIED_MEMBER_READMISSIONS.version,
-                    VERIFIED_MEMBER_READMISSIONS.checksum,
+                    CLOSED_RUN_OWNERS.namespace,
+                    CLOSED_RUN_OWNERS.version,
+                    CLOSED_RUN_OWNERS.checksum,
                 ),
             )
         )

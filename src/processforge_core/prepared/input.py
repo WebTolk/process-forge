@@ -470,6 +470,34 @@ def plan_collection_receipt(
     return receipt_path, receipt, None
 
 
+def publish_first_receipt(
+    project: Path,
+    task: dict,
+    receipt_path: Path,
+    receipt: dict,
+    *,
+    expected_assignment: bytes | None = None,
+) -> None:
+    from ..executions.model import ExecutionError
+    from ..work.paths import WorkPaths
+    from ..work.start_boundaries import first_receipt_publication
+
+    paths = WorkPaths()
+    run = paths.run_document(project, task["run_id"])
+    with first_receipt_publication(project, run, task):
+        if expected_assignment is not None:
+            try:
+                current = bounded_read(
+                    paths.assignment_document(project, task["id"]),
+                    len(expected_assignment),
+                )
+            except (FileNotFoundError, ValueError):
+                raise ExecutionError("execution_identity_conflict") from None
+            if current != expected_assignment:
+                raise ExecutionError("execution_identity_conflict")
+        write_once(receipt_path, receipt)
+
+
 def collection_receipt(
     project: Path, task: dict, state: dict, core: Any
 ) -> tuple[Path, dict]:
@@ -477,7 +505,7 @@ def collection_receipt(
         project, task, state, core
     )
     if saved_raw is None:
-        write_once(receipt_path, receipt)
+        publish_first_receipt(project, task, receipt_path, receipt)
     return receipt_path, receipt
 
 

@@ -1,5 +1,7 @@
 """Direct worker and terminal boundaries for the Core-owned Work start journal."""
 
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +24,65 @@ def observe_locked_work(
 ) -> None:
     from .history_catalog import WorkHistoryCatalog
 
-    catalog = WorkHistoryCatalog.published(project, run_path.parents[2])
-    if catalog is not None:
-        catalog.observe_locked_documents(run_path.parent.name, run, task)
+    WorkHistoryCatalog.observe_locked_documents(project, run_path, run, task)
+
+
+@contextmanager
+def first_receipt_publication(
+    project: Path, run_path: Path, assignment: dict[str, Any]
+) -> Iterator[None]:
+    """Keep the project writer and tracked YAML stable through the first receipt's atomic link."""
+    from .history_catalog import WorkHistoryCatalog
+    from .history_changes import history_root
+    from .history_schema import admission_history_ready
+    from .projection import HISTORICAL_STATUSES
+
+    flow = run_path.parents[2]
+    if not (history_root(flow) / "ready").is_file():
+        yield
+        return
+    store = StartStore.open(project)
+    if not store.ready():
+        raise ExecutionError("work_start_storage_unavailable")
+    documents: dict[str, dict[str, Any]] = {}
+    failure: Exception | None = None
+    with ExitStack() as locks, store.database.transaction() as session:
+        catalog = WorkHistoryCatalog(store.database, flow)
+        reason = catalog.observe_execution_sources(
+            session, locks, run_path.parent.name, assignment["id"], documents=documents
+        )
+        if not reason and not admission_history_ready(session):
+            reason = "work_history_migration_required"
+        if not reason:
+            reason = store.pending_reason(
+                run_path,
+                assignment,
+                required=owns_publication(assignment) or intent_path(run_path).exists(),
+                active=True,
+                executing=True,
+                observed_session=session,
+            )
+        run = documents.get("run", {})
+        if not reason and (not run or documents.get("assignment") != assignment):
+            reason = "execution_identity_conflict"
+        if not reason and run.get("status") in HISTORICAL_STATUSES:
+            reason = "work_is_terminal"
+        if not reason and any(
+            member.get("id") == assignment["id"]
+            and member.get("status") in HISTORICAL_STATUSES
+            for member in run.get("tasks", [])
+            if isinstance(member, dict)
+        ):
+            reason = "work_write_scope_released"
+        if not reason:
+            try:
+                yield
+            except Exception as error:
+                failure = error
+    if reason:
+        raise ExecutionError(reason)
+    if failure is not None:
+        raise failure
 
 
 def check_publication(

@@ -23,6 +23,7 @@ def use_previous_readmission_schema(monkeypatch):
     upgrades = {
         history_schema.ASSIGNMENT_RETIREMENT_CHECKPOINT,
         history_schema.VERIFIED_MEMBER_READMISSIONS,
+        history_schema.CLOSED_RUN_OWNERS,
     }
     monkeypatch.setattr(
         history_catalog,
@@ -35,7 +36,7 @@ def use_previous_readmission_schema(monkeypatch):
     )
     monkeypatch.setattr(
         history_schema,
-        "VERIFIED_MEMBER_READMISSIONS",
+        "CLOSED_RUN_OWNERS",
         history_schema.ARCHIVED_MEMBER_RETIREMENTS,
     )
 
@@ -114,6 +115,72 @@ def test_archive_keeps_originals_and_reads_only_matching_members(tmp_path):
             ]
     with catalog.snapshot("not present") as snapshot:
         assert list(snapshot.runs()) == []
+
+
+@pytest.mark.parametrize("rescan", [False, True])
+@pytest.mark.parametrize("archived", [False, True], ids=["cold", "prior-ready"])
+def test_closed_run_retires_unlisted_owners_by_assignment_run_id(
+    tmp_path, monkeypatch, archived, rescan
+):
+    from processforge_core.work import history_catalog, history_schema
+
+    store, catalog = legacy_history(tmp_path)
+    run_path = store.flow / "runs/old/run.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    owners = ["own", "inherit"]
+    tasks = []
+    for name in owners:
+        path = store.flow / f"assignments/{name}.yaml"
+        task = {**yaml.safe_load(path.read_bytes()), "status": "in_progress"}
+        write_yaml_file(path, task)
+        tasks.append(task)
+    write_yaml_file(run_path, {**run, "tasks": []})
+    active = {
+        **run,
+        "status": "in_progress",
+        "tasks": [{"id": name, "status": "in_progress"} for name in owners],
+    }
+    if archived:
+        # A previous ready catalog retained a closed Run and both Assignment
+        # documents, but its retirement records only covered explicitly listed members.
+        with monkeypatch.context() as older:
+            older.setattr(
+                history_catalog, "HISTORY_SCHEMAS", history_schema.HISTORY_SCHEMAS[:-1]
+            )
+            older.setattr(
+                history_schema,
+                "CLOSED_RUN_OWNERS",
+                history_schema.VERIFIED_MEMBER_READMISSIONS,
+            )
+            catalog.synchronize()
+        with store.database.transaction() as sql:
+            sql.execute(
+                SqlStatement("DELETE FROM start_terminal_fences WHERE run_id='old'")
+            )
+        write_yaml_file(run_path, active)
+    catalog.synchronize(rescan=rescan)
+    write_yaml_file(run_path, active)
+    catalog.synchronize(rescan=rescan)
+    for task in tasks:
+        assert (
+            store.pending_reason(
+                run_path, task, required=False, active=True, executing=True
+            )
+            == "work_write_scope_released"
+        )
+    store.resume_standalone(tasks[0])
+    assert (
+        store.pending_reason(
+            run_path, tasks[0], required=False, active=True, executing=True
+        )
+        == ""
+    )
+    assert (
+        store.pending_reason(
+            run_path, tasks[1], required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
 
 
 @pytest.mark.parametrize(

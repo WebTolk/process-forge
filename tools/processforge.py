@@ -13660,11 +13660,11 @@ def _first_collection_admission(
     # Terminal publication uses this same Run lock. Pin the first receipt before
     # a terminal transition can release the assignment's current write scope.
     with registry_file_lock(run, stale_after_seconds=0):
-        if _observation_bytes(assignment) != expected[assignment]:
-            raise ExecutionError("execution_identity_conflict")
         reason = check_publication(
             project_root, run, project_id(project_root), task, executing=True
         )
+        if _observation_bytes(assignment) != expected[assignment]:
+            raise ExecutionError("execution_identity_conflict")
         if reason:
             raise ExecutionError(reason)
         current_run = load_run(project_root, task["run_id"])
@@ -13842,7 +13842,10 @@ def _collect_worker_run_plan(
         if verified_raw is None:
             with _first_collection_admission(project_root, task, expected):
                 try:
-                    prepared_input.write_once(receipt_path, receipt)
+                    assignment = _work_paths.assignment_document(project_root, task_id)
+                    prepared_input.publish_first_receipt(
+                        project_root, task, receipt_path, receipt, expected_assignment=expected[assignment]
+                    )
                 except (OSError, ValueError, RuntimeError) as exc:
                     output.write("FAIL: collection blocked: " + str(exc))
                     return 1

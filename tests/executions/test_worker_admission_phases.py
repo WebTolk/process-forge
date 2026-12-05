@@ -274,7 +274,16 @@ def test_accepted_collection_replay_preserves_history(
 
 @pytest.mark.parametrize(
     "observation",
-    ["late-member", "early-run", "early-failed", "allocate", "collect", "iteration"],
+    [
+        "late-member",
+        "early-run",
+        "early-failed",
+        "cancelled-prepare",
+        "cancelled-start",
+        "allocate",
+        "collect",
+        "iteration",
+    ],
 )
 def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
     sql_manual: Any,
@@ -310,7 +319,9 @@ def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
         "collection-receipt.json"
     )
 
-    if observation == "early-run":
+    if observation.startswith("cancelled-"):
+        write_yaml_file(task_path, {**task, "status": "cancelled"})
+    elif observation == "early-run":
         write_yaml_file(
             run_path,
             {
@@ -324,7 +335,15 @@ def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
         write_yaml_file(run_path, {**run, "tasks": [{"id": "task", "status": closed}]})
         if observation == "early-failed":
             write_yaml_file(task_path, {**task, "status": closed})
-    if observation.startswith("early"):
+    if observation.startswith("cancelled-"):
+        command = (
+            core.command_worker_run_prepare
+            if observation == "cancelled-prepare"
+            else core.command_worker_run_start
+        )
+        code, output = core.run_command_capture(command, args)
+        assert code == 1 and "work_is_terminal" in output
+    elif observation.startswith("early"):
         monkeypatch.setattr(
             core, "require_official_process_active", lambda *_args: None
         )
@@ -375,7 +394,15 @@ def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
 
 
 @pytest.mark.parametrize(
-    "transition", ["early-run", "early-omitted", "late-run", "only-peer"]
+    "transition",
+    [
+        "early-run",
+        "early-omitted",
+        "late-run",
+        "only-peer",
+        "worker-prepare",
+        "worker-start",
+    ],
 )
 def test_closed_run_refusal_retires_every_affected_assignment(
     sql_manual: Any,
@@ -418,14 +445,24 @@ def test_closed_run_refusal_retires_every_affected_assignment(
         dict(member, status="done") if whole_run or member["id"] == "peer" else member
         for member in members
     ]
-    closed_run = {
+    closed_run: dict[str, Any] = {
         **run,
         "status": "completed" if whole_run else "in_progress",
         "tasks": [] if transition == "early-omitted" else closed_members,
     }
+    if transition.startswith("worker-"):
+        closed_run["process_execution"] = {"process_id": "fixture"}
     if transition != "late-run":
         write_yaml_file(run_path, closed_run)
-    if transition.startswith("early"):
+    if transition.startswith("worker-"):
+        command = (
+            core.command_worker_run_prepare
+            if transition == "worker-prepare"
+            else core.command_worker_run_start
+        )
+        code, output = core.run_command_capture(command, args)
+        assert code == 1 and "work_is_terminal" in output
+    elif transition.startswith("early"):
         monkeypatch.setattr(
             core, "require_official_process_active", lambda *_args: None
         )
@@ -485,6 +522,99 @@ def test_closed_run_refusal_retires_every_affected_assignment(
     )
 
 
+@pytest.mark.parametrize("failure", ["current-attempt", "partial-write"])
+def test_refused_allocation_retains_other_assignment_completion(
+    sql_manual: Any, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from processforge_core.database import DatabaseError
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.start_store import StartStore
+
+    from .test_repository import TOKEN, payload
+
+    root, args, _, task, state = sql_manual
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    run_path = core._work_paths.run_document(root, "run")
+    task = {**task, "status": "in_progress"}
+    peer = {"id": "peer", "status": "in_progress", "run_id": "run"}
+    members = [{"id": owner["id"], "status": "in_progress"} for owner in (task, peer)]
+    run = {"id": "run", "status": "in_progress", "tasks": members}
+    for owner in (task, peer):
+        write_yaml_file(core._work_paths.assignment_document(root, owner["id"]), owner)
+    write_yaml_file(run_path, run)
+    store = StartStore.open(root)
+    store.initialize()
+    catalog = WorkHistoryCatalog(store.database, store.flow)
+    catalog.synchronize()
+    for owner in (task, peer):
+        store.resume_standalone(owner)
+    repository = core._execution_storage(root).repository
+    first = repository.load_latest("run", "task")
+    peer_first = repository.allocate_attempt(
+        "run", "peer", payload("peer"), generation=first.generation
+    )
+    with monkeypatch.context() as during_allocation:
+        if failure == "current-attempt":
+            peer_first = repository.reserve_start(
+                peer_first.key,
+                expected_revision=peer_first.revision,
+                generation=first.generation,
+                launch_token=TOKEN,
+            )
+            error, reason = ExecutionError, "execution_activity_unknown"
+        else:
+            with store.database.read() as sql:
+                session_type = type(sql)
+            execute = session_type.execute
+
+            def interrupt_after_head(session: Any, statement: Any) -> Any:
+                result = execute(session, statement)
+                if statement.text.startswith("INSERT INTO execution_heads"):
+                    raise DatabaseError("database_constraint_failed")
+                return result
+
+            during_allocation.setattr(session_type, "execute", interrupt_after_head)
+            error, reason = DatabaseError, "database_constraint_failed"
+        write_yaml_file(
+            run_path, {**run, "tasks": [{**members[0], "status": "done"}, members[1]]}
+        )
+        with pytest.raises(error, match=reason):
+            repository.allocate_attempt(
+                "run", "peer", peer_first.payload_json, generation=first.generation
+            )
+    assert repository.load_latest("run", "peer") == peer_first
+    write_yaml_file(run_path, run)
+    catalog.synchronize(rescan=True)
+    code, output = core.run_command_capture(core.command_worker_run_collect, args)
+    assert code == 1 and "work_write_scope_released" in output
+    assert (
+        not (root / state["prepared_input"]["path"])
+        .with_name("collection-receipt.json")
+        .exists()
+    )
+    with pytest.raises(ExecutionError, match="work_write_scope_released"):
+        repository.allocate_attempt(
+            "run", "task", first.payload_json, generation=first.generation
+        )
+    assert repository.load_latest("run", "task") == first
+    store.resume_standalone(task)
+    assert (
+        repository.allocate_attempt(
+            "run", "task", first.payload_json, generation=first.generation
+        ).key.attempt
+        == 2
+    )
+    if failure == "partial-write":
+        assert (
+            repository.allocate_attempt(
+                "run", "peer", peer_first.payload_json, generation=first.generation
+            ).key.attempt
+            == 2
+        )
+
+
 def test_first_receipt_rechecks_run_after_worker_commit(
     sql_manual: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -515,6 +645,121 @@ def test_first_receipt_rechecks_run_after_worker_commit(
     assert not (attempt / "collection-receipt.json").exists()
     assert not (attempt / "collection-complete.json").exists()
     assert core._worker_assignment_service.load(root, task["id"])["status"] == "done"
+
+
+@pytest.mark.parametrize("entry", ["cli", "direct"])
+@pytest.mark.parametrize("first", ["receipt", "completion"])
+def test_first_receipt_and_tracked_run_publication_are_serialized(
+    sql_manual: Any, monkeypatch: pytest.MonkeyPatch, entry: str, first: str
+) -> None:
+    from processforge_core.runtime import execution_admission
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.start_store import StartStore
+
+    root, args, _, task, state = sql_manual
+    run_path = core._work_paths.run_document(root, "run")
+    task = {**task, "status": "in_progress"}
+    run = {
+        "id": "run",
+        "status": "in_progress",
+        "tasks": [{"id": task["id"], "status": "in_progress"}],
+        "process_execution": {},
+    }
+    write_yaml_file(core._work_paths.assignment_document(root, task["id"]), task)
+    write_yaml_file(run_path, run)
+    store = StartStore.open(root)
+    store.initialize()
+    catalog = WorkHistoryCatalog(store.database, store.flow)
+    catalog.synchronize()
+    store.resume_standalone(task)
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    receipt = (root / state["prepared_input"]["path"]).with_name(
+        "collection-receipt.json"
+    )
+    begin, contended, committed = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    errors: list[BaseException] = []
+    ordering = []
+
+    def complete() -> None:
+        try:
+            assert begin.wait(10)
+            write_yaml_file(run_path, {**run, "status": "completed", "tasks": []})
+            catalog.synchronize()
+            ordering.append("completion")
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            committed.set()
+
+    publisher = threading.Thread(target=complete)
+    real_lock = execution_admission.registry_file_lock
+
+    @contextmanager
+    def watched_lock(path: Path, **options: Any) -> Iterator[None]:
+        if (
+            threading.current_thread() is publisher
+            and path == catalog.root / "publication"
+        ):
+            options["on_contention"] = contended.set
+        with real_lock(path, **options):
+            yield
+
+    monkeypatch.setattr(execution_admission, "registry_file_lock", watched_lock)
+    publish = prepared_input.publish_first_receipt
+    write_once = prepared_input.write_once
+
+    def before_guard(*values: Any, **options: Any) -> None:
+        if first == "completion":
+            begin.set()
+            assert committed.wait(10)
+        publish(*values, **options)
+
+    def write(path: Path, contents: dict[str, Any]) -> str:
+        if path == receipt:
+            assert first == "receipt"
+            begin.set()
+            assert contended.wait(10)
+        result = write_once(path, contents)
+        if path == receipt:
+            ordering.append("receipt")
+        return result
+
+    monkeypatch.setattr(prepared_input, "publish_first_receipt", before_guard)
+    monkeypatch.setattr(prepared_input, "write_once", write)
+    publisher.start()
+    try:
+        if entry == "cli":
+            code, output = core.run_command_capture(
+                core.command_worker_run_collect, args
+            )
+            assert code == (0 if first == "receipt" else 1), output
+            if first == "completion":
+                assert "work_write_scope_released" in output
+        elif first == "receipt":
+            prepared_input.collection_receipt(root, task, state, core)
+        else:
+            with pytest.raises(ExecutionError, match="work_write_scope_released"):
+                prepared_input.collection_receipt(root, task, state, core)
+    finally:
+        begin.set()
+        publisher.join(12)
+    assert not publisher.is_alive() and not errors
+    assert ordering == (
+        ["receipt", "completion"] if first == "receipt" else ["completion"]
+    )
+    assert receipt.exists() == (first == "receipt")
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
 
 
 @pytest.mark.parametrize("scenario", ["report", "no-report", "updated-context"])

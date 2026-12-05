@@ -130,6 +130,11 @@ class TracedSession:
         return row
 
     @contextmanager
+    def savepoint(self) -> Iterator[None]:
+        with self.session.savepoint():
+            yield
+
+    @contextmanager
     def stream(
         self, statement: SqlStatement, *, batch_size: int = 256
     ) -> Iterator[Iterator[SqlRow]]:
