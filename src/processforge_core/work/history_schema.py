@@ -93,6 +93,12 @@ ARCHIVED_MEMBER_RETIREMENTS = _schema(
     ("DELETE FROM journal_retirement_state",),
 )
 
+VERIFIED_MEMBER_READMISSIONS = _schema(
+    "work_journal_verified_member_readmissions",
+    # Older ready catalogs could clear a release while archiving a terminal Run.
+    ("DELETE FROM journal_retirement_state",),
+)
+
 HISTORY_SCHEMAS = (
     HISTORY_SCHEMA,
     HISTORY_FILES,
@@ -119,6 +125,7 @@ HISTORY_SCHEMAS = (
     PREPUBLICATION_IDENTITY,
     MISSING_MEMBERS,
     ARCHIVED_MEMBER_RETIREMENTS,
+    VERIFIED_MEMBER_READMISSIONS,
 )
 
 
@@ -165,9 +172,9 @@ def missing_members_ready(sql: SqlSession) -> bool:
             SqlStatement(
                 "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
                 (
-                    ARCHIVED_MEMBER_RETIREMENTS.namespace,
-                    ARCHIVED_MEMBER_RETIREMENTS.version,
-                    ARCHIVED_MEMBER_RETIREMENTS.checksum,
+                    VERIFIED_MEMBER_READMISSIONS.namespace,
+                    VERIFIED_MEMBER_READMISSIONS.version,
+                    VERIFIED_MEMBER_READMISSIONS.checksum,
                 ),
             )
         )

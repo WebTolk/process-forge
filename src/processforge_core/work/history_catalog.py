@@ -472,11 +472,44 @@ class WorkHistoryCatalog:
                     sql, str(row["id"]), str(row["run_id"]), _document(row)
                 )
 
-    def archive_reopened_run(self, sql: SqlSession, run_id: str) -> None:
-        """Commit the Run projection with the release decision made by task-start."""
-        if (self.root / "ready").is_file() and (self.root / "run" / run_id).is_file():
-            with registry_file_lock(self.root / "publication", stale_after_seconds=0):
-                self._archive(sql, "run", self._path("run", run_id))
+    def confirm_standalone_start(
+        self, sql: SqlSession, assignment: dict[str, Any]
+    ) -> None:
+        """Check the documents held under the caller's publication lock and SQL writer."""
+        run_id, task_id = assignment["run_id"], assignment["id"]
+        run_path = self._path("run", run_id)
+        task_path = self._path("assignment", task_id)
+        history = sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_history_state'"
+            )
+        ) is not None and self._ready(sql)
+        if history != (self.root / "ready").is_file() or (
+            history and not admission_history_ready(sql)
+        ):
+            raise StartIntentError("work_history_migration_required")
+        if history:
+            run = self._archive(sql, "run", run_path)
+            task = self._archive(sql, "assignment", task_path)
+        else:
+            run = _read_source(run_path)[2]
+            task = _read_source(task_path)[2]
+        entries = run.get("tasks", [])
+        if not isinstance(entries, list):
+            raise StartIntentError("work_history_members_invalid")
+        members = [
+            member.get("status")
+            for member in entries
+            if isinstance(member, dict) and member.get("id") == task_id
+        ]
+        if (
+            run.get("id") != run_id
+            or run.get("status") in HISTORICAL_STATUSES
+            or members != ["in_progress"]
+            or task != assignment
+            or task.get("status") != "in_progress"
+        ):
+            raise StartIntentError("work_write_scope_released")
 
     def _backfill_terminal_members(self, sql: SqlSession) -> None:
         """Recover every standalone release observed by earlier journal versions."""
@@ -507,20 +540,15 @@ class WorkHistoryCatalog:
             raise StartIntentError("work_history_identity_mismatch")
 
     @staticmethod
-    def _new_terminal_members(
+    def _terminal_members_for_import(
         sql: SqlSession, run_id: str, run: dict[str, Any], digest: str
     ) -> set[str]:
         retired = _terminal_member_ids(run)
-        if retired:
-            prior = sql.fetch_one(
-                SqlStatement(
-                    "SELECT source,digest FROM journal_runs WHERE id=?", (run_id,)
-                )
-            )
-            if prior is not None:
-                if prior["digest"] == digest:
-                    return set()
-                retired.difference_update(_terminal_member_ids(_document(prior)))
+        prior = sql.fetch_one(
+            SqlStatement("SELECT source,digest FROM journal_runs WHERE id=?", (run_id,))
+        )
+        if prior is not None and prior["digest"] != digest:
+            retired.update(_terminal_member_ids(_document(prior)))
         return retired
 
     @staticmethod
@@ -662,7 +690,7 @@ class WorkHistoryCatalog:
             if source_signature(path, optional=True):
                 self._archive(sql, "run", path)
 
-    def _archive(self, sql: SqlSession, kind: str, path: Path) -> None:
+    def _archive(self, sql: SqlSession, kind: str, path: Path) -> dict[str, Any]:
         raw, signature, value = _read_source(path)
         identifier = path.parent.name if kind == "run" else path.stem
         if value.get("id", identifier) != identifier:
@@ -709,7 +737,7 @@ class WorkHistoryCatalog:
                 )
             )
         else:
-            newly_terminal = self._new_terminal_members(sql, identifier, value, digest)
+            retired = self._terminal_members_for_import(sql, identifier, value, digest)
             sql.execute(
                 SqlStatement(
                     """INSERT INTO journal_runs VALUES(?,?,?,?,?)
@@ -730,8 +758,9 @@ class WorkHistoryCatalog:
                         (identifier, ordinal, entry["id"]),
                     )
                 )
-            for member_id in newly_terminal:
+            for member_id in retired:
                 self._record_member_retirement(sql, identifier, member_id)
+        return value
 
     @contextmanager
     def snapshot(self, objective: str | None = None) -> Iterator[HistorySnapshot]:

@@ -17,6 +17,19 @@ from processforge_core.work.history_changes import publication_key, source_signa
 from processforge_core.work.start_intent import StartIntentError
 
 
+def use_previous_readmission_schema(monkeypatch):
+    from processforge_core.work import history_catalog, history_schema
+
+    monkeypatch.setattr(
+        history_catalog, "HISTORY_SCHEMAS", history_schema.HISTORY_SCHEMAS[:-1]
+    )
+    monkeypatch.setattr(
+        history_schema,
+        "VERIFIED_MEMBER_READMISSIONS",
+        history_schema.ARCHIVED_MEMBER_RETIREMENTS,
+    )
+
+
 def legacy_history(project: Path):
     store = make_store(project)
     flow = store.flow
@@ -141,6 +154,63 @@ def test_existing_archive_backfills_release_before_reading_new_status(
     catalog.synchronize(rescan=True)
     assert (
         store.pending_reason(run, task, required=False, active=True, executing=True)
+        == ""
+    )
+
+
+@pytest.mark.parametrize(
+    "restored", ["closed-member", "closed-run", "missing-member", "changed-assignment"]
+)
+def test_readmission_confirms_current_run_and_assignment_before_releasing(
+    tmp_path, restored
+):
+    store, catalog = legacy_history(tmp_path)
+    run_path = store.flow / "runs/old/run.yaml"
+    task_path = store.flow / "assignments/own.yaml"
+    run = yaml.safe_load(run_path.read_bytes())
+    run["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    task = yaml.safe_load(task_path.read_bytes())
+    task["status"] = "in_progress"
+    run["tasks"][0]["status"] = "in_progress"
+    write_yaml_file(task_path, task)
+    write_yaml_file(run_path, run)
+
+    if restored == "changed-assignment":
+        write_yaml_file(task_path, {**task, "allowed_files": ["other-output.md"]})
+    elif restored == "closed-run":
+        write_yaml_file(run_path, {**run, "status": "completed"})
+    else:
+        members = run["tasks"][1:]
+        if restored == "closed-member":
+            members = [{**run["tasks"][0], "status": "done"}, *members]
+        write_yaml_file(run_path, {**run, "tasks": members})
+    with pytest.raises(StartIntentError, match="work_write_scope_released"):
+        store.resume_standalone(task)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
+        == "work_write_scope_released"
+    )
+    with store.database.read() as sql:
+        row = sql.fetch_one(
+            SqlStatement("SELECT source FROM journal_runs WHERE id='old'")
+        )
+        assert (
+            row is not None
+            and yaml.safe_load(row["source"])["tasks"][0]["status"] == "done"
+        )
+
+    write_yaml_file(task_path, task)
+    write_yaml_file(run_path, run)
+    store.resume_standalone(task)
+    catalog.synchronize(rescan=True)
+    assert (
+        store.pending_reason(
+            run_path, task, required=False, active=True, executing=True
+        )
         == ""
     )
 
@@ -274,9 +344,13 @@ def test_offline_cached_assignment_retains_new_run_member_completion(tmp_path):
         "closed-again",
     ],
 )
-def test_upgrade_uses_the_archived_member_for_standalone_admission(tmp_path, outcome):
+def test_upgrade_uses_the_archived_member_for_standalone_admission(
+    tmp_path, outcome, monkeypatch
+):
     from processforge_core.process_event_journal import ProcessEventJournal
 
+    if outcome == "restored-run":
+        use_previous_readmission_schema(monkeypatch)
     store, catalog = legacy_history(tmp_path)
     run_path = store.flow / "runs/old/run.yaml"
     run = yaml.safe_load(run_path.read_bytes())
@@ -298,7 +372,8 @@ def test_upgrade_uses_the_archived_member_for_standalone_admission(tmp_path, out
                 )
             )
     if outcome in {"archived-start", "restored-run"}:
-        catalog.synchronize()
+        # A previous catalog had stored the active Run as well as the admission.
+        store.resume_standalone(task)
     kinds = ["task.completed", "assignment.completed"]
     if outcome != "no-start":
         kinds.extend(["task.started", "assignment.started"])
@@ -337,7 +412,12 @@ def test_upgrade_uses_the_archived_member_for_standalone_admission(tmp_path, out
             )
             catalog.owners_for_admission(sql, ("in_progress",))
     with store.database.transaction() as sql:
-        sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
+        if outcome == "restored-run":
+            # The predecessor had all readiness flags, but lacked this upgrade.
+            assert sql.fetch_one(SqlStatement("SELECT 1 FROM journal_retirement_state"))
+            monkeypatch.undo()
+        else:
+            sql.execute(SqlStatement("DELETE FROM journal_retirement_state"))
     catalog.synchronize()
     catalog.synchronize(rescan=True)
     reason = store.pending_reason(
@@ -356,9 +436,10 @@ def test_upgrade_uses_the_archived_member_for_standalone_admission(tmp_path, out
         )
 
 
-@pytest.mark.parametrize("mode", ["changes", "admission", "full-import"])
+@pytest.mark.parametrize("mode", ["changes", "admission", "publication", "full-import"])
+@pytest.mark.parametrize("previous", ["missing-member", "ready-readmission"])
 def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
-    tmp_path, mode
+    tmp_path, mode, previous, monkeypatch
 ):
     import json
 
@@ -366,6 +447,8 @@ def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
     from processforge_core.executions.model import ExecutionError
     from tests.executions.test_repository import payload
 
+    if previous == "ready-readmission":
+        use_previous_readmission_schema(monkeypatch)
     store, catalog = legacy_history(tmp_path)
     assignment = store.flow / "assignments/own.yaml"
     task = yaml.safe_load(assignment.read_bytes())
@@ -398,7 +481,18 @@ def test_ready_legacy_cache_retains_terminal_member_with_cached_assignment(
     catalog.synchronize()
     with store.database.transaction() as sql:
         # A ready older catalog retained these Run bytes and the active cached Assignment.
-        sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
+        if previous == "missing-member":
+            sql.execute(SqlStatement("DELETE FROM journal_missing_member_state"))
+        else:
+            monkeypatch.undo()
+            for table in (
+                "journal_retirement_state",
+                "journal_provisional_file_state",
+                "journal_missing_member_state",
+            ):
+                assert sql.fetch_one(
+                    SqlStatement(f"SELECT 1 FROM {table} WHERE singleton=1")
+                )
         sql.execute(
             SqlStatement(
                 "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"

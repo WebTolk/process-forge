@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -13,6 +14,7 @@ from ..database import Database, SchemaManager, SchemaStatus, SqlStatement
 from ..database.contracts import SqlRow, SqlSession
 from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
+from ..runtime.execution_admission import registry_file_lock
 from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
 from .history_changes import history_root, publication_key, source_signature
@@ -1024,33 +1026,42 @@ class StartStore:
 
     def resume_standalone(self, assignment: dict[str, Any]) -> None:
         owner = (assignment["run_id"], assignment["id"])
-        with self.database.transaction() as session:
+        with ExitStack() as locks, self.database.transaction() as session:
             if not self._has_terminal_fences(session):
                 return
             checksum = (assignment.get("process_execution") or {}).get(
                 "assignment_capsule_checksum"
             ) or ""
-            bind_missing_member(session, *owner, checksum)
-            fence = session.fetch_one(
-                SqlStatement(
-                    "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
-                    owner,
-                )
+            release = SqlStatement(
+                "SELECT capsule_checksum,handoff FROM start_terminal_fences WHERE run_id=? AND assignment_id=?",
+                owner,
             )
-            if fence is None:
+            published = self.fence.is_file()
+            if not published and session.fetch_one(release) is None:
                 return
-            if fence["handoff"] or fence["capsule_checksum"] != checksum:
+            if published:
+                # The writer commits before tracked Run or Assignment publishers can proceed.
+                locks.enter_context(
+                    registry_file_lock(
+                        history_root(self.flow) / "publication", stale_after_seconds=0
+                    )
+                )
+            from .history_catalog import WorkHistoryCatalog
+
+            WorkHistoryCatalog(self.database, self.flow).confirm_standalone_start(
+                session, assignment
+            )
+            bind_missing_member(session, *owner, checksum)
+            fence = session.fetch_one(release)
+            if fence is not None and (
+                fence["handoff"] or fence["capsule_checksum"] != checksum
+            ):
                 raise StartIntentError("work_write_scope_released")
-            if self.fence.is_file() and (
+            if published and (
                 self.admission_conflicts(session, assignment, "")
                 or self._external_conflicts(session, assignment)
             ):
                 raise StartIntentError("write_scope_overlap")
-            from .history_catalog import WorkHistoryCatalog
-
-            WorkHistoryCatalog(self.database, self.flow).archive_reopened_run(
-                session, owner[0]
-            )
             session.execute(
                 SqlStatement(
                     "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0",
