@@ -357,8 +357,8 @@ class WorkHistoryCatalog:
                     seed_retirements or seed_readmissions or seed_missing_members
                 )
                 if ready and seed_members:
-                    # Preserve every terminal source before replacing either projection.
-                    self._backfill_retirements(sql)
+                    if seed_retirements:
+                        self._backfill_assignment_retirements(sql)
                     self._backfill_terminal_members(sql)
                 reimport = not ready or rescan or not self._tracking_ready(sql)
                 reconciled = reimport or mode != "publication"
@@ -458,7 +458,12 @@ class WorkHistoryCatalog:
             is not None
         )
 
-    def _backfill_retirements(self, sql: SqlSession) -> None:
+    def _backfill_assignment_retirements(self, sql: SqlSession) -> None:
+        checkpoint = SqlStatement(
+            "SELECT 1 FROM journal_assignment_retirement_checkpoint"
+        )
+        if sql.fetch_one(checkpoint) is not None:
+            return
         statuses = tuple(sorted(HISTORICAL_STATUSES))
         slots = ",".join("?" for _ in statuses)
         with sql.stream(
@@ -474,7 +479,7 @@ class WorkHistoryCatalog:
 
     def confirm_standalone_start(
         self, sql: SqlSession, assignment: dict[str, Any]
-    ) -> None:
+    ) -> str:
         """Check the documents held under the caller's publication lock and SQL writer."""
         run_id, task_id = assignment["run_id"], assignment["id"]
         run_path = self._path("run", run_id)
@@ -488,15 +493,15 @@ class WorkHistoryCatalog:
             history and not admission_history_ready(sql)
         ):
             raise StartIntentError("work_history_migration_required")
-        if history:
-            run = self._archive(sql, "run", run_path)
-            task = self._archive(sql, "assignment", task_path)
-        else:
-            run = _read_source(run_path)[2]
-            task = _read_source(task_path)[2]
+        try:
+            run_source = _read_source(run_path)
+            task_source = _read_source(task_path)
+        except StartIntentError as error:
+            return error.code
+        run, task = run_source[2], task_source[2]
         entries = run.get("tasks", [])
         if not isinstance(entries, list):
-            raise StartIntentError("work_history_members_invalid")
+            return "work_history_members_invalid"
         members = [
             member.get("status")
             for member in entries
@@ -509,7 +514,11 @@ class WorkHistoryCatalog:
             or task != assignment
             or task.get("status") != "in_progress"
         ):
-            raise StartIntentError("work_write_scope_released")
+            return "work_write_scope_released"
+        if history:
+            self._archive(sql, "run", run_path, source=run_source)
+            self._archive(sql, "assignment", task_path, source=task_source)
+        return ""
 
     def _backfill_terminal_members(self, sql: SqlSession) -> None:
         """Recover every standalone release observed by earlier journal versions."""
@@ -690,8 +699,15 @@ class WorkHistoryCatalog:
             if source_signature(path, optional=True):
                 self._archive(sql, "run", path)
 
-    def _archive(self, sql: SqlSession, kind: str, path: Path) -> dict[str, Any]:
-        raw, signature, value = _read_source(path)
+    def _archive(
+        self,
+        sql: SqlSession,
+        kind: str,
+        path: Path,
+        *,
+        source: tuple[bytes, str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        raw, signature, value = source if source is not None else _read_source(path)
         identifier = path.parent.name if kind == "run" else path.stem
         if value.get("id", identifier) != identifier:
             raise StartIntentError("work_history_identity_mismatch")

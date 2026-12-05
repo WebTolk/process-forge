@@ -137,7 +137,10 @@ If the older catalog has already saved the reopened Run member and cleared its
 release, the upgrade preserves that admission. If SQLite still records its completion, run `task-start`
 once after upgrading, even if the files are active and the event log shows a
 previous start. Older start events did not identify the Run revision they reopened.
-Core now archives the active Run member in the transaction that releases its fence.
+Core now archives the active Run member and its Assignment in the transaction
+that releases the fence, including for Assignments with no declared paths.
+If a repeated start finds that the Run member has already completed, the first
+collection and a new attempt wait for a successful explicit start.
 It records the identity and digest of each temporary file before its
 atomic publication. A pending start and subsequent iteration notes therefore
 stay provisional until readmission succeeds. A restored copy owns its declared

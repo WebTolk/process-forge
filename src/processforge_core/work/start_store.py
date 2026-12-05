@@ -1025,10 +1025,15 @@ class StartStore:
             )
 
     def resume_standalone(self, assignment: dict[str, Any]) -> None:
+        reason = self._resume_standalone(assignment)
+        if reason:
+            raise StartIntentError(reason)
+
+    def _resume_standalone(self, assignment: dict[str, Any]) -> str:
         owner = (assignment["run_id"], assignment["id"])
         with ExitStack() as locks, self.database.transaction() as session:
             if not self._has_terminal_fences(session):
-                return
+                return ""
             checksum = (assignment.get("process_execution") or {}).get(
                 "assignment_capsule_checksum"
             ) or ""
@@ -1038,7 +1043,7 @@ class StartStore:
             )
             published = self.fence.is_file()
             if not published and session.fetch_one(release) is None:
-                return
+                return ""
             if published:
                 # The writer commits before tracked Run or Assignment publishers can proceed.
                 locks.enter_context(
@@ -1048,26 +1053,45 @@ class StartStore:
                 )
             from .history_catalog import WorkHistoryCatalog
 
-            WorkHistoryCatalog(self.database, self.flow).confirm_standalone_start(
-                session, assignment
-            )
-            bind_missing_member(session, *owner, checksum)
+            reason = WorkHistoryCatalog(
+                self.database, self.flow
+            ).confirm_standalone_start(session, assignment)
+            if not reason:
+                bind_missing_member(session, *owner, checksum)
             fence = session.fetch_one(release)
             if fence is not None and (
                 fence["handoff"] or fence["capsule_checksum"] != checksum
             ):
-                raise StartIntentError("work_write_scope_released")
-            if published and (
-                self.admission_conflicts(session, assignment, "")
-                or self._external_conflicts(session, assignment)
+                return "work_write_scope_released"
+            if (
+                not reason
+                and published
+                and (
+                    self.admission_conflicts(session, assignment, "")
+                    or self._external_conflicts(session, assignment)
+                )
             ):
-                raise StartIntentError("write_scope_overlap")
+                reason = "write_scope_overlap"
+            if reason:
+                # Commit the refusal before reporting it, including on a repeated start
+                # whose previous admission had already removed the fence.
+                if fence is None and published:
+                    session.execute(
+                        SqlStatement(
+                            """INSERT INTO start_terminal_fences
+                               SELECT ?,?,?,0 WHERE NOT EXISTS(
+                                   SELECT 1 FROM start_publications WHERE run_id=? AND assignment_id=?)""",
+                            (*owner, checksum, *owner),
+                        )
+                    )
+                return reason
             session.execute(
                 SqlStatement(
                     "DELETE FROM start_terminal_fences WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0",
                     (*owner, checksum),
                 )
             )
+            return ""
 
     @staticmethod
     def _has_current_path_keys(session: SqlSession) -> bool:

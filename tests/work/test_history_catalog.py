@@ -20,8 +20,18 @@ from processforge_core.work.start_intent import StartIntentError
 def use_previous_readmission_schema(monkeypatch):
     from processforge_core.work import history_catalog, history_schema
 
+    upgrades = {
+        history_schema.ASSIGNMENT_RETIREMENT_CHECKPOINT,
+        history_schema.VERIFIED_MEMBER_READMISSIONS,
+    }
     monkeypatch.setattr(
-        history_catalog, "HISTORY_SCHEMAS", history_schema.HISTORY_SCHEMAS[:-1]
+        history_catalog,
+        "HISTORY_SCHEMAS",
+        tuple(
+            schema
+            for schema in history_schema.HISTORY_SCHEMAS
+            if schema not in upgrades
+        ),
     )
     monkeypatch.setattr(
         history_schema,
@@ -158,12 +168,15 @@ def test_existing_archive_backfills_release_before_reading_new_status(
     )
 
 
+@pytest.mark.parametrize("previously_active", [False, True])
 @pytest.mark.parametrize(
     "restored", ["closed-member", "closed-run", "missing-member", "changed-assignment"]
 )
 def test_readmission_confirms_current_run_and_assignment_before_releasing(
-    tmp_path, restored
+    tmp_path, restored, previously_active
 ):
+    from processforge_core.executions.model import ExecutionError
+
     store, catalog = legacy_history(tmp_path)
     run_path = store.flow / "runs/old/run.yaml"
     task_path = store.flow / "assignments/own.yaml"
@@ -176,6 +189,10 @@ def test_readmission_confirms_current_run_and_assignment_before_releasing(
     run["tasks"][0]["status"] = "in_progress"
     write_yaml_file(task_path, task)
     write_yaml_file(run_path, run)
+    if previously_active:
+        store.resume_standalone(task)
+        with store.database.read() as sql:
+            store.admit_allocation(sql, "old", "own")
 
     if restored == "changed-assignment":
         write_yaml_file(task_path, {**task, "allowed_files": ["other-output.md"]})
@@ -198,13 +215,17 @@ def test_readmission_confirms_current_run_and_assignment_before_releasing(
         row = sql.fetch_one(
             SqlStatement("SELECT source FROM journal_runs WHERE id='old'")
         )
-        assert (
-            row is not None
-            and yaml.safe_load(row["source"])["tasks"][0]["status"] == "done"
-        )
+        assert row is not None
+        member = yaml.safe_load(row["source"])["tasks"][0]
+        assert member["status"] == ("in_progress" if previously_active else "done")
 
     write_yaml_file(task_path, task)
     write_yaml_file(run_path, run)
+    with (
+        store.database.read() as sql,
+        pytest.raises(ExecutionError, match="work_write_scope_released"),
+    ):
+        store.admit_allocation(sql, "old", "own")
     store.resume_standalone(task)
     catalog.synchronize(rescan=True)
     assert (
@@ -213,6 +234,50 @@ def test_readmission_confirms_current_run_and_assignment_before_releasing(
         )
         == ""
     )
+
+
+@pytest.mark.parametrize("mode", ["changes", "publication", "admission", "rescan"])
+def test_ready_assignment_admission_survives_run_migration(tmp_path, monkeypatch, mode):
+    status = SqlStatement("SELECT status FROM journal_assignments WHERE id='own'")
+    with monkeypatch.context() as previous:
+        use_previous_readmission_schema(previous)
+        store, catalog = legacy_history(tmp_path)
+        run_path = store.flow / "runs/old/run.yaml"
+        task_path = store.flow / "assignments/own.yaml"
+        run = yaml.safe_load(run_path.read_bytes())
+        run["status"] = "in_progress"
+        write_yaml_file(run_path, run)
+        catalog.synchronize()
+        task = yaml.safe_load(task_path.read_bytes())
+        task["status"] = run["tasks"][0]["status"] = "in_progress"
+        write_yaml_file(task_path, task)
+        write_yaml_file(run_path, run)
+        # A previous pathless start archived the active Run and released the fence.
+        # It had no reason to reload Assignment paths in the same transaction.
+        with store.database.transaction() as sql:
+            catalog._archive(sql, "run", run_path)
+            sql.execute(
+                SqlStatement(
+                    "DELETE FROM start_terminal_fences WHERE run_id='old' AND assignment_id='own'"
+                )
+            )
+            previous_task = sql.fetch_one(status)
+            assert previous_task is not None and previous_task["status"] == "done"
+
+    if mode == "rescan":
+        catalog.synchronize(rescan=True)
+    else:
+        catalog.synchronize(mode=mode)
+    with store.database.read() as sql:
+        store.admit_allocation(sql, "old", "own")
+        current_task = sql.fetch_one(status)
+        assert current_task is not None and current_task["status"] == "in_progress"
+        assert (
+            sql.fetch_one(
+                SqlStatement("SELECT 1 FROM journal_assignment_retirement_checkpoint")
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize("old_catalog", [False, True], ids=["cold", "existing-archive"])

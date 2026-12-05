@@ -272,6 +272,60 @@ def test_accepted_collection_replay_preserves_history(
     assert {path: path.read_bytes() for path in history} == history
 
 
+def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
+    sql_manual: Any,
+) -> None:
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.start_intent import StartIntentError
+    from processforge_core.work.start_store import StartStore
+
+    root, args, _paths, task, state = sql_manual
+    run_path = core._work_paths.run_document(root, "run")
+    task_path = core._work_paths.assignment_document(root, "task")
+    run = {
+        "id": "run",
+        "status": "in_progress",
+        "tasks": [{"id": "task", "status": "in_progress"}],
+    }
+    task["status"] = "in_progress"
+    write_yaml_file(run_path, run)
+    write_yaml_file(task_path, task)
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    store = StartStore.open(root)
+    store.initialize()
+    WorkHistoryCatalog(store.database, store.flow).synchronize()
+    store.resume_standalone(task)
+    repository = core._execution_storage(root).repository
+    first = repository.load_latest("run", "task")
+    assert first.key.attempt == 1
+    receipt = (root / state["prepared_input"]["path"]).with_name(
+        "collection-receipt.json"
+    )
+
+    write_yaml_file(run_path, {**run, "tasks": [{"id": "task", "status": "done"}]})
+    with pytest.raises(StartIntentError, match="work_write_scope_released"):
+        store.resume_standalone(task)
+    for member_status in ("done", "in_progress"):
+        write_yaml_file(
+            run_path, {**run, "tasks": [{"id": "task", "status": member_status}]}
+        )
+        code, output = core.run_command_capture(core.command_worker_run_collect, args)
+        assert code == 1 and "work_write_scope_released" in output
+        assert not receipt.exists()
+        with pytest.raises(ExecutionError, match="work_write_scope_released"):
+            repository.allocate_attempt(
+                "run", "task", first.payload_json, generation=first.generation
+            )
+        assert repository.load_latest("run", "task") == first
+    store.resume_standalone(task)
+    second = repository.allocate_attempt(
+        "run", "task", first.payload_json, generation=first.generation
+    )
+    assert second.key.attempt == 2
+
+
 def test_first_receipt_rechecks_run_after_worker_commit(
     sql_manual: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -305,15 +359,24 @@ def test_first_receipt_rechecks_run_after_worker_commit(
 
 
 @pytest.mark.parametrize("scenario", ["report", "no-report", "updated-context"])
+@pytest.mark.parametrize(
+    "closed_member", [False, True], ids=["terminal-run", "terminal-member"]
+)
 def test_terminal_run_refuses_first_collection_of_nonblocking_task(
-    sql_manual: Any, scenario: str
+    sql_manual: Any, scenario: str, closed_member: bool
 ) -> None:
     root, args, paths, task, state = sql_manual
     run_path = core._work_paths.run_document(root, "run")
     run = core.load_run(root, "run")
     run.update(
-        status="completed",
-        tasks=[{"id": task["id"], "status": task["status"], "blocking": False}],
+        status="in_progress" if closed_member else "completed",
+        tasks=[
+            {
+                "id": task["id"],
+                "status": "done" if closed_member else task["status"],
+                "blocking": False,
+            }
+        ],
     )
     write_yaml_file(run_path, run)
     if scenario != "no-report":
@@ -329,7 +392,11 @@ def test_terminal_run_refuses_first_collection_of_nonblocking_task(
     repository = core._execution_storage(root).repository
     before = repository.load_latest("run", "task")
     code, output = core.run_command_capture(core.command_worker_run_collect, args)
-    assert code == 1 and "work_is_terminal" in output
+    assert (
+        code == 1
+        and ("work_write_scope_released" if closed_member else "work_is_terminal")
+        in output
+    )
     attempt = (root / state["prepared_input"]["path"]).parent
     assert not (attempt / "collection-receipt.json").exists()
     assert not (attempt / "collection-complete.json").exists()

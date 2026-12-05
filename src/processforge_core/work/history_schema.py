@@ -93,6 +93,20 @@ ARCHIVED_MEMBER_RETIREMENTS = _schema(
     ("DELETE FROM journal_retirement_state",),
 )
 
+ASSIGNMENT_RETIREMENT_CHECKPOINT = _schema(
+    "work_journal_assignment_retirement_checkpoint",
+    (
+        "CREATE TABLE journal_assignment_retirement_checkpoint(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+        # The following Run migrations temporarily close the allocation gate.
+        # Remember whether Assignment retirements were already accounted for.
+        """INSERT INTO journal_assignment_retirement_checkpoint
+           SELECT singleton FROM journal_retirement_state WHERE NOT EXISTS(
+               SELECT 1 FROM pf_schema_versions WHERE namespace='work_journal_verified_member_readmissions')""",
+        """CREATE TRIGGER journal_consume_assignment_checkpoint AFTER INSERT ON journal_retirement_state
+           BEGIN DELETE FROM journal_assignment_retirement_checkpoint; END""",
+    ),
+)
+
 VERIFIED_MEMBER_READMISSIONS = _schema(
     "work_journal_verified_member_readmissions",
     # Older ready catalogs could clear a release while archiving a terminal Run.
@@ -124,6 +138,7 @@ HISTORY_SCHEMAS = (
     ),
     PREPUBLICATION_IDENTITY,
     MISSING_MEMBERS,
+    ASSIGNMENT_RETIREMENT_CHECKPOINT,
     ARCHIVED_MEMBER_RETIREMENTS,
     VERIFIED_MEMBER_READMISSIONS,
 )

@@ -13664,8 +13664,14 @@ def _first_collection_admission(
         )
         if reason:
             raise ExecutionError(reason)
-        if load_run(project_root, task["run_id"]).get("status") in HISTORICAL_STATUSES:
+        current_run = load_run(project_root, task["run_id"])
+        if current_run.get("status") in HISTORICAL_STATUSES:
             raise ExecutionError("work_is_terminal")
+        if any(
+            member.get("id") == task["id"] and member.get("status") in HISTORICAL_STATUSES
+            for member in current_run.get("tasks", []) if isinstance(member, dict)
+        ):
+            raise ExecutionError("work_write_scope_released")
         yield
 
 
