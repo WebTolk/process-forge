@@ -15,7 +15,7 @@ from ..executions.composition import select_execution_storage
 from ..project.metadata import ProjectMetadataReader
 from .capsule_publication import capsule_admission, publish_capsule_bytes
 from .context_documents import ContextContractInputs
-from .history_changes import history_root
+from .history_changes import history_root, publication_key, source_signature
 from .history_schema import admission_history_ready, stage_readmission
 from .projection import HISTORICAL_STATUSES
 from .reservation_paths import check_new_reservations, declared_paths, path_key
@@ -931,7 +931,7 @@ class StartStore:
             raise StartIntentError("work_start_concurrent_change")
 
     def stage_standalone_projection(
-        self, assignment: dict[str, Any], raw: bytes
+        self, assignment: dict[str, Any], raw: bytes, temporary: Path
     ) -> None:
         """Keep exactly these staged Assignment bytes out of path ownership until commit."""
         checksum = (assignment.get("process_execution") or {}).get(
@@ -946,14 +946,17 @@ class StartStore:
                 assignment["id"],
                 checksum,
                 hashlib.sha256(raw).hexdigest(),
+                publication_key(source_signature(temporary)),
             )
 
     def carry_standalone_projection(
-        self, assignment: dict[str, Any], path: Path, raw: bytes
+        self, assignment: dict[str, Any], path: Path, raw: bytes, temporary: Path
     ) -> None:
         """A Core metadata edit of an unfinished start keeps that projection provisional."""
         owner = (assignment["id"], assignment["run_id"])
-        query = "SELECT 1 FROM journal_readmission_projections WHERE assignment_id=? AND run_id=?"
+        query = (
+            "SELECT 1 FROM journal_provisional_files WHERE assignment_id=? AND run_id=?"
+        )
         with self.database.read() as sql:
             if (
                 not admission_history_ready(sql)
@@ -961,23 +964,35 @@ class StartStore:
             ):
                 return
         with self.database.transaction() as sql:
+            signature = source_signature(path)
             prior_bytes = path.read_bytes()
             previous = hashlib.sha256(prior_bytes).hexdigest()
-            if sql.fetch_one(
-                SqlStatement(query + " AND digest=?", (*owner, previous))
-            ) is not None and declared_paths(
-                self.project, safe_load(prior_bytes.decode("utf-8-sig"))
-            ) == declared_paths(self.project, assignment):
-                checksum = (assignment.get("process_execution") or {}).get(
-                    "assignment_capsule_checksum"
-                ) or ""
-                stage_readmission(
-                    sql,
-                    assignment["run_id"],
-                    assignment["id"],
-                    checksum,
-                    hashlib.sha256(raw).hexdigest(),
+            if source_signature(path) != signature:
+                raise StartIntentError("work_history_source_changed")
+            known = sql.fetch_one(
+                SqlStatement(
+                    query + " AND digest=? AND file_key=?",
+                    (*owner, previous, publication_key(signature)),
                 )
+            )
+            if known is None:
+                return
+            prior_scope = declared_paths(
+                self.project, safe_load(prior_bytes.decode("utf-8-sig"))
+            )
+            if prior_scope != declared_paths(self.project, assignment):
+                return
+            checksum = (assignment.get("process_execution") or {}).get(
+                "assignment_capsule_checksum"
+            ) or ""
+            stage_readmission(
+                sql,
+                assignment["run_id"],
+                assignment["id"],
+                checksum,
+                hashlib.sha256(raw).hexdigest(),
+                publication_key(source_signature(temporary)),
+            )
 
     def resume_standalone(self, assignment: dict[str, Any]) -> None:
         owner = (assignment["run_id"], assignment["id"])

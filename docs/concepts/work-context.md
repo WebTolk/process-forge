@@ -126,11 +126,13 @@ completed Assignment, use the Core writer or an explicit `--apply --rebuild-path
 
 On the first import, a terminal Run member establishes that its previous attempt
 was released. An active standalone file can also come from an external writer.
-Core identifies a pending legacy write from the archived terminal Assignment
-and the bytes published by `task-start`. When only an active copy survives,
-the file still counts as an owner during overlap checks. Retry the original `task-start` to complete
-an interrupted readmission. Historical iteration notes preserve a known pending
-readmission until that retry succeeds.
+Core can identify an interrupted legacy start when the archived Assignment and
+Run, their write markers and the original files agree. With incomplete evidence
+the active file keeps its declared paths during overlap checks. Retrying the
+original `task-start` completes readmission. Core records the identity and digest
+of each provisional file, so an atomic replacement counts as a new publication
+even when its bytes are unchanged. Historical iteration notes preserve a known
+pending readmission until the retry succeeds.
 
 Operator `--apply` can recover an interrupted readiness marker
 when its matching database and storage fence are intact.

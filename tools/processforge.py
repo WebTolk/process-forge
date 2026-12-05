@@ -7062,19 +7062,36 @@ def save_run_locked(project_root: Path, run: dict[str, Any], *, include_summary_
 
 
 def save_task(
-    project_root: Path, task: dict[str, Any], *, before_write: Callable[[bytes], None] | None = None
+    project_root: Path,
+    task: dict[str, Any],
+    *,
+    before_write: Callable[[bytes], None] | None = None,
+    before_replace: Callable[[bytes, Path], None] | None = None,
 ) -> None:
     require_work_document_mutation(project_root, str(task["run_id"]), str(task["id"]))
     task["updated_at"] = _core_common_clock.now_utc()
     path = _work_paths.assignment_document(project_root, str(task.get("id", "task")))
-    if before_write is None and task.get("status") in ACTIVE_ASSIGNMENT_STATUSES:
+    if (
+        before_write is None
+        and before_replace is None
+        and task.get("status") in ACTIVE_ASSIGNMENT_STATUSES
+    ):
         from processforge_core.work.start_intent import owns_publication
         from processforge_core.work.start_store import StartStore
 
         flow = locate_flow_root(project_root)
-        if not owns_publication(task) and (flow / "runs/.work-start-storage/start-intent.json").is_file():
-            before_write = partial(StartStore.open(project_root).carry_standalone_projection, task, path)
-    if before_write is None:
+        if (
+            not owns_publication(task)
+            and (flow / "runs/.work-start-storage/start-intent.json").is_file()
+        ):
+            before_replace = partial(
+                StartStore.open(project_root).carry_standalone_projection, task, path
+            )
+    if before_replace is not None:
+        _core_common_yaml_io.write_yaml_file(
+            path, task, before_write=before_write, before_replace=before_replace
+        )
+    elif before_write is None:
         _core_common_yaml_io.write_yaml_file(path, task)
     else:
         _core_common_yaml_io.write_yaml_file(path, task, before_write=before_write)
@@ -15285,7 +15302,7 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
         check = validate_assignment_scope_overlaps(project_root, task, assignment_path=_work_paths.assignment_document(project_root, task_id))
         if check["status"] == "fail":
             raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(check))
-    before_write = None
+    before_replace = None
     if standalone and (
         run_path.parent.parent / ".work-start-storage/start-intent.json"
     ).is_file():
@@ -15297,9 +15314,9 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
         if task.get("status") in HISTORICAL_STATUSES or members[0].get("status") in HISTORICAL_STATUSES:
             # A standalone document may have appeared since the last catalog refresh.
             begin_direct_terminal(project_root, run_path, task)
-        before_write = partial(StartStore.open(project_root).stage_standalone_projection, task)
+        before_replace = partial(StartStore.open(project_root).stage_standalone_projection, task)
     task["status"] = "in_progress"
-    save_task(project_root, task, before_write=before_write)
+    save_task(project_root, task, before_replace=before_replace)
     update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
     for event_type in ["task.started", "assignment.started"]:
         _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")

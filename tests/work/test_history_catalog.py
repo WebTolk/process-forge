@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -177,6 +178,8 @@ def test_import_recovers_terminal_member_after_partial_legacy_start(tmp_path):
     [
         "pending",
         "pending-external",
+        "external-revision",
+        "exported-source",
         "archived",
         "replacement",
         "cold-open",
@@ -197,19 +200,45 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
     if publication != "cold-open":
         catalog.synchronize()
         active = {**task, "status": "in_progress", "updated_at": "2026-12-05T00:00:00Z"}
+        if publication == "external-revision":
+            active["updated_at"] = "2026-12-05T00:00:01Z"
         if publication == "archived-external-active":
             active["allowed_files"] = ["src/new-scope.py"]
         write_yaml_file(path, active)
         if publication != "archived-external":
             run["tasks"][0]["status"] = "in_progress"
-            run["updated_at"] = active["updated_at"]
+            run["updated_at"] = "2026-12-05T00:00:00Z"
             write_yaml_file(run_path, run)
         if publication == "pending-external":
             path.write_bytes(b"# external publication\n" + path.read_bytes())
-        if publication not in {"pending", "pending-external"}:
+        if publication == "exported-source":
+            path.write_bytes(
+                path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n", 1)
+            )
+        if publication in {
+            "pending",
+            "pending-external",
+            "external-revision",
+            "exported-source",
+        }:
+            # Fixed native write times give this simulated archived generation
+            # the same two independent publication markers on both platforms.
+            second = 1796428800 * 1_000_000_000
+            for offset, recorded in enumerate(
+                (
+                    catalog.root / "assignment/own",
+                    path,
+                    path.parent,
+                    catalog.root / "run/old",
+                    run_path,
+                )
+            ):
+                tick = second + offset * 10_000_000
+                os.utime(recorded, ns=(tick, tick))
+        else:
             catalog.synchronize()
         with store.database.transaction() as sql:
-            sql.execute(SqlStatement("DELETE FROM journal_readmission_source_state"))
+            sql.execute(SqlStatement("DELETE FROM journal_provisional_file_state"))
             # An earlier import could mark arbitrary archived bytes as provisional.
             sql.execute(
                 SqlStatement(
@@ -235,6 +264,16 @@ def test_upgrade_distinguishes_core_projection_from_external_owner(
             assert owners[path] == external
         else:
             assert owners[path] == active
+    if publication == "pending":
+        restored = path.with_suffix(".restored")
+        restored.write_bytes(path.read_bytes())
+        restored.replace(path)
+        catalog.synchronize(mode="admission")
+        with store.database.read() as sql:
+            assert (
+                dict(catalog.standalone_assignments(sql, ("in_progress",)))[path]
+                == active
+            )
 
 
 def test_public_context_shares_migrated_history_with_current_work(monkeypatch):

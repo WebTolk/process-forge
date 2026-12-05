@@ -77,6 +77,18 @@ HISTORY_SCHEMAS = (
             "CREATE TABLE journal_readmission_source_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
         ),
     ),
+    _schema(
+        "work_journal_provisional_files",
+        (
+            "CREATE TABLE journal_provisional_file_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1))",
+            """CREATE TABLE journal_provisional_files(
+                run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, digest TEXT NOT NULL, file_key TEXT NOT NULL,
+                PRIMARY KEY(assignment_id,digest,file_key,run_id),
+                FOREIGN KEY(run_id,assignment_id) REFERENCES start_terminal_fences(run_id,assignment_id)
+                    ON DELETE CASCADE
+            ) WITHOUT ROWID""",
+        ),
+    ),
 )
 
 
@@ -99,13 +111,13 @@ def readmission_sources_ready(sql: SqlSession) -> bool:
     return (
         sql.fetch_one(
             SqlStatement(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_readmission_source_state'"
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_provisional_file_state'"
             )
         )
         is not None
         and sql.fetch_one(
             SqlStatement(
-                "SELECT 1 FROM journal_readmission_source_state WHERE singleton=1"
+                "SELECT 1 FROM journal_provisional_file_state WHERE singleton=1"
             )
         )
         is not None
@@ -117,14 +129,19 @@ def admission_history_ready(sql: SqlSession) -> bool:
 
 
 def stage_readmission(
-    sql: SqlSession, run_id: str, assignment_id: str, checksum: str, digest: str
+    sql: SqlSession,
+    run_id: str,
+    assignment_id: str,
+    checksum: str,
+    digest: str,
+    file_key: str,
 ) -> None:
     sql.execute(
         SqlStatement(
-            """INSERT INTO journal_readmission_projections(run_id,assignment_id,digest)
-           SELECT run_id,assignment_id,? FROM start_terminal_fences
+            """INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key)
+           SELECT run_id,assignment_id,?,? FROM start_terminal_fences
            WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0
            ON CONFLICT DO NOTHING""",
-            (digest, run_id, assignment_id, checksum),
+            (digest, file_key, run_id, assignment_id, checksum),
         )
     )

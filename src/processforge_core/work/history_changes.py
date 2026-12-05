@@ -86,6 +86,11 @@ def _signature(info: os.stat_result) -> str:
     return f"{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"
 
 
+def publication_key(signature: str) -> str:
+    """Keep the physical identity, size and write time that survive atomic rename."""
+    return signature.rsplit(":", 1)[0]
+
+
 def history_root(flow: Path) -> Path:
     return flow / "runs/.work-start-storage/history"
 
