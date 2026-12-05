@@ -13650,7 +13650,10 @@ def _first_collection_admission(
 ) -> Iterator[None]:
     from processforge_core.executions.model import ExecutionError
     from processforge_core.work.projection import HISTORICAL_STATUSES
-    from processforge_core.work.start_boundaries import check_publication
+    from processforge_core.work.start_boundaries import (
+        check_publication,
+        observe_locked_work,
+    )
 
     run = _work_paths.run_document(project_root, task["run_id"])
     assignment = _work_paths.assignment_document(project_root, task["id"])
@@ -13665,6 +13668,7 @@ def _first_collection_admission(
         if reason:
             raise ExecutionError(reason)
         current_run = load_run(project_root, task["run_id"])
+        observe_locked_work(project_root, run, current_run, task)
         if current_run.get("status") in HISTORICAL_STATUSES:
             raise ExecutionError("work_is_terminal")
         if any(
@@ -15277,19 +15281,21 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
     from processforge_core.work.projection import HISTORICAL_STATUSES
     from processforge_core.work.start_boundaries import (
         begin_direct_terminal,
         check_publication,
+        observe_locked_work,
         reopen_standalone,
     )
     from processforge_core.work.start_intent import owns_publication
 
     standalone = not owns_publication(task)
     run_path = _work_paths.run_document(project_root, str(task["run_id"]))
-    require_work_document_mutation(project_root, str(task["run_id"]), task_id)
     run = load_run(project_root, task["run_id"])
+    observe_locked_work(project_root, run_path, run, task)
+    require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
+    require_work_document_mutation(project_root, str(task["run_id"]), task_id)
     if task.get("status") in {"cancelled", "failed"} or run.get("status") in {
         "done", "completed", "cancelled", "failed"
     }:

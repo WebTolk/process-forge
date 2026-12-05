@@ -272,8 +272,14 @@ def test_accepted_collection_replay_preserves_history(
     assert {path: path.read_bytes() for path in history} == history
 
 
+@pytest.mark.parametrize(
+    "observation",
+    ["late-member", "early-run", "early-failed", "allocate", "collect", "iteration"],
+)
 def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
     sql_manual: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    observation: str,
 ) -> None:
     from processforge_core.work.history_catalog import WorkHistoryCatalog
     from processforge_core.work.start_intent import StartIntentError
@@ -304,9 +310,51 @@ def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
         "collection-receipt.json"
     )
 
-    write_yaml_file(run_path, {**run, "tasks": [{"id": "task", "status": "done"}]})
-    with pytest.raises(StartIntentError, match="work_write_scope_released"):
-        store.resume_standalone(task)
+    if observation == "early-run":
+        write_yaml_file(
+            run_path,
+            {
+                **run,
+                "status": "completed",
+                "tasks": [{"id": "task", "status": "in_progress", "blocking": False}],
+            },
+        )
+    else:
+        closed = "failed" if observation == "early-failed" else "done"
+        write_yaml_file(run_path, {**run, "tasks": [{"id": "task", "status": closed}]})
+        if observation == "early-failed":
+            write_yaml_file(task_path, {**task, "status": closed})
+    if observation.startswith("early"):
+        monkeypatch.setattr(
+            core, "require_official_process_active", lambda *_args: None
+        )
+        with pytest.raises(SystemExit, match="work_is_terminal"):
+            core.command_task_start(args)
+    elif observation == "allocate":
+        with pytest.raises(ExecutionError, match="work_write_scope_released"):
+            repository.allocate_attempt(
+                "run", "task", first.payload_json, generation=first.generation
+            )
+    elif observation == "collect":
+        code, output = core.run_command_capture(core.command_worker_run_collect, args)
+        assert code == 1 and "work_write_scope_released" in output
+    elif observation == "iteration":
+        iteration = Namespace(
+            project_root=str(root),
+            task="task",
+            id=None,
+            kind="work",
+            status="in_progress",
+            summary="continued work",
+        )
+        with pytest.raises(SystemExit, match="work_write_scope_released"):
+            core.command_iteration_add(iteration)
+    else:
+        with pytest.raises(StartIntentError, match="work_write_scope_released"):
+            store.resume_standalone(task)
+    write_yaml_file(task_path, task)
+    write_yaml_file(run_path, run)
+    WorkHistoryCatalog(store.database, store.flow).synchronize()
     for member_status in ("done", "in_progress"):
         write_yaml_file(
             run_path, {**run, "tasks": [{"id": "task", "status": member_status}]}
@@ -324,6 +372,117 @@ def test_refused_repeat_start_preserves_first_receipt_and_attempt_number(
         "run", "task", first.payload_json, generation=first.generation
     )
     assert second.key.attempt == 2
+
+
+@pytest.mark.parametrize(
+    "transition", ["early-run", "early-omitted", "late-run", "only-peer"]
+)
+def test_closed_run_refusal_retires_every_affected_assignment(
+    sql_manual: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    transition: str,
+) -> None:
+    from processforge_core.work.history_catalog import WorkHistoryCatalog
+    from processforge_core.work.start_intent import StartIntentError
+    from processforge_core.work.start_store import StartStore
+
+    from .test_repository import payload
+
+    root, args, _paths, task, state = sql_manual
+    task["status"] = "in_progress"
+    peer = {"id": "peer", "status": "in_progress", "run_id": "run"}
+    run_path = core._work_paths.run_document(root, "run")
+    members = [{"id": owner["id"], "status": "in_progress"} for owner in (task, peer)]
+    run = {"id": "run", "status": "in_progress", "tasks": members}
+    for owner in (task, peer):
+        write_yaml_file(core._work_paths.assignment_document(root, owner["id"]), owner)
+    write_yaml_file(run_path, run)
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("finished fixture body\n", encoding="utf-8")
+    store = StartStore.open(root)
+    store.initialize()
+    catalog = WorkHistoryCatalog(store.database, store.flow)
+    catalog.synchronize()
+    for owner in (task, peer):
+        store.resume_standalone(owner)
+    repository = core._execution_storage(root).repository
+    first = repository.load_latest("run", "task")
+    peer_first = repository.allocate_attempt(
+        "run", "peer", payload("peer"), generation=first.generation
+    )
+    assert first.key.attempt == peer_first.key.attempt == 1
+
+    whole_run = transition != "only-peer"
+    closed_members = [
+        dict(member, status="done") if whole_run or member["id"] == "peer" else member
+        for member in members
+    ]
+    closed_run = {
+        **run,
+        "status": "completed" if whole_run else "in_progress",
+        "tasks": [] if transition == "early-omitted" else closed_members,
+    }
+    if transition != "late-run":
+        write_yaml_file(run_path, closed_run)
+    if transition.startswith("early"):
+        monkeypatch.setattr(
+            core, "require_official_process_active", lambda *_args: None
+        )
+        with pytest.raises(SystemExit, match="work_is_terminal"):
+            core.command_task_start(Namespace(project_root=str(root), task="peer"))
+    elif transition == "late-run":
+
+        def finish_during_start(
+            _project: Path, event_type: str, **_fields: Any
+        ) -> None:
+            if event_type == "assignment.started":
+                write_yaml_file(run_path, closed_run)
+
+        monkeypatch.setattr(
+            core, "require_official_process_active", lambda *_args: None
+        )
+        monkeypatch.setattr(
+            core._process_event_recorder, "emit_process_event", finish_during_start
+        )
+        with pytest.raises(StartIntentError, match="work_write_scope_released"):
+            core.command_task_start(Namespace(project_root=str(root), task="peer"))
+        peer = core._worker_assignment_service.load(root, "peer")
+    else:
+        with pytest.raises(StartIntentError, match="work_write_scope_released"):
+            store.resume_standalone(peer)
+    write_yaml_file(run_path, run)
+    catalog.synchronize()
+    with pytest.raises(ExecutionError, match="work_write_scope_released"):
+        repository.allocate_attempt(
+            "run", "peer", peer_first.payload_json, generation=first.generation
+        )
+    store.resume_standalone(peer)
+    assert (
+        repository.allocate_attempt(
+            "run", "peer", peer_first.payload_json, generation=first.generation
+        ).key.attempt
+        == 2
+    )
+    if whole_run:
+        code, output = core.run_command_capture(core.command_worker_run_collect, args)
+        assert code == 1 and "work_write_scope_released" in output
+        assert (
+            not (root / state["prepared_input"]["path"])
+            .with_name("collection-receipt.json")
+            .exists()
+        )
+        with pytest.raises(ExecutionError, match="work_write_scope_released"):
+            repository.allocate_attempt(
+                "run", "task", first.payload_json, generation=first.generation
+            )
+        store.resume_standalone(task)
+    assert (
+        repository.allocate_attempt(
+            "run", "task", first.payload_json, generation=first.generation
+        ).key.attempt
+        == 2
+    )
 
 
 def test_first_receipt_rechecks_run_after_worker_commit(

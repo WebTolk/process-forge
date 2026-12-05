@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
@@ -24,7 +25,7 @@ from ..database import (
     SchemaManager,
     SqlStatement,
 )
-from ..database.contracts import SqlRow, SqlSession
+from ..database.contracts import SqlSession
 from ..project.configuration_inputs import ProjectConfigurationReader
 from ..project.metadata import ProjectMetadataReader
 from .model import ExecutionError, ExecutionRecord
@@ -83,25 +84,49 @@ class ExecutionStorage:
     repository: SQLiteExecutionRepository | None = None
 
 
-class _WorkAttemptAllocator(SQLiteExecutionRepository):
-    """Bind one Work to the existing SQLite allocation transaction."""
+class _WorkAllocationDatabase(Database):
+    """Keep publication and attempt allocation in the same writer as the pinned execution adapter."""
 
-    def __init__(self, store: StartStore, run_id: str, task_id: str) -> None:
-        super().__init__(store.database, store.project_id)
+    def __init__(
+        self, store: StartStore, run_id: str, task_id: str, generation: int
+    ) -> None:
+        database = store.database
+        super().__init__(
+            database.driver, database.target, timeout_ms=database.timeout_ms
+        )
         self._store = store
         self._run_id = run_id
         self._task_id = task_id
+        self._generation = generation
 
-    def allocate(self, payload_json: str, generation: int) -> ExecutionRecord:
-        return super().allocate_attempt(
-            self._run_id, self._task_id, payload_json, generation=generation
-        )
+    @contextmanager
+    def transaction(self, *, deadline: float | None = None) -> Iterator[SqlSession]:
+        from ..work.history_catalog import WorkHistoryCatalog
+        from ..work.start_intent import StartIntentError
 
-    def _writable(self, session: SqlSession, generation: int) -> SqlRow:
-        state = super()._writable(session, generation)
-        if state["active_coverage"] == "complete":
-            self._store.admit_allocation(session, self._run_id, self._task_id)
-        return state
+        store = self._store
+        reason = ""
+        with (
+            ExitStack() as locks,
+            store.database.transaction(deadline=deadline) as session,
+        ):
+            storage = SQLiteExecutionRepository(store.database, store.project_id)
+            state = storage._writable(session, self._generation)
+            if state["active_coverage"] == "complete":
+                try:
+                    catalog = WorkHistoryCatalog(store.database, store.flow)
+                    reason = catalog.observe_execution_sources(
+                        session, locks, self._run_id, self._task_id
+                    )
+                    if not reason:
+                        store.admit_allocation(session, self._run_id, self._task_id)
+                except (ExecutionError, StartIntentError) as error:
+                    reason = error.code
+            if not reason:
+                yield session
+                return
+        # A refusal commits the observed releases without yielding a writer for an attempt.
+        raise ExecutionError(reason)
 
 
 class _ProjectExecutionRepository(SQLiteExecutionRepository):
@@ -120,8 +145,9 @@ class _ProjectExecutionRepository(SQLiteExecutionRepository):
         from ..work.start_store import StartStore
 
         store = StartStore(self.database, self._project, self._flow, self.project_id)
-        return _WorkAttemptAllocator(store, run_id, task_id).allocate(
-            payload_json, generation
+        database = _WorkAllocationDatabase(store, run_id, task_id, generation)
+        return SQLiteExecutionRepository(database, self.project_id).allocate_attempt(
+            run_id, task_id, payload_json, generation=generation
         )
 
     def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:

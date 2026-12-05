@@ -139,8 +139,9 @@ once after upgrading, even if the files are active and the event log shows a
 previous start. Older start events did not identify the Run revision they reopened.
 Core now archives the active Run member and its Assignment in the transaction
 that releases the fence, including for Assignments with no declared paths.
-If a repeated start finds that the Run member has already completed, the first
-collection and a new attempt wait for a successful explicit start.
+If a start finds that the Run has completed, each standalone member needs its
+own successful explicit start before its first collection or next attempt.
+When only one member completes, the other active members keep their admission.
 It records the identity and digest of each temporary file before its
 atomic publication. A pending start and subsequent iteration notes therefore
 stay provisional until readmission succeeds. A restored copy owns its declared

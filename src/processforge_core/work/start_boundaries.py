@@ -16,6 +16,16 @@ from .start_intent import (
 from .start_store import StartStore
 
 
+def observe_locked_work(
+    project: Path, run_path: Path, run: dict[str, Any], task: dict[str, Any]
+) -> None:
+    from .history_catalog import WorkHistoryCatalog
+
+    catalog = WorkHistoryCatalog.published(project, run_path.parents[2])
+    if catalog is not None:
+        catalog.observe_locked_documents(run_path.parent.name, run, task)
+
+
 def check_publication(
     project: Path,
     run_path: Path,

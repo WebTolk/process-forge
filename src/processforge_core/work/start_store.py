@@ -386,6 +386,13 @@ class StartStore:
         reopening: bool = False,
         executing: bool = False,
     ) -> str:
+        if executing:
+            from .history_catalog import WorkHistoryCatalog
+
+            WorkHistoryCatalog(self.database, self.flow).observe_execution(
+                run_path.parent.name,
+                assignment["id"],
+            )
         with self.database.read() as session:
             row = session.fetch_one(
                 SqlStatement(

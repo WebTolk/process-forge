@@ -477,6 +477,98 @@ class WorkHistoryCatalog:
                     sql, str(row["id"]), str(row["run_id"]), _document(row)
                 )
 
+    def observe_locked_documents(
+        self, run_id: str, run: dict[str, Any], task: dict[str, Any]
+    ) -> None:
+        """Commit terminal facts read under the caller's Run lock, before returning a refusal."""
+        if not (self.root / "ready").is_file():
+            return
+        retired = _terminal_member_ids(run)
+        if (
+            not retired
+            and run.get("status") not in HISTORICAL_STATUSES
+            and task.get("status") not in HISTORICAL_STATUSES
+        ):
+            return
+        with self.database.transaction() as sql:
+            if self._ready(sql) and admission_history_ready(sql):
+                self._observe_run(sql, run_id, run, retired)
+                self._observe_assignment(sql, run_id, task["id"], task)
+
+    def observe_execution(self, run_id: str, task_id: str) -> None:
+        """Commit terminal evidence before returning an execution decision."""
+        if not (self.root / "ready").is_file():
+            return
+        with ExitStack() as locks, self.database.transaction() as sql:
+            reason = self.observe_execution_sources(sql, locks, run_id, task_id)
+        if reason:
+            raise StartIntentError(reason)
+
+    def observe_execution_sources(
+        self, sql: SqlSession, locks: ExitStack, run_id: str, task_id: str
+    ) -> str:
+        """Pin the two current files through SQL commit and retain every readable terminal observation."""
+        if not (self.root / "ready").is_file():
+            return ""
+        if any(
+            not identifier
+            or identifier in {".", ".."}
+            or Path(identifier).name != identifier
+            for identifier in (run_id, task_id)
+        ):
+            return "work_history_identity_mismatch"
+        locks.enter_context(
+            registry_file_lock(self.root / "publication", stale_after_seconds=0)
+        )
+        if not self._ready(sql) or not admission_history_ready(sql):
+            return ""
+        reason = ""
+        for kind, identifier in (("run", run_id), ("assignment", task_id)):
+            path = self._path(kind, identifier)
+            try:
+                if source_signature(path, optional=True):
+                    source = _read_source(path)[2]
+                    if kind == "run":
+                        self._observe_run(sql, run_id, source)
+                    else:
+                        self._observe_assignment(sql, run_id, task_id, source)
+            except StartIntentError as error:
+                reason = reason or error.code
+        return reason
+
+    def _observe_run(
+        self,
+        sql: SqlSession,
+        run_id: str,
+        run: dict[str, Any],
+        retired: set[str] | None = None,
+    ) -> None:
+        if run.get("id", run_id) != run_id:
+            raise StartIntentError("work_history_identity_mismatch")
+        if retired is None:
+            retired = _terminal_member_ids(run)
+        if run.get("status") in HISTORICAL_STATUSES:
+            # A closed Run also retires nonblocking and previously indexed members.
+            with sql.stream(
+                SqlStatement(
+                    """SELECT assignment_id AS id FROM journal_members WHERE run_id=?
+                   UNION SELECT id FROM journal_assignments WHERE run_id=?""",
+                    (run_id, run_id),
+                )
+            ) as rows:
+                retired.update(str(row["id"]) for row in rows)
+        for member_id in retired:
+            self._record_member_retirement(sql, run_id, member_id)
+
+    def _observe_assignment(
+        self, sql: SqlSession, run_id: str, task_id: str, task: dict[str, Any]
+    ) -> None:
+        owner = str(task.get("run_id") or "")
+        if task.get("id", task_id) != task_id or (owner and owner != run_id):
+            raise StartIntentError("work_history_identity_mismatch")
+        if task.get("status") in HISTORICAL_STATUSES:
+            self._record_retirement(sql, task_id, owner, task)
+
     def confirm_standalone_start(
         self, sql: SqlSession, assignment: dict[str, Any]
     ) -> str:
@@ -495,7 +587,11 @@ class WorkHistoryCatalog:
             raise StartIntentError("work_history_migration_required")
         try:
             run_source = _read_source(run_path)
+            if history:
+                self._observe_run(sql, run_id, run_source[2])
             task_source = _read_source(task_path)
+            if history:
+                self._observe_assignment(sql, run_id, task_id, task_source[2])
         except StartIntentError as error:
             return error.code
         run, task = run_source[2], task_source[2]
@@ -529,8 +625,7 @@ class WorkHistoryCatalog:
         )
         with sql.stream(statement) as runs:
             for row in runs:
-                for member_id in _terminal_member_ids(_document(row)):
-                    self._record_member_retirement(sql, str(row["id"]), member_id)
+                self._observe_run(sql, str(row["id"]), _document(row))
 
     def _record_member_retirement(
         self, sql: SqlSession, run_id: str, member_id: str
@@ -754,6 +849,7 @@ class WorkHistoryCatalog:
             )
         else:
             retired = self._terminal_members_for_import(sql, identifier, value, digest)
+            self._observe_run(sql, identifier, value, retired)
             sql.execute(
                 SqlStatement(
                     """INSERT INTO journal_runs VALUES(?,?,?,?,?)
@@ -774,8 +870,6 @@ class WorkHistoryCatalog:
                         (identifier, ordinal, entry["id"]),
                     )
                 )
-            for member_id in retired:
-                self._record_member_retirement(sql, identifier, member_id)
         return value
 
     @contextmanager
