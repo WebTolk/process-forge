@@ -196,7 +196,7 @@ def _previous_import_receipts(
                 )
             )
     return sorted(
-        receipts, key=lambda receipt: (receipt.after, receipt.before, receipt.result)
+        receipts, key=lambda receipt: (-receipt.after, receipt.before, receipt.result)
     )
 
 
@@ -244,13 +244,20 @@ def _previous_import_spans(
     spans = []
     used = set()
     while True:
+        eligible = [
+            item
+            for item in receipts
+            if item.result not in used and item.after <= history_count
+        ]
+        # A repeated manifest must account for the latest known insertion.
+        latest_insertion = max(
+            (item.after for item in eligible if item.before < item.after), default=0
+        )
         receipt = next(
             (
                 item
-                for item in receipts
-                if item.result not in used
-                and item.after <= history_count
-                and item.sources == manifest
+                for item in eligible
+                if item.sources == manifest and item.after >= latest_insertion
             ),
             None,
         )

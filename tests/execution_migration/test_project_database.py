@@ -601,6 +601,88 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
         ).fetchone() == (0,)
 
 
+@pytest.mark.parametrize("missing", ["none", "middle", "last"])
+def test_previous_manifest_return_follows_newest_receipt(project, missing):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    live = {
+        "event_id": "current-failure",
+        "event_type": "task.doctor.failed",
+        "time": "2026-04-04T10:00:00Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    assert journal.append(events, live)
+    archived = dict(
+        live,
+        event_id="archived-pass",
+        event_type="task.doctor.passed",
+        time="2026-04-04T09:00:00Z",
+    )
+    initial_source = (json.dumps(live) + "\n").encode()
+    expanded_source = initial_source + (json.dumps(archived) + "\n").encode()
+    source = events.with_suffix(".ndjson")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    evidence = project.parent / "earlier-receipts"
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    receipts = []
+    with (
+        patch.object(JournalMaintenanceService, "_restore_previous_import_order"),
+        patch(
+            "processforge_core.sqlite_storage.legacy_events_pending",
+            return_value=False,
+        ),
+    ):
+        for operation, content, inserted in (
+            ("first", initial_source, 0),
+            ("middle", expanded_source, 1),
+            ("last", initial_source, 0),
+        ):
+            source.write_bytes(content)
+            result = importer.migrate(
+                project,
+                workplace,
+                apply=True,
+                evidence_dir=evidence if operation == missing else None,
+            )
+            assert result["applied"]
+            assert result["imported_counts"]["events"] == inserted
+            receipts.append(result)
+
+    # Model restoring the exact saved manifest A, including its original file signature.
+    result_path = Path(receipts[-1]["evidence_dir"]) / "result.json"
+    durable = json.loads(result_path.read_text(encoding="utf-8"))
+    assert durable["sources"][0]["sha256"] == receipts[0]["sources"][0]["sha256"]
+    durable["sources"] = receipts[0]["sources"]
+    result_path.write_text(json.dumps(durable), encoding="utf-8")
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+        database.execute(
+            "UPDATE journal_metadata SET value=? WHERE key='legacy_source_manifest'",
+            (json.dumps(durable["sources"]),),
+        )
+    if missing != "none":
+        with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
+            importer.migrate(project, workplace, apply=True)
+    restored = importer.migrate(
+        project,
+        workplace,
+        apply=True,
+        evidence_dir=evidence if missing != "none" else None,
+    )
+    assert restored["applied"]
+    assert restored["imported_counts"]["events"] == 0
+    assert source.read_bytes() == initial_source
+    event_types = {live["event_type"], archived["event_type"]}
+    assert journal.latest_assignment_event(events, "verify", event_types) == live
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", event_types) == live
+
+
 @pytest.mark.parametrize("already_switched", [False, True])
 def test_read_and_inspect_reject_same_signature_with_changed_event_file(
     project, already_switched
