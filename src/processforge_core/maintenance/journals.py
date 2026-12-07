@@ -278,9 +278,8 @@ def _live_tail_proven(
 ) -> bool:
     if receipt.attempts == 0:
         return False
-    # The old importer attempted one AUTOINCREMENT admission per source row.
-    # A return to this nonempty manifest leaves a duplicate's gap after any row
-    # added by an intervening import. Earlier admission retries are harmless.
+    # Returning to this manifest repeats every recorded admission attempt.
+    # Those duplicates consume sequence numbers after any intervening insert.
     boundary = before_sequence + receipt.attempts
     history, first = connection.execute(
         "SELECT COUNT(*), MIN(seq) FROM events WHERE seq > ?", (boundary,)
@@ -290,7 +289,8 @@ def _live_tail_proven(
     (admissions,) = connection.execute(
         "SELECT COUNT(*) FROM admissions WHERE seq >= ?", (first,)
     ).fetchone()
-    return admissions == _admission_sequence(connection) - first + 1
+    skipped = _admission_sequence(connection) - first + 1 - admissions
+    return 0 <= skipped < receipt.attempts
 
 
 def _previous_import_spans(

@@ -602,20 +602,21 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
 
 
 @pytest.mark.parametrize(
-    ("imports", "elsewhere", "needs_receipts", "retry_before_tail"),
+    ("imports", "elsewhere", "needs_receipts", "retries"),
     [
-        pytest.param("ABA", (), False, False, id="complete"),
-        pytest.param("ABA", (), False, True, id="ordinary-retry-before-suffix"),
-        pytest.param("ABA", (1,), True, False, id="missing-middle"),
-        pytest.param("ABA", (2,), True, False, id="missing-last"),
-        pytest.param("ABA", (1, 2), True, False, id="missing-last-two"),
-        pytest.param("ABBA", (1, 3), True, False, id="later-zero-row-receipt"),
-        pytest.param("ABABA", (1, 2), True, False, id="unproven-gap-in-snapshot"),
-        pytest.param("BCABA", (1,), False, False, id="alternate-same-count-proof"),
+        pytest.param("ABA", (), False, (), id="complete"),
+        pytest.param("ABA", (), False, ("before",), id="ordinary-retry-before-suffix"),
+        pytest.param("AB", (), False, ("before", "after"), id="two-row-replay-bound"),
+        pytest.param("ABA", (1,), True, (), id="missing-middle"),
+        pytest.param("ABA", (2,), True, (), id="missing-last"),
+        pytest.param("ABA", (1, 2), True, (), id="missing-last-two"),
+        pytest.param("ABBA", (1, 3), True, (), id="later-zero-row-receipt"),
+        pytest.param("ABABA", (1, 2), True, (), id="unproven-gap-in-snapshot"),
+        pytest.param("BCABA", (1,), False, (), id="alternate-same-count-proof"),
     ],
 )
 def test_previous_manifest_return_follows_verified_receipts(
-    project, imports, elsewhere, needs_receipts, retry_before_tail
+    project, imports, elsewhere, needs_receipts, retries
 ):
     host = released_project(project)
     events = target_for(host, "events").target
@@ -684,10 +685,12 @@ def test_previous_manifest_return_follows_verified_receipts(
                     "UPDATE journal_metadata SET value=? WHERE key='legacy_source_manifest'",
                     (json.dumps(previous),),
                 )
-        if retry_before_tail:
+        if "before" in retries:
             assert not journal.append(events, live)
         suffix = {"event_id": "later-live-event", "event_type": "worker.check"}
         assert journal.append(events, suffix)
+        if "after" in retries:
+            assert not journal.append(events, live)
 
     with closing(sqlite3.connect(events)) as database, database:
         database.execute(
