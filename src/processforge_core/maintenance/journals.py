@@ -12,7 +12,8 @@ import os
 import sqlite3
 import stat
 from collections import deque
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -142,7 +143,6 @@ class _ImportSnapshot:
     sequence: int
 
 
-_ImportPosition = tuple[int, str]
 _ImportStep = tuple[_PreviousImport, _ImportSnapshot | None]
 _LEGACY_IMPORT_BATCH_SIZE = 500
 
@@ -242,6 +242,18 @@ def _admission_sequence(connection: sqlite3.Connection) -> int:
     return int(row[0]) if row is not None else 0
 
 
+@contextmanager
+def _read_import_snapshot(
+    path: Path, signature: tuple[int, int, int, int, int], driver: SQLiteDriver
+) -> Iterator[sqlite3.Connection]:
+    if _signature(path) != signature:
+        raise MaintenanceError("migration_source_changed")
+    with closing(driver._connect(path.as_uri() + "?mode=ro", uri=True)) as snapshot:
+        yield snapshot
+    if _signature(path) != signature:
+        raise MaintenanceError("migration_source_changed")
+
+
 def _snapshot_before_import(
     receipt: _PreviousImport, backup: BackupPort, driver: SQLiteDriver
 ) -> _ImportSnapshot | None:
@@ -260,7 +272,7 @@ def _snapshot_before_import(
         or verified.get("verified") is False
     ):
         raise MaintenanceError("migration_backup_unverified")
-    with closing(driver._connect(database.as_uri() + "?mode=ro", uri=True)) as snapshot:
+    with _read_import_snapshot(database, signature, driver) as snapshot:
         if (
             snapshot.execute("SELECT COUNT(*) FROM events").fetchone()[0]
             != receipt.before
@@ -275,8 +287,6 @@ def _snapshot_before_import(
         sources = legacy_import_manifest(snapshot) if imported else None
         if imported and sources is None:
             raise MaintenanceError("migration_legacy_receipt_required")
-    if _signature(database) != signature:
-        raise MaintenanceError("migration_source_changed")
     return _ImportSnapshot(database, signature, sources, sequence)
 
 
@@ -328,58 +338,75 @@ def _previous_import_chain(
     driver: SQLiteDriver,
     connection: sqlite3.Connection,
 ) -> list[_ImportStep]:
-    def position(sources: list[object], count: int) -> _ImportPosition:
-        return count, json.dumps(sources, sort_keys=True)
-
-    by_position: dict[_ImportPosition, list[_PreviousImport]] = {}
+    by_manifest: dict[str, list[_PreviousImport]] = {}
+    latest_count = 0
     for receipt in receipts:
         if receipt.after <= history_count:
-            key = position(receipt.sources, receipt.after)
-            by_position.setdefault(key, []).append(receipt)
+            key = json.dumps(receipt.sources, sort_keys=True)
+            by_manifest.setdefault(key, []).append(receipt)
+            latest_count = max(latest_count, receipt.after)
 
-    # Current admissions may follow the last import. A pre-import backup fixes
-    # the exact position of its recorded predecessor.
-    latest_count = max((count for count, _ in by_position), default=0)
-    start = position(manifest, latest_count)
-    parents: dict[_ImportPosition, tuple[_ImportPosition, _ImportStep] | None] = {
-        start: None
-    }
-    queue = deque([start])
+    # Each predecessor is checked against the exact admissions present at that
+    # boundary. Different receipts may end at the same manifest and row count.
+    queue: deque[tuple[Path | None, list[object], int, _ImportSnapshot | None]] = deque(
+        [(None, manifest, history_count, None)]
+    )
+    parents: dict[Path, Path | None] = {}
+    verified: dict[Path, _ImportStep | None] = {}
     backup_error: MaintenanceError | None = None
     while queue:
-        current = queue.popleft()
-        for receipt in by_position.get(current, []):
-            try:
-                snapshot = _snapshot_before_import(receipt, backup, driver)
-            except MaintenanceError as error:
+        child, sources, count, boundary = queue.popleft()
+        source = connection if boundary is None else None
+        candidates = by_manifest.get(json.dumps(sources, sort_keys=True), [])
+        with ExitStack() as opened:
+            for receipt in candidates:
+                path = receipt.result
                 if (
-                    backup_error is None
-                    and error.code != "migration_legacy_receipt_required"
+                    receipt.after > count
+                    or (boundary is None and receipt.after != latest_count)
+                    or path in parents
                 ):
-                    backup_error = error
-                continue
-            if (
-                current == start
-                and receipt.after < history_count
-                and not _live_tail_proven(
-                    connection,
-                    receipt,
-                    snapshot.sequence if snapshot is not None else 0,
-                    history_count,
-                )
-            ):
-                continue
-            step = (receipt, snapshot)
-            if snapshot is None or snapshot.manifest is None:
+                    continue
+                if path not in verified:
+                    try:
+                        verified[path] = (
+                            receipt,
+                            _snapshot_before_import(receipt, backup, driver),
+                        )
+                    except MaintenanceError as error:
+                        verified[path] = None
+                        if (
+                            backup_error is None
+                            and error.code != "migration_legacy_receipt_required"
+                        ):
+                            backup_error = error
+                step = verified[path]
+                if step is None:
+                    continue
+                _, snapshot = step
+                if receipt.after < count:
+                    if boundary is not None and source is None:
+                        source = opened.enter_context(
+                            _read_import_snapshot(
+                                boundary.path, boundary.signature, driver
+                            )
+                        )
+                    assert source is not None
+                    if not _live_tail_proven(
+                        source, receipt, snapshot.sequence if snapshot else 0, count
+                    ):
+                        continue
+                parents[path] = child
+                if snapshot is not None and snapshot.manifest is not None:
+                    queue.append((path, snapshot.manifest, receipt.before, snapshot))
+                    continue
                 chain = [step]
-                while (parent := parents[current]) is not None:
-                    current, descendant = parent
+                while (parent := parents[path]) is not None:
+                    descendant = verified[parent]
+                    assert descendant is not None
                     chain.append(descendant)
+                    path = parent
                 return chain
-            previous_position = position(snapshot.manifest, receipt.before)
-            if previous_position not in parents:
-                parents[previous_position] = (current, step)
-                queue.append(previous_position)
     if backup_error is not None:
         raise backup_error
     raise MaintenanceError("migration_legacy_receipt_required")
@@ -891,16 +918,12 @@ class JournalMaintenanceService:
             for _receipt, snapshot in chain:
                 if snapshot is None:
                     continue
-                if _signature(snapshot.path) != snapshot.signature:
-                    raise MaintenanceError("migration_source_changed")
-                with closing(
-                    driver._connect(snapshot.path.as_uri() + "?mode=ro", uri=True)
+                with _read_import_snapshot(
+                    snapshot.path, snapshot.signature, driver
                 ) as source:
                     ProcessEventJournal._restore_unrecorded_verification(
                         connection, source
                     )
-                if _signature(snapshot.path) != snapshot.signature:
-                    raise MaintenanceError("migration_source_changed")
         set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
 
     def _backups(

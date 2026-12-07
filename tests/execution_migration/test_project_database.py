@@ -726,6 +726,62 @@ def test_previous_manifest_return_follows_verified_receipts(
     assert journal.latest_assignment_event(events, "verify", event_types) == live
 
 
+@pytest.mark.parametrize("same_manifest", [True, False])
+def test_previous_imports_preserve_an_intervening_live_event(project, same_manifest):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    archived = {
+        "event_id": "archived-pass",
+        "event_type": "task.doctor.passed",
+        "time": "2026-04-04T09:00:00Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    live = dict(
+        archived,
+        event_id="intervening-failure",
+        event_type="task.doctor.failed",
+        time="2026-04-04T10:00:00Z",
+    )
+    source = events.with_suffix(".ndjson")
+    source.write_text(json.dumps(archived) + "\n", encoding="utf-8")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    with (
+        patch.object(JournalMaintenanceService, "_restore_previous_import_order"),
+        patch(
+            "processforge_core.sqlite_storage.legacy_events_pending", return_value=False
+        ),
+    ):
+        assert importer.migrate(project, workplace, apply=True)["applied"]
+        assert journal.append(events, live)
+        if not same_manifest:
+            with source.open("a", encoding="utf-8") as incoming:
+                incoming.write(
+                    '{"event_id":"another-archive","event_type":"worker.check"}\n'
+                )
+        previous = importer.migrate(project, workplace, apply=True)
+        assert previous["applied"]
+        assert previous["imported_counts"]["events"] == int(not same_manifest)
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+
+    original = source.read_bytes()
+    restored = importer.migrate(project, workplace, apply=True)
+    assert restored["applied"] and restored["imported_counts"]["events"] == 0
+    assert source.read_bytes() == original
+    types = {archived["event_type"], live["event_type"]}
+    assert journal.get(events, archived["event_id"]) == archived
+    assert journal.get(events, live["event_id"]) == live
+    assert journal.latest_assignment_event(events, "verify", types) == live
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", types) == live
+
+
 @pytest.mark.parametrize("condition", ["with-source", "archived-source", "later-live"])
 def test_previous_import_preserves_unrecorded_verification(project, condition):
     host = released_project(project)
