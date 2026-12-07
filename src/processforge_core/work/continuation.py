@@ -20,6 +20,7 @@ from ..process_execution import (
 from . import permissions as work_permissions
 from .context import scope_allows, validate_execution_contract
 from .resources import WorkResourceError, WorkResourceService
+from .start_intent import StartIntentError
 
 if TYPE_CHECKING:
     from ..agents.process_events import ProcessEventRecorder
@@ -60,7 +61,7 @@ class ContinuationService:
             if operation not in {"create", "status", "resume", "cancel_work"}:
                 raise ContinuationError("invalid_operation")
             return getattr(self, operation)(**args)
-        except (ContinuationError, WorkResourceError) as exc:
+        except (ContinuationError, WorkResourceError, StartIntentError) as exc:
             return {
                 "schema_version": 1,
                 "kind": "pf.work.cancel"
@@ -150,6 +151,7 @@ class ContinuationService:
                     self.core,
                     check_sources=check_sources,
                     require_ready=require_ready,
+                    allow_released=not require_ready,
                 )
 
             return validate

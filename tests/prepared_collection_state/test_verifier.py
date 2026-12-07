@@ -620,7 +620,8 @@ def test_creator_retains_current_stage_validation(accepted, monkeypatch):
     fixture = accepted
     fixture["task"]["stage"] = "stage-b"
 
-    def current_semantic(*args):
+    def current_semantic(*args, replaying_receipt=False):
+        assert replaying_receipt
         saved = copy.deepcopy(fixture["document"]["input"])
         saved["stage"] = context.stage_view(fixture["capsule"], fixture["task"])
         return saved

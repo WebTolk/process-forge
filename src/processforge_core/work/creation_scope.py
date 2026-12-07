@@ -33,6 +33,7 @@ class CreationScopeService:
         from .context import ContextContractError
 
         fields = {
+            "reservation_paths",
             "allowed_files",
             "allowed_read_files",
             "forbidden_files",
@@ -172,6 +173,9 @@ class CreationScopeService:
     ) -> dict[str, Any]:
         result = copy.deepcopy(assignment)
         result.update(copy.deepcopy(intent["assignment"]))
+        from .reservation_paths import check_new_reservations
+
+        check_new_reservations(self.project_root, result)
         if "execution_mode" in intent["assignment"]:
             result["execution_mode"] = self.normalizer()(result["execution_mode"])
         if intent.get("predecessor"):
@@ -187,3 +191,58 @@ class CreationScopeService:
                 "checksum": "sha256:" + hashlib.sha256(raw).hexdigest(),
             }
         return result
+
+
+def verified_handoff(
+    project: Path,
+    metadata: dict[str, Any],
+    project_id: str,
+    capsule_path: Callable[[str], Path],
+) -> str:
+    """Recognize only the exact immutable predecessor of an explicit local handoff."""
+    import yaml
+
+    from ..prepared.input import bounded_read
+    from .context import ContextContractError, portable_path
+
+    coordination = metadata.get("coordination_requirements") or {}
+    if not isinstance(coordination, dict):
+        return ""
+    prior = coordination.get("scope_predecessor")
+    handoff = coordination.get("scope_handoff")
+    if not prior or not handoff:
+        return ""
+    try:
+        CreationScopeService.validate(
+            {
+                "schema_version": 1,
+                "assignment": {},
+                "predecessor": prior,
+                "predecessor_handoff": handoff["path"],
+            }
+        )
+        source = bounded_read(capsule_path(prior["assignment_id"]))
+        note = bounded_read(project / portable_path(handoff["path"]))
+        identity = yaml.safe_load(source.decode("utf-8-sig"))["execution_contract"][
+            "identity"
+        ]
+        if (
+            isinstance(identity, dict)
+            and "sha256:" + hashlib.sha256(source).hexdigest()
+            == prior["capsule_checksum"]
+            and "sha256:" + hashlib.sha256(note).hexdigest() == handoff["checksum"]
+            and identity.get("project_id") == project_id
+            and identity.get("run_id") == prior["run_id"]
+            and identity.get("assignment_id") == prior["assignment_id"]
+        ):
+            return prior["assignment_id"]
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        yaml.YAMLError,
+        ContextContractError,
+    ):
+        pass
+    return ""

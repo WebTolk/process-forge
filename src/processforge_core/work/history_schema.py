@@ -1,0 +1,150 @@
+"""Lossless archive of project Work documents and their ordered relationships."""
+
+from ..database import SqlSession, SqlStatement
+from .start_intent import StartIntentError
+from .start_schema import _schema
+
+HISTORY_SCHEMA = _schema(
+    "work_journal_catalog",
+    (
+        """CREATE TABLE journal_history_state(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), project_id TEXT NOT NULL
+        )""",
+        """CREATE TABLE journal_runs(
+            id TEXT PRIMARY KEY, objective TEXT NOT NULL, status TEXT NOT NULL,
+            digest TEXT NOT NULL, source BLOB NOT NULL
+        ) WITHOUT ROWID""",
+        """CREATE TABLE journal_assignments(
+            id TEXT PRIMARY KEY, run_id TEXT NOT NULL, objective TEXT NOT NULL, status TEXT NOT NULL,
+            digest TEXT NOT NULL, source BLOB NOT NULL
+        ) WITHOUT ROWID""",
+        """CREATE TABLE journal_members(
+            run_id TEXT NOT NULL REFERENCES journal_runs(id), ordinal INTEGER NOT NULL,
+            assignment_id TEXT NOT NULL, PRIMARY KEY(run_id,ordinal)
+        ) WITHOUT ROWID""",
+        "CREATE INDEX journal_run_goal ON journal_runs(objective,id)",
+        "CREATE INDEX journal_assignment_goal ON journal_assignments(objective,id)",
+        "CREATE INDEX journal_assignment_status ON journal_assignments(status,id)",
+        "CREATE INDEX journal_member_assignment ON journal_members(assignment_id,run_id,ordinal)",
+        "CREATE INDEX journal_assignment_run ON journal_assignments(run_id,id)",
+        """CREATE TABLE journal_assignment_files(
+            assignment_id TEXT PRIMARY KEY REFERENCES journal_assignments(id),
+            signature TEXT NOT NULL
+        ) WITHOUT ROWID""",
+        """CREATE TABLE journal_missing_terminal_members(
+            run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, PRIMARY KEY(run_id,assignment_id),
+            FOREIGN KEY(run_id,assignment_id) REFERENCES start_terminal_fences(run_id,assignment_id)
+                ON DELETE CASCADE
+        ) WITHOUT ROWID""",
+        """CREATE TABLE journal_provisional_files(
+            run_id TEXT NOT NULL, assignment_id TEXT NOT NULL, digest TEXT NOT NULL, file_key TEXT NOT NULL,
+            PRIMARY KEY(assignment_id,digest,file_key,run_id),
+            FOREIGN KEY(run_id,assignment_id) REFERENCES start_terminal_fences(run_id,assignment_id)
+                ON DELETE CASCADE
+        ) WITHOUT ROWID""",
+        """CREATE TRIGGER journal_retired_allocation BEFORE INSERT ON execution_attempts
+            WHEN NEW.phase='prepared' AND NEW.source_path IS NULL AND (
+                NOT EXISTS(SELECT 1 FROM journal_history_state WHERE singleton=1)
+                OR EXISTS(SELECT 1 FROM start_terminal_fences
+                          WHERE run_id=NEW.run_id AND assignment_id=NEW.task_id))
+            BEGIN SELECT RAISE(ABORT,'Work is not admitted for an attempt'); END""",
+    ),
+)
+
+
+def admission_history_ready(
+    sql: SqlSession, project_id: str, *, require_completed_import: bool = False
+) -> bool:
+    """The first import publishes its project identity in the same transaction as the documents."""
+    registered = sql.fetch_one(
+        SqlStatement(
+            "SELECT 1 FROM pf_schema_versions WHERE namespace=? AND version=? AND checksum=?",
+            (HISTORY_SCHEMA.namespace, HISTORY_SCHEMA.version, HISTORY_SCHEMA.checksum),
+        )
+    )
+    if registered is None:
+        return False
+    row = sql.fetch_one(
+        SqlStatement("SELECT project_id FROM journal_history_state WHERE singleton=1")
+    )
+    if row is None and require_completed_import:
+        raise StartIntentError("work_history_migration_required")
+    if row is not None and row["project_id"] != project_id:
+        raise StartIntentError("work_history_store_mismatch")
+    return row is not None
+
+
+def remember_missing_member(sql: SqlSession, run_id: str, assignment_id: str) -> None:
+    """Keep the ordinary execution fence even before its Assignment can supply a capsule."""
+    created = sql.execute(
+        SqlStatement(
+            """INSERT INTO start_terminal_fences(run_id,assignment_id,capsule_checksum,handoff)
+           SELECT ?,?,'',0 WHERE NOT EXISTS(SELECT 1 FROM journal_assignments WHERE id=?)
+           AND NOT EXISTS(SELECT 1 FROM start_publications WHERE assignment_id=?)
+           ON CONFLICT(run_id,assignment_id) DO NOTHING""",
+            (run_id, assignment_id, assignment_id, assignment_id),
+        )
+    )
+    if created.affected_rows == 1:
+        sql.execute(
+            SqlStatement(
+                "INSERT INTO journal_missing_terminal_members VALUES(?,?)",
+                (run_id, assignment_id),
+            )
+        )
+
+
+def missing_member_fence(sql: SqlSession, run_id: str, assignment_id: str) -> bool:
+    # Terminal publication is supported on projects that have never imported a journal.
+    return (
+        sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='journal_missing_terminal_members'"
+            )
+        )
+        is not None
+        and sql.fetch_one(
+            SqlStatement(
+                "SELECT 1 FROM journal_missing_terminal_members WHERE run_id=? AND assignment_id=?",
+                (run_id, assignment_id),
+            )
+        )
+        is not None
+    )
+
+
+def bind_missing_member(
+    sql: SqlSession, run_id: str, assignment_id: str, checksum: str
+) -> None:
+    if missing_member_fence(sql, run_id, assignment_id):
+        sql.execute(
+            SqlStatement(
+                "UPDATE start_terminal_fences SET capsule_checksum=? WHERE run_id=? AND assignment_id=? AND handoff=0",
+                (checksum, run_id, assignment_id),
+            )
+        )
+        sql.execute(
+            SqlStatement(
+                "DELETE FROM journal_missing_terminal_members WHERE run_id=? AND assignment_id=?",
+                (run_id, assignment_id),
+            )
+        )
+
+
+def stage_readmission(
+    sql: SqlSession,
+    run_id: str,
+    assignment_id: str,
+    checksum: str,
+    digest: str,
+    file_key: str,
+) -> None:
+    sql.execute(
+        SqlStatement(
+            """INSERT INTO journal_provisional_files(run_id,assignment_id,digest,file_key)
+           SELECT run_id,assignment_id,?,? FROM start_terminal_fences
+           WHERE run_id=? AND assignment_id=? AND capsule_checksum=? AND handoff=0
+            ON CONFLICT(assignment_id,digest,file_key,run_id) DO NOTHING""",
+            (digest, file_key, run_id, assignment_id, checksum),
+        )
+    )

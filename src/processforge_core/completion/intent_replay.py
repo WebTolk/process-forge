@@ -34,9 +34,16 @@ class CompletionIntentReplayService:
         final = intent["final"]
         final_assignment = copy.deepcopy(final["assignment"])
         final_run = copy.deepcopy(final["run"])
+        transition = intent.get("transition")
+        if transition is None:
+            from ..work.start_boundaries import begin_run_terminal
+
+            project = self.flow_root().parent
+            members = begin_run_terminal(
+                project, self.run_path(run_id), final_run, final_assignment
+            )
         self.atomic_yaml(self.assignment_path(assignment_id), final_assignment)
         self.atomic_yaml(self.run_path(run_id), final_run)
-        transition = intent.get("transition")
         if transition is None:
             self.atomic_text(
                 self.run_path(run_id).parent / "summary.md",
@@ -50,6 +57,14 @@ class CompletionIntentReplayService:
             self.run_path(run_id).parent / "task-index.md",
             str(final["task_index"].get("content") or ""),
         )
+        from ..work.history_catalog import flush_history
+
+        flush_history(self.flow_root().parent, self.flow_root())
+        if transition is None:
+            from ..work.start_boundaries import release_paths
+
+            for task in members:
+                release_paths(project, self.run_path(run_id), task)
         result_state = self.state(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )

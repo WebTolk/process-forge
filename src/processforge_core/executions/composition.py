@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import json
 import stat
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import TYPE_CHECKING
 
 from ..configuration import ConfigurationProvider
 from ..configuration.database import DatabaseConfig
@@ -21,12 +23,17 @@ from ..database import (
     DatabaseIdentity,
     DatabaseTarget,
     SchemaManager,
+    SqlStatement,
 )
+from ..database.contracts import SqlSession
 from ..project.configuration_inputs import ProjectConfigurationReader
 from ..project.metadata import ProjectMetadataReader
-from .model import ExecutionError
+from .model import ExecutionError, ExecutionRecord
 from .schema import EXECUTION_SCHEMA
 from .sqlite_repository import SQLiteExecutionRepository
+
+if TYPE_CHECKING:
+    from ..work.start_store import StartStore
 
 
 def _pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -75,6 +82,129 @@ class ExecutionStorage:
 
     authority: str
     repository: SQLiteExecutionRepository | None = None
+
+
+class _WorkAllocationDatabase(Database):
+    """Keep publication and attempt allocation in the same writer as the pinned execution adapter."""
+
+    def __init__(
+        self, store: StartStore, run_id: str, task_id: str, generation: int
+    ) -> None:
+        database = store.database
+        super().__init__(
+            database.driver, database.target, timeout_ms=database.timeout_ms
+        )
+        self._store = store
+        self._run_id = run_id
+        self._task_id = task_id
+        self._generation = generation
+
+    @contextmanager
+    def transaction(self, *, deadline: float | None = None) -> Iterator[SqlSession]:
+        from ..work.history_catalog import WorkHistoryCatalog
+        from ..work.start_intent import StartIntentError
+
+        store = self._store
+        reason = ""
+        allocation_error: Exception | None = None
+        with (
+            ExitStack() as locks,
+            store.database.transaction(deadline=deadline) as session,
+        ):
+            storage = SQLiteExecutionRepository(store.database, store.project_id)
+            state = storage._writable(session, self._generation)
+            if state["active_coverage"] == "complete":
+                try:
+                    catalog = WorkHistoryCatalog(store.database, store.flow)
+                    reason = catalog.observe_execution_sources(
+                        session, locks, self._run_id, self._task_id
+                    )
+                    if not reason:
+                        store.admit_allocation(session, self._run_id, self._task_id)
+                except (ExecutionError, StartIntentError) as error:
+                    reason = error.code
+            if not reason:
+                try:
+                    with session.savepoint():
+                        yield session
+                except Exception as error:
+                    allocation_error = error
+        # A refused attempt can roll back its own writes while retiring another owner.
+        if allocation_error is not None:
+            raise allocation_error
+        if reason:
+            raise ExecutionError(reason)
+
+
+class _ProjectExecutionRepository(SQLiteExecutionRepository):
+    """Check project write reservations when an attempt first becomes current."""
+
+    def __init__(
+        self, database: Database, project_id: str, project: Path, flow: Path
+    ) -> None:
+        super().__init__(database, project_id)
+        self._project = project
+        self._flow = flow
+
+    def allocate_attempt(
+        self, run_id: str, task_id: str, payload_json: str, *, generation: int
+    ) -> ExecutionRecord:
+        from ..work.start_store import StartStore
+
+        store = StartStore(self.database, self._project, self._flow, self.project_id)
+        database = _WorkAllocationDatabase(store, run_id, task_id, generation)
+        return SQLiteExecutionRepository(database, self.project_id).allocate_attempt(
+            run_id, task_id, payload_json, generation=generation
+        )
+
+    def _save(self, session: SqlSession, record: ExecutionRecord) -> ExecutionRecord:
+        if record.phase == "starting":
+            from ..work.start_store import StartStore
+
+            key = record.key
+            current = session.fetch_one(
+                SqlStatement(
+                    "SELECT 1 FROM execution_current WHERE project_id=? AND run_id=? AND task_id=? AND attempt=?",
+                    (key.project_id, key.run_id, key.task_id, key.attempt),
+                )
+            )
+            if current is None:
+                StartStore(
+                    self.database, self._project, self._flow, self.project_id
+                ).admit_execution(session, key.run_id, key.task_id)
+        return super()._save(session, record)
+
+
+def restore_collected_manual(
+    repository: SQLiteExecutionRepository, expected: ExecutionRecord
+) -> ExecutionRecord:
+    """Restore a legacy projection after its original completion proof was verified."""
+    from .projection import canonical_json, compatibility_payload
+
+    with repository.database.transaction() as session:
+        repository._writable(session, expected.generation)
+        record = repository._cas(
+            session, expected.key, expected.revision, expected.generation
+        )
+        payload = compatibility_payload(record.payload_json, record.key)
+        if (
+            record.phase != "prepared"
+            or record.launch_token is not None
+            or record.process is not None
+            or record.collection != "failed"
+            or payload["status"] != "failed"
+        ):
+            raise ExecutionError("execution_activity_unknown")
+        payload.update(status="manual_required", failure_reason=None)
+        return repository._save(
+            session,
+            replace(
+                record,
+                collection="collected",
+                revision=record.revision + 1,
+                payload_json=canonical_json(payload),
+            ),
+        )
 
 
 def _execution_profile(config: DatabaseConfig | None) -> tuple[str, str, int]:
@@ -197,7 +327,8 @@ def select_execution_storage(
         ):
             raise ExecutionError("execution_storage_not_ready")
         return ExecutionStorage("legacy")
-    repository = SQLiteExecutionRepository(database, project_id)
+
+    repository = _ProjectExecutionRepository(database, project_id, project_root, flow)
     # A deadline-bounded guard calls current directly: it validates namespace,
     # singleton and current rows in one SQL snapshot, without redundant inspect.
     if deadline is None:

@@ -169,6 +169,38 @@ class _SQLiteSession:
     def _row(self, cursor: sqlite3.Cursor, row: tuple) -> SqlRow:
         return SqlRow(tuple(item[0] for item in cursor.description or ()), tuple(row))
 
+    def _savepoint_control(
+        self, action: Literal["SAVEPOINT", "ROLLBACK TO", "RELEASE"]
+    ) -> None:
+        self._check()
+        self._connection.set_authorizer(None)
+        try:
+            statement = {
+                "SAVEPOINT": "SAVEPOINT pf_operation",
+                "ROLLBACK TO": "ROLLBACK TO pf_operation",
+                "RELEASE": "RELEASE pf_operation",
+            }[action]
+            self._connection.execute(statement).close()
+        except sqlite3.Error as error:
+            # The outer writer cannot commit if the nested rollback or release failed.
+            self._active = False
+            raise _failure(error, self._deadline) from None
+        finally:
+            self._connection.set_authorizer(_authorize)
+
+    @contextmanager
+    def savepoint(self) -> Iterator[None]:
+        """Roll back only the enclosed writes while the outer writer retains its lock."""
+        self._savepoint_control("SAVEPOINT")
+        try:
+            yield
+        except BaseException:
+            self._savepoint_control("ROLLBACK TO")
+            raise
+        finally:
+            if self._active:
+                self._savepoint_control("RELEASE")
+
     @contextmanager
     def _cursor(self) -> Iterator[sqlite3.Cursor]:
         self._check()

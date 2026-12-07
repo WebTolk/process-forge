@@ -339,6 +339,22 @@ def _finish_metadata(src, dst, kind):
 def consolidate(
     host: StorageMigrationHost, operation: Literal["inspect", "apply", "resume"]
 ) -> dict[str, Any]:
+    result = _consolidate_journals(host, operation)
+    context = host.context
+    if (
+        operation != "inspect"
+        and result["state"] == "ready"
+        and context.project_root is not None
+    ):
+        from ..work.start_maintenance import upgrade_project_history
+
+        upgrade_project_history(context.project_root, context.workplace_root)
+    return result
+
+
+def _consolidate_journals(
+    host: StorageMigrationHost, operation: Literal["inspect", "apply", "resume"]
+) -> dict[str, Any]:
     context = host.context
     chosen = [t for t in validate_storage_context(context) if t.scope == "project"]
     main = next((t for t in chosen if t.kind == "main"), None)

@@ -20,6 +20,8 @@ class WorkDocumentPublisher:
 
     def write_text(self, path: Path, content: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with atomic_staging(path) as temporary:
+        from .history_changes import track_history_write
+
+        with track_history_write(path), atomic_staging(path) as temporary:
             temporary.write_text(content, encoding="utf-8")
             temporary.replace(path)

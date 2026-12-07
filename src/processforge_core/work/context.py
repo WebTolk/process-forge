@@ -25,6 +25,7 @@ from ..configuration.parameters import ParameterMergePolicy
 from ..project.capability_registry import CapabilityRegistryReader
 from ..project.readiness import ProjectContextReadinessPolicy
 from .context_documents import ContextContractInputs
+from .permissions import ARTIFACT_ROOT
 
 CONTRACT_VERSION = 1
 SOURCE_LIMITS = {
@@ -124,6 +125,47 @@ def _portable_values(value: Any, *, path_ref: bool = False, depth: int = 0) -> N
         raise ContextContractError("private_path_forbidden")
 
 
+def effective_mode(mode: dict[str, Any]) -> dict[str, Any]:
+    mode = {
+        "kind": "read_only",
+        "code_changes_allowed": False,
+        "artifact_changes_allowed": True,
+        "requires_review": True,
+        **mode,
+    }
+    if not isinstance(mode["kind"], str) or mode["kind"] not in EXECUTION_MODES:
+        raise ContextContractError("execution_mode_invalid")
+    for key in ("code_changes_allowed", "artifact_changes_allowed", "requires_review"):
+        if type(mode[key]) is not bool:
+            raise ContextContractError("assignment_contract_invalid")
+    if mode["kind"] in ANALYSIS_MODES:
+        mode["code_changes_allowed"] = False
+    return mode
+
+
+def effective_actions(
+    metadata: dict[str, Any], mode: dict[str, Any], has_grants: bool
+) -> tuple[list[str], list[str]]:
+    actions = (
+        _strings(metadata.get("allowed_actions"))
+        if "allowed_actions" in metadata
+        else ["read"]
+    )
+    if "allowed_actions" not in metadata:
+        if has_grants and mode["artifact_changes_allowed"]:
+            actions.append("write_artifact")
+        if has_grants and mode["code_changes_allowed"]:
+            actions.append("write_product")
+    denies = _strings(metadata.get("forbidden_actions"))
+    if not mode["code_changes_allowed"]:
+        denies.append("write_product")
+    if not mode["artifact_changes_allowed"]:
+        denies.append("write_artifact")
+    denies = sorted(set(denies))
+    actions = sorted(set(actions) - set(denies))
+    return actions, denies
+
+
 def normalized_assignment_contract(
     project_root: Path, assignment: Path, metadata: dict[str, Any], core: Any
 ) -> dict[str, Any]:
@@ -191,41 +233,11 @@ def normalized_assignment_contract(
     )
     read = _strings(metadata.get("allowed_read_files"), paths=True, glob=True)
     forbidden = _strings(metadata.get("forbidden_files"), paths=True, glob=True)
-    mode = core.normalize_execution_mode(metadata.get("execution_mode"))
-    mode = {
-        "kind": "read_only",
-        "code_changes_allowed": False,
-        "artifact_changes_allowed": True,
-        "requires_review": True,
-        **mode,
-    }
-    if not isinstance(mode["kind"], str) or mode["kind"] not in EXECUTION_MODES:
-        raise ContextContractError("execution_mode_invalid")
-    for key in ("code_changes_allowed", "artifact_changes_allowed", "requires_review"):
-        if type(mode[key]) is not bool:
-            raise ContextContractError("assignment_contract_invalid")
-    if mode["kind"] in ANALYSIS_MODES:
-        mode["code_changes_allowed"] = False
+    mode = effective_mode(core.normalize_execution_mode(metadata.get("execution_mode")))
     ownership = core.normalize_ownership(metadata, allowed)
     for key in ("owned_files", "owned_globs"):
         ownership[key] = _strings(ownership.get(key), paths=True, glob=True)
-    actions = (
-        _strings(metadata.get("allowed_actions"))
-        if "allowed_actions" in metadata
-        else ["read"]
-    )
-    if "allowed_actions" not in metadata:
-        if allowed and mode["artifact_changes_allowed"]:
-            actions.append("write_artifact")
-        if allowed and mode["code_changes_allowed"]:
-            actions.append("write_product")
-    denies = _strings(metadata.get("forbidden_actions"))
-    if not mode["code_changes_allowed"]:
-        denies.append("write_product")
-    if not mode["artifact_changes_allowed"]:
-        denies.append("write_artifact")
-    denies = sorted(set(denies))
-    actions = sorted(set(actions) - set(denies))
+    actions, denies = effective_actions(metadata, mode, bool(allowed))
     sources = sorted(
         set(
             _strings(metadata.get("required_sources"), paths=True)
@@ -392,6 +404,19 @@ def assignment_intent(
             intent["egress_predecessor"] = validated["predecessor"]
     elif "egress_predecessor" in metadata:
         raise ContextContractError("egress_contract_required")
+    if "reservation_paths" in metadata:
+        from .reservation_paths import RESERVATION_PATHS_VERSION, explicit_paths
+
+        if "reservation_paths_version" in metadata:
+            if (
+                type(metadata["reservation_paths_version"]) is not int
+                or metadata["reservation_paths_version"] != RESERVATION_PATHS_VERSION
+            ):
+                raise ContextContractError("reservation_path_invalid")
+            intent["reservation_paths_version"] = RESERVATION_PATHS_VERSION
+        intent["reservation_paths_checksum"] = fingerprint(
+            explicit_paths(project_root, metadata)
+        )
     _portable_values(intent)
     return intent
 
@@ -411,7 +436,7 @@ def scope_allows(scope: dict[str, Any], path: str, action: str) -> bool:
         if action == "read"
         else scope.get("allowed_files", [])
     )
-    if action == "write_artifact" and not path.startswith(".pf/artifacts/"):
+    if action == "write_artifact" and not path.startswith(ARTIFACT_ROOT):
         return False
     return any(fnmatch.fnmatchcase(path, item) for item in patterns)
 
@@ -831,6 +856,7 @@ def validate_execution_contract(
     *,
     check_sources: bool = True,
     require_ready: bool = False,
+    allow_released: bool = False,
 ) -> dict[str, Any]:
     contract = capsule.get("execution_contract")
     if not isinstance(contract, dict):
@@ -932,17 +958,24 @@ def validate_execution_contract(
             or identity["context_id"] != capsule.get("capsule", {}).get("id")
         ):
             raise ContextContractError("work_context_mismatch")
+        pending_start = ""
         if identity["kind"] == "work":
             run = _assignment_run(project, metadata, core)
             if not _run_matches(run, metadata):
                 raise ContextContractError("work_identity_mismatch")
-            from .start_intent import pending_reason
+            from .start_boundaries import check_publication
 
-            pending_start = pending_reason(
+            pending_start = check_publication(
+                project,
                 core.locate_flow_root(project) / "runs" / str(run["id"]) / "run.yaml",
                 core.project_id(project),
+                metadata,
+                executing=require_ready and not allow_released,
+                allow_released=allow_released,
             )
-            if pending_start:
+            if pending_start and (
+                require_ready or pending_start != "work_terminal_release_pending"
+            ):
                 raise ContextContractError(pending_start)
             run_pin = run.get("process_execution") or {}
             if run_pin and contract["process"] != {
@@ -1042,6 +1075,10 @@ def validate_execution_contract(
             ]
             if missing:
                 raise ContextContractError("capability_missing", capabilities=missing)
+        # A terminal replay may consume its own fence only after the entire
+        # immutable contract has passed validation.
+        if pending_start:
+            raise ContextContractError(pending_start)
         return {
             "status": "valid",
             "contract_version": contract["contract_version"],

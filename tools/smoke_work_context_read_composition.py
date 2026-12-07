@@ -259,8 +259,15 @@ class CapsuleTests(unittest.TestCase):
         with patch('processforge_core.work.context.validate_execution_contract', return_value={'status': 'valid'}) as validator:
             result = self.validate()
             self.assertEqual(result['stage_view']['id'], 'read')
-            validator.assert_called_once_with(self.root, self.flow / 'assignments/a.yaml', self.assignment,
-                                               {'execution_contract': {}, 'future': [1]}, validator.call_args.args[4], check_sources=False)
+            validator.assert_called_once_with(
+                self.root,
+                self.flow / "assignments/a.yaml",
+                self.assignment,
+                {"execution_contract": {}, "future": [1]},
+                validator.call_args.args[4],
+                check_sources=False,
+                allow_released=False,
+            )
             self.assertIsInstance(validator.call_args.args[4], ContextContractInputs)
         self.assignment['process_execution']['assignment_capsule_checksum'] = 'sha256:' + '0' * 64
         with patch('processforge_core.work.context.validate_execution_contract', side_effect=AssertionError('checksum first')):

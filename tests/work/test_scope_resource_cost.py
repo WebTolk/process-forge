@@ -84,3 +84,22 @@ def test_future_overlap_is_reported_without_claiming_an_existing_file(
         True,
         "possible_glob_overlap",
     )
+
+
+def test_native_reservations_cover_portable_unicode_glob_witnesses(tmp_path):
+    matcher = ScopeConflictService(tmp_path, project_reservations=True)
+    for name in ["İ", "i\u0307", "Σ", "ς", "ΟΣ", "ß", "ẞ", "K", "𐐀"]:
+        filename = f"src/{name}.py"
+        for pattern in [
+            "src/?.py",
+            "src/??.py",
+            "src/[!A].py",
+            "src/[Σİ].py",
+            "src/*ς.py",
+            filename,
+        ]:
+            if fnmatch.fnmatchcase(filename, pattern):
+                assert matcher.overlap(filename, pattern)[0], (filename, pattern)
+                assert matcher.overlap(pattern, filename)[0], (pattern, filename)
+    assert not matcher.overlap("src/?.py", "src/i\u0307.py")[0]
+    assert not matcher.overlap("src/İ.py", "src/i\u0307.py")[0]

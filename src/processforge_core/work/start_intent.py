@@ -33,6 +33,18 @@ def fingerprint(value: Any) -> str:
     )
 
 
+def storage_owner(assignment: dict[str, Any]) -> dict[str, str]:
+    return {
+        "profile": "project_main",
+        "run_id": str(assignment.get("run_id") or ""),
+        "assignment_id": str(assignment.get("id") or ""),
+    }
+
+
+def owns_publication(assignment: dict[str, Any]) -> bool:
+    return assignment.get("start_storage") == storage_owner(assignment)
+
+
 def intent_path(run_path: Path) -> Path:
     return run_path.parent / "start-intent.json"
 

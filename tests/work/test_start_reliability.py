@@ -365,12 +365,12 @@ def test_real_work_retry_and_direct_worker_guard():
         ):
             with pytest.raises(OSError, match="projection interrupted"):
                 service.start(objective="Recover direct worker publication")
-        paths = list((project / ".pf/runs").glob("*/start-intent.json"))
-        intent = next(
-            read_record(path)
-            for path in paths
-            if read_record(path)["objective"] == "Recover direct worker publication"
+        from processforge_core.work.start_store import StartStore
+
+        intent = StartStore.open(project, workplace).pending(
+            "Recover direct worker publication"
         )
+        assert intent is not None
         run, assignment = intent["run"], intent["assignment"]
         capsule_path = core.assignment_capsule_path(project, assignment["id"])
         capsule_bytes = capsule_path.read_bytes()
@@ -797,7 +797,9 @@ def test_workspace_access_changed_pending_retry_cannot_widen_capsule():
         ):
             with pytest.raises(OSError, match="resource publication interrupted"):
                 service.start(objective=objective, scope_intent=declaration)
-        pending = find_pending(project / ".pf", objective, core.project_id(project))
+        from processforge_core.work.start_store import StartStore
+
+        pending = StartStore.open(project, workplace).pending(objective)
         assert pending is not None
         capsule = core.assignment_capsule_path(project, pending["assignment"]["id"])
         before = capsule.read_bytes()
@@ -924,3 +926,89 @@ def test_sql_reservation_wait_does_not_hold_workplace_admission(
     assert not errors
     assert result[0]["action"] == "created_new"
     assert len(case.event_ids()) == 5004
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "run.yaml",
+        "task.yaml",
+        "plan.md",
+        "task-index.md",
+        "process-execution-state.json",
+        "receipt",
+    ],
+)
+def test_sql_start_recovers_after_each_document_and_receipt(case, monkeypatch, target):
+    from processforge_core.database import (
+        Database,
+        DatabaseIdentity,
+        DatabaseTarget,
+        SchemaManager,
+        SQLiteDriver,
+        SqlStatement,
+    )
+    from processforge_core.executions.schema import EXECUTION_SCHEMA
+    from processforge_core.work.start_store import StartStore
+
+    db = Database(
+        SQLiteDriver(),
+        DatabaseTarget(
+            case.flow / "project.db", DatabaseIdentity("a" * 32, "project", "fixture")
+        ),
+    )
+    SchemaManager().initialize(db, (EXECUTION_SCHEMA,))
+    with db.transaction() as session:
+        session.execute(
+            SqlStatement(
+                "INSERT INTO execution_state VALUES(1,'fixture',1,'sql','ready','complete',0,1,NULL,NULL)"
+            )
+        )
+    store = StartStore(db, case.root, case.flow, "fixture")
+    store.initialize()
+    case.assignment["allowed_files"] = ["src/file.py"]
+    service = case.service()
+    case.fail_target, case.fail_when = target, "after"
+    original_finish = StartStore.finish
+    if target == "receipt":
+
+        def fail_receipt(self, intent):
+            raise OSError("injected SQL receipt failure")
+
+        monkeypatch.setattr(StartStore, "finish", fail_receipt)
+    with pytest.raises(OSError):
+        service.publish(
+            run_id="run",
+            assignment_id="task",
+            run=case.run,
+            assignment=case.assignment,
+            stage_id="prepare",
+            objective=case.run["objective"],
+            stages=[{"id": "prepare"}],
+            stage_override="",
+            session_id="",
+            project_id="fixture",
+            capsule_text=case.capsule_text,
+            request={},
+            admission=case.admission,
+            store=store,
+        )
+    monkeypatch.setattr(StartStore, "finish", original_finish)
+    pending = store.pending(case.run["objective"])
+    assert pending is not None
+    with db.read() as sql:
+        row = sql.fetch_one(
+            SqlStatement(
+                "SELECT count(*) FROM start_declared_paths p JOIN start_publications s ON s.run_id=p.run_id WHERE s.released=0"
+            )
+        )
+        assert row is not None and row[0] == 1
+        row = sql.fetch_one(SqlStatement("SELECT code FROM start_failures"))
+        assert row is not None and row[0] == "OSError"
+    result = service.replay(
+        pending, session_id="", admission=case.admission, store=store
+    )
+    assert (result["run_id"], result["assignment_id"]) == ("run", "task")
+    assert len(set(case.event_ids())) == 4
+    assert store.pending(case.run["objective"]) is None
+    assert not case.run_path.with_name("start-intent.json").exists()

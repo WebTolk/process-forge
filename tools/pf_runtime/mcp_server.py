@@ -428,14 +428,17 @@ def _tool_result(
         )
     if name == "pf.context":
         bound_project = resolve_garage_project()
-        from processforge_core.composition import build_work_metadata_read_pass
+        from processforge_core.composition import project_work_read_pass
 
-        work_metadata = build_work_metadata_read_pass(bound_project)
-        service = build_project_context_service(
-            bound_project, workplace, core, work_metadata=lambda: work_metadata
-        )
-        context = service.context(session_id=supplied_session)
-        snapshot = service.snapshot()
+        with project_work_read_pass(bound_project) as work_metadata:
+            service = build_project_context_service(
+                bound_project, workplace, core, work_metadata=lambda: work_metadata
+            )
+            context = service.context(session_id=supplied_session)
+            snapshot = service.snapshot()
+            current_work = build_process_execution_service(
+                bound_project, workplace, core, work_metadata=lambda: work_metadata
+            ).state(session_id=supplied_session)
         knowledge = snapshot.get("knowledge_resources")
         if not isinstance(knowledge, dict):
             knowledge = {}
@@ -446,9 +449,6 @@ def _tool_result(
         if not isinstance(context_work, dict):
             context_work = {}
         active_work = context_work.get("active_work", [])
-        current_work = build_process_execution_service(
-            bound_project, workplace, core, work_metadata=lambda: work_metadata
-        ).state(session_id=supplied_session)
         # Keep the MCP bootstrap response bounded. Full assignment objectives
         # can be large and are already available through the governed capsule.
         payload = {
@@ -757,6 +757,7 @@ def scope_intent_tool_schema() -> dict[str, Any]:
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "reservation_paths": string_array,
                     "allowed_files": string_array,
                     "allowed_read_files": string_array,
                     "workspace_access": {
