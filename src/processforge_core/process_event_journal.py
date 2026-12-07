@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,29 @@ def _legacy_event_time(value: object) -> str:
         return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
     except (ValueError, OverflowError):
         return ""
+
+
+def _advance_verification_revision(
+    connection: sqlite3.Connection, sequence: int = 0
+) -> None:
+    current = int(metadata(connection, "verification_revision", domain="events") or 0)
+    set_metadata(
+        connection,
+        "verification_revision",
+        str(max(sequence, current + 1)),
+        domain="events",
+    )
+
+
+def _save_legacy_event_time(
+    connection: sqlite3.Connection, sequence: int, normalized_time: str
+) -> None:
+    set_metadata(
+        connection,
+        f"{_LEGACY_ADMISSION_TIME}{sequence}",
+        normalized_time,
+        domain="events",
+    )
 
 
 def _pending_record(encoded: str) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
@@ -296,12 +320,7 @@ class ProcessEventJournal:
         legacy_time = ""
         if migrating:
             legacy_time = _legacy_event_time(event.get("time"))
-            set_metadata(
-                connection,
-                f"{_LEGACY_ADMISSION_TIME}{sequence}",
-                legacy_time,
-                domain="events",
-            )
+            _save_legacy_event_time(connection, sequence, legacy_time)
         if "verification_fingerprint" in data:
             updated = connection.execute(
                 "INSERT INTO verification_state VALUES (?, ?, ?, ?, ?) "
@@ -321,9 +340,7 @@ class ProcessEventJournal:
                 ),
             )
             if updated.rowcount:
-                set_metadata(
-                    connection, "verification_revision", str(sequence), domain="events"
-                )
+                _advance_verification_revision(connection, sequence)
         if queue_dispatch:
             pending = (
                 encoded
@@ -335,6 +352,22 @@ class ProcessEventJournal:
                 (event_id, sequence, pending),
             )
         return True
+
+    @staticmethod
+    def _restore_legacy_admission_times(
+        connection: sqlite3.Connection, spans: list[tuple[int, int]]
+    ) -> None:
+        """Recover provenance for rows counted by completed older imports."""
+        for before, after in spans:
+            for sequence, event_time in connection.execute(
+                "SELECT seq, time FROM events ORDER BY seq LIMIT ? OFFSET ?",
+                (after - before, before),
+            ):
+                _save_legacy_event_time(
+                    connection, sequence, _legacy_event_time(event_time)
+                )
+        if spans:
+            _advance_verification_revision(connection)
 
     def pending_dispatch(
         self, path: Path, *, event_id: str | None = None, limit: int = 100

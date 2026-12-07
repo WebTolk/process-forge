@@ -118,6 +118,19 @@ def _layout(tmp_path: Path, *, damage: bytes = b"", duplicates: bool = False) ->
     return _Files(project, workplace, events, raw)
 
 
+def test_read_verified_legacy_event_by_relative_path(tmp_path, monkeypatch):
+    files = _layout(tmp_path)
+    result = JournalMaintenanceService().migrate(
+        files.project, files.workplace, apply=True
+    )
+    assert result["applied"]
+    journal = ProcessEventJournal()
+    expected = journal.get(files.event_db, "event-1")
+    assert expected is not None
+    monkeypatch.chdir(files.event_db.parent)
+    assert journal.get(Path(files.event_db.name), "event-1") == expected
+
+
 @pytest.mark.parametrize("first", ["caf\u00e9", "cafe\u0301"])
 def test_nfc_equivalent_raw_payloads_import_once_and_replay(
     tmp_path: Path, first: str

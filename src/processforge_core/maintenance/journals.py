@@ -118,6 +118,66 @@ def _evidence(directory: Path | None, name: str, report: JsonObject) -> None:
     )
 
 
+def _previous_import_spans(
+    roots: set[Path], destinations: set[Path], manifest: object, history_count: int
+) -> list[tuple[int, int]]:
+    spans: set[tuple[int, int]] = set()
+    anchored_count: int | None = None
+    for root in sorted(roots):
+        _safe_path(root)
+        for path in root.glob("operation-*/result.json"):
+            _safe_path(path)
+            try:
+                result = json.loads(path.read_bytes())
+            except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if (
+                not isinstance(result, dict)
+                or result.get("applied") is not True
+                or result.get("status") != "ready"
+                or result.get("migration_state") != "ready"
+            ):
+                continue
+            backups = result.get("backups")
+            if not isinstance(backups, list) or not any(
+                isinstance(backup, dict)
+                and backup.get("kind") in {"events", "project_main"}
+                and backup.get("status") in {"missing", "verified"}
+                and isinstance(backup.get("database"), str)
+                and Path(backup["database"]) in destinations
+                for backup in backups
+            ):
+                continue
+            verification = result.get("verification")
+            before_counts = result.get("before_counts")
+            imported_counts = result.get("imported_counts")
+            if (
+                not isinstance(verification, dict)
+                or verification.get("source_hashes") != "verified"
+                or not isinstance(before_counts, dict)
+                or not isinstance(imported_counts, dict)
+            ):
+                continue
+            before = before_counts.get("events")
+            imported = imported_counts.get("events")
+            if (
+                type(before) is not int
+                or type(imported) is not int
+                or before < 0
+                or imported < 0
+                or before + imported > history_count
+            ):
+                continue
+            after = before + imported
+            if result.get("sources") == manifest:
+                anchored_count = max(anchored_count or 0, after)
+            if imported:
+                spans.add((before, after))
+    if anchored_count is None:
+        return []
+    return sorted(span for span in spans if span[1] <= anchored_count)
+
+
 def _failure_code(error: BaseException) -> str:
     if isinstance(error, (MaintenanceError, DatabaseError)):
         return error.code
@@ -334,6 +394,7 @@ class JournalMaintenanceService:
                 _evidence(operation, "result", report)
                 return report
 
+            self._check_bound_destinations(events, raw, event_path, raw_path, physical)
             destinations = self._backups(
                 physical[event_path], physical[raw_path], operation, report
             )
@@ -362,6 +423,11 @@ class JournalMaintenanceService:
                             "importing",
                             domain="events" if owner is events else "raw",
                         )
+                        if owner is events:
+                            assert operation is not None
+                            self._restore_previous_import_order(
+                                connection, flow, operation.parent, path, physical[path]
+                            )
             report["migration_state"] = "importing"
             before = self._statistics(events, raw, event_path, raw_path)
             report["before_counts"] = before
@@ -539,6 +605,75 @@ class JournalMaintenanceService:
             self._counts(report, skip_invalid)
             _evidence(operation, "failure", report)
             raise
+
+    def _check_bound_destinations(
+        self,
+        events: ProcessEventJournal,
+        raw: RawHookJournal,
+        event_path: Path,
+        raw_path: Path,
+        physical: dict[Path, Path],
+    ) -> None:
+        if self.storage_host is None:
+            return
+        from ..project_journals import creation_journal_id
+        from .storage_migration import _slot, storage_owner_root
+
+        context = self.storage_host.context
+        for owner, path in ((events, event_path), (raw, raw_path)):
+            targets = [target for target in context.targets if target.target == path]
+            if len(targets) != 1 or targets[0].scope != "project":
+                raise MaintenanceError("storage_target_invalid")
+            target = targets[0]
+            if physical[path] == path:
+                expected = creation_journal_id(context, target)
+                slot = _slot(storage_owner_root(context, target), target)
+                if expected is not None and slot is not None:
+                    if slot["store_id"] != expected:
+                        raise MaintenanceError("storage_identity_conflict")
+                    if slot["state"] == "pending":
+                        # The initializer checks this binding when resuming publication.
+                        continue
+                if slot is None and expected is None:
+                    continue
+            if physical[path].is_file():
+                with owner.connection(
+                    path,
+                    migrating=True,
+                    driver=owner.driver,
+                    storage_host=self.storage_host,
+                ):
+                    pass
+
+    @staticmethod
+    def _restore_previous_import_order(
+        connection: sqlite3.Connection,
+        flow: Path,
+        evidence_root: Path,
+        event_path: Path,
+        physical_path: Path,
+    ) -> None:
+        key = "legacy_admission_time.receipts_checked"
+        if metadata(connection, key, domain="events") == "1":
+            return
+        old_manifest = metadata(connection, "legacy_source_manifest", domain="events")
+        if old_manifest is not None:
+            # An older successful import appended recorded rows while its barrier
+            # was active. Its starting count and inserted count identify the range.
+            try:
+                manifest = json.loads(old_manifest)
+            except json.JSONDecodeError as error:
+                raise MaintenanceError("migration_source_manifest_invalid") from error
+            if not isinstance(manifest, list):
+                raise MaintenanceError("migration_source_manifest_invalid")
+            spans = _previous_import_spans(
+                {flow / "runtime/journal-maintenance", evidence_root},
+                {event_path, physical_path},
+                manifest,
+                int(metadata(connection, "history_count", domain="events") or 0),
+            )
+            ProcessEventJournal._restore_legacy_admission_times(connection, spans)
+        set_metadata(connection, key, "1", domain="events")
 
     def _backups(
         self,

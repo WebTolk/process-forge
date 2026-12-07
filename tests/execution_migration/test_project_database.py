@@ -444,6 +444,63 @@ def test_current_verification_uses_admission_order_after_clock_moves_back(
     )
 
 
+def test_import_recovers_provenance_from_previous_verification_import(project):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    passed = {
+        "event_id": "previous-import",
+        "event_type": "task.doctor.passed",
+        "time": "2026-04-04T09:00:00Z",
+        "assignment": {"id": "historical"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    live = dict(
+        passed,
+        event_id="live",
+        assignment={"id": "active"},
+        time="2026-04-04T08:00:00Z",
+    )
+    assert journal.append(events, live)
+    source = events.with_suffix(".ndjson")
+    old_history = "".join(json.dumps(event) + "\n" for event in (live, passed))
+    source.write_text(old_history, encoding="utf-8")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    old_result = importer.migrate(project, workplace, apply=True)
+    assert old_result["applied"] and old_result["imported_counts"]["events"] == 1
+    # Older versions recorded the migration receipt without admission provenance.
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+    failed = dict(
+        passed,
+        event_id="historical-failure",
+        event_type="task.doctor.failed",
+        time="2026-04-04T10:00:00Z",
+    )
+    active_archive = dict(
+        failed, event_id="active-archive", assignment=live["assignment"]
+    )
+    source.write_text(
+        old_history
+        + "".join(json.dumps(event) + "\n" for event in (failed, active_archive)),
+        encoding="utf-8",
+    )
+    original = source.read_bytes()
+    result = importer.migrate(project, workplace, apply=True)
+    assert result["applied"] and result["imported_counts"]["events"] == 2
+    assert source.read_bytes() == original
+    event_types = {passed["event_type"], failed["event_type"]}
+    assert journal.latest_assignment_event(events, "historical", event_types) == failed
+    assert journal.latest_assignment_event(events, "active", event_types) == live
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "historical", event_types) == failed
+    assert journal.latest_assignment_event(events, "active", event_types) == live
+
+
 @pytest.mark.parametrize("already_switched", [False, True])
 def test_read_and_inspect_reject_same_signature_with_changed_event_file(
     project, already_switched
@@ -493,7 +550,7 @@ def test_consolidation_checks_both_pinned_journal_identities(project, kind):
     with closing(sqlite3.connect(main)) as database, database:
         database.execute(
             "UPDATE project_journal_domains SET store_id=? WHERE kind=?",
-            (str(uuid4()), kind),
+            (uuid4().hex, kind),
         )
     for action in ("inspect", "apply"):
         with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
@@ -506,11 +563,62 @@ def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(p
     host = released_project(project)
     receipt = fresh._receipt(project)
     expected = next(item for item in receipt["domains"] if item["kind"] == "events")
-    expected["store_id"] = str(uuid4())
+    expected["store_id"] = uuid4().hex
     (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
     with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
         migration.consolidate(host, "apply")
     assert not (project / ".pf/maintenance/project-database-v1/plan.json").exists()
+
+
+@pytest.mark.parametrize("kind", ["events", "raw"])
+def test_public_import_checks_both_creation_ids_before_recording_barriers(
+    project, kind
+):
+    host = released_project(project)
+    receipt = fresh._receipt(project)
+    next(item for item in receipt["domains"] if item["kind"] == kind)["store_id"] = (
+        uuid4().hex
+    )
+    (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
+    events = target_for(host, "events").target
+    raw = target_for(host, "raw").target
+    source = events.with_suffix(".ndjson")
+    original = b'{"event_id":"must-not-import"}\n'
+    source.write_bytes(original)
+    workplace = project.parent / "legacy-inputs"
+    workplace.mkdir()
+    source_tree = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "bin/pf.py",
+            "journal-maintenance",
+            "import",
+            "--json",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--apply",
+        ],
+        cwd=source_tree,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    report = json.loads(result.stdout)
+    assert report["error"] == "storage_identity_conflict"
+    assert source.read_bytes() == original
+    for path, table, count in ((events, "events", 260), (raw, "raw_events", 1)):
+        with closing(sqlite3.connect(path)) as database:
+            assert database.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (
+                count,
+            )
+            assert database.execute(
+                "SELECT value FROM journal_metadata WHERE key='migration_state'"
+            ).fetchone() == ("ready",)
 
 
 @pytest.mark.parametrize(

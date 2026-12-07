@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager, nullcontext
@@ -105,11 +106,12 @@ def legacy_events_pending(
         raise MaintenanceError("migration_source_manifest_invalid") from error
     if not isinstance(sources, list):
         raise MaintenanceError("migration_source_manifest_invalid")
+    absolute_path = Path(os.path.abspath(path))
     for source in sources:
         if (
             isinstance(source, dict)
             and isinstance(source.get("path"), str)
-            and Path(source["path"]) == path
+            and Path(source["path"]) == absolute_path
             and source.get("signature") == list(signature)
         ):
             snapshot = _snapshot(path)
@@ -344,9 +346,16 @@ def adapter_identity_access(
     if migrating:
         # Explicit import may read its own importing barrier, but never ignores
         # a pending identity binding or a different owner/store.
+        from .project_journals import creation_journal_id
+
         with storage_host.service._admit(selected_context, None):
             if storage_host.service.safety(selected_context).state != "proven":
                 raise MaintenanceError("storage_offline_confirmation_required")
+            expected = (
+                creation_journal_id(selected_context, target)
+                if target.scope == "project" and target.kind in {"events", "raw"}
+                else None
+            )
             if writable and target.kind in {"events", "raw"}:
                 from .maintenance.fresh_project import (
                     ordinary_identity_access,
@@ -371,6 +380,8 @@ def adapter_identity_access(
                 driver=storage_host.service.driver,
                 allow_importing=True,
             ) as store_id:
+                if expected is not None and store_id != expected:
+                    raise MaintenanceError("storage_identity_conflict")
                 yield None if store_id is None else (target, store_id)
         return
     if writable and building_search_index and target.scope == "workplace":
