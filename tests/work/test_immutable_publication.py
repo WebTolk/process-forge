@@ -104,13 +104,61 @@ def snapshot(root: Path) -> list[dict[str, Any]]:
 
 
 def record(tmp_path: Path, name: str, data: object) -> None:
-    directory = Path(os.environ.get("W52_TMP", str(tmp_path))) / "observations"
-    if label := os.environ.get("W52_LABEL"):
-        directory /= label
+    scratch = Path(os.environ.get("W52_TMP") or tmp_path).resolve()
+    observations = scratch / "observations"
+    directory = (observations / os.environ.get("W52_LABEL", "")).resolve()
+    if not directory.is_relative_to(observations):
+        raise ValueError("W52_LABEL must select a directory inside observations")
     directory.mkdir(parents=True, exist_ok=True)
     (directory / (name + ".json")).write_text(
         json.dumps(data, indent=2), encoding="utf-8"
     )
+
+
+def test_record_uses_pytest_root_when_w52_tmp_is_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    working = tmp_path / "working"
+    working.mkdir()
+    monkeypatch.chdir(working)
+    monkeypatch.setenv("W52_TMP", "")
+    monkeypatch.delenv("W52_LABEL", raising=False)
+
+    record(tmp_path, "receipt", {"ready": True})
+
+    output = tmp_path / "observations/receipt.json"
+    assert json.loads(output.read_text(encoding="utf-8")) == {"ready": True}
+    assert not (working / "observations").exists()
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_record_refuses_a_label_outside_observations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute: bool
+) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    receipt = outside / "receipt.json"
+    receipt.write_text("original", encoding="utf-8")
+    monkeypatch.setenv("W52_TMP", str(tmp_path))
+    monkeypatch.setenv("W52_LABEL", str(outside) if absolute else "../outside")
+
+    with pytest.raises(ValueError, match="W52_LABEL"):
+        record(tmp_path, "receipt", {"ready": True})
+
+    assert receipt.read_text(encoding="utf-8") == "original"
+
+
+def test_record_preserves_ci_observation_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scratch = tmp_path / "ci"
+    monkeypatch.setenv("W52_TMP", str(scratch))
+    monkeypatch.setenv("W52_LABEL", "runtime-recovery")
+
+    record(tmp_path, "receipt", {"ready": True})
+
+    output = scratch / "observations/runtime-recovery/receipt.json"
+    assert json.loads(output.read_text(encoding="utf-8")) == {"ready": True}
 
 
 def inject(
