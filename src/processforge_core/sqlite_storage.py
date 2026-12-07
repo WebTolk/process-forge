@@ -76,8 +76,6 @@ def set_metadata(
 def legacy_events_pending(
     path: Path,
     connection: sqlite3.Connection | None = None,
-    *,
-    verify_content: bool = False,
 ) -> bool:
     """Check a retained event file against the explicit importer's verified receipt."""
     try:
@@ -114,7 +112,11 @@ def legacy_events_pending(
             and Path(source["path"]) == path
             and source.get("signature") == list(signature)
         ):
-            return verify_content and source.get("sha256") != _snapshot(path)["sha256"]
+            snapshot = _snapshot(path)
+            return (
+                source.get("signature") != snapshot["signature"]
+                or source.get("sha256") != snapshot["sha256"]
+            )
     return True
 
 
@@ -184,22 +186,17 @@ def _database(
     path = Path(path)
     if path.is_symlink():
         raise JournalError("journal_unsafe_path")
-    legacy_exists = (
-        legacy_path is not None
-        and legacy_path.is_file()
-        and legacy_path.stat().st_size > 0
-    )
     if not path.is_file():
-        if not writable:
-            if legacy_exists:
-                raise JournalMigrationRequired(
-                    "journal_migration_required: run tools/migrate-hook-journals.py"
-                )
-            raise FileNotFoundError(path.name)
-        if legacy_exists and not migrating:
+        if (
+            legacy_path is not None
+            and (not writable or not migrating)
+            and legacy_events_pending(legacy_path)
+        ):
             raise JournalMigrationRequired(
                 "journal_migration_required: run tools/migrate-hook-journals.py"
             )
+        if not writable:
+            raise FileNotFoundError(path.name)
         path.parent.mkdir(parents=True, exist_ok=True)
     target = str(path) if writable else path.resolve().as_uri() + "?mode=ro"
     try:
@@ -256,7 +253,9 @@ def _database(
         if not migrating:
             if metadata(connection, "migration_state") != "ready":
                 raise JournalMigrationRequired("journal_migration_incomplete")
-            if legacy_exists and metadata(connection, "legacy_imported") != "1":
+            if legacy_path is not None and legacy_events_pending(
+                legacy_path, connection
+            ):
                 raise JournalMigrationRequired(
                     "journal_migration_required: run tools/migrate-hook-journals.py"
                 )
@@ -348,17 +347,23 @@ def adapter_identity_access(
         with storage_host.service._admit(selected_context, None):
             if storage_host.service.safety(selected_context).state != "proven":
                 raise MaintenanceError("storage_offline_confirmation_required")
-            if writable and target.kind in {"events", "raw"} and not path.exists():
+            if writable and target.kind in {"events", "raw"}:
                 from .maintenance.fresh_project import (
                     ordinary_identity_access,
                     owns_target,
                 )
 
                 if owns_target(storage_host, target):
-                    # A released creation receipt already pins this lazy journal's UUID.
-                    with ordinary_identity_access(storage_host, target) as identity:
-                        yield identity
-                    return
+                    from .maintenance.storage_migration import _slot, storage_owner_root
+
+                    identity_root = storage_owner_root(selected_context, target)
+                    slot = _slot(identity_root, target)
+                    if not path.exists() or (
+                        slot is not None and slot["state"] == "pending"
+                    ):
+                        with ordinary_identity_access(storage_host, target) as identity:
+                            yield identity
+                        return
             with storage_identity_access(
                 selected_context,
                 target,

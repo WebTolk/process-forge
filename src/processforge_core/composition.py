@@ -733,16 +733,29 @@ def build_journal_maintenance_service(
 ) -> JournalMaintenanceService:
     """Compose the existing explicit operator importer with its storage identities."""
     from .configuration import ConfigurationProvider
+    from .maintenance.contracts import MaintenanceError
+    from .maintenance.fresh_project import _receipt
     from .maintenance.journals import JournalMaintenanceService
     from .maintenance.storage_migration import _safe
+    from .project.metadata import ProjectMetadataReader
 
     project = _safe(project_root.absolute())
     workplace = _safe(workplace_root.absolute())
+    owner_workplace: Path | None = workplace
+    manifest = ProjectMetadataReader(project).workplace_manifest()
+    if manifest is not None and _safe(manifest).parent != workplace:
+        raise MaintenanceError("storage_fresh_target_conflict")
+    receipt = _receipt(project)
+    if receipt is not None:
+        if receipt["workplace"] == "" and manifest is None:
+            owner_workplace = None
+        elif receipt["workplace"] != str(workplace):
+            raise MaintenanceError("storage_fresh_target_conflict")
     provider = configuration
     if provider is None:
         provider = build_configuration_provider(
             project_root=project,
-            workplace_root=workplace,
+            workplace_root=owner_workplace,
             device_config_path=device_config_path,
         )
     snapshot = provider.snapshot()
@@ -751,7 +764,7 @@ def build_journal_maintenance_service(
     )
     host = build_storage_migration_host(
         project_root=project,
-        workplace_root=workplace,
+        workplace_root=owner_workplace,
         device_config_path=device_config_path or provider.device_path,
         configuration=configuration,
         offline_confirmed=True,

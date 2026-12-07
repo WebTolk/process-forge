@@ -20,6 +20,7 @@ from uuid import uuid4
 
 from processforge_core.configuration import ConfigurationProvider
 from processforge_core.database import DatabaseFactory, SQLiteDriver
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance.contracts import (
     BackupPort,
     JournalRow,
@@ -118,7 +119,7 @@ def _evidence(directory: Path | None, name: str, report: JsonObject) -> None:
 
 
 def _failure_code(error: BaseException) -> str:
-    if isinstance(error, MaintenanceError):
+    if isinstance(error, (MaintenanceError, DatabaseError)):
         return error.code
     if isinstance(error, JournalError):
         return str(error).split(":", 1)[0]
@@ -512,6 +513,7 @@ class JournalMaintenanceService:
                             )
                     states[path.name] = "importing"
                 except (
+                    DatabaseError,
                     MaintenanceError,
                     JournalError,
                     OSError,

@@ -50,6 +50,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge_core.composition import build_journal_maintenance_service
 from processforge_core.configuration import ConfigurationProvider
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance.contracts import JsonObject
 from processforge_core.sqlite_storage import JournalError
 
@@ -106,6 +107,9 @@ def main() -> int:
             evidence_dir=args.evidence_dir,
             device_config_path=args.device_config,
         )
+    except DatabaseError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code}, ensure_ascii=True))
+        return 1
     except (JournalError, OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, ensure_ascii=True))
         return 1

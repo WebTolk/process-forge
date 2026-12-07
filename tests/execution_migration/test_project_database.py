@@ -3,19 +3,29 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
-from processforge_core.composition import build_storage_migration_host
+from processforge_core.composition import (
+    build_journal_maintenance_service,
+    build_storage_migration_host,
+)
 from processforge_core.maintenance import fresh_project as fresh
+from processforge_core.maintenance import journal_scan
 from processforge_core.maintenance import project_database as migration
 from processforge_core.maintenance.contracts import MaintenanceError
 from processforge_core.maintenance.journals import JournalMaintenanceService
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
+from processforge_core.sqlite_storage import JournalMigrationRequired
 
 from .test_fresh_project_domains import host_for, initialize, provider, target_for
 from .test_fresh_project_domains import project as project
@@ -237,6 +247,243 @@ def test_invalid_or_conflicting_file_remains_recoverable(project, damaged):
             "SELECT record FROM events WHERE event_id='0'"
         ).fetchone()
         assert json.loads(record[0])["data"]["verification_fingerprint"] == "0"
+
+
+@pytest.mark.parametrize("already_switched", [False, True])
+def test_import_restores_history_for_previously_admitted_event(
+    project, already_switched
+):
+    host = released_project(project)
+    if already_switched:
+        assert migration.consolidate(host, "apply")["state"] == "ready"
+    path = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    event = {"event_id": "unrecorded", "event_type": "decision"}
+    assert journal.append(path, event, record=False)
+    assert journal.get(path, "unrecorded") is None
+    database = target_for(host, "main").target if already_switched else path
+    with closing(sqlite3.connect(database)) as conn:
+        admission = conn.execute(
+            "SELECT seq, payload_hash FROM admissions WHERE event_id='unrecorded'"
+        ).fetchone()
+
+    source = path.with_suffix(".ndjson")
+    original = (json.dumps(event) + "\n").encode()
+    source.write_bytes(original)
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    first = importer.migrate(project, workplace, apply=True)
+    assert first["applied"] and first["imported_counts"]["events"] == 1
+    again = importer.migrate(project, workplace, apply=True)
+    assert again["applied"] and again["already_present_counts"]["events"] == 1
+    assert journal.get(path, "unrecorded") == event
+    assert journal.count(path) == 261
+    with closing(sqlite3.connect(database)) as conn:
+        assert (
+            conn.execute(
+                "SELECT a.seq, a.payload_hash FROM admissions a JOIN events e "
+                "ON e.seq=a.seq AND e.event_id=a.event_id WHERE a.event_id='unrecorded'"
+            ).fetchone()
+            == admission
+        )
+    assert source.read_bytes() == original
+
+
+def test_import_resumes_partly_published_lazy_raw_journal(project):
+    from processforge_core.maintenance.storage_migration import _slot
+
+    host = released_project(project, raw=False)
+    raw = target_for(host, "raw")
+    publish = fresh._publish_pin
+
+    def interrupt(root, target, store_id, checksum, state):
+        if target == raw and state == "ready":
+            raise RuntimeError("interrupted publication")
+        return publish(root, target, store_id, checksum, state)
+
+    with (
+        patch.object(fresh, "_publish_pin", side_effect=interrupt),
+        pytest.raises(RuntimeError, match="interrupted publication"),
+        fresh.identity_access(host, raw),
+    ):
+        pytest.fail("the ready binding was published")
+    assert raw.target.is_file()
+    before = _slot(project / ".pf", raw)
+    assert before["state"] == "pending"
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    result = importer.migrate(project, workplace, apply=True)
+    assert result["applied"]
+    assert _slot(project / ".pf", raw) == {**before, "state": "ready"}
+    assert RawHookJournal(storage_host=host).count(raw.target) == 0
+
+
+@pytest.mark.parametrize("record", [False, True])
+@pytest.mark.parametrize(
+    "historical_type", ["task.doctor.passed", "task.doctor.failed"]
+)
+def test_imported_history_preserves_current_verification(
+    project, record, historical_type
+):
+    host = released_project(project)
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    current = {
+        "event_id": "current",
+        "event_type": "task.doctor.passed",
+        "time": "2026-04-04T09:00:00Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "current"},
+    }
+    assert journal.append(events, current, record=record)
+    legacy = dict(
+        current,
+        event_id="historical",
+        event_type=historical_type,
+        time="2026-04-04T10:00:00+02:00",
+        data={"verification_fingerprint": "historical"},
+    )
+    events.with_suffix(".ndjson").write_text(
+        json.dumps(legacy) + "\n", encoding="utf-8"
+    )
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    result = importer.migrate(project, workplace, apply=True)
+    assert result["applied"] and result["imported_counts"]["events"] == 1
+    assert journal.get(events, "historical") == legacy
+    event_types = {"task.doctor.passed", "task.doctor.failed"}
+    assert journal.latest_assignment_event(events, "verify", event_types) == current
+    assert (
+        journal.latest_assignment_event(events, "verify", {"task.doctor.passed"})
+        == current
+    )
+
+
+@pytest.mark.parametrize("already_switched", [False, True])
+def test_read_and_inspect_reject_same_signature_with_changed_event_file(
+    project, already_switched
+):
+    host = released_project(project)
+    if already_switched:
+        assert migration.consolidate(host, "apply")["state"] == "ready"
+    events = target_for(host, "events").target
+    source = events.with_suffix(".ndjson")
+    source.write_bytes(b'{"event_id":"valid-a"}\n')
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    assert importer.migrate(project, workplace, apply=True)["applied"]
+    journal = ProcessEventJournal(storage_host=host)
+    assert journal.get(events, "valid-a") is not None
+    get_signature = journal_scan._signature
+    signature = get_signature(source)
+    original_times = source.stat()
+    source.write_bytes(b'{"event_id":"valid-b"}\n')
+    os.utime(source, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
+    with patch.object(
+        journal_scan,
+        "_signature",
+        side_effect=lambda path: signature if path == source else get_signature(path),
+    ):
+        assert (
+            migration.consolidate(host, "inspect")["state"]
+            == "journal_migration_required"
+        )
+        with pytest.raises(
+            (MaintenanceError, JournalMigrationRequired),
+            match="journal_migration_required",
+        ):
+            journal.get(events, "valid-a")
+        if already_switched:
+            with pytest.raises(MaintenanceError, match="journal_migration_required"):
+                host.service.project_journals(host.context)
+    assert source.read_bytes() == b'{"event_id":"valid-b"}\n'
+
+
+@pytest.mark.parametrize("kind", ["events", "raw"])
+def test_consolidation_checks_both_pinned_journal_identities(project, kind):
+    host = released_project(project)
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    main = target_for(host, "main").target
+    with closing(sqlite3.connect(main)) as database, database:
+        database.execute(
+            "UPDATE project_journal_domains SET store_id=? WHERE kind=?",
+            (str(uuid4()), kind),
+        )
+    for action in ("inspect", "apply"):
+        with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
+            migration.consolidate(host, action)
+    with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
+        host.service.project_journals(host.context)
+
+
+def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(project):
+    host = released_project(project)
+    receipt = fresh._receipt(project)
+    expected = next(item for item in receipt["domains"] if item["kind"] == "events")
+    expected["store_id"] = str(uuid4())
+    (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
+    with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
+        migration.consolidate(host, "apply")
+    assert not (project / ".pf/maintenance/project-database-v1/plan.json").exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("tools/migrate-hook-journals.py",),
+        ("bin/pf.py", "journal-maintenance", "import", "--json"),
+    ],
+)
+def test_public_import_recovers_unbound_project_after_cutover(project, command):
+    host = released_project(project)
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    events = target_for(host, "events").target
+    original = b'{"event_id":"standalone-recovery"}\n'
+    source = events.with_suffix(".ndjson")
+    source.write_bytes(original)
+    workplace = project.parent / "legacy-inputs"
+    workplace.mkdir()
+    source_tree = Path(__file__).resolve().parents[2]
+    args = [
+        sys.executable,
+        "-B",
+        *command,
+        "--project-root",
+        str(project),
+        "--workplace",
+        str(workplace),
+        "--apply",
+    ]
+    for imported in (1, 0):
+        result = subprocess.run(
+            args, cwd=source_tree, capture_output=True, text=True, timeout=90
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        receipt = json.loads(result.stdout)
+        assert receipt["applied"] and receipt["imported_counts"]["events"] == imported
+    assert ProcessEventJournal(storage_host=host).get(
+        events, "standalone-recovery"
+    ) == {"event_id": "standalone-recovery"}
+    assert source.read_bytes() == original
+
+
+def test_import_rejects_another_workplace_for_bound_project(project):
+    workplace = project.parent / "owner"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: owner}\n", encoding="utf-8"
+    )
+    initialize(project, workplace)
+    other = project.parent / "other"
+    other.mkdir()
+    with pytest.raises(MaintenanceError, match="storage_fresh_target_conflict"):
+        build_journal_maintenance_service(project, other, configuration=provider())
 
 
 def test_absent_released_raw_store_cannot_be_recreated_after_cutover(project):

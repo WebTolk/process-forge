@@ -224,16 +224,26 @@ class ProcessEventJournal:
             "INSERT INTO admissions(event_id, payload_hash) VALUES (?, ?) ON CONFLICT(event_id) DO NOTHING",
             (event_id, digest),
         )
-        if not cursor.rowcount:
-            if migrating:
-                old = connection.execute(
-                    "SELECT payload_hash FROM admissions WHERE event_id = ?",
-                    (event_id,),
+        admitted = bool(cursor.rowcount)
+        if admitted:
+            sequence = cursor.lastrowid
+        elif migrating:
+            sequence, previous_digest = connection.execute(
+                "SELECT seq, payload_hash FROM admissions WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            if previous_digest != digest:
+                raise JournalError("journal_migration_event_id_conflict")
+            if (
+                not record
+                or connection.execute(
+                    "SELECT 1 FROM events WHERE seq = ? AND event_id = ?",
+                    (sequence, event_id),
                 ).fetchone()
-                if old[0] != digest:
-                    raise JournalError("journal_migration_event_id_conflict")
+            ):
+                return False
+        else:
             return False
-        sequence = cursor.lastrowid
         assignment = (
             event.get("assignment") if isinstance(event.get("assignment"), dict) else {}
         )
@@ -266,16 +276,30 @@ class ProcessEventJournal:
                 "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = ?",
                 (metadata_key(connection, "events", "history_count"),),
             )
+        if not admitted:
+            # A restored body belongs to the original admission and its effects.
+            return True
         if "verification_fingerprint" in data:
-            connection.execute(
+            updated = connection.execute(
                 "INSERT INTO verification_state VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(assignment_id, event_type) DO UPDATE SET subject = excluded.subject, "
-                "seq = excluded.seq, record = excluded.record",
-                (assignment_id or subject, event_type, subject, sequence, encoded),
+                "seq = excluded.seq, record = excluded.record "
+                "WHERE NOT ? OR "
+                "COALESCE(julianday(json_extract(excluded.record, '$.time')), 0) >= "
+                "COALESCE(julianday(json_extract(verification_state.record, '$.time')), 0)",
+                (
+                    assignment_id or subject,
+                    event_type,
+                    subject,
+                    sequence,
+                    encoded,
+                    migrating,
+                ),
             )
-            set_metadata(
-                connection, "verification_revision", str(sequence), domain="events"
-            )
+            if updated.rowcount:
+                set_metadata(
+                    connection, "verification_revision", str(sequence), domain="events"
+                )
         if queue_dispatch:
             pending = (
                 encoded
@@ -440,16 +464,25 @@ class ProcessEventJournal:
             ) as connection:
                 candidates = []
                 for table in ("events", "verification_state"):
+                    # A backfilled row has a late admission sequence and an old event time.
+                    event_time = (
+                        "time"
+                        if table == "events"
+                        else "json_extract(record, '$.time')"
+                    )
                     for column in ("assignment_id", "subject"):
                         row = connection.execute(
-                            f"SELECT seq, record FROM {table} WHERE {column} = ? "
-                            f"AND event_type IN ({placeholders}) ORDER BY seq DESC LIMIT 1",
+                            f"SELECT julianday({event_time}), seq, record FROM {table} "
+                            f"WHERE {column} = ? AND event_type IN ({placeholders}) "
+                            "ORDER BY 1 DESC, seq DESC LIMIT 1",
                             values,
                         ).fetchone()
                         if row is not None:
                             candidates.append(row)
                 return (
-                    json.loads(max(candidates, key=lambda row: row[0])[1])
+                    json.loads(
+                        max(candidates, key=lambda row: (row[0] or 0, row[1]))[2]
+                    )
                     if candidates
                     else None
                 )
