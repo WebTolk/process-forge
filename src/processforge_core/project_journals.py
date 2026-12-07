@@ -27,6 +27,7 @@ from .maintenance.project_event_publication import _sync_parent, publish_immutab
 from .maintenance.storage_migration import _safe, _uuid
 from .process_event_journal import SCHEMA as EVENT_SCHEMA
 from .raw_hook_journal import SCHEMA as HOOK_SCHEMA
+from .sqlite_storage import legacy_events_pending
 
 if TYPE_CHECKING:
     from .maintenance.storage_migration import StorageMigrationHost
@@ -168,6 +169,17 @@ def inventory(
             raise MaintenanceError("project_journal_schema_unsupported")
         require_execution(con, db)
         require_domains(con)
+        legacy = next(
+            (
+                target.target.with_suffix(".ndjson")
+                for target in journals
+                if target.kind == "events"
+            ),
+            None,
+        )
+        blocker = journal_import_blocker(con, legacy)
+        if blocker:
+            raise MaintenanceError(blocker)
         ids = dict(con.execute("SELECT kind,store_id FROM project_journal_domains"))
     return [
         {
@@ -210,6 +222,28 @@ def require_domains(
         raise MaintenanceError("storage_identity_conflict")
 
 
+def journal_import_blocker(
+    connection: sqlite3.Connection,
+    legacy_path: Path | None,
+    *,
+    verify_content: bool = False,
+) -> str | None:
+    """Return the outstanding file-import obligation for this unified journal."""
+    if (
+        connection.execute(
+            "SELECT count(*) FROM journal_metadata WHERE key IN "
+            "('events.migration_state','raw.migration_state') AND value='ready'"
+        ).fetchone()[0]
+        != 2
+    ):
+        return "journal_migration_incomplete"
+    if legacy_path is not None and legacy_events_pending(
+        legacy_path, connection, verify_content=verify_content
+    ):
+        return "journal_migration_required"
+    return None
+
+
 @contextmanager
 def open_journal(
     database: Database,
@@ -217,6 +251,7 @@ def open_journal(
     writable: bool,
     expected: tuple[str, str] | None = None,
     migrating: bool = False,
+    legacy_path: Path | None = None,
 ) -> Iterator[sqlite3.Connection]:
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
@@ -226,15 +261,10 @@ def open_journal(
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
         require_domains(db, expected)
-        if (
-            not migrating
-            and db.execute(
-                "SELECT count(*) FROM journal_metadata WHERE key IN "
-                "('events.migration_state','raw.migration_state') AND value='ready'"
-            ).fetchone()[0]
-            != 2
-        ):
-            raise MaintenanceError("journal_migration_incomplete")
+        if not migrating:
+            blocker = journal_import_blocker(db, legacy_path)
+            if blocker:
+                raise MaintenanceError(blocker)
         db.row_factory = sqlite3.Row
         yield db
 

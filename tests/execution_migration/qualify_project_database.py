@@ -73,6 +73,10 @@ def exercise(project, workplace, phase):
             == "quarantined"
         )
         assert events.append(paths["events"], event, queue_dispatch=True)
+    elif phase == "recovered":
+        for event_id in ("evt_legacy_before_cutover", "evt_legacy_after_cutover"):
+            assert events.get(paths["events"], event_id)["event_id"] == event_id
+        assert events.get(paths["events"], "after-upgrade") is not None
     else:
         assert raw.accept(paths["raw"], record)["deduplicated"]
         assert raw.result(paths["raw"], "release") == {"delivered": True}
@@ -134,6 +138,37 @@ def qualify(archive, scratch):
         run(candidate, *command, "--project-database", "--apply", expect=1)
     )
     assert denied["error"]["code"] == "storage_offline_confirmation_required", denied
+    logical = project / ".pf/runtime/events/events.sqlite3"
+    with closing(sqlite3.connect(logical)) as old_db:
+        original = json.loads(
+            old_db.execute("SELECT record FROM events ORDER BY seq LIMIT 1").fetchone()[
+                0
+            ]
+        )
+    legacy = logical.with_suffix(".ndjson")
+    first_event = dict(original, event_id="evt_legacy_before_cutover")
+    first_bytes = (json.dumps(first_event) + "\n").encode()
+    legacy.write_bytes(first_bytes)
+    pending = json.loads(run(candidate, *command, "--project-database", "--inspect"))
+    assert pending["state"] == "journal_migration_required", pending
+    refused = json.loads(
+        run(
+            candidate,
+            *command,
+            "--project-database",
+            "--apply",
+            "--offline-confirmed",
+            expect=1,
+        )
+    )
+    assert refused["error"]["code"] == "journal_migration_required", refused
+    assert not (project / ".pf/maintenance/project-database-v1/plan.json").exists()
+    import_args = ("--project-root", project, "--workplace", workplace, "--apply")
+    imported = json.loads(
+        run(candidate, "tools/migrate-hook-journals.py", *import_args)
+    )
+    assert imported["applied"] and imported["imported_counts"]["events"] == 1, imported
+    assert legacy.read_bytes() == first_bytes
     migrated = json.loads(
         run(candidate, *command, "--project-database", "--apply", "--offline-confirmed")
     )
@@ -152,6 +187,18 @@ def qualify(archive, scratch):
         == "ready"
     )
     run(candidate, __file__, "--exercise", project, workplace, "after")
+    second_event = dict(original, event_id="evt_legacy_after_cutover")
+    original_bytes = first_bytes + (json.dumps(second_event) + "\n").encode() * 2
+    legacy.write_bytes(original_bytes)
+    pending = json.loads(run(candidate, *command, "--project-database", "--inspect"))
+    assert pending["state"] == "journal_migration_required", pending
+    public = ("bin/pf.py", "journal-maintenance", "import", *import_args, "--json")
+    repaired = json.loads(run(candidate, *public))
+    assert repaired["applied"] and repaired["imported_counts"]["events"] == 1, repaired
+    replay = json.loads(run(candidate, *public))
+    assert replay["applied"] and replay["imported_counts"]["events"] == 0, replay
+    assert legacy.read_bytes() == original_bytes
+    run(candidate, __file__, "--exercise", project, workplace, "recovered")
     main = project / ".pf/data/pf.sqlite3"
     with closing(sqlite3.connect(main)) as con:
         assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)

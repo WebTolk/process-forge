@@ -13,6 +13,7 @@ from processforge_core.composition import build_storage_migration_host
 from processforge_core.maintenance import fresh_project as fresh
 from processforge_core.maintenance import project_database as migration
 from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.journals import JournalMaintenanceService
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
 
@@ -168,6 +169,74 @@ def test_resume_preserves_history_pending_dispatch_and_receipt_locations(project
             assert old.execute(
                 "SELECT value FROM journal_metadata WHERE key='migration_state'"
             ).fetchone() == ("consolidated",)
+
+
+@pytest.mark.parametrize("already_switched", [False, True])
+@pytest.mark.parametrize("has_raw_journal", [False, True])
+def test_unimported_legacy_event_blocks_readiness_and_recovers_once(
+    project, already_switched, has_raw_journal
+):
+    host = released_project(project, raw=has_raw_journal)
+    if already_switched:
+        assert migration.consolidate(host, "apply")["state"] == "ready"
+    path = target_for(host, "events").target
+    legacy = path.with_suffix(".ndjson")
+    event = {"event_id": "file-event", "event_type": "decision"}
+    original = (json.dumps(event) + "\n").encode() * 2
+    legacy.write_bytes(original)
+    journal = ProcessEventJournal(storage_host=host)
+    if already_switched:
+        assert (
+            migration.consolidate(host, "inspect")["state"]
+            == "journal_migration_required"
+        )
+        with pytest.raises(MaintenanceError, match="journal_migration_required"):
+            journal.get(path, "file-event")
+    with pytest.raises(MaintenanceError, match="journal_migration_required"):
+        migration.consolidate(host, "apply")
+    if not already_switched:
+        assert not (project / ".pf/maintenance/project-database-v1/plan.json").exists()
+
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    first = importer.migrate(project, workplace, apply=True)
+    assert first["applied"] and first["imported_counts"]["events"] == 1
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.get(path, "file-event") == event
+    assert journal.count(path) == 261
+    again = importer.migrate(project, workplace, apply=True)
+    assert again["applied"] and again["imported_counts"]["events"] == 0
+    assert journal.count(path) == 261
+    assert legacy.read_bytes() == original
+
+
+@pytest.mark.parametrize("damaged", [False, True])
+def test_invalid_or_conflicting_file_remains_recoverable(project, damaged):
+    from processforge_core.sqlite_storage import JournalError
+
+    host = released_project(project)
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    event_path = target_for(host, "events").target
+    source = event_path.with_suffix(".ndjson")
+    original = b"invalid json\n" if damaged else b'{"event_id":"0","changed":true}\n'
+    source.write_bytes(original)
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    if damaged:
+        assert importer.migrate(project, workplace, apply=True)["blocked"]
+    else:
+        with pytest.raises(JournalError, match="journal_migration_event_id_conflict"):
+            importer.migrate(project, workplace, apply=True)
+    assert migration.consolidate(host, "inspect")["state"] != "ready"
+    assert source.read_bytes() == original
+    main = target_for(host, "main").target
+    with closing(sqlite3.connect(main)) as database:
+        record = database.execute(
+            "SELECT record FROM events WHERE event_id='0'"
+        ).fetchone()
+        assert json.loads(record[0])["data"]["verification_fingerprint"] == "0"
 
 
 def test_absent_released_raw_store_cannot_be_recreated_after_cutover(project):

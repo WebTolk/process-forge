@@ -83,6 +83,14 @@ publishing both journals together. Originals and migration evidence are kept
 under the project's private state. For older file journals, import and qualify
 the historical stores before consolidating them.
 
+If inspection reports `journal_migration_required`, keep writers stopped and run
+the file import below. This also repairs a project that an earlier consolidation
+reported as `ready` while a file event was missing. The importer selects the
+current journal, verifies matching IDs against their contents and retains the
+original file. Repeat `--project-database --inspect` after the import. If it
+reports `migration_required`, apply the consolidation. A `ready` project can
+resume normal operation.
+
 ## Temporary file migrator
 
 `tools/migrate-hook-journals.py` is a temporary PF utility. It imports a project's

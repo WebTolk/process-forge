@@ -725,7 +725,11 @@ def build_storage_migration_host(
 
 
 def build_journal_maintenance_service(
-    project_root: Path, workplace_root: Path
+    project_root: Path,
+    workplace_root: Path,
+    *,
+    configuration: ConfigurationProvider | None = None,
+    device_config_path: Path | None = None,
 ) -> JournalMaintenanceService:
     """Compose the existing explicit operator importer with its storage identities."""
     from .configuration import ConfigurationProvider
@@ -734,9 +738,13 @@ def build_journal_maintenance_service(
 
     project = _safe(project_root.absolute())
     workplace = _safe(workplace_root.absolute())
-    provider = build_configuration_provider(
-        project_root=project, workplace_root=workplace
-    )
+    provider = configuration
+    if provider is None:
+        provider = build_configuration_provider(
+            project_root=project,
+            workplace_root=workplace,
+            device_config_path=device_config_path,
+        )
     snapshot = provider.snapshot()
     configuration = ConfigurationProvider.pinned(
         snapshot.config, errors=snapshot.errors
@@ -744,7 +752,7 @@ def build_journal_maintenance_service(
     host = build_storage_migration_host(
         project_root=project,
         workplace_root=workplace,
-        device_config_path=provider.device_path,
+        device_config_path=device_config_path or provider.device_path,
         configuration=configuration,
         offline_confirmed=True,
     )

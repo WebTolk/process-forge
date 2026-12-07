@@ -73,6 +73,51 @@ def set_metadata(
     )
 
 
+def legacy_events_pending(
+    path: Path,
+    connection: sqlite3.Connection | None = None,
+    *,
+    verify_content: bool = False,
+) -> bool:
+    """Check a retained event file against the explicit importer's verified receipt."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+
+    import json
+
+    from .maintenance.contracts import MaintenanceError
+    from .maintenance.journal_scan import _signature, _snapshot
+
+    signature = _signature(path)
+    if not signature[2]:
+        return False
+    if (
+        connection is None
+        or metadata(connection, "legacy_imported", domain="events") != "1"
+    ):
+        return True
+    encoded = metadata(connection, "legacy_source_manifest", domain="events")
+    if encoded is None:
+        return True
+    try:
+        sources = json.loads(encoded)
+    except ValueError as error:
+        raise MaintenanceError("migration_source_manifest_invalid") from error
+    if not isinstance(sources, list):
+        raise MaintenanceError("migration_source_manifest_invalid")
+    for source in sources:
+        if (
+            isinstance(source, dict)
+            and isinstance(source.get("path"), str)
+            and Path(source["path"]) == path
+            and source.get("signature") == list(signature)
+        ):
+            return verify_content and source.get("sha256") != _snapshot(path)["sha256"]
+    return True
+
+
 def _enable_wal(connection: sqlite3.Connection) -> None:
     """Retry only WAL activation; SQLite can bypass its busy handler here."""
     with closing(connection.execute("PRAGMA journal_mode")) as cursor:
@@ -303,6 +348,17 @@ def adapter_identity_access(
         with storage_host.service._admit(selected_context, None):
             if storage_host.service.safety(selected_context).state != "proven":
                 raise MaintenanceError("storage_offline_confirmation_required")
+            if writable and target.kind in {"events", "raw"} and not path.exists():
+                from .maintenance.fresh_project import (
+                    ordinary_identity_access,
+                    owns_target,
+                )
+
+                if owns_target(storage_host, target):
+                    # A released creation receipt already pins this lazy journal's UUID.
+                    with ordinary_identity_access(storage_host, target) as identity:
+                        yield identity
+                    return
             with storage_identity_access(
                 selected_context,
                 target,
@@ -460,6 +516,7 @@ def database(
                     writable=writable,
                     expected=(kind, store_id),
                     migrating=migrating,
+                    legacy_path=legacy_path,
                 ) as connection:
                     yield connection
             return

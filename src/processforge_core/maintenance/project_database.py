@@ -6,6 +6,7 @@ import hashlib
 import json
 from contextlib import closing
 from itertools import zip_longest
+from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -15,12 +16,13 @@ from ..project_journals import (
     PROJECT_JOURNALS,
     archive_payload,
     bound_database,
+    journal_import_blocker,
     read_payload,
     require_domains,
     require_execution,
 )
 from ..raw_hook_journal import RawHookJournal
-from ..sqlite_storage import transaction
+from ..sqlite_storage import legacy_events_pending, transaction
 from .backup import SQLiteBackupService
 from .contracts import MaintenanceError, StoreTarget
 from .execution_migration import _hash, _read
@@ -47,7 +49,7 @@ _SEQUENCES = {"events": ("admissions",), "raw": ("receipts", "quarantine")}
 _ARCHIVED_COLUMN = {"raw_events": 1, "quarantine": 5}
 
 
-def _state(db: Database) -> str:
+def _state(db: Database, legacy_events: Path) -> str:
     with SchemaManager._driver(db)._admin(db.target, mode="ro", timeout_ms=1000) as con:
         require_execution(con, db)
         status = _status(con, db.target.identity, (PROJECT_JOURNALS,))
@@ -63,7 +65,9 @@ def _state(db: Database) -> str:
         ):
             return "importing"
         require_domains(con)
-        return "ready"
+        return (
+            journal_import_blocker(con, legacy_events, verify_content=True) or "ready"
+        )
 
 
 def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
@@ -93,8 +97,23 @@ def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
     return _domain(receipt, target)["store_id"] if receipt else None
 
 
+def _pending_legacy_events(host: StorageMigrationHost, target: StoreTarget) -> bool:
+    """Check the old journal owner before committing to this consolidation."""
+    events = target.target
+    legacy = events.with_suffix(".ndjson")
+    if not legacy_events_pending(legacy):
+        return False
+    if not events.exists():
+        return True
+    _source_id(host, target)
+    with _connection(events, host.service.driver) as source:
+        return legacy_events_pending(legacy, source, verify_content=True)
+
+
 def _plan(host, database, targets, directory, backup):
     """Select immutable verified backups before publishing a resumable plan."""
+    if _pending_legacy_events(host, targets["events"]):
+        raise MaintenanceError("journal_migration_required")
     attempt = uuid4().hex
     evidence = _safe(directory / attempt)
     evidence.mkdir()
@@ -350,7 +369,18 @@ def consolidate(
     flow = storage_owner_root(context, main)
     directory = _safe(flow / "maintenance/project-database-v1")
     plan_path = _safe(directory / "plan.json")
-    state = _state(db)
+    targets = {t.kind: t for t in chosen if t.kind in _TABLES}
+    if set(targets) != set(_TABLES):
+        raise MaintenanceError("storage_target_invalid")
+    legacy_events = targets["events"].target.with_suffix(".ndjson")
+    state = _state(db, legacy_events)
+    if (
+        operation == "inspect"
+        and state == "migration_required"
+        and not plan_path.exists()
+        and _pending_legacy_events(host, targets["events"])
+    ):
+        state = "journal_migration_required"
     report = {
         "operation": "project-database-" + operation,
         "target_relative_path": main.target_relative_path,
@@ -360,9 +390,8 @@ def consolidate(
     }
     if operation == "inspect" or state == "ready":
         return report
-    targets = {t.kind: t for t in chosen if t.kind in _TABLES}
-    if set(targets) != set(_TABLES):
-        raise MaintenanceError("storage_target_invalid")
+    if state not in {"migration_required", "importing"}:
+        raise MaintenanceError(state)
     if operation == "resume" and not plan_path.exists():
         raise MaintenanceError("project_journal_plan_missing")
 
@@ -377,8 +406,11 @@ def consolidate(
     with host.service.registry_lock(
         directory / "migration", timeout_seconds=30, stale_after_seconds=0
     ):
-        if _state(db) == "ready":
+        state = _state(db, legacy_events)
+        if state == "ready":
             return {**report, "state": "ready"}
+        if state not in {"migration_required", "importing"}:
+            raise MaintenanceError(state)
         if not plan_path.exists() and state == "importing":
             raise MaintenanceError("project_journal_plan_missing")
         plan = (
@@ -443,4 +475,9 @@ def consolidate(
                             (kind, entry["store_id"]),
                         )
                     require_domains(dst)
+                blocker = journal_import_blocker(
+                    dst, legacy_events, verify_content=True
+                )
+                if blocker:
+                    raise MaintenanceError(blocker)
         return {**report, "state": "ready", "verified_tables": checks}
