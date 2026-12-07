@@ -506,6 +506,73 @@ def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
     assert manifest.read_bytes() == manifest_bytes
 
 
+def test_workplace_ledger_resume_after_host_selector_publication(project):
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.runtime_service_state import RuntimeServiceStateWriter
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: ledger-resume}\n", encoding="utf-8"
+    )
+    registry = HostRegistry(workplace)
+    source = workplace / "runtime/agent-ledger/sessions.ndjson"
+    rows = [
+        {"session_id": "first", "event": "agent.checked_in"},
+        {"session_id": "second", "event": "agent.checked_out"},
+    ]
+    original = seed(source, *rows)
+    write = RuntimeServiceStateWriter.write_text
+
+    def interrupt(writer, path, text):
+        write(writer, path, text)
+        if path == registry.selector:
+            raise OSError("interrupted after selector publication")
+
+    with (
+        ExecutionAdmission().workplace(workplace),
+        patch.object(RuntimeServiceStateWriter, "write_text", interrupt),
+        pytest.raises(OSError, match="after selector publication"),
+    ):
+        registry.ensure(legacy_ledger_migration=True)
+    identity = registry.witness.read_bytes()
+    assert json.loads(registry.selector.read_bytes())[1] == identity.decode("ascii")
+    with closing(sqlite3.connect(registry.path)) as db:
+        assert db.execute("SELECT published FROM host_control").fetchone() == (0,)
+    assert source.read_bytes() == original
+    command = [
+        sys.executable,
+        str(ROOT / "tools/migrate-storage.py"),
+        "--workplace-root",
+        str(workplace),
+        "--device-config",
+        str(project.parent / "unused-device.yaml"),
+        "--history",
+        "workplace",
+        "--resume",
+        "--offline-confirmed",
+        "--json",
+    ]
+    for _ in range(2):
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        assert json.loads(completed.stdout)["status"] == "ready"
+        assert registry.witness.read_bytes() == identity
+        assert list(History(workplace, "workplace").entries("ledger")) == rows
+    backup = (
+        workplace
+        / "maintenance/history-v1/originals"
+        / hashlib.sha256(original).hexdigest()
+    )
+    retired = (
+        workplace / "maintenance/history-v1/retired" / source.relative_to(workplace)
+    )
+    assert backup.read_bytes() == retired.read_bytes() == original
+    with closing(sqlite3.connect(registry.path)) as db:
+        assert db.execute("SELECT published FROM host_control").fetchone() == (1,)
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
     project, tmp_path
 ):

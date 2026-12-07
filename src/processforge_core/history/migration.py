@@ -222,6 +222,7 @@ def migrate(
     files = list(sources(owner))
     if apply and owner.scope == "workplace":
         from ..project.metadata import declared_workplace_id
+        from ..runtime.execution_admission import ExecutionAdmission
         from ..runtime.host_registry import HostRegistry
 
         if host is None:
@@ -237,6 +238,10 @@ def migrate(
                 if host.service.safety(context).state != "proven":
                     raise MaintenanceError("storage_offline_confirmation_required")
                 registry.ensure(legacy_ledger_migration=True)
+            else:
+                # The selector can already be durable while publication is pending.
+                with ExecutionAdmission().workplace(owner.root):
+                    registry.ensure()
 
     report: dict[str, Any] = {
         "scope": owner.scope,
