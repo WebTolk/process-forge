@@ -11,7 +11,7 @@ import json
 import os
 import sqlite3
 import stat
-from collections.abc import Iterator
+from collections import deque
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -133,6 +133,9 @@ class _PreviousImport:
     sources: list[object]
 
 
+_ImportPosition = tuple[int, str]
+
+
 def _previous_import_receipts(
     roots: set[Path], destinations: set[Path], history_count: int
 ) -> list[_PreviousImport]:
@@ -242,65 +245,50 @@ def _previous_import_spans(
     backup: BackupPort,
     driver: SQLiteDriver,
 ) -> list[tuple[int, int]]:
-    used: set[Path] = set()
-    verified: dict[Path, list[object] | None | MaintenanceError] = {}
-    backup_error: MaintenanceError | None = None
+    def position(sources: list[object], count: int) -> _ImportPosition:
+        return count, json.dumps(sources, sort_keys=True)
 
-    def candidates(
-        sources: list[object], count: int
-    ) -> Iterator[tuple[_PreviousImport, list[object] | None]]:
-        nonlocal backup_error
-        eligible = [
-            item for item in receipts if item.result not in used and item.after <= count
-        ]
-        # A zero-row receipt can establish a later boundary for the history.
-        latest_count = max((item.after for item in eligible), default=0)
-        predecessors: set[tuple[int, str]] = set()
-        for item in eligible:
-            if item.after != latest_count or item.sources != sources:
-                continue
-            if item.result not in verified:
-                try:
-                    verified[item.result] = _manifest_before_import(
-                        item, backup, driver
-                    )
-                except MaintenanceError as error:
-                    verified[item.result] = error
-            previous = verified[item.result]
-            if isinstance(previous, MaintenanceError):
+    by_position: dict[_ImportPosition, list[_PreviousImport]] = {}
+    for receipt in receipts:
+        if receipt.after <= history_count:
+            key = position(receipt.sources, receipt.after)
+            by_position.setdefault(key, []).append(receipt)
+
+    # Current admissions may follow the last import. A pre-import backup fixes
+    # the exact position of its recorded predecessor.
+    latest_count = max((count for count, _ in by_position), default=0)
+    start = position(manifest, latest_count)
+    parents: dict[_ImportPosition, tuple[_ImportPosition, _PreviousImport] | None] = {
+        start: None
+    }
+    queue = deque([start])
+    backup_error: MaintenanceError | None = None
+    while queue:
+        current = queue.popleft()
+        for receipt in by_position.get(current, []):
+            try:
+                previous = _manifest_before_import(receipt, backup, driver)
+            except MaintenanceError as error:
                 if (
                     backup_error is None
-                    and previous.code != "migration_legacy_receipt_required"
+                    and error.code != "migration_legacy_receipt_required"
                 ):
-                    backup_error = previous
+                    backup_error = error
                 continue
-            predecessor = (item.before, json.dumps(previous, sort_keys=True))
-            if predecessor in predecessors:
-                continue
-            predecessors.add(predecessor)
-            yield item, previous
-
-    chain: list[_PreviousImport] = []
-    stack = [candidates(manifest, history_count)]
-    # Look for a complete chain before applying any spans. Same-count candidates
-    # can point to different snapshots when a source manifest returns.
-    while stack:
-        choice = next(stack[-1], None)
-        if choice is None:
-            stack.pop()
-            if chain:
-                used.remove(chain.pop().result)
-            continue
-        receipt, previous = choice
-        if previous is None:
-            return sorted(
-                (item.before, item.after)
-                for item in (*chain, receipt)
-                if item.before < item.after
-            )
-        used.add(receipt.result)
-        chain.append(receipt)
-        stack.append(candidates(previous, receipt.before))
+            if previous is None:
+                chain = [receipt]
+                while (parent := parents[current]) is not None:
+                    current, descendant = parent
+                    chain.append(descendant)
+                return sorted(
+                    (item.before, item.after)
+                    for item in chain
+                    if item.before < item.after
+                )
+            previous_position = position(previous, receipt.before)
+            if previous_position not in parents:
+                parents[previous_position] = (current, receipt)
+                queue.append(previous_position)
     if backup_error is not None:
         raise backup_error
     raise MaintenanceError("migration_legacy_receipt_required")

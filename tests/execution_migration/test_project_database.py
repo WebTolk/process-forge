@@ -19,7 +19,7 @@ from processforge_core.composition import (
     build_storage_migration_host,
 )
 from processforge_core.maintenance import fresh_project as fresh
-from processforge_core.maintenance import journal_scan
+from processforge_core.maintenance import journal_scan, journals
 from processforge_core.maintenance import project_database as migration
 from processforge_core.maintenance.contracts import MaintenanceError
 from processforge_core.maintenance.journals import JournalMaintenanceService
@@ -608,6 +608,7 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
         pytest.param("ABA", (1,), True, id="missing-middle"),
         pytest.param("ABA", (2,), True, id="missing-last"),
         pytest.param("ABBA", (1, 3), True, id="later-zero-row-receipt"),
+        pytest.param("ABABA", (1, 2), True, id="unproven-gap-in-snapshot"),
         pytest.param("BCABA", (1,), False, id="alternate-same-count-proof"),
     ],
 )
@@ -707,6 +708,36 @@ def test_previous_manifest_return_follows_verified_receipts(
     assert journal.latest_assignment_event(events, "verify", event_types) == live
     assert migration.consolidate(host, "apply")["state"] == "ready"
     assert journal.latest_assignment_event(events, "verify", event_types) == live
+
+
+def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
+    comparisons = 0
+
+    class CountedManifest(list):
+        def __ne__(self, other):
+            nonlocal comparisons
+            comparisons += 1
+            if comparisons > 384:
+                pytest.fail("receipt search revisited too many equivalent choices")
+            return super().__ne__(other)
+
+    receipts = []
+    preceding = {}
+    for pair in range(12):
+        for earlier, later in (("A", "B"), ("B", "A"), ("C", "B"), ("B", "C")):
+            path = tmp_path / f"operation-{pair}-{earlier}-{later}" / "result.json"
+            receipts.append(
+                journals._PreviousImport(path, 2, 2, "events", CountedManifest([later]))
+            )
+            preceding[path] = [earlier]
+    with patch.object(
+        journals,
+        "_manifest_before_import",
+        side_effect=lambda receipt, *_: preceding[receipt.result],
+    ) as verify:
+        with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
+            journals._previous_import_spans(receipts, ["B"], 2, None, None)
+    assert verify.call_count <= len(receipts)
 
 
 @pytest.mark.parametrize("already_switched", [False, True])

@@ -96,6 +96,9 @@ the check. They remain queryable in the event history after subsequent checks.
 Live results follow admission order even if the system clock moves backward.
 Projects with older imports report `journal_migration_required` until their
 completed receipts and pre-import backups establish which events were imported.
+When a backup records an earlier import, its manifest and row count must match
+an earlier receipt. A gap between imports leaves the origin of those rows
+unproven. Live events after the last import keep their admission order.
 Run the import again to check that evidence. Use the original `--evidence-dir`
 if the utility reports `migration_legacy_receipt_required`.
 
