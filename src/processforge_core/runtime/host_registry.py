@@ -351,9 +351,9 @@ class HostRegistry:
                 ).fetchone() != (0,):
                     raise ValueError("established host registry selector missing")
         else:
-            from ..history.migration import has_retired_workplace_history
+            from ..history.migration import has_workplace_history_backup
 
-            if has_retired_workplace_history(self.workplace):
+            if has_workplace_history_backup(self.workplace):
                 raise MaintenanceError("history_workplace_registry_missing")
         state, queues, sources = self._sources(
             legacy_ledger_migration=legacy_ledger_migration

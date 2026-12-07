@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -594,7 +595,12 @@ def _workplace_history_command(workplace, action):
     )
 
 
-def test_workplace_resume_refuses_lost_registry_with_retired_history(project):
+@pytest.mark.parametrize(
+    "checkpoint", ("before-retirement", "after-retirement", "earlier-registry")
+)
+def test_workplace_resume_requires_registry_at_import_checkpoint(project, checkpoint):
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
     workplace = project.parent / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(
@@ -608,33 +614,54 @@ def test_workplace_resume_refuses_lost_registry_with_retired_history(project):
     ledger_row = {"session_id": "retained", "event": "agent.checked_in"}
     ledger_bytes = seed(ledger, ledger_row)
     evidence = workplace / "maintenance/history-v1"
+    retired_resource = evidence / "retired" / resource.relative_to(workplace)
     retired_ledger = evidence / "retired" / ledger.relative_to(workplace)
-    retired_ledger.parent.mkdir(parents=True)
-    retired_ledger.write_bytes(b"occupied")
+    occupied = retired_resource if checkpoint == "before-retirement" else retired_ledger
+    occupied.parent.mkdir(parents=True)
+    occupied.write_bytes(b"occupied")
+    earlier = registry.directory.with_name("before-history-registry")
+    if checkpoint == "earlier-registry":
+        with ExecutionAdmission().workplace(workplace):
+            registry.ensure(legacy_ledger_migration=True)
+        shutil.copytree(registry.directory, earlier)
 
     interrupted = _workplace_history_command(workplace, "--apply")
     assert interrupted.returncode == 1
     assert (
         json.loads(interrupted.stdout)["error"]["code"] == "history_retirement_conflict"
     )
-    retired_ledger.unlink()
-    retired_resource = evidence / "retired" / resource.relative_to(workplace)
+    occupied.unlink()
     resource_copy = evidence / "originals" / hashlib.sha256(resource_bytes).hexdigest()
-    assert resource_copy.read_bytes() == retired_resource.read_bytes() == resource_bytes
-    assert not resource.exists()
+    resource_location = (
+        resource if checkpoint == "before-retirement" else retired_resource
+    )
+    assert (
+        resource_copy.read_bytes() == resource_location.read_bytes() == resource_bytes
+    )
     identity = registry.witness.read_bytes()
     saved_registry = registry.directory.with_name("saved-host-registry")
     registry.directory.rename(saved_registry)
 
-    refused = _workplace_history_command(workplace, "--resume")
-    assert refused.returncode == 1, refused.stdout + refused.stderr
-    assert (
-        json.loads(refused.stdout)["error"]["code"]
-        == "history_workplace_registry_missing"
+    if checkpoint == "earlier-registry":
+        earlier.rename(registry.directory)
+        assert registry.witness.read_bytes() == identity
+    expected_error = (
+        "history_backup_invalid"
+        if checkpoint == "earlier-registry"
+        else "history_workplace_registry_missing"
     )
-    assert not registry.directory.exists()
-    assert ledger.read_bytes() == ledger_bytes
-    assert resource_copy.read_bytes() == retired_resource.read_bytes() == resource_bytes
+    for _ in range(2):
+        refused = _workplace_history_command(workplace, "--resume")
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert json.loads(refused.stdout)["error"]["code"] == expected_error
+        assert ledger.read_bytes() == ledger_bytes
+        assert resource_location.read_bytes() == resource_bytes
+        assert resource_copy.read_bytes() == resource_bytes
+    if checkpoint == "earlier-registry":
+        assert registry.witness.read_bytes() == identity
+        registry.directory.rename(earlier)
+    else:
+        assert not registry.directory.exists()
 
     saved_registry.rename(registry.directory)
     resumed = _workplace_history_command(workplace, "--resume")

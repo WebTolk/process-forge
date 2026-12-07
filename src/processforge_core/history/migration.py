@@ -79,18 +79,35 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def has_retired_workplace_history(workplace: Path) -> bool:
-    """Recognize prior import from a retired stream and its verified original."""
+def _verified_original(source: Path, originals: Path) -> str | None:
+    digest = _digest(source)
+    original = _safe(originals / digest)
+    if original.is_file() and _digest(original) == digest:
+        return digest
+    return None
+
+
+def _retired_workplace_sources(workplace: Path) -> Iterator[tuple[str, str]]:
     bundle = _safe(workplace / "maintenance/history-v1")
     retired = _safe(bundle / "retired")
-    if not retired.exists():
-        return False
+    originals = _safe(bundle / "originals")
+    if not retired.is_dir() or not originals.is_dir():
+        return
     for source in sources(History(retired, "workplace")):
-        digest = _digest(source.path)
-        original = _safe(bundle / "originals" / digest)
-        if original.is_file() and _digest(original) == digest:
-            return True
-    return False
+        digest = _verified_original(source.path, originals)
+        if digest is not None:
+            yield source.path.relative_to(retired).as_posix(), digest
+
+
+def has_workplace_history_backup(workplace: Path) -> bool:
+    """Detect a previous import even before its first source was retired."""
+    if next(_retired_workplace_sources(workplace), None) is not None:
+        return True
+    originals = _safe(workplace / "maintenance/history-v1/originals")
+    return originals.is_dir() and any(
+        _verified_original(source.path, originals) is not None
+        for source in sources(History(workplace, "workplace"))
+    )
 
 
 def _backup(source: Path, directory: Path) -> tuple[Path, str, int]:
@@ -266,6 +283,12 @@ def migrate(
     with owner.connection(write=apply, migrate=True) as con:
         if con is None:
             return {**report, "status": "migration_required"}
+        registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+        if owner.scope == "workplace" and any(
+            registered.get(path) != digest
+            for path, digest in _retired_workplace_sources(owner.root)
+        ):
+            raise MaintenanceError("history_backup_invalid")
         if apply:
             con.execute(
                 "UPDATE history_control SET state='importing' WHERE singleton=1"
@@ -285,7 +308,6 @@ def migrate(
             from .output import import_worker_outputs
 
             report["worker_streams"] = import_worker_outputs(con, owner)
-        registered = dict(con.execute("SELECT path,digest FROM history_sources"))
         signatures = {}
         for source in files:
             path = source.path.relative_to(owner.directory).as_posix()
