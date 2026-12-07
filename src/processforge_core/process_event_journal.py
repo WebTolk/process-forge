@@ -369,6 +369,47 @@ class ProcessEventJournal:
         if spans:
             _advance_verification_revision(connection)
 
+    @staticmethod
+    def _restore_unrecorded_verification(
+        connection: sqlite3.Connection, snapshot: sqlite3.Connection
+    ) -> None:
+        """Recover live verification facts overwritten by an older import."""
+        from .project_journals import metadata_key
+
+        prefix = metadata_key(connection, "events", _LEGACY_ADMISSION_TIME)
+        changed = False
+        for saved in snapshot.execute(
+            "SELECT v.assignment_id, v.event_type, v.subject, v.seq, v.record, "
+            "a.event_id, a.payload_hash FROM verification_state AS v "
+            "LEFT JOIN admissions AS a ON a.seq = v.seq "
+            "WHERE NOT EXISTS (SELECT 1 FROM events WHERE events.seq = v.seq)"
+        ):
+            assignment_id, event_type, subject, seq, record, event_id, digest = saved
+            admitted = connection.execute(
+                "SELECT event_id, payload_hash FROM admissions WHERE seq = ? "
+                "AND NOT EXISTS (SELECT 1 FROM journal_metadata WHERE key = ?)",
+                (seq, prefix + str(seq)),
+            ).fetchone()
+            if (
+                admitted is None
+                or tuple(admitted) != (event_id, digest)
+                or hashlib.sha256(record.encode("utf-8")).hexdigest() != digest
+            ):
+                raise JournalError("journal_migration_record_mismatch")
+            restored = connection.execute(
+                "INSERT INTO verification_state VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(assignment_id, event_type) DO UPDATE SET "
+                "subject = excluded.subject, seq = excluded.seq, record = excluded.record "
+                "WHERE verification_state.seq < excluded.seq "
+                "OR EXISTS (SELECT 1 FROM journal_metadata "
+                "WHERE key = ? || verification_state.seq)",
+                (assignment_id, event_type, subject, seq, record, prefix),
+            )
+            if restored.rowcount:
+                changed = True
+        if changed:
+            _advance_verification_revision(connection)
+
     def pending_dispatch(
         self, path: Path, *, event_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:

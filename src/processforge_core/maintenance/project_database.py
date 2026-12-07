@@ -114,13 +114,13 @@ def _pending_legacy_events(host: StorageMigrationHost, target: StoreTarget) -> b
     """Check the old journal owner before committing to this consolidation."""
     events = target.target
     legacy = events.with_suffix(".ndjson")
-    if not legacy_events_pending(legacy):
-        return False
     if not events.exists():
-        return True
-    _source_id(host, target)
+        return legacy_events_pending(legacy)
     with _connection(events, host.service.driver) as source:
-        return legacy_events_pending(legacy, source)
+        pending = legacy_events_pending(legacy, source)
+    if pending:
+        _source_id(host, target)
+    return pending
 
 
 def _plan(host, database, targets, directory, backup):

@@ -726,6 +726,127 @@ def test_previous_manifest_return_follows_verified_receipts(
     assert journal.latest_assignment_event(events, "verify", event_types) == live
 
 
+@pytest.mark.parametrize("condition", ["with-source", "archived-source", "later-live"])
+def test_previous_import_preserves_unrecorded_verification(project, condition):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    passed = {
+        "event_id": "older-pass",
+        "event_type": "task.doctor.passed",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    failed = dict(passed, event_id="current-fail", event_type="task.doctor.failed")
+    archived = dict(failed, event_id="archived-fail")
+    assert journal.append(events, passed)
+    assert journal.append(events, failed, record=False)
+    assert journal.get(events, failed["event_id"]) is None
+
+    source = events.with_suffix(".ndjson")
+    source.write_text(json.dumps(archived) + "\n", encoding="utf-8")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    with (
+        patch.object(JournalMaintenanceService, "_restore_previous_import_order"),
+        patch(
+            "processforge_core.sqlite_storage.legacy_events_pending", return_value=False
+        ),
+    ):
+        assert importer.migrate(project, workplace, apply=True)["applied"]
+    with closing(sqlite3.connect(events)) as database, database:
+        # Older importers overwrote the verification state with the archived row.
+        database.execute(
+            "UPDATE verification_state SET (seq, record) = "
+            "(SELECT seq, record FROM events WHERE event_id = ?) "
+            "WHERE assignment_id = ? AND event_type = ?",
+            (archived["event_id"], "verify", failed["event_type"]),
+        )
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+
+    expected = failed
+    if condition == "archived-source":
+        source.rename(source.with_suffix(".saved"))
+        assert (
+            migration.consolidate(host, "inspect")["state"]
+            == "journal_migration_required"
+        )
+    if condition == "later-live":
+        expected = dict(failed, event_id="later-fail")
+        with patch(
+            "processforge_core.sqlite_storage.legacy_events_pending", return_value=False
+        ):
+            assert journal.append(events, expected, record=False)
+
+    assert importer.migrate(project, workplace, apply=True)["applied"]
+    event_types = {passed["event_type"], failed["event_type"]}
+    assert journal.latest_assignment_event(events, "verify", event_types) == expected
+    assert journal.get(events, expected["event_id"]) is None
+    assert journal.get(events, archived["event_id"]) == archived
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", event_types) == expected
+
+
+@pytest.mark.parametrize(
+    ("attempts", "gaps", "proven"),
+    [
+        pytest.param(2, (1, 1), True, id="raw-only-second-batch"),
+        pytest.param(501, (300, 201), True, id="full-event-batch-does-not-fit"),
+        pytest.param(501, (1, 500), True, id="partial-gap-precedes-full-batch"),
+        pytest.param(501, (500, 1), False, id="replay-could-span-two-gaps"),
+        pytest.param(501, (501,), False, id="both-batches-could-share-one-gap"),
+    ],
+)
+def test_previous_replay_must_fit_complete_event_batches(
+    tmp_path, attempts, gaps, proven
+):
+    events = tmp_path / "events.sqlite3"
+    journal = ProcessEventJournal()
+    assert journal.append(events, {"event_id": "before-import"})
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "UPDATE sqlite_sequence SET seq=seq+? WHERE name='admissions'",
+            (attempts,),
+        )
+    assert journal.append(events, {"event_id": "first-live"})
+    for index, gap in enumerate(gaps):
+        with closing(sqlite3.connect(events)) as database, database:
+            database.execute(
+                "UPDATE sqlite_sequence SET seq=seq+? WHERE name='admissions'",
+                (gap,),
+            )
+        assert journal.append(events, {"event_id": f"later-live-{index}"})
+
+    receipt_dir = tmp_path / "operation-import"
+    receipt_dir.mkdir()
+    receipt = {
+        "applied": True,
+        "status": "ready",
+        "migration_state": "ready",
+        "sources": [{"path": str(events.with_suffix(".ndjson"))}],
+        "verification": {"source_hashes": "verified"},
+        "backups": [{"kind": "events", "status": "verified", "database": str(events)}],
+        "before_counts": {"events": 1},
+        "imported_counts": {"events": 0},
+        "already_present_counts": {"events": attempts},
+        "events_rows": attempts,
+        "raw_rows": 500,
+        "valid_rows": attempts + 500,
+    }
+    (receipt_dir / "result.json").write_text(json.dumps(receipt), encoding="utf-8")
+    history_count = 2 + len(gaps)
+    (previous,) = journals._previous_import_receipts(
+        {tmp_path}, {events}, history_count
+    )
+    with closing(sqlite3.connect(events)) as database:
+        assert (
+            journals._live_tail_proven(database, previous, 1, history_count) is proven
+        )
+
+
 def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
     comparisons = 0
 
@@ -751,10 +872,12 @@ def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
     with patch.object(
         journals,
         "_snapshot_before_import",
-        side_effect=lambda receipt, *_: (preceding[receipt.result], 2),
+        side_effect=lambda receipt, *_: journals._ImportSnapshot(
+            receipt.result, (0, 0, 0, 0, 0), preceding[receipt.result], 2
+        ),
     ) as verify:
         with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
-            journals._previous_import_spans(receipts, ["B"], 2, None, None, None)
+            journals._previous_import_chain(receipts, ["B"], 2, None, None, None)
     assert verify.call_count <= len(receipts)
 
 

@@ -132,10 +132,18 @@ class _PreviousImport:
     backup_kind: str | None
     sources: list[object]
     attempts: int
-    batch_limit: int = 0
+
+
+@dataclass(frozen=True)
+class _ImportSnapshot:
+    path: Path
+    signature: tuple[int, int, int, int, int]
+    manifest: list[object] | None
+    sequence: int
 
 
 _ImportPosition = tuple[int, str]
+_ImportStep = tuple[_PreviousImport, _ImportSnapshot | None]
 _LEGACY_IMPORT_BATCH_SIZE = 500
 
 
@@ -212,17 +220,6 @@ def _previous_import_receipts(
                 and attempted == imported + present
                 else 0
             )
-            raw_rows = result.get("raw_rows")
-            valid_rows = result.get("valid_rows")
-            batch_limit = (
-                (valid_rows + _LEGACY_IMPORT_BATCH_SIZE - 1)
-                // _LEGACY_IMPORT_BATCH_SIZE
-                if type(valid_rows) is int
-                and type(raw_rows) is int
-                and raw_rows >= 0
-                and valid_rows == attempts + raw_rows
-                else 0
-            )
             receipts.append(
                 _PreviousImport(
                     path,
@@ -231,7 +228,6 @@ def _previous_import_receipts(
                     previous["kind"] if previous["status"] == "verified" else None,
                     result["sources"],
                     attempts,
-                    batch_limit,
                 )
             )
     return sorted(
@@ -248,9 +244,9 @@ def _admission_sequence(connection: sqlite3.Connection) -> int:
 
 def _snapshot_before_import(
     receipt: _PreviousImport, backup: BackupPort, driver: SQLiteDriver
-) -> tuple[list[object] | None, int]:
+) -> _ImportSnapshot | None:
     if receipt.backup_kind is None:
-        return None, 0
+        return None
     bundle = receipt.result.parent / "backups" / receipt.backup_kind
     database = bundle / "database.sqlite3"
     _safe_path(database)
@@ -281,7 +277,7 @@ def _snapshot_before_import(
             raise MaintenanceError("migration_legacy_receipt_required")
     if _signature(database) != signature:
         raise MaintenanceError("migration_source_changed")
-    return sources, sequence
+    return _ImportSnapshot(database, signature, sources, sequence)
 
 
 def _live_tail_proven(
@@ -309,28 +305,29 @@ def _live_tail_proven(
         return False
     if skipped < receipt.attempts:
         return True
-    if receipt.batch_limit == 0:
-        return False
+    # The 1.3.x CLI scanned the event file before any raw sources. Each event
+    # batch used one transaction, so fit whole batches in chronological gaps.
+    remaining = receipt.attempts
+    for (gap,) in connection.execute(
+        "SELECT gap FROM (SELECT seq, "
+        "COALESCE(LEAD(seq) OVER (ORDER BY seq) - seq - 1, ? - seq) AS gap "
+        "FROM admissions WHERE seq >= ?) WHERE gap > 0 ORDER BY seq",
+        (last, first),
+    ):
+        if gap >= remaining:
+            return False
+        remaining -= gap // _LEGACY_IMPORT_BATCH_SIZE * _LEGACY_IMPORT_BATCH_SIZE
+    return True
 
-    # Each legacy batch wrote its event admissions in one transaction. The
-    # verified source counts bound the number of batches, including raw input.
-    (replay_slots,) = connection.execute(
-        "SELECT COALESCE(SUM(gap), 0) FROM ("
-        "SELECT COALESCE(LEAD(seq) OVER (ORDER BY seq) - seq - 1, ? - seq) AS gap "
-        "FROM admissions WHERE seq >= ? ORDER BY gap DESC LIMIT ?)",
-        (last, first, min(receipt.attempts, receipt.batch_limit)),
-    ).fetchone()
-    return replay_slots < receipt.attempts
 
-
-def _previous_import_spans(
+def _previous_import_chain(
     receipts: list[_PreviousImport],
     manifest: list[object],
     history_count: int,
     backup: BackupPort,
     driver: SQLiteDriver,
     connection: sqlite3.Connection,
-) -> list[tuple[int, int]]:
+) -> list[_ImportStep]:
     def position(sources: list[object], count: int) -> _ImportPosition:
         return count, json.dumps(sources, sort_keys=True)
 
@@ -344,7 +341,7 @@ def _previous_import_spans(
     # the exact position of its recorded predecessor.
     latest_count = max((count for count, _ in by_position), default=0)
     start = position(manifest, latest_count)
-    parents: dict[_ImportPosition, tuple[_ImportPosition, _PreviousImport] | None] = {
+    parents: dict[_ImportPosition, tuple[_ImportPosition, _ImportStep] | None] = {
         start: None
     }
     queue = deque([start])
@@ -353,9 +350,7 @@ def _previous_import_spans(
         current = queue.popleft()
         for receipt in by_position.get(current, []):
             try:
-                previous, before_sequence = _snapshot_before_import(
-                    receipt, backup, driver
-                )
+                snapshot = _snapshot_before_import(receipt, backup, driver)
             except MaintenanceError as error:
                 if (
                     backup_error is None
@@ -367,23 +362,23 @@ def _previous_import_spans(
                 current == start
                 and receipt.after < history_count
                 and not _live_tail_proven(
-                    connection, receipt, before_sequence, history_count
+                    connection,
+                    receipt,
+                    snapshot.sequence if snapshot is not None else 0,
+                    history_count,
                 )
             ):
                 continue
-            if previous is None:
-                chain = [receipt]
+            step = (receipt, snapshot)
+            if snapshot is None or snapshot.manifest is None:
+                chain = [step]
                 while (parent := parents[current]) is not None:
                     current, descendant = parent
                     chain.append(descendant)
-                return sorted(
-                    (item.before, item.after)
-                    for item in chain
-                    if item.before < item.after
-                )
-            previous_position = position(previous, receipt.before)
+                return chain
+            previous_position = position(snapshot.manifest, receipt.before)
             if previous_position not in parents:
-                parents[previous_position] = (current, receipt)
+                parents[previous_position] = (current, step)
                 queue.append(previous_position)
     if backup_error is not None:
         raise backup_error
@@ -884,10 +879,28 @@ class JournalMaintenanceService:
                 {event_path, physical_path},
                 history_count,
             )
-            spans = _previous_import_spans(
+            chain = _previous_import_chain(
                 receipts, manifest, history_count, self._backup, driver, connection
             )
+            spans = [
+                (receipt.before, receipt.after)
+                for receipt, _snapshot in chain
+                if receipt.before < receipt.after
+            ]
             ProcessEventJournal._restore_legacy_admission_times(connection, spans)
+            for _receipt, snapshot in chain:
+                if snapshot is None:
+                    continue
+                if _signature(snapshot.path) != snapshot.signature:
+                    raise MaintenanceError("migration_source_changed")
+                with closing(
+                    driver._connect(snapshot.path.as_uri() + "?mode=ro", uri=True)
+                ) as source:
+                    ProcessEventJournal._restore_unrecorded_verification(
+                        connection, source
+                    )
+                if _signature(snapshot.path) != snapshot.signature:
+                    raise MaintenanceError("migration_source_changed")
         set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
 
     def _backups(
