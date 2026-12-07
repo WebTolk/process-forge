@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import stat
+from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,35 +242,68 @@ def _previous_import_spans(
     backup: BackupPort,
     driver: SQLiteDriver,
 ) -> list[tuple[int, int]]:
-    spans = []
-    used = set()
-    while True:
+    used: set[Path] = set()
+    verified: dict[Path, list[object] | None | MaintenanceError] = {}
+    backup_error: MaintenanceError | None = None
+
+    def candidates(
+        sources: list[object], count: int
+    ) -> Iterator[tuple[_PreviousImport, list[object] | None]]:
+        nonlocal backup_error
         eligible = [
-            item
-            for item in receipts
-            if item.result not in used and item.after <= history_count
+            item for item in receipts if item.result not in used and item.after <= count
         ]
-        # A repeated manifest must account for the latest known insertion.
-        latest_insertion = max(
-            (item.after for item in eligible if item.before < item.after), default=0
-        )
-        receipt = next(
-            (
-                item
-                for item in eligible
-                if item.sources == manifest and item.after >= latest_insertion
-            ),
-            None,
-        )
-        if receipt is None:
-            raise MaintenanceError("migration_legacy_receipt_required")
-        used.add(receipt.result)
-        if receipt.before < receipt.after:
-            spans.append((receipt.before, receipt.after))
-        previous = _manifest_before_import(receipt, backup, driver)
+        # A zero-row receipt can establish a later boundary for the history.
+        latest_count = max((item.after for item in eligible), default=0)
+        predecessors: set[tuple[int, str]] = set()
+        for item in eligible:
+            if item.after != latest_count or item.sources != sources:
+                continue
+            if item.result not in verified:
+                try:
+                    verified[item.result] = _manifest_before_import(
+                        item, backup, driver
+                    )
+                except MaintenanceError as error:
+                    verified[item.result] = error
+            previous = verified[item.result]
+            if isinstance(previous, MaintenanceError):
+                if (
+                    backup_error is None
+                    and previous.code != "migration_legacy_receipt_required"
+                ):
+                    backup_error = previous
+                continue
+            predecessor = (item.before, json.dumps(previous, sort_keys=True))
+            if predecessor in predecessors:
+                continue
+            predecessors.add(predecessor)
+            yield item, previous
+
+    chain: list[_PreviousImport] = []
+    stack = [candidates(manifest, history_count)]
+    # Look for a complete chain before applying any spans. Same-count candidates
+    # can point to different snapshots when a source manifest returns.
+    while stack:
+        choice = next(stack[-1], None)
+        if choice is None:
+            stack.pop()
+            if chain:
+                used.remove(chain.pop().result)
+            continue
+        receipt, previous = choice
         if previous is None:
-            return sorted(spans)
-        manifest, history_count = previous, receipt.before
+            return sorted(
+                (item.before, item.after)
+                for item in (*chain, receipt)
+                if item.before < item.after
+            )
+        used.add(receipt.result)
+        chain.append(receipt)
+        stack.append(candidates(previous, receipt.before))
+    if backup_error is not None:
+        raise backup_error
+    raise MaintenanceError("migration_legacy_receipt_required")
 
 
 def _failure_code(error: BaseException) -> str:
