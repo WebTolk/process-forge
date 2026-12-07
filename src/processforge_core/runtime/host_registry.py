@@ -154,7 +154,7 @@ class HostRegistry:
         except DatabaseError as error:
             raise ValueError(error.code) from error
 
-    def _sources(self):
+    def _sources(self, *, legacy_ledger_migration: bool):
         sources = {}
 
         def read(path):
@@ -166,7 +166,10 @@ class HostRegistry:
             state = read(self.selector)
         except FileNotFoundError:
             if not self._safe(self.path).exists():
-                self.require_fresh()
+                if legacy_ledger_migration:
+                    self._require_no_host_evidence()
+                else:
+                    self.require_fresh()
             state = {"projects": [], "sessions": {}}
         if not isinstance(state.get("projects"), list) or not isinstance(
             state.get("sessions"), dict
@@ -218,13 +221,30 @@ class HostRegistry:
             if not manifest.exists() and not self.directory.exists():
                 self.ensure()
 
+    def _require_no_host_evidence(self) -> None:
+        for name in (
+            *_FILES,
+            "registration-established.json",
+            self.witness.name,
+            *(self.path.name + suffix for suffix in ("-wal", "-shm", "-journal")),
+        ):
+            if self._safe(self.directory / name).exists():
+                raise ValueError("missing host registry")
+        try:
+            has_backup = any(
+                path.name.startswith("legacy-")
+                for path in self._safe(self.directory).iterdir()
+            )
+        except FileNotFoundError:
+            has_backup = False
+        if has_backup:
+            raise ValueError("missing host registry")
+
     def require_fresh(self):
         from ..agents.registry import AgentWorkplaceRegistry
 
+        self._require_no_host_evidence()
         registry = AgentWorkplaceRegistry()
-        for name in (*_FILES, "registration-established.json", self.witness.name):
-            if self._safe(self.directory / name).exists():
-                raise ValueError("missing host registry")
         ledger = self._safe(registry.workplace_agent_ledger_path(self.workplace))
         if ledger.exists() and ledger.stat().st_size:
             raise ValueError("missing host registry")
@@ -296,7 +316,9 @@ class HostRegistry:
             fields,
         )
 
-    def ensure(self, route: dict | None = None) -> str:
+    def ensure(
+        self, route: dict | None = None, *, legacy_ledger_migration: bool = False
+    ) -> str:
         """Publish a complete copy under the workplace gate; retry a prepared copy."""
         from .execution_admission import ExecutionAdmission
         from .metrics import registration_routes
@@ -321,7 +343,9 @@ class HostRegistry:
                     "SELECT published FROM host_control WHERE singleton=1"
                 ).fetchone() != (0,):
                     raise ValueError("established host registry selector missing")
-        state, queues, sources = self._sources()
+        state, queues, sources = self._sources(
+            legacy_ledger_migration=legacy_ledger_migration
+        )
         routes = list(state["projects"])
         if route is not None and not any(
             isinstance(item, dict)

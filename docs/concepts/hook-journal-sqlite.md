@@ -65,6 +65,13 @@ python tools/migrate-storage.py --history workplace --workplace-root <workplace>
 python tools/migrate-storage.py --history workplace --workplace-root <workplace> --apply --offline-confirmed --json
 ```
 
+For a legacy Workplace with an Agent Ledger and no previous Host registry, the
+offline Workplace history migration establishes the SQLite destination. It
+preserves Ledger records and their IDs, and leaves presence records in place.
+If there is evidence of a missing Host registry, recover that registry before
+retrying. Keep writers stopped and use `--history workplace --resume --offline-confirmed`
+with the same Workplace after correcting an interruption.
+
 ## Upgrade an enrolled project
 
 Fresh onboarding creates the journal tables in the selected database. A released project continues using its enrolled journal stores until the consolidation plan is published. For an

@@ -16,7 +16,7 @@ from typing import Any
 from ..common.ids import opaque_identity_digest, safe_id
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.project_event_publication import _publish_staged, _sync_parent
-from ..maintenance.storage_migration import _safe
+from ..maintenance.storage_migration import StorageMigrationHost, _safe
 from .store import History, encode
 
 
@@ -216,8 +216,28 @@ def _import(
     return digest, count
 
 
-def migrate(owner: History, *, apply: bool, host=None) -> dict[str, Any]:
+def migrate(
+    owner: History, *, apply: bool, host: StorageMigrationHost | None = None
+) -> dict[str, Any]:
     files = list(sources(owner))
+    if apply and owner.scope == "workplace":
+        from ..project.metadata import declared_workplace_id
+        from ..runtime.host_registry import HostRegistry
+
+        if host is None:
+            raise MaintenanceError("storage_host_required")
+        if any(source.kind == "ledger" for source in files):
+            registry = HostRegistry(owner.root)
+            if not registry._safe(registry.selector).exists():
+                context = host.context
+                if context.workplace_root != registry.workplace:
+                    raise MaintenanceError("storage_enrollment_conflict")
+                if declared_workplace_id(_safe(owner.root / "workplace.yaml")) is None:
+                    raise MaintenanceError("owner_identity_required")
+                if host.service.safety(context).state != "proven":
+                    raise MaintenanceError("storage_offline_confirmation_required")
+                registry.ensure(legacy_ledger_migration=True)
+
     report: dict[str, Any] = {
         "scope": owner.scope,
         "files": len(files),
@@ -241,8 +261,6 @@ def migrate(owner: History, *, apply: bool, host=None) -> dict[str, Any]:
         if apply and owner.scope == "workplace":
             from .workplace import import_databases
 
-            if host is None:
-                raise MaintenanceError("storage_host_required")
             report["native_records"] = import_databases(con, owner, host)
         if apply and owner.scope == "project":
             from .output import import_worker_outputs

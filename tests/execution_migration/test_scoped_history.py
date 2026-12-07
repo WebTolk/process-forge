@@ -385,6 +385,127 @@ def test_large_session_paging_uses_scoped_sql_indexes(project):
     assert [r["message_id"] for r in rows] == ["89998", "89999"] and cursor == "89998"
 
 
+@pytest.mark.parametrize("registered", [False, True], ids=["no-host", "legacy-host"])
+def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    manifest = workplace / "workplace.yaml"
+    manifest.write_text("workplace: {id: ledger-workplace}\n", encoding="utf-8")
+    manifest_bytes = manifest.read_bytes()
+    registry = HostRegistry(workplace)
+    if registered:
+        routes = [{"project_root": str(project), "project_id": "fresh-owner"}]
+        sessions = {"registered-session": {"agent_id": "registered-agent"}}
+        registry.selector.parent.mkdir(parents=True)
+        registry.selector.write_text(
+            json.dumps({"projects": routes, "sessions": sessions}), encoding="utf-8"
+        )
+    else:
+        routes, sessions = [], {}
+    source = workplace / "runtime/agent-ledger/sessions.ndjson"
+    records = [
+        {
+            "schema_version": 1,
+            "event": event,
+            "agent_id": "stable-agent",
+            "session_id": "ledger-session",
+            "recorded_at": timestamp,
+        }
+        for event, timestamp in [
+            ("agent.checked_in", "2026-01-01T10:00:00Z"),
+            ("agent.checked_out", "2026-01-01T10:01:00Z"),
+        ]
+    ]
+    original = seed(source, *records)
+    presence = workplace / "runtime/agent-presence/stable-agent.json"
+    presence.parent.mkdir(parents=True)
+    presence.write_bytes(b'{"agent_id":"stable-agent","session_id":"ledger-session"}')
+    original_presence = presence.read_bytes()
+    relative = source.relative_to(workplace)
+    evidence = workplace / "maintenance/history-v1"
+    retired = evidence / "retired" / relative
+    digest = hashlib.sha256(original).hexdigest()
+
+    def run(*options):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/migrate-storage.py"),
+                "--workplace-root",
+                str(workplace),
+                "--device-config",
+                str(project.parent / "unused-device.yaml"),
+                "--history",
+                "workplace",
+                "--json",
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        assert result.stdout, result.stderr
+        return result.returncode, json.loads(result.stdout)
+
+    code, report = run("--inspect")
+    assert code == 0 and report["status"] == "migration_required"
+    code, report = run("--apply")
+    assert code == 1 and "storage_offline_confirmation_required" in json.dumps(report)
+    assert not registry.path.exists()
+    assert source.read_bytes() == original
+    if not registered:
+        with pytest.raises(ValueError, match="missing host registry"):
+            History(workplace, "workplace").append("ledger", "", records[0])
+        witness = registry.directory / "registration-established.json"
+        witness.parent.mkdir(parents=True, exist_ok=True)
+        witness.write_bytes(b"{}")
+        code, report = run("--apply", "--offline-confirmed")
+        assert code == 1 and report["error"]["code"] == "storage_operation_failed"
+        assert not registry.path.exists()
+        assert witness.read_bytes() == b"{}"
+        assert source.read_bytes() == original
+        witness.unlink()
+
+    # Block retirement after the SQL import. A resume must keep the original
+    # store and row identities and finish using the already-committed import.
+    retired.parent.mkdir(parents=True)
+    retired.write_bytes(b"occupied")
+    code, report = run("--apply", "--offline-confirmed")
+    assert code == 1 and "history_retirement_conflict" in json.dumps(report), report
+    assert source.read_bytes() == original
+    assert (evidence / "originals" / digest).read_bytes() == original
+    identity = registry.witness.read_bytes()
+    with closing(sqlite3.connect(registry.path)) as store:
+        before = store.execute(
+            "SELECT seq,record FROM history_records WHERE kind='ledger' ORDER BY position"
+        ).fetchall()
+    assert [json.loads(payload) for _, payload in before] == records
+
+    retired.unlink()
+    for mode in ("--resume", "--apply"):
+        code, report = run(mode, "--offline-confirmed")
+        assert code == 0, report
+        assert (report["status"], report["records"]) == ("ready", 2)
+        assert registry.witness.read_bytes() == identity
+    assert list(History(workplace, "workplace").entries("ledger")) == records
+    with closing(sqlite3.connect(registry.path)) as store:
+        assert (
+            store.execute(
+                "SELECT seq,record FROM history_records WHERE kind='ledger' ORDER BY position"
+            ).fetchall()
+            == before
+        )
+        assert store.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    state = registry.snapshot(sessions=True)
+    assert state["projects"] == routes
+    assert state["sessions"] == sessions
+    assert not source.exists()
+    assert retired.read_bytes() == original
+    assert presence.read_bytes() == original_presence
+    assert manifest.read_bytes() == manifest_bytes
+
+
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
     project, tmp_path
 ):
