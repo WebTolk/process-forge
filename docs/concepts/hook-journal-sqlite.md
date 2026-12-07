@@ -94,9 +94,10 @@ resume normal operation.
 Imported verification events can supply a result when no live result matches
 the check. They remain queryable in the event history after subsequent checks.
 Live results follow admission order even if the system clock moves backward.
-Keep completed receipts from earlier imports with the project. The next import
-uses them to recover the origin of previously imported events. If you selected
-a custom evidence directory, use it again for the next import.
+Projects with older imports report `journal_migration_required` until their
+completed receipts establish the origin of the imported events. Run the import
+again to check the receipts. Use the original `--evidence-dir` if the utility
+reports `migration_legacy_receipt_required`.
 
 ## Temporary file migrator
 

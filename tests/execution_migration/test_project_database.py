@@ -501,6 +501,62 @@ def test_import_recovers_provenance_from_previous_verification_import(project):
     assert journal.latest_assignment_event(events, "active", event_types) == live
 
 
+@pytest.mark.parametrize("custom_evidence", [False, True])
+def test_previous_import_requires_provenance_before_ordinary_read(
+    project, custom_evidence
+):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    live = {
+        "event_id": "current-failure",
+        "event_type": "task.doctor.failed",
+        "time": "2026-04-04T10:00:00Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    assert journal.append(events, live, record=False)
+    archived = dict(
+        live,
+        event_id="archived-pass",
+        event_type="task.doctor.passed",
+        time="2026-04-04T09:00:00Z",
+    )
+    source = events.with_suffix(".ndjson")
+    source.write_text(json.dumps(archived) + "\n", encoding="utf-8")
+    original = source.read_bytes()
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    evidence = project.parent / "earlier-receipts" if custom_evidence else None
+    result = importer.migrate(project, workplace, apply=True, evidence_dir=evidence)
+    assert result["applied"] and result["imported_counts"]["events"] == 1
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+    event_types = {live["event_type"], archived["event_type"]}
+    if custom_evidence:
+        with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
+            importer.migrate(project, workplace, apply=True)
+        assert source.read_bytes() == original
+    else:
+        with pytest.raises(
+            JournalMigrationRequired, match="journal_migration_required"
+        ):
+            journal.latest_assignment_event(events, "verify", event_types)
+        assert (
+            migration.consolidate(host, "inspect")["state"]
+            == "journal_migration_required"
+        )
+    repaired = importer.migrate(project, workplace, apply=True, evidence_dir=evidence)
+    assert repaired["applied"] and repaired["imported_counts"]["events"] == 0
+    assert source.read_bytes() == original
+    assert journal.latest_assignment_event(events, "verify", event_types) == live
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", event_types) == live
+
+
 @pytest.mark.parametrize("already_switched", [False, True])
 def test_read_and_inspect_reject_same_signature_with_changed_event_file(
     project, already_switched

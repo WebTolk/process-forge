@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager, nullcontext
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Iterator
 
 if TYPE_CHECKING:
@@ -23,6 +24,9 @@ class JournalError(RuntimeError):
 
 class JournalMigrationRequired(JournalError):
     """The legacy journal needs an explicit, completed import."""
+
+
+LEGACY_ADMISSION_ORDER_CHECKED = "legacy_admission_time.receipts_checked"
 
 
 @contextmanager
@@ -74,38 +78,58 @@ def set_metadata(
     )
 
 
-def legacy_events_pending(
-    path: Path,
-    connection: sqlite3.Connection | None = None,
-) -> bool:
-    """Check a retained event file against the explicit importer's verified receipt."""
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return False
-
-    import json
-
+def legacy_import_manifest(connection: sqlite3.Connection) -> list[object] | None:
     from .maintenance.contracts import MaintenanceError
-    from .maintenance.journal_scan import _signature, _snapshot
 
-    signature = _signature(path)
-    if not signature[2]:
-        return False
-    if (
-        connection is None
-        or metadata(connection, "legacy_imported", domain="events") != "1"
-    ):
-        return True
     encoded = metadata(connection, "legacy_source_manifest", domain="events")
     if encoded is None:
-        return True
+        return None
     try:
         sources = json.loads(encoded)
     except ValueError as error:
         raise MaintenanceError("migration_source_manifest_invalid") from error
     if not isinstance(sources, list):
         raise MaintenanceError("migration_source_manifest_invalid")
+    return sources
+
+
+def has_legacy_event_source(sources: list[object] | None) -> bool:
+    return any(
+        isinstance(source, dict)
+        and isinstance(source.get("path"), str)
+        and PureWindowsPath(source["path"]).name == "events.ndjson"
+        for source in sources or ()
+    )
+
+
+def legacy_events_pending(
+    path: Path,
+    connection: sqlite3.Connection | None = None,
+) -> bool:
+    """Check the origin of imported admissions and the retained event file."""
+    sources = None
+    if (
+        connection is not None
+        and metadata(connection, "legacy_imported", domain="events") == "1"
+    ):
+        sources = legacy_import_manifest(connection)
+        order_checked = metadata(
+            connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events"
+        )
+        if order_checked != "1" and has_legacy_event_source(sources):
+            return True
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+
+    from .maintenance.journal_scan import _signature, _snapshot
+
+    signature = _signature(path)
+    if not signature[2]:
+        return False
+    if sources is None:
+        return True
     absolute_path = Path(os.path.abspath(path))
     for source in sources:
         if (

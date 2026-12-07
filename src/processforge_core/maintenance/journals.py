@@ -32,7 +32,10 @@ from processforge_core.maintenance.contracts import (
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
 from processforge_core.sqlite_storage import (
+    LEGACY_ADMISSION_ORDER_CHECKED,
     JournalError,
+    has_legacy_event_source,
+    legacy_import_manifest,
     metadata,
     set_metadata,
     transaction,
@@ -120,7 +123,8 @@ def _evidence(directory: Path | None, name: str, report: JsonObject) -> None:
 
 def _previous_import_spans(
     roots: set[Path], destinations: set[Path], manifest: object, history_count: int
-) -> list[tuple[int, int]]:
+) -> list[tuple[int, int]] | None:
+    """Find recorded ranges, with None indicating no verified matching receipt."""
     spans: set[tuple[int, int]] = set()
     anchored_count: int | None = None
     for root in sorted(roots):
@@ -174,7 +178,7 @@ def _previous_import_spans(
             if imported:
                 spans.add((before, after))
     if anchored_count is None:
-        return []
+        return None
     return sorted(span for span in spans if span[1] <= anchored_count)
 
 
@@ -653,27 +657,22 @@ class JournalMaintenanceService:
         event_path: Path,
         physical_path: Path,
     ) -> None:
-        key = "legacy_admission_time.receipts_checked"
-        if metadata(connection, key, domain="events") == "1":
+        if metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") == "1":
             return
-        old_manifest = metadata(connection, "legacy_source_manifest", domain="events")
-        if old_manifest is not None:
+        manifest = legacy_import_manifest(connection)
+        if has_legacy_event_source(manifest):
             # An older successful import appended recorded rows while its barrier
             # was active. Its starting count and inserted count identify the range.
-            try:
-                manifest = json.loads(old_manifest)
-            except json.JSONDecodeError as error:
-                raise MaintenanceError("migration_source_manifest_invalid") from error
-            if not isinstance(manifest, list):
-                raise MaintenanceError("migration_source_manifest_invalid")
             spans = _previous_import_spans(
                 {flow / "runtime/journal-maintenance", evidence_root},
                 {event_path, physical_path},
                 manifest,
                 int(metadata(connection, "history_count", domain="events") or 0),
             )
+            if spans is None:
+                raise MaintenanceError("migration_legacy_receipt_required")
             ProcessEventJournal._restore_legacy_admission_times(connection, spans)
-        set_metadata(connection, key, "1", domain="events")
+        set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
 
     def _backups(
         self,
