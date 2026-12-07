@@ -11,6 +11,8 @@ import json
 import os
 import sqlite3
 import stat
+from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,8 +36,8 @@ from processforge_core.raw_hook_journal import RawHookJournal
 from processforge_core.sqlite_storage import (
     LEGACY_ADMISSION_ORDER_CHECKED,
     JournalError,
-    has_legacy_event_source,
     legacy_import_manifest,
+    legacy_import_order_pending,
     metadata,
     set_metadata,
     transaction,
@@ -121,12 +123,19 @@ def _evidence(directory: Path | None, name: str, report: JsonObject) -> None:
     )
 
 
-def _previous_import_spans(
-    roots: set[Path], destinations: set[Path], manifest: object, history_count: int
-) -> list[tuple[int, int]] | None:
-    """Find recorded ranges, with None indicating no verified matching receipt."""
-    spans: set[tuple[int, int]] = set()
-    anchored_count: int | None = None
+@dataclass(frozen=True)
+class _PreviousImport:
+    result: Path
+    before: int
+    after: int
+    backup_kind: str
+    sources: list[object]
+
+
+def _previous_import_receipts(
+    roots: set[Path], destinations: set[Path], history_count: int
+) -> list[_PreviousImport]:
+    receipts: list[_PreviousImport] = []
     for root in sorted(roots):
         _safe_path(root)
         for path in root.glob("operation-*/result.json"):
@@ -140,17 +149,25 @@ def _previous_import_spans(
                 or result.get("applied") is not True
                 or result.get("status") != "ready"
                 or result.get("migration_state") != "ready"
+                or not isinstance(result.get("sources"), list)
             ):
                 continue
             backups = result.get("backups")
-            if not isinstance(backups, list) or not any(
-                isinstance(backup, dict)
-                and backup.get("kind") in {"events", "project_main"}
-                and backup.get("status") in {"missing", "verified"}
-                and isinstance(backup.get("database"), str)
-                and Path(backup["database"]) in destinations
-                for backup in backups
-            ):
+            if not isinstance(backups, list):
+                continue
+            previous = next(
+                (
+                    backup
+                    for backup in backups
+                    if isinstance(backup, dict)
+                    and backup.get("kind") in {"events", "project_main"}
+                    and backup.get("status") in {"missing", "verified"}
+                    and isinstance(backup.get("database"), str)
+                    and Path(backup["database"]) in destinations
+                ),
+                None,
+            )
+            if previous is None:
                 continue
             verification = result.get("verification")
             before_counts = result.get("before_counts")
@@ -170,16 +187,82 @@ def _previous_import_spans(
                 or before < 0
                 or imported < 0
                 or before + imported > history_count
+                or (before > 0 and previous["status"] != "verified")
             ):
                 continue
-            after = before + imported
-            if result.get("sources") == manifest:
-                anchored_count = max(anchored_count or 0, after)
-            if imported:
-                spans.add((before, after))
-    if anchored_count is None:
+            receipts.append(
+                _PreviousImport(
+                    path, before, before + imported, previous["kind"], result["sources"]
+                )
+            )
+    return sorted(
+        receipts, key=lambda receipt: (receipt.after, receipt.before, receipt.result)
+    )
+
+
+def _manifest_before_import(
+    receipt: _PreviousImport, backup: BackupPort, driver: SQLiteDriver
+) -> list[object] | None:
+    if receipt.before == 0:
         return None
-    return sorted(span for span in spans if span[1] <= anchored_count)
+    bundle = receipt.result.parent / "backups" / receipt.backup_kind
+    database = bundle / "database.sqlite3"
+    _safe_path(database)
+    if not database.is_file():
+        raise MaintenanceError("migration_legacy_receipt_required")
+    signature = _signature(database)
+    verified = backup.verify(bundle)
+    if (
+        verified.get("integrity_check") != "ok"
+        or verified.get("status") not in {"ok", "ready", "verified"}
+        or verified.get("verified") is False
+    ):
+        raise MaintenanceError("migration_backup_unverified")
+    with closing(driver._connect(database.as_uri() + "?mode=ro", uri=True)) as snapshot:
+        if (
+            snapshot.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            != receipt.before
+            or metadata(snapshot, "migration_state", domain="events") != "ready"
+        ):
+            raise MaintenanceError("migration_legacy_receipt_required")
+        imported = metadata(snapshot, "legacy_imported", domain="events") == "1"
+        sources = legacy_import_manifest(snapshot) if imported else None
+        if imported and sources is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
+    if _signature(database) != signature:
+        raise MaintenanceError("migration_source_changed")
+    return sources
+
+
+def _previous_import_spans(
+    receipts: list[_PreviousImport],
+    manifest: list[object],
+    history_count: int,
+    backup: BackupPort,
+    driver: SQLiteDriver,
+) -> list[tuple[int, int]]:
+    spans = []
+    used = set()
+    while True:
+        receipt = next(
+            (
+                item
+                for item in receipts
+                if item.result not in used
+                and item.after <= history_count
+                and item.sources == manifest
+            ),
+            None,
+        )
+        if receipt is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
+        used.add(receipt.result)
+        if receipt.before < receipt.after:
+            spans.append((receipt.before, receipt.after))
+        previous = _manifest_before_import(receipt, backup, driver)
+        if previous is None:
+            return sorted(spans)
+        manifest, history_count = previous, receipt.before
 
 
 def _failure_code(error: BaseException) -> str:
@@ -430,7 +513,12 @@ class JournalMaintenanceService:
                         if owner is events:
                             assert operation is not None
                             self._restore_previous_import_order(
-                                connection, flow, operation.parent, path, physical[path]
+                                connection,
+                                flow,
+                                operation.parent,
+                                path,
+                                physical[path],
+                                driver,
                             )
             report["migration_state"] = "importing"
             before = self._statistics(events, raw, event_path, raw_path)
@@ -649,28 +737,31 @@ class JournalMaintenanceService:
                 ):
                     pass
 
-    @staticmethod
     def _restore_previous_import_order(
+        self,
         connection: sqlite3.Connection,
         flow: Path,
         evidence_root: Path,
         event_path: Path,
         physical_path: Path,
+        driver: SQLiteDriver,
     ) -> None:
         if metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") == "1":
             return
         manifest = legacy_import_manifest(connection)
-        if has_legacy_event_source(manifest):
-            # An older successful import appended recorded rows while its barrier
-            # was active. Its starting count and inserted count identify the range.
-            spans = _previous_import_spans(
+        if manifest is not None and legacy_import_order_pending(connection, manifest):
+            assert self._backup is not None
+            history_count = int(
+                metadata(connection, "history_count", domain="events") or 0
+            )
+            receipts = _previous_import_receipts(
                 {flow / "runtime/journal-maintenance", evidence_root},
                 {event_path, physical_path},
-                manifest,
-                int(metadata(connection, "history_count", domain="events") or 0),
+                history_count,
             )
-            if spans is None:
-                raise MaintenanceError("migration_legacy_receipt_required")
+            spans = _previous_import_spans(
+                receipts, manifest, history_count, self._backup, driver
+            )
             ProcessEventJournal._restore_legacy_admission_times(connection, spans)
         set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
 

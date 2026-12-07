@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager, nullcontext
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 if TYPE_CHECKING:
@@ -93,12 +93,13 @@ def legacy_import_manifest(connection: sqlite3.Connection) -> list[object] | Non
     return sources
 
 
-def has_legacy_event_source(sources: list[object] | None) -> bool:
-    return any(
-        isinstance(source, dict)
-        and isinstance(source.get("path"), str)
-        and PureWindowsPath(source["path"]).name == "events.ndjson"
-        for source in sources or ()
+def legacy_import_order_pending(
+    connection: sqlite3.Connection, sources: list[object] | None
+) -> bool:
+    return (
+        sources is not None
+        and metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") != "1"
+        and int(metadata(connection, "history_count", domain="events") or 0) > 0
     )
 
 
@@ -113,10 +114,7 @@ def legacy_events_pending(
         and metadata(connection, "legacy_imported", domain="events") == "1"
     ):
         sources = legacy_import_manifest(connection)
-        order_checked = metadata(
-            connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events"
-        )
-        if order_checked != "1" and has_legacy_event_source(sources):
+        if legacy_import_order_pending(connection, sources):
             return True
     try:
         path.lstat()

@@ -470,6 +470,10 @@ def test_import_recovers_provenance_from_previous_verification_import(project):
     importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
     old_result = importer.migrate(project, workplace, apply=True)
     assert old_result["applied"] and old_result["imported_counts"]["events"] == 1
+    old_history += json.dumps({"event_id": "unrelated-archive"}) + "\n"
+    source.write_text(old_history, encoding="utf-8")
+    old_again = importer.migrate(project, workplace, apply=True)
+    assert old_again["applied"] and old_again["imported_counts"]["events"] == 1
     # Older versions recorded the migration receipt without admission provenance.
     with closing(sqlite3.connect(events)) as database, database:
         database.execute(
@@ -501,9 +505,9 @@ def test_import_recovers_provenance_from_previous_verification_import(project):
     assert journal.latest_assignment_event(events, "active", event_types) == live
 
 
-@pytest.mark.parametrize("custom_evidence", [False, True])
+@pytest.mark.parametrize("evidence_mode", ["default", "custom", "custom-with-replay"])
 def test_previous_import_requires_provenance_before_ordinary_read(
-    project, custom_evidence
+    project, evidence_mode
 ):
     host = released_project(project)
     events = target_for(host, "events").target
@@ -528,15 +532,29 @@ def test_previous_import_requires_provenance_before_ordinary_read(
     workplace = project.parent / "workplace"
     workplace.mkdir()
     importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
-    evidence = project.parent / "earlier-receipts" if custom_evidence else None
+    evidence = (
+        None if evidence_mode == "default" else project.parent / "earlier-receipts"
+    )
     result = importer.migrate(project, workplace, apply=True, evidence_dir=evidence)
     assert result["applied"] and result["imported_counts"]["events"] == 1
     with closing(sqlite3.connect(events)) as database, database:
         database.execute(
             "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
         )
+    if evidence_mode == "custom-with-replay":
+        # Reproduce the earlier importer, which published a zero-row receipt
+        # without the admission-origin check introduced by this migration.
+        with (
+            patch.object(JournalMaintenanceService, "_restore_previous_import_order"),
+            patch(
+                "processforge_core.sqlite_storage.legacy_events_pending",
+                return_value=False,
+            ),
+        ):
+            replay = importer.migrate(project, workplace, apply=True)
+        assert replay["applied"] and replay["imported_counts"]["events"] == 0
     event_types = {live["event_type"], archived["event_type"]}
-    if custom_evidence:
+    if evidence is not None:
         with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
             importer.migrate(project, workplace, apply=True)
         assert source.read_bytes() == original
@@ -555,6 +573,32 @@ def test_previous_import_requires_provenance_before_ordinary_read(
     assert journal.latest_assignment_event(events, "verify", event_types) == live
     assert migration.consolidate(host, "apply")["state"] == "ready"
     assert journal.latest_assignment_event(events, "verify", event_types) == live
+
+
+def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(project):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    live = {"event_id": "already-live", "event_type": "decision"}
+    assert journal.append(events, live)
+    source = events.with_suffix(".ndjson")
+    source.write_text(json.dumps(live) + "\n", encoding="utf-8")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    old = importer.migrate(project, workplace, apply=True)
+    assert old["applied"] and old["imported_counts"]["events"] == 0
+    with closing(sqlite3.connect(events)) as database, database:
+        database.execute(
+            "DELETE FROM journal_metadata WHERE key LIKE 'legacy_admission_time.%'"
+        )
+    repaired = importer.migrate(project, workplace, apply=True)
+    assert repaired["applied"] and repaired["imported_counts"]["events"] == 0
+    assert journal.get(events, "already-live") == live
+    with closing(sqlite3.connect(events)) as database:
+        assert database.execute(
+            "SELECT COUNT(*) FROM journal_metadata WHERE key GLOB 'legacy_admission_time.[0-9]*'"
+        ).fetchone() == (0,)
 
 
 @pytest.mark.parametrize("already_switched", [False, True])
