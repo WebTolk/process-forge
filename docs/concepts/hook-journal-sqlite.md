@@ -91,6 +91,10 @@ original file. Repeat `--project-database --inspect` after the import. If it
 reports `migration_required`, apply the consolidation. A `ready` project can
 resume normal operation.
 
+Imported verification events can supply a result when no live result matches
+the check. They remain queryable in the event history after subsequent checks.
+Live results follow admission order even if the system clock moves backward.
+
 ## Temporary file migrator
 
 `tools/migrate-hook-journals.py` is a temporary PF utility. It imports a project's

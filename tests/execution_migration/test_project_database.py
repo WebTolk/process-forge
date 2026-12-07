@@ -323,10 +323,18 @@ def test_import_resumes_partly_published_lazy_raw_journal(project):
 
 @pytest.mark.parametrize("record", [False, True])
 @pytest.mark.parametrize(
-    "historical_type", ["task.doctor.passed", "task.doctor.failed"]
+    ("current_outcome", "historical_outcome", "historical_time"),
+    [
+        ("passed", "passed", "2026-04-04T10:00:00+02:00"),
+        ("passed", "failed", "2026-04-04T10:00:00+02:00"),
+        ("passed", "passed", "2026-04-04T09:00:00.123100Z"),
+        ("failed", "passed", "2026-04-04T11:00:00.123100+02:00"),
+        ("failed", "failed", "2026-04-04T11:00:00.123900+02:00"),
+        ("failed", "passed", "2026-04-04T11:00:00.123900+02:00"),
+    ],
 )
 def test_imported_history_preserves_current_verification(
-    project, record, historical_type
+    project, record, current_outcome, historical_outcome, historical_time
 ):
     host = released_project(project)
     assert migration.consolidate(host, "apply")["state"] == "ready"
@@ -334,8 +342,8 @@ def test_imported_history_preserves_current_verification(
     journal = ProcessEventJournal(storage_host=host)
     current = {
         "event_id": "current",
-        "event_type": "task.doctor.passed",
-        "time": "2026-04-04T09:00:00Z",
+        "event_type": f"task.doctor.{current_outcome}",
+        "time": "2026-04-04T09:00:00.123400Z",
         "assignment": {"id": "verify"},
         "data": {"verification_fingerprint": "current"},
     }
@@ -343,8 +351,8 @@ def test_imported_history_preserves_current_verification(
     legacy = dict(
         current,
         event_id="historical",
-        event_type=historical_type,
-        time="2026-04-04T10:00:00+02:00",
+        event_type=f"task.doctor.{historical_outcome}",
+        time=historical_time,
         data={"verification_fingerprint": "historical"},
     )
     events.with_suffix(".ndjson").write_text(
@@ -359,8 +367,80 @@ def test_imported_history_preserves_current_verification(
     event_types = {"task.doctor.passed", "task.doctor.failed"}
     assert journal.latest_assignment_event(events, "verify", event_types) == current
     assert (
-        journal.latest_assignment_event(events, "verify", {"task.doctor.passed"})
+        journal.latest_assignment_event(events, "verify", {current["event_type"]})
         == current
+    )
+
+
+def test_imported_verification_order_survives_consolidation(project):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    newest = {
+        "event_id": "legacy-pass",
+        "event_type": "task.doctor.passed",
+        "time": "2026-04-04T09:00:00.123400Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "historical"},
+    }
+    older_failure = dict(
+        newest,
+        event_id="legacy-failure",
+        event_type="task.doctor.failed",
+        time="2026-04-04T11:00:00.123100+02:00",
+    )
+    older_pass = dict(newest, event_id="earlier-pass", time=older_failure["time"])
+    events.with_suffix(".ndjson").write_text(
+        "".join(
+            json.dumps(event) + "\n" for event in (newest, older_failure, older_pass)
+        ),
+        encoding="utf-8",
+    )
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    result = importer.migrate(project, workplace, apply=True)
+    assert result["applied"] and result["imported_counts"]["events"] == 3
+    event_types = {newest["event_type"], older_failure["event_type"]}
+    assert journal.latest_assignment_event(events, "verify", event_types) == newest
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", event_types) == newest
+
+    live = dict(older_failure, event_id="live-failure", time="2026-04-04T08:00:00Z")
+    assert journal.append(events, live, record=False)
+    assert journal.latest_assignment_event(events, "verify", event_types) == live
+    assert (
+        journal.latest_assignment_event(events, "verify", {newest["event_type"]})
+        == newest
+    )
+
+
+@pytest.mark.parametrize("record", [False, True])
+def test_current_verification_uses_admission_order_after_clock_moves_back(
+    tmp_path, record
+):
+    journal = ProcessEventJournal()
+    events = tmp_path / "events.sqlite3"
+    passed = {
+        "event_id": "initial-pass",
+        "event_type": "task.doctor.passed",
+        "time": "2026-04-04T10:00:00Z",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "current"},
+    }
+    failed = dict(
+        passed,
+        event_id="subsequent-failure",
+        event_type="task.doctor.failed",
+        time="2026-04-04T09:00:00Z",
+    )
+    assert journal.append(events, passed, record=record)
+    assert journal.append(events, failed, record=record)
+    assert (
+        journal.latest_assignment_event(
+            events, "verify", {passed["event_type"], failed["event_type"]}
+        )
+        == failed
     )
 
 
