@@ -726,6 +726,63 @@ def test_previous_manifest_return_follows_verified_receipts(
     assert journal.latest_assignment_event(events, "verify", event_types) == live
 
 
+def test_previous_receipts_cannot_publish_conflicting_history_after_restore(project):
+    host = released_project(project)
+    events = target_for(host, "events").target
+    journal = ProcessEventJournal(storage_host=host)
+    passed = {
+        "event_id": "older-pass",
+        "event_type": "task.doctor.passed",
+        "assignment": {"id": "verify"},
+        "data": {"verification_fingerprint": "same"},
+    }
+    live = dict(passed, event_id="live-fail", event_type="task.doctor.failed")
+    assert journal.append(events, passed)
+    source = events.with_suffix(".ndjson")
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    importer = JournalMaintenanceService(configuration=provider(), storage_host=host)
+    with (
+        patch.object(JournalMaintenanceService, "_restore_previous_import_order"),
+        patch(
+            "processforge_core.sqlite_storage.legacy_events_pending", return_value=False
+        ),
+    ):
+        source.write_text(json.dumps(passed) + "\n", encoding="utf-8")
+        assert importer.migrate(project, workplace, apply=True)["applied"]
+        source.write_text(json.dumps(live) + "\n", encoding="utf-8")
+        discarded = importer.migrate(project, workplace, apply=True)
+        assert discarded["imported_counts"]["events"] == 1
+        operation = Path(discarded["evidence_dir"])
+        with (
+            closing(
+                sqlite3.connect(operation / "backups/events/database.sqlite3")
+            ) as backup,
+            closing(sqlite3.connect(events)) as destination,
+        ):
+            backup.backup(destination)
+        assert journal.append(events, live)
+        current = importer.migrate(project, workplace, apply=True)
+        assert current["applied"] and current["imported_counts"]["events"] == 0
+
+    with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
+        importer.migrate(project, workplace, apply=True)
+    with closing(sqlite3.connect(events)) as database:
+        assert (
+            database.execute(
+                "SELECT value FROM journal_metadata WHERE key='legacy_admission_time.receipts_checked'"
+            ).fetchone()
+            is None
+        )
+
+    operation.rename(project.parent / "discarded-history-evidence")
+    assert importer.migrate(project, workplace, apply=True)["applied"]
+    types = {passed["event_type"], live["event_type"]}
+    assert journal.latest_assignment_event(events, "verify", types) == live
+    assert migration.consolidate(host, "apply")["state"] == "ready"
+    assert journal.latest_assignment_event(events, "verify", types) == live
+
+
 @pytest.mark.parametrize("same_manifest", [True, False])
 def test_previous_imports_preserve_an_intervening_live_event(project, same_manifest):
     host = released_project(project)

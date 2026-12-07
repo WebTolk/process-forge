@@ -112,6 +112,9 @@ if the utility reports `migration_legacy_receipt_required`.
 If receipts are in several directories, copy the complete `operation-*`
 directories with their backup bundles into one new directory. Pass that
 directory as `--evidence-dir` and keep the original evidence intact.
+After a database restoration, older receipts can describe a different history
+of the same admissions. Resolve conflicting receipts using evidence from the
+restored history and retain the other copies outside the recovery catalogs.
 
 ## Temporary file migrator
 

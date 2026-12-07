@@ -273,10 +273,10 @@ def _snapshot_before_import(
     ):
         raise MaintenanceError("migration_backup_unverified")
     with _read_import_snapshot(database, signature, driver) as snapshot:
-        if (
-            snapshot.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-            != receipt.before
-            or metadata(snapshot, "migration_state", domain="events") != "ready"
+        state = metadata(snapshot, "migration_state", domain="events")
+        history = snapshot.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        if history != receipt.before or (
+            state != "ready" and (state != "importing" or receipt.before != 0)
         ):
             raise MaintenanceError("migration_legacy_receipt_required")
         sequence = _admission_sequence(snapshot)
@@ -353,6 +353,8 @@ def _previous_import_chain(
     )
     parents: dict[Path, Path | None] = {}
     verified: dict[Path, _ImportStep | None] = {}
+    successors: dict[Path, list[Path | None]] = {}
+    first_imports: list[Path] = []
     backup_error: MaintenanceError | None = None
     while queue:
         child, sources, count, boundary = queue.popleft()
@@ -364,7 +366,7 @@ def _previous_import_chain(
                 if (
                     receipt.after > count
                     or (boundary is None and receipt.after != latest_count)
-                    or path in parents
+                    or path == child
                 ):
                     continue
                 if path not in verified:
@@ -396,20 +398,70 @@ def _previous_import_chain(
                         source, receipt, snapshot.sequence if snapshot else 0, count
                     ):
                         continue
+                successors.setdefault(path, []).append(child)
+                if path in parents:
+                    continue
                 parents[path] = child
                 if snapshot is not None and snapshot.manifest is not None:
                     queue.append((path, snapshot.manifest, receipt.before, snapshot))
-                    continue
-                chain = [step]
-                while (parent := parents[path]) is not None:
-                    descendant = verified[parent]
-                    assert descendant is not None
-                    chain.append(descendant)
-                    path = parent
-                return chain
-    if backup_error is not None:
-        raise backup_error
-    raise MaintenanceError("migration_legacy_receipt_required")
+                else:
+                    first_imports.append(path)
+    if not first_imports:
+        if backup_error is not None:
+            raise backup_error
+        raise MaintenanceError("migration_legacy_receipt_required")
+
+    _require_consistent_import_history(
+        first_imports, successors, verified, history_count
+    )
+    chain = []
+    current: Path | None = first_imports[0]
+    while current is not None:
+        step = verified[current]
+        assert step is not None
+        chain.append(step)
+        current = parents[current]
+    return chain
+
+
+def _require_consistent_import_history(
+    first_imports: list[Path],
+    successors: dict[Path, list[Path | None]],
+    verified: dict[Path, _ImportStep | None],
+    history_count: int,
+) -> None:
+    # Follow the successful paths back to the current journal. An admission
+    # cannot be archived on one complete path and live on another.
+    live: list[tuple[int, int]] = []
+    archived: list[tuple[int, int]] = []
+    pending = deque(first_imports)
+    seen = set(first_imports)
+    for path in first_imports:
+        step = verified[path]
+        assert step is not None
+        live.append((0, step[0].before))
+    while pending:
+        path = pending.popleft()
+        step = verified[path]
+        assert step is not None
+        receipt = step[0]
+        if receipt.before < receipt.after:
+            archived.append((receipt.before, receipt.after))
+        for successor in successors[path]:
+            next_step = verified[successor] if successor is not None else None
+            boundary = next_step[0].before if next_step is not None else history_count
+            if receipt.after < boundary:
+                live.append((receipt.after, boundary))
+            if successor is not None and successor not in seen:
+                seen.add(successor)
+                pending.append(successor)
+    imported = iter(sorted(archived))
+    span = next(imported, None)
+    for start, end in sorted(live):
+        while span is not None and span[1] <= start:
+            span = next(imported, None)
+        if start < end and span is not None and span[0] < end:
+            raise MaintenanceError("migration_legacy_receipt_required")
 
 
 def _failure_code(error: BaseException) -> str:
