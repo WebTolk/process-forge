@@ -132,9 +132,11 @@ class _PreviousImport:
     backup_kind: str | None
     sources: list[object]
     attempts: int
+    batch_limit: int = 0
 
 
 _ImportPosition = tuple[int, str]
+_LEGACY_IMPORT_BATCH_SIZE = 500
 
 
 def _previous_import_receipts(
@@ -210,6 +212,17 @@ def _previous_import_receipts(
                 and attempted == imported + present
                 else 0
             )
+            raw_rows = result.get("raw_rows")
+            valid_rows = result.get("valid_rows")
+            batch_limit = (
+                (valid_rows + _LEGACY_IMPORT_BATCH_SIZE - 1)
+                // _LEGACY_IMPORT_BATCH_SIZE
+                if type(valid_rows) is int
+                and type(raw_rows) is int
+                and raw_rows >= 0
+                and valid_rows == attempts + raw_rows
+                else 0
+            )
             receipts.append(
                 _PreviousImport(
                     path,
@@ -218,6 +231,7 @@ def _previous_import_receipts(
                     previous["kind"] if previous["status"] == "verified" else None,
                     result["sources"],
                     attempts,
+                    batch_limit,
                 )
             )
     return sorted(
@@ -289,8 +303,24 @@ def _live_tail_proven(
     (admissions,) = connection.execute(
         "SELECT COUNT(*) FROM admissions WHERE seq >= ?", (first,)
     ).fetchone()
-    skipped = _admission_sequence(connection) - first + 1 - admissions
-    return 0 <= skipped < receipt.attempts
+    last = _admission_sequence(connection)
+    skipped = last - first + 1 - admissions
+    if skipped < 0:
+        return False
+    if skipped < receipt.attempts:
+        return True
+    if receipt.batch_limit == 0:
+        return False
+
+    # Each legacy batch wrote its event admissions in one transaction. The
+    # verified source counts bound the number of batches, including raw input.
+    (replay_slots,) = connection.execute(
+        "SELECT COALESCE(SUM(gap), 0) FROM ("
+        "SELECT COALESCE(LEAD(seq) OVER (ORDER BY seq) - seq - 1, ? - seq) AS gap "
+        "FROM admissions WHERE seq >= ? ORDER BY gap DESC LIMIT ?)",
+        (last, first, min(receipt.attempts, receipt.batch_limit)),
+    ).fetchone()
+    return replay_slots < receipt.attempts
 
 
 def _previous_import_spans(

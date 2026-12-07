@@ -100,7 +100,8 @@ When a backup records an earlier import, its manifest and row count must match
 an earlier receipt. A gap between imports leaves the origin of those rows
 unproven. After the first new history row, the utility checks whether skipped
 admission numbers could account for a replay of the last known event source.
-If there are too few skipped numbers for such a replay, the live rows keep
+The check uses the size of the gaps and the applicable import batches.
+If the gaps could not accommodate such a replay, the live rows keep
 their admission order. Otherwise the utility requires the original receipts and
 backups to confirm their origin.
 Run the import again to check that evidence. Use the original `--evidence-dir`

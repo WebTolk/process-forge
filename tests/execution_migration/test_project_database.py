@@ -607,6 +607,9 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
         pytest.param("ABA", (), False, (), id="complete"),
         pytest.param("ABA", (), False, ("before",), id="ordinary-retry-before-suffix"),
         pytest.param("AB", (), False, ("before", "after"), id="two-row-replay-bound"),
+        pytest.param(
+            "AB", (), False, ("before", "between", "after"), id="separate-retries"
+        ),
         pytest.param("ABA", (1,), True, (), id="missing-middle"),
         pytest.param("ABA", (2,), True, (), id="missing-last"),
         pytest.param("ABA", (1, 2), True, (), id="missing-last-two"),
@@ -689,6 +692,10 @@ def test_previous_manifest_return_follows_verified_receipts(
             assert not journal.append(events, live)
         suffix = {"event_id": "later-live-event", "event_type": "worker.check"}
         assert journal.append(events, suffix)
+        later = {"event_id": "another-live-event", "event_type": "worker.check"}
+        if "between" in retries:
+            assert not journal.append(events, live)
+            assert journal.append(events, later)
         if "after" in retries:
             assert not journal.append(events, live)
 
@@ -711,6 +718,8 @@ def test_previous_manifest_return_follows_verified_receipts(
     assert restored["imported_counts"]["events"] == 0
     assert source.read_bytes() == sources[imports[-1]]
     assert journal.get(events, suffix["event_id"]) == suffix
+    if "between" in retries:
+        assert journal.get(events, later["event_id"]) == later
     event_types = {live["event_type"], archived["event_type"]}
     assert journal.latest_assignment_event(events, "verify", event_types) == live
     assert migration.consolidate(host, "apply")["state"] == "ready"
