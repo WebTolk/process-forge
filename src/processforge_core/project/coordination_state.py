@@ -270,3 +270,18 @@ class ProjectCoordinationStateService:
                 key: str(value).replace("\\", "/") for key, value in paths.items()
             }
         return result
+
+    def work_write_blocker(
+        self, project_root: Path, workplace_root: Path | None
+    ) -> str | None:
+        """Check the selected project's effective owner before a Work mutation."""
+        from .mode import required_forge_blocker
+
+        state = self.effective_project_coordination(
+            project_root, str(workplace_root) if workplace_root is not None else None
+        )
+        return required_forge_blocker(
+            director_required=state["director_required"],
+            director_available=state["director_available"],
+            office_exists=state["director_office_exists"],
+        )

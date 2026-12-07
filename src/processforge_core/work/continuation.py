@@ -237,7 +237,7 @@ class ContinuationService:
         **unused: Any,
     ) -> dict:
         if apply is True:
-            self._require_storage_write_ready()
+            self._require_work_write_ready()
         return self._continuation_publisher().create(
             continuation_id=continuation_id,
             run_id=run_id,
@@ -277,13 +277,13 @@ class ContinuationService:
         return self._status_reader().selected(session_id)
 
     def resume(self, *, continuation_id: str, session_id: str = "") -> dict:
-        self._require_storage_write_ready()
+        self._require_work_write_ready()
         return self._continuation_publisher().resume(
             continuation_id=continuation_id, session_id=session_id
         )
 
-    def _require_storage_write_ready(self) -> None:
-        blocker = self.work._storage_write_blocker()
+    def _require_work_write_ready(self) -> None:
+        blocker = self.work._work_write_blocker()
         if blocker is not None:
             raise ContinuationError(blocker["reason"])
 
@@ -301,6 +301,14 @@ class ContinuationService:
         evidence: list[str] | None = None,
         apply: bool = False,
     ) -> dict:
+        if apply is True:
+            from ..project.coordination_state import ProjectCoordinationStateService
+
+            blocker = ProjectCoordinationStateService().work_write_blocker(
+                self.project, self.workplace
+            )
+            if blocker is not None:
+                raise ContinuationError(blocker)
         self._id(run_id)
         self._id(assignment_id)
         self._id(context_id)

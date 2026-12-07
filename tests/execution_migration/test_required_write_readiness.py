@@ -50,6 +50,63 @@ def forbidden(*_args: Any, **_kwargs: Any) -> Any:
     pytest.fail("ordinary mutation reached before SQL readiness")
 
 
+@pytest.mark.parametrize("project_mode", ["organized", "inherit"])
+def test_required_forge_refuses_work_before_storage_or_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_mode: str
+) -> None:
+    from processforge_core.maintenance import first_write
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.work.continuation import ContinuationService
+
+    project = tmp_path / "project"
+    workplace = tmp_path / "workplace"
+    write_yaml_file(
+        project / ".pf/process-forge.yaml",
+        {"project": {"id": "owner-test"}, "coordination": {"mode": project_mode}},
+    )
+    write_yaml_file(
+        workplace / "workplace.yaml",
+        {
+            "coordination": {
+                "default_project_mode": "organized",
+                "director_enabled": False,
+            }
+        },
+    )
+    state = ProjectCoordinationStateService()
+    for path in state.director_office_paths(workplace).values():
+        path.mkdir(parents=True, exist_ok=True)
+    assert state.effective_project_coordination(project, str(workplace))[
+        "director_office_exists"
+    ]
+    before = files(project)
+    monkeypatch.setattr(first_write, "ensure_execution_storage_ready", forbidden)
+    service = ProcessExecutionService(project, workplace, core)
+    continuation = ContinuationService(project, workplace, core)
+    results = [
+        service.start(objective="Require the project's Forge"),
+        service.transition(outcome="completed", run_id="run", assignment_id="task"),
+        continuation.request("resume", continuation_id="previous"),
+        continuation.request(
+            "cancel_work",
+            run_id="run",
+            assignment_id="task",
+            context_id="task-capsule",
+            capsule_checksum="sha256:" + "a" * 64,
+            reason="test",
+            apply=True,
+        ),
+    ]
+    assert all(
+        result["reason"] == "forge_runtime_required_but_unavailable"
+        for result in results
+    )
+    assert files(project) == before
+
+
 @pytest.mark.parametrize(
     "operation",
     [

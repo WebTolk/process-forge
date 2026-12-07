@@ -336,9 +336,9 @@ class ProcessExecutionService:
         security: dict | None = None,
         scope_intent: dict | None = None,
     ) -> dict[str, Any]:
-        storage_blocker = self._storage_write_blocker()
-        if storage_blocker is not None:
-            return storage_blocker
+        blocker = self._work_write_blocker()
+        if blocker is not None:
+            return blocker
         with self._start_lock():
             return self._start_locked(
                 objective=objective,
@@ -946,9 +946,9 @@ class ProcessExecutionService:
         context_id: str = "",
         _completion_only: bool = False,
     ) -> dict[str, Any]:
-        storage_blocker = self._storage_write_blocker()
-        if storage_blocker is not None:
-            return storage_blocker
+        blocker = self._work_write_blocker()
+        if blocker is not None:
+            return blocker
         try:
             selected = self._select_work(
                 run_id=run_id, assignment_id=assignment_id, session_id=session_id
@@ -1972,6 +1972,16 @@ class ProcessExecutionService:
             if isinstance(value, list)
             else []
         )
+
+    def _work_write_blocker(self) -> dict[str, Any] | None:
+        from .project.coordination_state import ProjectCoordinationStateService
+
+        blocker = ProjectCoordinationStateService().work_write_blocker(
+            self.project_root, self.workplace_root
+        )
+        if blocker is not None:
+            return self._blocked(blocker)
+        return self._storage_write_blocker()
 
     def _storage_write_blocker(self) -> dict[str, Any] | None:
         from .configuration import ConfigurationError
