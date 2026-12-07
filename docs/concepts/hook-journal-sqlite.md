@@ -98,9 +98,10 @@ Projects with older imports report `journal_migration_required` until their
 completed receipts and pre-import backups establish which events were imported.
 When a backup records an earlier import, its manifest and row count must match
 an earlier receipt. A gap between imports leaves the origin of those rows
-unproven. A continuous admission sequence after the last known import can
-confirm live events and preserve their admission order. If the sequence leaves
-their origin uncertain, the utility requires the original receipts and backups.
+unproven. A continuous admission sequence from the first new history row can
+confirm live events and preserve their admission order. Earlier retries can
+leave gaps before that row. If the sequence leaves their origin uncertain, the
+utility requires the original receipts and backups.
 Run the import again to check that evidence. Use the original `--evidence-dir`
 if the utility reports `migration_legacy_receipt_required`.
 
