@@ -79,6 +79,20 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def has_retired_workplace_history(workplace: Path) -> bool:
+    """Recognize prior import from a retired stream and its verified original."""
+    bundle = _safe(workplace / "maintenance/history-v1")
+    retired = _safe(bundle / "retired")
+    if not retired.exists():
+        return False
+    for source in sources(History(retired, "workplace")):
+        digest = _digest(source.path)
+        original = _safe(bundle / "originals" / digest)
+        if original.is_file() and _digest(original) == digest:
+            return True
+    return False
+
+
 def _backup(source: Path, directory: Path) -> tuple[Path, str, int]:
     directory = _safe(directory)
     directory.mkdir(parents=True, exist_ok=True)

@@ -573,6 +573,117 @@ def test_workplace_ledger_resume_after_host_selector_publication(project):
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
 
+def _workplace_history_command(workplace, action):
+    return subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/migrate-storage.py"),
+            "--workplace-root",
+            str(workplace),
+            "--device-config",
+            str(workplace.parent / "unused-device.yaml"),
+            "--history",
+            "workplace",
+            action,
+            "--offline-confirmed",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_workplace_resume_refuses_lost_registry_with_retired_history(project):
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: host-lost}\n", encoding="utf-8"
+    )
+    registry = HostRegistry(workplace)
+    resource = workplace / "runtime/events/events.ndjson"
+    resource_row = {"event_id": "resource-history", "event_type": "fixture"}
+    resource_bytes = seed(resource, resource_row)
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    ledger_row = {"session_id": "retained", "event": "agent.checked_in"}
+    ledger_bytes = seed(ledger, ledger_row)
+    evidence = workplace / "maintenance/history-v1"
+    retired_ledger = evidence / "retired" / ledger.relative_to(workplace)
+    retired_ledger.parent.mkdir(parents=True)
+    retired_ledger.write_bytes(b"occupied")
+
+    interrupted = _workplace_history_command(workplace, "--apply")
+    assert interrupted.returncode == 1
+    assert (
+        json.loads(interrupted.stdout)["error"]["code"] == "history_retirement_conflict"
+    )
+    retired_ledger.unlink()
+    retired_resource = evidence / "retired" / resource.relative_to(workplace)
+    resource_copy = evidence / "originals" / hashlib.sha256(resource_bytes).hexdigest()
+    assert resource_copy.read_bytes() == retired_resource.read_bytes() == resource_bytes
+    assert not resource.exists()
+    identity = registry.witness.read_bytes()
+    saved_registry = registry.directory.with_name("saved-host-registry")
+    registry.directory.rename(saved_registry)
+
+    refused = _workplace_history_command(workplace, "--resume")
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert (
+        json.loads(refused.stdout)["error"]["code"]
+        == "history_workplace_registry_missing"
+    )
+    assert not registry.directory.exists()
+    assert ledger.read_bytes() == ledger_bytes
+    assert resource_copy.read_bytes() == retired_resource.read_bytes() == resource_bytes
+
+    saved_registry.rename(registry.directory)
+    resumed = _workplace_history_command(workplace, "--resume")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    report = json.loads(resumed.stdout)
+    assert (report["status"], report["records"]) == ("ready", 2)
+    assert registry.witness.read_bytes() == identity
+    history = History(workplace, "workplace")
+    assert list(history.entries("resource")) == [resource_row]
+    assert list(history.entries("ledger")) == [ledger_row]
+    assert retired_ledger.read_bytes() == ledger_bytes
+
+
+@pytest.mark.parametrize("published", [2, None])
+def test_workplace_resume_refuses_invalid_registry_publication(project, published):
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: host-publication}\n", encoding="utf-8"
+    )
+    registry = HostRegistry(workplace)
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    original = seed(ledger, {"session_id": "kept", "event": "agent.checked_in"})
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure(legacy_ledger_migration=True)
+    identity = registry.witness.read_bytes()
+    expected = None if published is None else (published,)
+    with closing(sqlite3.connect(registry.path)) as db, db:
+        if published is None:
+            db.execute("DELETE FROM host_control WHERE singleton=1")
+        else:
+            db.execute(
+                "UPDATE host_control SET published=? WHERE singleton=1", expected
+            )
+
+    refused = _workplace_history_command(workplace, "--resume")
+    assert refused.returncode == 1, refused.stdout + refused.stderr
+    assert (
+        json.loads(refused.stdout)["error"]["code"]
+        == "history_workplace_registry_incomplete"
+    )
+    assert registry.witness.read_bytes() == identity
+    assert ledger.read_bytes() == original
+    with closing(sqlite3.connect(registry.path)) as db:
+        assert db.execute("SELECT published FROM host_control").fetchone() == expected
+
+
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
     project, tmp_path
 ):

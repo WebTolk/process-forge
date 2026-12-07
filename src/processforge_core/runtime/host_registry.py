@@ -320,6 +320,7 @@ class HostRegistry:
         self, route: dict | None = None, *, legacy_ledger_migration: bool = False
     ) -> str:
         """Publish a complete copy under the workplace gate; retry a prepared copy."""
+        from ..maintenance.contracts import MaintenanceError
         from .execution_admission import ExecutionAdmission
         from .metrics import registration_routes
 
@@ -331,9 +332,15 @@ class HostRegistry:
                 published = con.execute(
                     "SELECT published FROM host_control WHERE singleton=1"
                 ).fetchone()
-            if published != (1,):
+            if published == (0,):
                 with self._open(found, write=True) as con:
-                    con.execute("UPDATE host_control SET published=1 WHERE singleton=1")
+                    updated = con.execute(
+                        "UPDATE host_control SET published=1 WHERE singleton=1 AND published=0"
+                    )
+                    if updated.rowcount != 1:
+                        raise MaintenanceError("history_workplace_registry_incomplete")
+            elif published != (1,):
+                raise MaintenanceError("history_workplace_registry_incomplete")
             return found
         if self._safe(self.witness).exists() and not self._safe(self.path).is_file():
             raise ValueError("established host registry missing")
@@ -343,6 +350,11 @@ class HostRegistry:
                     "SELECT published FROM host_control WHERE singleton=1"
                 ).fetchone() != (0,):
                     raise ValueError("established host registry selector missing")
+        else:
+            from ..history.migration import has_retired_workplace_history
+
+            if has_retired_workplace_history(self.workplace):
+                raise MaintenanceError("history_workplace_registry_missing")
         state, queues, sources = self._sources(
             legacy_ledger_migration=legacy_ledger_migration
         )
