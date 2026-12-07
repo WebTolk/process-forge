@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 from functools import partial
 from pathlib import Path
@@ -20,14 +22,18 @@ from processforge_core.accounting.storage import (
 from processforge_core.chat.export import ChatExportService
 from processforge_core.chat.transcripts import ChatTranscriptReader
 from processforge_core.chat.writer import ChatTranscriptWriter
+from processforge_core.composition import build_configuration_provider
 from processforge_core.history.migration import migrate
 from processforge_core.history.store import History
 from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.fresh_project import initialize_project_storage
 from processforge_core.raw_hook_journal import RawHookJournal
 from processforge_core.runtime.host_registry import HostRegistry
 
 from .test_fresh_project_domains import host_for, initialize, target_for
 from .test_fresh_project_domains import project as project
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def message(session, key, text, role="assistant", redaction="none"):
@@ -46,6 +52,76 @@ def seed(path, *records):
     )
     path.write_bytes(data)
     return data
+
+
+@pytest.mark.parametrize("configured", [False, True], ids=["default", "workplace"])
+def test_chat_record_uses_selected_project_main(project, monkeypatch, configured):
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: chat-workplace}\n", encoding="utf-8"
+    )
+    (project / ".pf/process-forge.local.yaml").write_text(
+        'workplace: {manifest: "../workplace/workplace.yaml"}\n', encoding="utf-8"
+    )
+    device = project.parent / "device"
+    monkeypatch.setenv("LOCALAPPDATA", str(device))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(device))
+    default_database = project / ".pf/data/pf.sqlite3"
+    database = default_database
+    if configured:
+        (workplace / "configuration.yaml").write_text(
+            "database:\n  profiles:\n    project_main:\n"
+            "      {scope: project, driver: sqlite, path: data/chat.sqlite3}\n",
+            encoding="utf-8",
+        )
+        database = project / ".pf/data/chat.sqlite3"
+    provider = build_configuration_provider(
+        project_root=project, workplace_root=workplace
+    )
+    assert initialize_project_storage(project, workplace, configuration=provider)
+
+    def record():
+        return subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "tools/processforge.py"),
+                "chat-record",
+                "--project-root",
+                str(project),
+                "--session-id",
+                "chat-session",
+                "--participant",
+                "operator",
+                "--role",
+                "user",
+                "--content",
+                "stored in project_main",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
+    saved = database.with_suffix(".offline")
+    database.rename(saved)
+    refused = record()
+    assert refused.returncode == 1
+    assert "execution_storage_not_ready" in refused.stdout + refused.stderr
+    assert not database.exists()
+    saved.rename(database)
+
+    written = record()
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert f"TRANSCRIPT: {database.relative_to(project).as_posix()}" in written.stdout
+    with closing(sqlite3.connect(database)) as store:
+        rows = store.execute(
+            "SELECT stream,record FROM history_records WHERE kind='chat'"
+        ).fetchall()
+    assert len(rows) == 1 and rows[0][0] == "chat-session"
+    assert json.loads(rows[0][1])["message"]["content"] == "stored in project_main"
+    assert default_database.exists() is not configured
 
 
 def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(project):
