@@ -709,11 +709,27 @@ emit({"ordinary": ordinary, "plan": channel_update(dry_run=True),
     assert (fixture.target / native.MANIFEST).read_bytes() == release.manifest
 
 
-@pytest.mark.parametrize("confirmation", ["confirmed", "unconfirmed", "legacy"])
+@pytest.mark.parametrize(
+    "confirmation",
+    [
+        "confirmed",
+        "unconfirmed",
+        "legacy",
+        pytest.param(
+            "previous-boot",
+            marks=pytest.mark.skipif(
+                not sys.platform.startswith("linux"), reason="Linux boot identity"
+            ),
+        ),
+    ],
+)
 def test_channel_apply_timeout_stops_writer_before_resume(
     sealed: Any, fixture: Harness, confirmation: str
 ) -> None:
     native = sealed["native"]
+    saved_installer = os.environ.get("PF_TEST_SAVED_INSTALLER")
+    if saved_installer is not None:
+        saved_installer = str(Path(saved_installer).resolve(strict=True))
     shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
     old_target_manifest = (fixture.target / native.MANIFEST).read_bytes()
     prepare_workplace(fixture)
@@ -808,14 +824,15 @@ observations = {}
 def size():
     return heartbeat.stat().st_size
 
-def contender(label, expected, *, resume=True):
+def contender(label, expected, *, resume=True, installer=None):
     (retained,) = workplace.glob("pf-core-release-*")
     pinned = retained / "release.zip"
     before = journal.read_bytes()
+    before_zip = pinned.read_bytes() if installer is not None else None
     before_size = size()
     subcommand = ["repair", "--resume"] if resume else ["apply"]
     result = subprocess.run(
-        [sys.executable, "-I", "-B", str(manager / "tools/processforge.py"),
+        [sys.executable, "-I", "-B", installer or str(manager / "tools/processforge.py"),
          "core-update", *subcommand, "--core-root", str(target),
          "--archive", str(pinned), "--confirm", "--workplace-root", str(workplace)],
         cwd=case, capture_output=True, text=True, timeout=8,
@@ -824,6 +841,10 @@ def contender(label, expected, *, resume=True):
     error = json.loads(result.stdout)["error"]
     assert error["code"] == expected, error
     assert journal.read_bytes() == before and size() > before_size
+    if before_zip is not None:
+        assert pinned.read_bytes() == before_zip
+    if installer is not None:
+        assert error["message"] == "file recovery proof or target state differs", error
     observations[label] = {"refusal": error["code"], "before": before_size, "after": size()}
 
 def observe_spawn(*args, **kwargs):
@@ -843,13 +864,25 @@ def observe_spawn(*args, **kwargs):
             time.sleep(0.02)
         assert marker.read_bytes() == stale
         contender("during_teardown", "plan_blocked")
-        if CONFIRMATION == "unconfirmed":
+        if CONFIRMATION in {"unconfirmed", "previous-boot"}:
             facts = process.native_facts
             retained_owner = native.reopen_job(facts, pid=facts["pid"], identity=facts["identity"])
             assert retained_owner is not None and retained_owner.active()
             return False
         return stop_tree(deadline=deadline)
 
+    ready_deadline = time.monotonic() + 15
+    try:
+        while not heartbeat.is_file():
+            assert process.poll() is None, "installer exited before starting the writer"
+            assert time.monotonic() < ready_deadline, "installer writer did not start"
+            time.sleep(0.02)
+    except BaseException:
+        try:
+            stop_tree(deadline=time.monotonic() + 5)
+        finally:
+            owner.close()
+        raise
     owner.stop = stop_after_parent_exit
     return process
 
@@ -857,9 +890,15 @@ if spawn is not None:
     core_candidate.spawn_owned = observe_spawn
 try:
     result = channel_update(dry_run=False)
+    if CONFIRMATION == "legacy":
+        assert not journal.exists() and not heartbeat.exists()
+        emit(result)
+        raise SystemExit(0)
     if retained_owner is not None:
         assert receipt.is_file() and marker.is_file()
         contender("after_unconfirmed_exit", "plan_blocked")
+        if SAVED_INSTALLER is not None:
+            contender("saved_installer_refuses", "plan_blocked", installer=SAVED_INSTALLER)
         contender("apply_during_recovery", "plan_blocked", resume=False)
         facts = receipt.read_bytes()
         try:
@@ -870,6 +909,13 @@ try:
             receipt.write_bytes(facts)
         assert retained_owner.stop(deadline=time.monotonic() + 5)
         assert receipt.read_bytes() == facts
+        if CONFIRMATION == "previous-boot":
+            recorded = json.loads(facts)
+            kind, boot_id, ticks = recorded["birth_id"].split(":")
+            previous_boot = "00000000-0000-0000-0000-000000000001"
+            assert boot_id != previous_boot
+            recorded["birth_id"] = f"{kind}:{previous_boot}:{ticks}"
+            receipt.write_text(json.dumps(recorded), encoding="utf-8")
     # On the checkpoint, the legacy guard is acquirable while the separate
     # descendant is still writing. Capture growth under the guard in either case.
     guard = (
@@ -888,13 +934,20 @@ finally:
     (workplace / "stop-writer").touch()
     if retained_owner is not None:
         retained_owner.close()
-""".replace("CONFIRMATION", repr(confirmation)),
+""".replace("CONFIRMATION", repr(confirmation)).replace(
+            "SAVED_INSTALLER", repr(saved_installer)
+        ),
         timeout=40,
     )
+    if confirmation == "legacy":
+        assert result["code"] == "core_installer_writer_unsupported", result
+        assert (fixture.target / native.MANIFEST).read_bytes() == old_target_manifest
+        assert (fixture.target / "changed.txt").read_bytes() == OLD["changed.txt"]
+        return
     assert result["writer_stopped"], result
     expected_error = (
         "core_subprocess_exit_unconfirmed"
-        if confirmation == "unconfirmed"
+        if confirmation in {"unconfirmed", "previous-boot"}
         else "core_installer_apply_timeout"
     )
     assert result["code"] == expected_error, result
@@ -902,8 +955,10 @@ finally:
         label: observed["refusal"] for label, observed in result["observations"].items()
     }
     assert refusals["during_teardown"] == "plan_blocked"
-    if confirmation == "unconfirmed":
+    if confirmation in {"unconfirmed", "previous-boot"}:
         assert refusals["after_unconfirmed_exit"] == "plan_blocked"
+        if saved_installer is not None:
+            assert refusals["saved_installer_refuses"] == "plan_blocked"
         assert refusals["apply_during_recovery"] == "plan_blocked"
         assert refusals["unverifiable_receipt"] == expected_error
     assert result["elapsed"] < 25
@@ -914,9 +969,11 @@ finally:
     assert pinned.read_bytes() == raw
     journal = fixture.target / "runtime/core-update/in-progress.json"
     receipt = journal.with_name(".file-maintenance.writer.json")
-    assert receipt.exists() == (confirmation == "unconfirmed")
-    assert journal.with_name(".file-maintenance.lock").is_file()
+    assert receipt.exists() == (confirmation in {"unconfirmed", "previous-boot"})
+    if "saved_installer_refuses" not in refusals:
+        assert journal.with_name(".file-maintenance.lock").is_file()
     progress = json.loads(journal.read_bytes())
+    assert progress["recovery_evidence"]["version"] == 2
     assert progress["archive_sha256"] == sha(raw)
     assert {"op": "write", "path": "changed.txt"} in progress["pending_operations"]
     assert (fixture.target / native.MANIFEST).read_bytes() == old_target_manifest

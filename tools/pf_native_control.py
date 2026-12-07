@@ -448,7 +448,11 @@ def spawn_owned(
 
 
 def reopen_job(
-    facts: dict[str, Any], *, pid: int, identity: dict[str, Any]
+    facts: dict[str, Any],
+    *,
+    pid: int,
+    identity: dict[str, Any],
+    allow_previous_linux_boot: bool = False,
 ) -> OwnedJob | OwnedNamespace | None:
     """Reopen only exact persisted attempt ownership; PID reuse cannot signal it.
 
@@ -458,7 +462,12 @@ def reopen_job(
     if sys.platform.startswith("linux"):
         from pf_linux_native_control import reopen
 
-        return reopen(facts, pid=pid, identity=identity)
+        return reopen(
+            facts,
+            pid=pid,
+            identity=identity,
+            allow_previous_boot=allow_previous_linux_boot,
+        )
     if (
         os.name != "nt"
         or type(pid) is not int

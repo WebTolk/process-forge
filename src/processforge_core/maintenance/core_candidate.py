@@ -345,6 +345,13 @@ def _run_installer(
     # compare the same baseline again under their existing file-update lock.
     if b"--expected-installed-version" in help_options:
         options.extend(["--expected-installed-version", expected_installed_version])
+    if not dry_run:
+        if b"--require-managed-writer" not in help_options:
+            raise CoreUpdateError(
+                "core_installer_writer_unsupported",
+                "target Core installer does not support managed writer exclusion",
+            )
+        options.append("--require-managed-writer")
     _check_target_version(core_root, expected_installed_version)
     operation = "plan" if dry_run else "apply"
     try:

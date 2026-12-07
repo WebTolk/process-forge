@@ -256,7 +256,12 @@ def _retire_writer_receipt(root: Path, receipt: Path) -> None:
     if facts is None:
         return
     try:
-        owner = reopen_job(facts, pid=facts["pid"], identity=facts["identity"])
+        owner = reopen_job(
+            facts,
+            pid=facts["pid"],
+            identity=facts["identity"],
+            allow_previous_linux_boot=True,
+        )
         if owner is not None:
             try:
                 active = owner.active()
@@ -276,7 +281,11 @@ def _retire_writer_receipt(root: Path, receipt: Path) -> None:
 
 @contextmanager
 def file_maintenance(
-    root: Path, *, installer_launch: bool = False, archive_sha256: str = ""
+    root: Path,
+    *,
+    installer_launch: bool = False,
+    archive_sha256: str = "",
+    require_managed_writer: bool = False,
 ) -> Iterator[Path]:
     """Serialize file writers and preserve a launched installer's native lease."""
     from pf_native_control import _update_target, is_current_native_owner
@@ -303,6 +312,10 @@ def file_maintenance(
             raise _Failure(
                 _WRITER_UNKNOWN, "cannot verify the Core installer writer"
             ) from error
+        if require_managed_writer and not delegated:
+            raise _Failure(
+                "plan_blocked", "Core installer has no confirmed writer lease"
+            )
         with ExitStack() as scope:
             if not delegated:
                 # The controller retains this OS guard through native teardown.
@@ -351,6 +364,7 @@ def apply_file_update(
     resume: bool = False,
     force_local_modifications: bool = False,
     expected_installed_version: str | None = None,
+    require_managed_writer: bool = False,
 ) -> dict[str, Any]:
     """Apply a frozen release archive using the existing ownership contract."""
     from pf_native_control import (
@@ -632,13 +646,15 @@ def apply_file_update(
         if progress["backup_dir"] != str(_update_target(root, prefix)):
             refuse()
         proof_raw = read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)
-        if progress.get("recovery_evidence") != {"version": 1, **pin(proof_raw)}:
-            refuse()
         proof = json.loads(proof_raw)
         if not isinstance(proof, dict):
             refuse()
+        proof_version = proof.get("version")
         if (
-            proof["version"] != 1
+            type(proof_version) is not int
+            or proof_version not in (1, 2)
+            or progress.get("recovery_evidence")
+            != {"version": proof_version, **pin(proof_raw)}
             or proof["binding"] != binding()
             or proof["update_id"] != update_id
             or proof["archive"] != pin(archive_raw)
@@ -913,8 +929,9 @@ def apply_file_update(
                     if current(relative) is not None:
                         refuse()
                     initial[relative] = None
+                # Legacy recovery checks version 1 before writing any file.
                 proof = {
-                    "version": 1,
+                    "version": 2 if require_managed_writer else 1,
                     "update_id": progress["update_id"],
                     "binding": binding(),
                     "archive": pin(archive_raw),
@@ -929,7 +946,7 @@ def apply_file_update(
                 )
                 write_json(proof_path, proof)
                 progress["recovery_evidence"] = {
-                    "version": 1,
+                    "version": proof["version"],
                     **pin(read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)),
                 }
                 write_json(journal, progress)
@@ -1070,7 +1087,11 @@ def apply_file_update(
         if not resume:
             with io.BytesIO(archive_raw) as archive:
                 preflight_archive_version(archive)
-        with file_maintenance(root, archive_sha256=archive_sha256):
+        with file_maintenance(
+            root,
+            archive_sha256=archive_sha256,
+            require_managed_writer=require_managed_writer,
+        ):
             with ExitStack() as lifecycle:
                 try:
                     if workplace_root is not None:

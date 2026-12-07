@@ -24,7 +24,9 @@ TOKEN_ENVIRONMENT = "PF_NATIVE_NAMESPACE_TOKEN"
 _TREE = re.compile(
     r"linux-pidns-v1:([a-f0-9]{32}):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*)\Z"
 )
-_BIRTH = re.compile(r"linux-start:([a-f0-9-]{36}):([1-9][0-9]*)\Z")
+_BIRTH = re.compile(
+    r"linux-start:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}):([1-9][0-9]*)\Z"
+)
 _EPHEMERAL_TREE = re.compile(
     _TREE.pattern.replace("linux-pidns-v1:", "linux-pidns-ephemeral-v1:")
 )
@@ -156,6 +158,18 @@ def _retain(pid: int, ticks: str) -> int | None:
         raise
 
 
+def _ownership_ids(facts: dict[str, Any]) -> tuple[re.Match[str], re.Match[str]]:
+    birth = _BIRTH.fullmatch(facts["birth_id"])
+    tree = _TREE.fullmatch(facts["job_name"])
+    if (
+        birth is None
+        or tree is None
+        or not validate_tree_id(facts["job_name"], tree[1])
+    ):
+        raise LinuxControlError()
+    return birth, tree
+
+
 class OwnedNamespace:
     """Retain exact carrier/init pidfds; never signal a PID obtained by scanning."""
 
@@ -166,14 +180,8 @@ class OwnedNamespace:
         self.name = facts["job_name"]
         self.closed = False
         try:
-            birth = _BIRTH.fullmatch(facts["birth_id"])
-            tree = _TREE.fullmatch(self.name)
-            if (
-                birth is None
-                or tree is None
-                or not validate_tree_id(self.name, tree[1])
-                or _boot() != birth[1]
-            ):
+            birth, tree = _ownership_ids(facts)
+            if _boot() != birth[1]:
                 raise LinuxControlError()
             self.carrier = _retain(facts["pid"], birth[2])
             self.init = _retain(int(tree[2]), tree[3])
@@ -348,8 +356,12 @@ def _valid_ephemeral_tree(value: str, token: str) -> bool:
 
 
 def reopen(
-    facts: dict[str, Any], *, pid: int, identity: dict[str, Any]
-) -> OwnedNamespace:
+    facts: dict[str, Any],
+    *,
+    pid: int,
+    identity: dict[str, Any],
+    allow_previous_boot: bool = False,
+) -> OwnedNamespace | None:
     """Authenticate persisted native facts before reopening exact kernel objects."""
     if (
         set(facts) != {"schema_version", "pid", "birth_id", "job_name", "identity"}
@@ -365,6 +377,11 @@ def reopen(
         or not isinstance(facts["job_name"], str)
     ):
         raise LinuxControlError()
+    if allow_previous_boot:
+        # The caller has already established the persistent identity of this host.
+        birth, _tree = _ownership_ids(facts)
+        if _boot() != birth[1]:
+            return None
     return OwnedNamespace(facts)
 
 
