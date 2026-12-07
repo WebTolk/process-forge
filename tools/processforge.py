@@ -2306,17 +2306,33 @@ def command_project_mode_set(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     mode = _project_coordination_reader.project_mode(args.mode)
-    if mode == "organized":
-        status = _project_coordination_state.effective_project_coordination(project_root, getattr(args, "workplace", None))
-        if not status["workplace_director_enabled"]:
-            raise SystemExit("FAIL: organized project mode requires workplace director_enabled=true")
-        workplace_root = Path(str(status["workplace_root"])) if status.get("workplace_root") else None
-        if workplace_root and (args.init_office or status.get("workplace_director_office_enabled")):
-            initialize_director_office(workplace_root)
-        elif not status.get("director_office_exists"):
-            raise SystemExit("FAIL: organized project mode requires an initialized Director Office; rerun with --init-office or enable workplace Director Office")
+    explicit = getattr(args, "workplace", None)
+    workplace = Path(explicit) if explicit else None
     manifest = flow_root / "process-forge.yaml"
-    with project_event_binding_writer_guard(project_root):
+    with (
+        _project_coordination_state.mutation_admission(project_root, workplace),
+        project_event_binding_writer_guard(project_root),
+    ):
+        if mode == "organized":
+            status = _project_coordination_state.effective_project_coordination(
+                project_root, explicit
+            )
+            if not status["workplace_director_enabled"]:
+                raise SystemExit(
+                    "FAIL: organized project mode requires workplace director_enabled=true"
+                )
+            workplace_root = (
+                Path(status["workplace_root"]) if status.get("workplace_root") else None
+            )
+            if workplace_root and (
+                args.init_office or status.get("workplace_director_office_enabled")
+            ):
+                initialize_director_office(workplace_root)
+            elif not status.get("director_office_exists"):
+                raise SystemExit(
+                    "FAIL: organized project mode requires an initialized Director Office; "
+                    "rerun with --init-office or enable workplace Director Office"
+                )
         data = read_yaml_file(manifest)
         coordination = data.get("coordination")
         if not isinstance(coordination, dict):

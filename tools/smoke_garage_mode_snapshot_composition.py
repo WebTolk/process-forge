@@ -155,6 +155,17 @@ class ModeSnapshotTests(unittest.TestCase):
         result, _ = scenario(mode.GarageModeService, snapshots=MemorySnapshots({}))
         self.assertEqual(result[1]['mode'], 'garage')
 
+    def test_retained_director_availability_distinguishes_absence_from_false(self):
+        for availability, blocked in ((None, False), (False, True), (True, False)):
+            coordination = {"effective_mode": "organized", "director_office_exists": True}
+            if availability is not None:
+                coordination["director_available_at_workplace"] = availability
+            result, _ = scenario(
+                mode.GarageModeService, document={"workplace_coordination": coordination}
+            )
+            self.assertEqual(result[1]["mode"], "forge")
+            self.assertEqual(bool(result[1]["blockers"]), blocked)
+
     def test_constructor_factory_no_io_and_default_substitution(self):
         fail = lambda *a, **k:self.fail('Factory must not call Core')
         core = SimpleNamespace(project_context_snapshot_paths=fail, load_yaml_document=fail)

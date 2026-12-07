@@ -14,13 +14,15 @@ from .storage_migration import StorageMigrationHost
 
 
 def ensure_execution_storage_ready(
-    project_root: Path, workplace_root: Path | None
+    project_root: Path, workplace_root: Path | None, *, initialize: bool = True
 ) -> tuple[StorageMigrationHost | None, ConfigurationProvider]:
     """Map storage-boundary I/O failure without exposing private paths."""
     from ..diagnostics import refuse_project_write
 
     try:
-        return _ensure_execution_storage_ready(project_root, workplace_root)
+        return _ensure_execution_storage_ready(
+            project_root, workplace_root, initialize=initialize
+        )
     except (DatabaseError, ExecutionError, MaintenanceError):
         refuse_project_write()
         raise
@@ -30,7 +32,7 @@ def ensure_execution_storage_ready(
 
 
 def _ensure_execution_storage_ready(
-    project_root: Path, workplace_root: Path | None
+    project_root: Path, workplace_root: Path | None, *, initialize: bool = True
 ) -> tuple[StorageMigrationHost | None, ConfigurationProvider]:
     """Require SQL readiness; legacy migration is an explicit maintenance action.
 
@@ -44,9 +46,10 @@ def _ensure_execution_storage_ready(
     if snapshot.errors:
         raise MaintenanceError("storage_configuration_invalid")
     pinned = ConfigurationProvider.pinned(snapshot.config, errors=snapshot.errors)
-    from .fresh_project import initialize_project_storage
+    if initialize:
+        from .fresh_project import initialize_project_storage
 
-    initialize_project_storage(project_root, workplace_root, configuration=pinned)
+        initialize_project_storage(project_root, workplace_root, configuration=pinned)
     try:
         route = select_execution_storage(
             project_root, workplace_root, configuration=pinned

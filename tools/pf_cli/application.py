@@ -184,6 +184,10 @@ class CliApplication:
             logger,
             "cli",
             str(args.command),
+            defer_project_writes=(
+                args.command in {"work", "continuation"}
+                or args.command.startswith("work-")
+            ),
             project_id=self._project_id_resolver(project)
             if project and (project / ".pf").is_dir()
             else None,
@@ -194,6 +198,7 @@ class CliApplication:
             try:
                 result = args.func(args)
             except ForgeWorkError as exc:
+                diagnostics.refuse_project_write()
                 output = command_output(args)
                 if getattr(args, "json", False):
                     output.write(

@@ -44,7 +44,10 @@ class GarageModeService:
         office_exists = bool(coordination.get("director_office_exists"))
         blocker = required_forge_blocker(
             director_required=director_required,
-            director_available=director_available,
+            director_available=(
+                director_available
+                or "director_available_at_workplace" not in coordination
+            ),
             office_exists=office_exists,
         )
         if blocker:

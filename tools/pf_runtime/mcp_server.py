@@ -1208,7 +1208,9 @@ def _respond_in_operation(
     from processforge_core import diagnostics
 
     arguments = {}
+    tool_name = ""
     if isinstance(request, dict) and isinstance(request.get("params"), dict):
+        tool_name = str(request["params"].get("name") or "")
         candidate = request["params"].get("arguments")
         arguments = candidate if isinstance(candidate, dict) else {}
     supplied_session = session_id or arguments.get("session_id") or None
@@ -1252,7 +1254,13 @@ def _respond_in_operation(
     }
     if identity["request_id"] is None:
         identity.pop("request_id")  # generated operation id, never a fabricated session
-    with diagnostics.operation(logger, "mcp", "mcp.request", **identity):
+    with diagnostics.operation(
+        logger,
+        "mcp",
+        "mcp.request",
+        defer_project_writes=tool_name.startswith(("pf.work.", "pf.continuation.")),
+        **identity,
+    ):
         response = _respond(request, workplace, session_id, runtime)
         if response and (
             "error" in response or response.get("result", {}).get("isError")

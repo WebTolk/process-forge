@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -76,15 +78,37 @@ class ProjectCoordinationStateService:
     def update_workplace_coordination(
         self, workplace_root: Path, updater: Any
     ) -> dict[str, Any]:
+        from ..runtime.execution_admission import ExecutionAdmission
+
         manifest = workplace_root / "workplace.yaml"
         if not manifest.is_file():
             raise SystemExit(f"FAIL: workplace.yaml missing: {manifest}")
-        data = self.documents.read(manifest)
-        cfg = self.coordination_reader.workplace(manifest)
-        updater(cfg)
-        data["coordination"] = cfg
-        write_yaml_file(manifest, data)
+        with ExecutionAdmission().workplace(workplace_root):
+            data = self.documents.read(manifest)
+            cfg = self.coordination_reader.workplace(manifest)
+            updater(cfg)
+            data["coordination"] = cfg
+            write_yaml_file(manifest, data)
         return cfg
+
+    @contextmanager
+    def mutation_admission(
+        self, project_root: Path, workplace_root: Path | None
+    ) -> Iterator[None]:
+        """Serialize project mutations with writes to their coordination settings."""
+        from ..executions.model import ExecutionError
+        from ..runtime.execution_admission import ExecutionAdmission
+
+        explicit = str(workplace_root) if workplace_root is not None else None
+        manifest = self.resolve_project_workplace_manifest(project_root, explicit)
+        workplace = manifest.parent.resolve() if manifest is not None else None
+        with ExecutionAdmission().maintenance(project_root, workplace):
+            if (
+                self.resolve_project_workplace_manifest(project_root, explicit)
+                != manifest
+            ):
+                raise ExecutionError("work_coordination_owner_changed")
+            yield
 
     def director_message_payload(
         self,

@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +107,101 @@ def test_required_forge_refuses_work_before_storage_or_files(
         for result in results
     )
     assert files(project) == before
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["start", "transition", "continuation-create", "continuation-resume", "cancel"],
+)
+def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from processforge_core.maintenance import first_write, fresh_project
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.work.continuation import ContinuationService
+
+    project = tmp_path / "project"
+    project.mkdir()
+    assert fresh_project.create_project_storage_root(project)
+    write_yaml_file(
+        project / ".pf/process-forge.yaml",
+        {"project": {"id": "owner-test"}, "coordination": {"mode": "inherit"}},
+    )
+    workplace = tmp_path / "workplace"
+    write_yaml_file(
+        workplace / "workplace.yaml",
+        {"coordination": {"default_project_mode": "simple", "director_enabled": False}},
+    )
+    state = ProjectCoordinationStateService()
+    for path in state.director_office_paths(workplace).values():
+        path.mkdir(parents=True, exist_ok=True)
+    assert (
+        state.effective_project_coordination(project, str(workplace))["effective_mode"]
+        == "simple"
+    )
+    flow = project / ".pf"
+    for relative in (
+        "runs/run/run.yaml",
+        "runs/run/completion-intent.yaml",
+        "assignments/task.yaml",
+        "contexts/continuations/previous.yaml",
+    ):
+        write_yaml_file(flow / relative, {"untouched": relative})
+    before = files(project)
+    monkeypatch.setattr(first_write, "ensure_execution_storage_ready", forbidden)
+
+    service = ProcessExecutionService(project, workplace, core)
+    continuation = ContinuationService(project, workplace, core)
+    binding = {"run_id": "run", "assignment_id": "task", "context_id": "task-capsule"}
+    calls = {
+        "start": lambda: service.start(objective="Owner changed during the request"),
+        "transition": lambda: service.transition(outcome="completed", **binding),
+        "continuation-create": lambda: continuation.request(
+            "create", continuation_id="new", **binding, apply=True
+        ),
+        "continuation-resume": lambda: continuation.request(
+            "resume", continuation_id="previous"
+        ),
+        "cancel": lambda: continuation.request(
+            "cancel_work",
+            **binding,
+            capsule_checksum="sha256:" + "a" * 64,
+            reason="test",
+            apply=True,
+        ),
+    }
+
+    waiting = threading.Event()
+    owner_thread = threading.get_ident()
+    gate_path = workplace / "runtime/pf-runtime/execution-admission"
+    real_gate = ExecutionAdmission._gate
+
+    def observe_gate(admission, path, deadline):
+        if path == gate_path and threading.get_ident() != owner_thread:
+            waiting.set()
+        return real_gate(admission, path, deadline)
+
+    monkeypatch.setattr(ExecutionAdmission, "_gate", observe_gate)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with ExecutionAdmission().workplace(workplace):
+            requested = pool.submit(calls[operation])
+            assert waiting.wait(5)
+            state.update_workplace_coordination(
+                workplace,
+                lambda config: config.update(default_project_mode="organized"),
+            )
+        result = requested.result(timeout=10)
+
+    assert result["reason"] == "forge_runtime_required_but_unavailable"
+    after = files(project)
+    assert {path: after[path] for path in before} == before
+    assert not [
+        path for path in after.keys() - before.keys() if path.parent != flow / "runtime"
+    ]
 
 
 @pytest.mark.parametrize(

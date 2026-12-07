@@ -336,18 +336,18 @@ class ProcessExecutionService:
         security: dict | None = None,
         scope_intent: dict | None = None,
     ) -> dict[str, Any]:
-        blocker = self._work_write_blocker()
-        if blocker is not None:
-            return blocker
-        with self._start_lock():
-            return self._start_locked(
-                objective=objective,
-                process_id=process_id,
-                session_id=session_id,
-                stage_override=stage_override,
-                security=security,
-                scope_intent=scope_intent,
-            )
+        with self._work_write_admission() as blocker:
+            if blocker is not None:
+                return blocker
+            with self._start_lock():
+                return self._start_locked(
+                    objective=objective,
+                    process_id=process_id,
+                    session_id=session_id,
+                    stage_override=stage_override,
+                    security=security,
+                    scope_intent=scope_intent,
+                )
 
     def _start_locked(
         self,
@@ -946,9 +946,32 @@ class ProcessExecutionService:
         context_id: str = "",
         _completion_only: bool = False,
     ) -> dict[str, Any]:
-        blocker = self._work_write_blocker()
-        if blocker is not None:
-            return blocker
+        with self._work_write_admission() as blocker:
+            if blocker is not None:
+                return blocker
+            return self._transition_admitted(
+                outcome=outcome,
+                evidence=evidence,
+                notes=notes,
+                run_id=run_id,
+                assignment_id=assignment_id,
+                session_id=session_id,
+                context_id=context_id,
+                _completion_only=_completion_only,
+            )
+
+    def _transition_admitted(
+        self,
+        *,
+        outcome: str,
+        evidence: Any,
+        notes: str,
+        run_id: str,
+        assignment_id: str,
+        session_id: str,
+        context_id: str,
+        _completion_only: bool,
+    ) -> dict[str, Any]:
         try:
             selected = self._select_work(
                 run_id=run_id, assignment_id=assignment_id, session_id=session_id
@@ -1973,31 +1996,74 @@ class ProcessExecutionService:
             else []
         )
 
-    def _work_write_blocker(self) -> dict[str, Any] | None:
+    @contextlib.contextmanager
+    def _work_write_admission(
+        self, *, requires_storage: bool = True
+    ) -> Iterator[dict[str, Any] | None]:
+        from .diagnostics import refuse_project_write
+        from .executions.model import ExecutionError
+        from .project.coordination_state import ProjectCoordinationStateService
+
+        blocker = self._coordination_write_blocker()
+        if blocker is None and requires_storage:
+            blocker = self._storage_write_blocker(check_only_legacy=True)
+        if blocker is not None:
+            yield blocker
+            return
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    ProjectCoordinationStateService().mutation_admission(
+                        self.project_root, self.workplace_root
+                    )
+                )
+            except ExecutionError as error:
+                refuse_project_write()
+                yield self._blocked(error.code)
+                return
+            blocker = self._coordination_write_blocker()
+            if blocker is None and requires_storage:
+                blocker = self._storage_write_blocker()
+            yield blocker
+
+    def _coordination_write_blocker(self) -> dict[str, Any] | None:
+        from .diagnostics import refuse_project_write
         from .project.coordination_state import ProjectCoordinationStateService
 
         blocker = ProjectCoordinationStateService().work_write_blocker(
             self.project_root, self.workplace_root
         )
         if blocker is not None:
+            refuse_project_write()
             return self._blocked(blocker)
-        return self._storage_write_blocker()
+        return None
 
-    def _storage_write_blocker(self) -> dict[str, Any] | None:
+    def _storage_write_blocker(
+        self, *, check_only_legacy: bool = False
+    ) -> dict[str, Any] | None:
         from .configuration import ConfigurationError
         from .database import DatabaseError
+        from .diagnostics import refuse_project_write
         from .executions.model import ExecutionError
         from .maintenance.contracts import MaintenanceError
         from .maintenance.first_write import ensure_execution_storage_ready
+        from .maintenance.fresh_project import _receipt
 
         try:
-            ensure_execution_storage_ready(self.project_root, self.workplace_root)
+            if check_only_legacy:
+                if _receipt(self.project_root) is None:
+                    ensure_execution_storage_ready(
+                        self.project_root, self.workplace_root, initialize=False
+                    )
+            else:
+                ensure_execution_storage_ready(self.project_root, self.workplace_root)
         except (
             ConfigurationError,
             DatabaseError,
             ExecutionError,
             MaintenanceError,
         ) as error:
+            refuse_project_write()
             return self._blocked(error.code)
         return None
 
