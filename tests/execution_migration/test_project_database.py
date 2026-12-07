@@ -607,6 +607,7 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
         pytest.param("ABA", (), False, id="complete"),
         pytest.param("ABA", (1,), True, id="missing-middle"),
         pytest.param("ABA", (2,), True, id="missing-last"),
+        pytest.param("ABA", (1, 2), True, id="missing-last-two"),
         pytest.param("ABBA", (1, 3), True, id="later-zero-row-receipt"),
         pytest.param("ABABA", (1, 2), True, id="unproven-gap-in-snapshot"),
         pytest.param("BCABA", (1,), False, id="alternate-same-count-proof"),
@@ -727,16 +728,18 @@ def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
         for earlier, later in (("A", "B"), ("B", "A"), ("C", "B"), ("B", "C")):
             path = tmp_path / f"operation-{pair}-{earlier}-{later}" / "result.json"
             receipts.append(
-                journals._PreviousImport(path, 2, 2, "events", CountedManifest([later]))
+                journals._PreviousImport(
+                    path, 2, 2, "events", CountedManifest([later]), 1
+                )
             )
             preceding[path] = [earlier]
     with patch.object(
         journals,
-        "_manifest_before_import",
-        side_effect=lambda receipt, *_: preceding[receipt.result],
+        "_snapshot_before_import",
+        side_effect=lambda receipt, *_: (preceding[receipt.result], 2),
     ) as verify:
         with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
-            journals._previous_import_spans(receipts, ["B"], 2, None, None)
+            journals._previous_import_spans(receipts, ["B"], 2, None, None, None)
     assert verify.call_count <= len(receipts)
 
 

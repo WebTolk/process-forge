@@ -129,8 +129,9 @@ class _PreviousImport:
     result: Path
     before: int
     after: int
-    backup_kind: str
+    backup_kind: str | None
     sources: list[object]
+    attempts: int
 
 
 _ImportPosition = tuple[int, str]
@@ -194,9 +195,29 @@ def _previous_import_receipts(
                 or (before > 0 and previous["status"] != "verified")
             ):
                 continue
+            present_counts = result.get("already_present_counts")
+            present = (
+                present_counts.get("events")
+                if isinstance(present_counts, dict)
+                else None
+            )
+            attempted = result.get("events_rows")
+            attempts = (
+                attempted
+                if type(attempted) is int
+                and type(present) is int
+                and present >= 0
+                and attempted == imported + present
+                else 0
+            )
             receipts.append(
                 _PreviousImport(
-                    path, before, before + imported, previous["kind"], result["sources"]
+                    path,
+                    before,
+                    before + imported,
+                    previous["kind"] if previous["status"] == "verified" else None,
+                    result["sources"],
+                    attempts,
                 )
             )
     return sorted(
@@ -204,11 +225,18 @@ def _previous_import_receipts(
     )
 
 
-def _manifest_before_import(
+def _admission_sequence(connection: sqlite3.Connection) -> int:
+    row = connection.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name='admissions'"
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+def _snapshot_before_import(
     receipt: _PreviousImport, backup: BackupPort, driver: SQLiteDriver
-) -> list[object] | None:
-    if receipt.before == 0:
-        return None
+) -> tuple[list[object] | None, int]:
+    if receipt.backup_kind is None:
+        return None, 0
     bundle = receipt.result.parent / "backups" / receipt.backup_kind
     database = bundle / "database.sqlite3"
     _safe_path(database)
@@ -229,13 +257,41 @@ def _manifest_before_import(
             or metadata(snapshot, "migration_state", domain="events") != "ready"
         ):
             raise MaintenanceError("migration_legacy_receipt_required")
-        imported = metadata(snapshot, "legacy_imported", domain="events") == "1"
+        sequence = _admission_sequence(snapshot)
+        imported = (
+            receipt.before > 0
+            and metadata(snapshot, "legacy_imported", domain="events") == "1"
+        )
         sources = legacy_import_manifest(snapshot) if imported else None
         if imported and sources is None:
             raise MaintenanceError("migration_legacy_receipt_required")
     if _signature(database) != signature:
         raise MaintenanceError("migration_source_changed")
-    return sources
+    return sources, sequence
+
+
+def _live_tail_proven(
+    connection: sqlite3.Connection,
+    receipt: _PreviousImport,
+    before_sequence: int,
+    history_count: int,
+) -> bool:
+    if receipt.attempts == 0:
+        return False
+    # The old importer attempted one AUTOINCREMENT admission per source row.
+    # Returning to the same nonempty manifest attempts a duplicate and leaves
+    # a gap. A continuous suffix rules out that replay.
+    boundary = before_sequence + receipt.attempts
+    (admissions,) = connection.execute(
+        "SELECT COUNT(*) FROM admissions WHERE seq > ?", (boundary,)
+    ).fetchone()
+    (history,) = connection.execute(
+        "SELECT COUNT(*) FROM events WHERE seq > ?", (boundary,)
+    ).fetchone()
+    return (
+        admissions == _admission_sequence(connection) - boundary
+        and history == history_count - receipt.after
+    )
 
 
 def _previous_import_spans(
@@ -244,6 +300,7 @@ def _previous_import_spans(
     history_count: int,
     backup: BackupPort,
     driver: SQLiteDriver,
+    connection: sqlite3.Connection,
 ) -> list[tuple[int, int]]:
     def position(sources: list[object], count: int) -> _ImportPosition:
         return count, json.dumps(sources, sort_keys=True)
@@ -267,13 +324,23 @@ def _previous_import_spans(
         current = queue.popleft()
         for receipt in by_position.get(current, []):
             try:
-                previous = _manifest_before_import(receipt, backup, driver)
+                previous, before_sequence = _snapshot_before_import(
+                    receipt, backup, driver
+                )
             except MaintenanceError as error:
                 if (
                     backup_error is None
                     and error.code != "migration_legacy_receipt_required"
                 ):
                     backup_error = error
+                continue
+            if (
+                current == start
+                and receipt.after < history_count
+                and not _live_tail_proven(
+                    connection, receipt, before_sequence, history_count
+                )
+            ):
                 continue
             if previous is None:
                 chain = [receipt]
@@ -789,7 +856,7 @@ class JournalMaintenanceService:
                 history_count,
             )
             spans = _previous_import_spans(
-                receipts, manifest, history_count, self._backup, driver
+                receipts, manifest, history_count, self._backup, driver, connection
             )
             ProcessEventJournal._restore_legacy_admission_times(connection, spans)
         set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
