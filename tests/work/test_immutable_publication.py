@@ -103,8 +103,10 @@ def snapshot(root: Path) -> list[dict[str, Any]]:
     ]
 
 
-def record(name: str, data: object) -> None:
-    directory = Path(os.environ["W52_TMP"]) / "observations" / os.environ["W52_LABEL"]
+def record(tmp_path: Path, name: str, data: object) -> None:
+    directory = Path(os.environ.get("W52_TMP", str(tmp_path))) / "observations"
+    if label := os.environ.get("W52_LABEL"):
+        directory /= label
     directory.mkdir(parents=True, exist_ok=True)
     (directory / (name + ".json")).write_text(
         json.dumps(data, indent=2), encoding="utf-8"
@@ -225,6 +227,7 @@ def test_fault_never_publishes(
         with pytest.raises(BaseException) as caught:
             case.run()
     record(
+        tmp_path,
         kind + "-" + fault,
         dict(
             error=type(caught.value).__name__,
@@ -258,6 +261,7 @@ def test_primary_and_cleanup_failure(
             case.run()
     notes = getattr(caught.value, "__notes__", [])
     record(
+        tmp_path,
         kind + "-double-" + str(cancel),
         dict(
             error=type(caught.value).__name__,
@@ -315,6 +319,7 @@ def test_cleanup_failure_after_link(
     # POSIX denied unlink retains the old name; Windows owner close removes it.
     # Foreign/live ownership assertions remain in the repeat and nested tests.
     record(
+        tmp_path,
         kind + "-post-link-" + str(cancel),
         dict(
             files=snapshot(tmp_path),
@@ -386,7 +391,7 @@ def test_100_fixed_size_attempts(
                 destination_inode_unchanged=True,
             )
         )
-    record("repeat-" + kind, rows)
+    record(tmp_path, "repeat-" + kind, rows)
     assert all(
         row["all_staging_count"] == 1
         and row["all_staging_bytes"] == len(b"foreign-live-staging")
@@ -504,6 +509,7 @@ def test_stream_close_keeps_body_primary(
         with pytest.raises(BaseException) as caught:
             case.run()
     record(
+        tmp_path,
         kind + "-close-" + str(cancel),
         dict(primary_identity=caught.value is primary, files=snapshot(tmp_path)),
     )

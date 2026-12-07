@@ -1,4 +1,4 @@
-"""Exercise the cold job boundary without indexing a workplace."""
+"""Exercise the cold index scheduling boundary without indexing a workplace."""
 
 from __future__ import annotations
 
