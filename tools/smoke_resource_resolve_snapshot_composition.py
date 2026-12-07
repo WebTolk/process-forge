@@ -21,7 +21,7 @@ from processforge_core.common import request_scope
 BASELINE = None
 SCRATCH = None
 import copy
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -260,7 +260,8 @@ class ResolveSnapshotTests(unittest.TestCase):
             result = subprocess.run([sys.executable, '-B', '-c', code], cwd=root, capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=str(root), PYTHONDONTWRITEBYTECODE='1'))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-def main():
+def main() -> int:
+    """Run the snapshot fixtures with a disposable consumer working directory."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument('--baseline', type=Path)
@@ -269,11 +270,15 @@ def main():
     if args.baseline:
         BASELINE = dict(garage.__dict__)
         exec(compile(args.baseline.read_text(encoding='utf-8'), str(args.baseline), 'exec'), BASELINE)
-    if args.scratch_root:
-        args.scratch_root.mkdir(parents=True, exist_ok=True)
-        SCRATCH = args.scratch_root
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(ResolveSnapshotTests)
-    return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
+    scratch_root = args.scratch_root.resolve() if args.scratch_root else None
+    if scratch_root is not None:
+        scratch_root.mkdir(parents=True, exist_ok=True)
+    # Relative fixture paths such as the Workplace belong to the consumer,
+    # even when the release runner starts inside a protected Core.
+    with tempfile.TemporaryDirectory(dir=scratch_root) as directory, chdir(directory):
+        SCRATCH = Path(directory)
+        suite = unittest.defaultTestLoader.loadTestsFromTestCase(ResolveSnapshotTests)
+        return 0 if unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful() else 1
 
 if __name__ == '__main__':
     raise SystemExit(main())
