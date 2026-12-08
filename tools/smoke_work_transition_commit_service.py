@@ -451,7 +451,9 @@ class LifecycleRecoveryTests(unittest.TestCase):
 
     def fresh(self):
         owner = ProcessExecutionService(self.project, None, self.core)
-        object.__setattr__(owner, "_storage_write_blocker", lambda: None)
+        object.__setattr__(
+            owner, "_storage_write_blocker", lambda *, check_only_legacy=False: None
+        )
         object.__setattr__(
             owner, "_process_events", SimpleNamespace(emit_process_event=self.record)
         )

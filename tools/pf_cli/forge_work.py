@@ -54,10 +54,15 @@ class ForgeWorkClient:
         error = result.get("error")
         if isinstance(error, dict):
             raise ForgeWorkError(str(error.get("code") or "forge_operation_failed"))
-        if result.get("action") == "blocked" and result.get("reason") in {
-            "forge_runtime_required_but_unavailable",
-            "work_coordination_owner_changed",
-        }:
+        if result.get("action") == "blocked" and (
+            result.get("project_write_allowed") is False
+            or result.get("reason")
+            in {
+                "forge_runtime_required_but_unavailable",
+                "work_coordination_owner_changed",
+                "execution_activity_unknown",
+            }
+        ):
             from processforge_core.diagnostics import refuse_project_write
 
             refuse_project_write()

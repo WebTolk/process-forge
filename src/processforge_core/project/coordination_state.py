@@ -4,9 +4,10 @@ import json
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from processforge_core.common.clock import now_utc
 from processforge_core.common.ids import safe_id
@@ -21,6 +22,21 @@ from processforge_core.project.snapshot_sources import (
     local_workplace_manifest_reference,
 )
 from processforge_core.work.context_documents import ContextContractInputs
+
+WorkExecutor = Literal["garage", "forge"]
+_WORK_EXECUTOR: ContextVar[WorkExecutor | None] = ContextVar(
+    "pf_selected_work_executor", default=None
+)
+
+
+@contextmanager
+def bind_work_executor(owner: WorkExecutor) -> Iterator[None]:
+    """Keep the executor selected by the native transport for this request."""
+    token = _WORK_EXECUTOR.set(owner)
+    try:
+        yield
+    finally:
+        _WORK_EXECUTOR.reset(token)
 
 
 @dataclass(frozen=True)
@@ -295,17 +311,25 @@ class ProjectCoordinationStateService:
             }
         return result
 
-    def work_write_blocker(
-        self, project_root: Path, workplace_root: Path | None
-    ) -> str | None:
-        """Check the selected project's effective owner before a Work mutation."""
+    def work_write_route(
+        self,
+        project_root: Path,
+        workplace_root: Path | None,
+        selected: WorkExecutor | None,
+    ) -> tuple[WorkExecutor, str | None]:
+        """Check the selected executor against the current Workplace transport."""
         from .mode import required_forge_blocker
 
         state = self.effective_project_coordination(
             project_root, str(workplace_root) if workplace_root is not None else None
         )
-        return required_forge_blocker(
+        owner: WorkExecutor = "forge" if state["director_available"] else "garage"
+        expected = selected or _WORK_EXECUTOR.get()
+        blocker = required_forge_blocker(
             director_required=state["director_required"],
             director_available=state["director_available"],
             office_exists=state["director_office_exists"],
         )
+        if blocker is None and expected is not None and owner != expected:
+            blocker = "work_coordination_owner_changed"
+        return owner, blocker

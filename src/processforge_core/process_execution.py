@@ -2000,11 +2000,14 @@ class ProcessExecutionService:
     def _work_write_admission(
         self, *, requires_storage: bool = True
     ) -> Iterator[dict[str, Any] | None]:
-        from .diagnostics import refuse_project_write
         from .executions.model import ExecutionError
         from .project.coordination_state import ProjectCoordinationStateService
 
-        blocker = self._coordination_write_blocker()
+        coordination = ProjectCoordinationStateService()
+        owner, refusal = coordination.work_write_route(
+            self.project_root, self.workplace_root, None
+        )
+        blocker = self._admission_refusal(refusal) if refusal else None
         if blocker is None and requires_storage:
             blocker = self._storage_write_blocker(check_only_legacy=True)
         if blocker is not None:
@@ -2013,49 +2016,39 @@ class ProcessExecutionService:
         with contextlib.ExitStack() as stack:
             try:
                 stack.enter_context(
-                    ProjectCoordinationStateService().mutation_admission(
+                    coordination.mutation_admission(
                         self.project_root, self.workplace_root
                     )
                 )
             except ExecutionError as error:
-                refuse_project_write()
-                yield self._blocked(error.code)
+                yield self._admission_refusal(error.code)
                 return
-            blocker = self._coordination_write_blocker()
+            _, refusal = coordination.work_write_route(
+                self.project_root, self.workplace_root, owner
+            )
+            blocker = self._admission_refusal(refusal) if refusal else None
             if blocker is None and requires_storage:
                 blocker = self._storage_write_blocker()
             yield blocker
-
-    def _coordination_write_blocker(self) -> dict[str, Any] | None:
-        from .diagnostics import refuse_project_write
-        from .project.coordination_state import ProjectCoordinationStateService
-
-        blocker = ProjectCoordinationStateService().work_write_blocker(
-            self.project_root, self.workplace_root
-        )
-        if blocker is not None:
-            refuse_project_write()
-            return self._blocked(blocker)
-        return None
 
     def _storage_write_blocker(
         self, *, check_only_legacy: bool = False
     ) -> dict[str, Any] | None:
         from .configuration import ConfigurationError
         from .database import DatabaseError
-        from .diagnostics import refuse_project_write
         from .executions.model import ExecutionError
         from .maintenance.contracts import MaintenanceError
-        from .maintenance.first_write import ensure_execution_storage_ready
-        from .maintenance.fresh_project import _receipt
+        from .maintenance.first_write import (
+            ensure_execution_storage_ready,
+            preflight_existing_execution_storage,
+        )
         from .maintenance.remediation import storage_remediation
 
         try:
             if check_only_legacy:
-                if _receipt(self.project_root) is None:
-                    ensure_execution_storage_ready(
-                        self.project_root, self.workplace_root, initialize=False
-                    )
+                preflight_existing_execution_storage(
+                    self.project_root, self.workplace_root
+                )
             else:
                 ensure_execution_storage_ready(self.project_root, self.workplace_root)
         except (
@@ -2064,13 +2057,12 @@ class ProcessExecutionService:
             ExecutionError,
             MaintenanceError,
         ) as error:
-            refuse_project_write()
             kind = (
                 "executions"
                 if error.code == "storage_migration_required"
                 else "unknown"
             )
-            return self._blocked(
+            return self._admission_refusal(
                 error.code,
                 **storage_remediation(
                     error.code,
@@ -2080,6 +2072,12 @@ class ProcessExecutionService:
                 ),
             )
         return None
+
+    def _admission_refusal(self, reason: str, **details: Any) -> dict[str, Any]:
+        from .diagnostics import refuse_project_write
+
+        refuse_project_write()
+        return self._blocked(reason, project_write_allowed=False, **details)
 
     def _blocked(
         self, reason: str, *, action: str = "blocked", **extra: Any

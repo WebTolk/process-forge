@@ -756,10 +756,9 @@ class Logger:
                         continue
                     records = _PROJECT_RECORDS.get()
                     if records is not None:
-                        if len(records) < self.values["detail_records"]:
-                            records.append((self, record))
-                        else:
-                            self.health["dropped"] += 1
+                        # The effective profile already limits detail. Normal
+                        # records, including errors, still belong to this operation.
+                        records.append((self, record))
                         continue
                 try:
                     sink(record)

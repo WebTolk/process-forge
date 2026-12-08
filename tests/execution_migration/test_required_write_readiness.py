@@ -107,15 +107,27 @@ def test_required_forge_refuses_work_before_storage_or_files(
         result["reason"] == "forge_runtime_required_but_unavailable"
         for result in results
     )
+    assert all(result["project_write_allowed"] is False for result in results)
     assert files(project) == before
 
 
+@pytest.mark.parametrize(
+    ("director_enabled", "expected_reason"),
+    [
+        (False, "forge_runtime_required_but_unavailable"),
+        (True, "work_coordination_owner_changed"),
+    ],
+)
 @pytest.mark.parametrize(
     "operation",
     ["start", "transition", "continuation-create", "continuation-resume", "cancel"],
 )
 def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    director_enabled: bool,
+    expected_reason: str,
 ) -> None:
     from processforge_core.maintenance import first_write, fresh_project
     from processforge_core.process_execution import ProcessExecutionService
@@ -193,11 +205,14 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
             assert waiting.wait(5)
             state.update_workplace_coordination(
                 workplace,
-                lambda config: config.update(default_project_mode="organized"),
+                lambda config: config.update(
+                    default_project_mode="organized", director_enabled=director_enabled
+                ),
             )
         result = requested.result(timeout=10)
 
-    assert result["reason"] == "forge_runtime_required_but_unavailable"
+    assert result["reason"] == expected_reason
+    assert result["project_write_allowed"] is False
     after = files(project)
     assert {path: after[path] for path in before} == before
     assert not [
@@ -426,7 +441,8 @@ def test_typed_storage_refusal_matches_in_cli_and_mcp(
         monkeypatch.setenv(variable, str(old_project.parent / "device"))
     before = files(old_project)
 
-    def refuse(*_args: Any) -> Any:
+    def refuse(*_args: Any, initialize: bool) -> Any:
+        assert initialize is False
         raise MaintenanceError(reason)
 
     monkeypatch.setattr(first_write, "_ensure_execution_storage_ready", refuse)
@@ -517,19 +533,26 @@ def test_ordinary_write_never_invokes_legacy_migration(
     assert files(old_project) == before
 
 
+@pytest.mark.parametrize("check_receipt", [False, True])
 def test_storage_io_failure_has_typed_path_free_boundary(
-    old_project: Path, monkeypatch: pytest.MonkeyPatch
+    old_project: Path, monkeypatch: pytest.MonkeyPatch, check_receipt: bool
 ) -> None:
-    from processforge_core.maintenance import first_write
+    from processforge_core.maintenance import first_write, fresh_project
 
     failure = PermissionError("private storage path")
 
     def unreadable(*_args: Any, **_kwargs: Any) -> Any:
         raise failure
 
-    monkeypatch.setattr(first_write, "select_execution_storage", unreadable)
+    if check_receipt:
+        monkeypatch.setattr(fresh_project, "_receipt", unreadable)
+    else:
+        monkeypatch.setattr(first_write, "select_execution_storage", unreadable)
     with pytest.raises(MaintenanceError, match="^storage_activity_unknown$") as result:
-        core._storage_first_write(old_project)
+        if check_receipt:
+            first_write.preflight_existing_execution_storage(old_project, None)
+        else:
+            core._storage_first_write(old_project)
     assert result.value.__cause__ is failure
     assert "private" not in str(result.value)
 

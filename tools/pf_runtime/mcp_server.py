@@ -273,6 +273,13 @@ def tool_result(
             entry = current_entry()
             if entry is not None:
                 operation.enter_context(entry.operation())
+            if isinstance(runtime, _DeferredRuntime):
+                from processforge_core.project.coordination_state import (
+                    bind_work_executor,
+                )
+
+                # The stdio bridge selected the local backend before this request.
+                operation.enter_context(bind_work_executor("garage"))
             configured = str(session_id or "")
             requested = str(arguments.get("session_id") or "")
             if configured and requested and configured != requested:

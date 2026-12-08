@@ -36,7 +36,9 @@ if TYPE_CHECKING:
 
 
 class ContinuationError(ValueError):
-    pass
+    def __init__(self, reason: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(reason)
+        self.details = details or {}
 
 
 class ContinuationService:
@@ -63,6 +65,7 @@ class ContinuationService:
             return getattr(self, operation)(**args)
         except (ContinuationError, WorkResourceError) as exc:
             return {
+                **(exc.details if isinstance(exc, ContinuationError) else {}),
                 "schema_version": 1,
                 "kind": "pf.work.cancel"
                 if operation == "cancel_work"
@@ -293,7 +296,7 @@ class ContinuationService:
             requires_storage=requires_storage
         ) as blocker:
             if blocker is not None:
-                raise ContinuationError(blocker["reason"])
+                raise ContinuationError(blocker["reason"], details=blocker)
             yield
 
     def _writer_check(self, binding: dict) -> None:
