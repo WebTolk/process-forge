@@ -28,6 +28,7 @@ from .backup import SQLiteBackupService
 from .contracts import MaintenanceError, StorageMigrationContext, StoreTarget
 from .execution_migration import _hash, _read
 from .project_event_publication import publish_immutable_bytes
+from .remediation import StorageTargetError
 from .storage_migration import (
     StorageMigrationHost,
     _connection,
@@ -87,7 +88,7 @@ def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
     slot = _slot(flow, target)
     expected = creation_journal_id(context, target)
     if slot is not None and slot["state"] != "ready":
-        raise MaintenanceError("storage_resume_required")
+        raise StorageTargetError("storage_resume_required", target)
     if target.target.exists():
         if slot is None:
             raise MaintenanceError("storage_migration_required")

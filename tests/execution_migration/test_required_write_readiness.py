@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import processforge as core
@@ -48,6 +49,32 @@ def files(project: Path) -> dict[Path, bytes]:
 
 def forbidden(*_args: Any, **_kwargs: Any) -> Any:
     pytest.fail("ordinary mutation reached before SQL readiness")
+
+
+def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
+    from pf_runtime import host, mcp_server
+
+    response = mcp_server.respond(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "pf.work.start",
+                "arguments": {
+                    "objective": "Require migration",
+                    "project_root": str(project),
+                },
+            },
+        },
+        workplace,
+        "",
+        SimpleNamespace(core=core, host=host),
+    )
+    assert response is not None
+    result = response["result"]
+    assert not result.get("isError"), result
+    return json.loads(result["content"][0]["text"])
 
 
 @pytest.mark.parametrize(
@@ -102,10 +129,21 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
     else:
         service = core.process_execution_service(old_project)
         result = (
-            service.start(objective="Require migration")
+            service.start(
+                objective="Require migration",
+                process_id="",
+                security=None,
+                scope_intent=None,
+            )
             if operation == "work-start"
             else service.transition(
-                outcome="completed", run_id="run", assignment_id="task"
+                outcome="completed",
+                evidence=[],
+                notes="",
+                run_id="run",
+                assignment_id="task",
+                context_id="",
+                session_id="",
             )
         )
         assert result["action"] == "blocked"
@@ -123,7 +161,7 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
 
 @pytest.mark.parametrize("operation", ["prepare", "start", "work-start", "transition"])
 def test_actual_cli_refuses_unmigrated_project_without_private_paths(
-    old_project: Path, operation: str
+    old_project: Path, operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = Path(core.__file__).resolve().parents[1]
     before = files(old_project)
@@ -166,8 +204,149 @@ def test_actual_cli_refuses_unmigrated_project_without_private_paths(
     assert not child.stderr
     assert "storage_migration_required" in child.stdout
     assert str(old_project) not in child.stdout
+    if operation in {"work-start", "transition"}:
+        result = json.loads(child.stdout)
+        assert result["action"] == "blocked"
+        assert result["reason"] == "storage_migration_required"
+        remediation = result["remediation"]
+        assert remediation["target"] == {"scope": "project", "kind": "executions"}
+        assert remediation["next_action"] == {
+            "id": "script:tools/migrate-storage.py",
+            "kind": "script",
+            "read_only": True,
+            "entrypoint": "tools/migrate-storage.py",
+            "arguments": ["--inspect-checkpoints"],
+            "context_arguments": {"--project-root": "project_root"},
+            "optional_context_arguments": {"--workplace-root": "workplace_root"},
+        }
+        assert (
+            remediation["operator_action"] == "confirm_writers_stopped_before_migration"
+        )
+        if operation == "work-start":
+            workplace = old_project.parent / "workplace"
+            write_yaml_file(workplace / "workplace.yaml", {"workplace": {"id": "test"}})
+            for variable in ("LOCALAPPDATA", "XDG_CONFIG_HOME"):
+                monkeypatch.setenv(variable, str(old_project.parent / "device"))
+            assert mcp_work_start(old_project, workplace) == result
     assert all(path.read_bytes() == content for path, content in before.items())
     assert not (old_project / ".pf/data").exists()
+
+
+@pytest.mark.parametrize(
+    ("reason", "scope", "action_id", "operator_action"),
+    [
+        (
+            "journal_migration_required",
+            "project",
+            "cli:journal-maintenance inspect",
+            "confirm_writers_stopped_before_import",
+        ),
+        (
+            "storage_resume_required",
+            "project",
+            "script:tools/migrate-storage.py",
+            "verify_plan_and_confirm_writers_stopped",
+        ),
+        (
+            "execution_activity_unknown",
+            "unknown",
+            "cli:runtime status",
+            "verify_storage_owner_and_writer_activity",
+        ),
+    ],
+)
+def test_typed_storage_refusal_matches_in_cli_and_mcp(
+    old_project: Path,
+    reason: str,
+    scope: str,
+    action_id: str,
+    operator_action: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from processforge_core.maintenance import first_write
+
+    workplace = old_project.parent / "workplace"
+    write_yaml_file(workplace / "workplace.yaml", {"workplace": {"id": "test"}})
+    for variable in ("LOCALAPPDATA", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(variable, str(old_project.parent / "device"))
+    before = files(old_project)
+
+    def refuse(*_args: Any) -> Any:
+        raise MaintenanceError(reason)
+
+    monkeypatch.setattr(first_write, "_ensure_execution_storage_ready", refuse)
+    child = core.native_action_result(
+        [
+            "work-start",
+            "--objective",
+            "Require migration",
+            "--project-root",
+            str(old_project),
+            "--json",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert child.exit_code == 1 and not (child.stderr or captured.err)
+    result = json.loads(captured.out)
+    assert result["action"] == "blocked"
+    assert result["reason"] == reason
+    assert mcp_work_start(old_project, workplace) == result
+    remediation = result["remediation"]
+    assert remediation["title"] and remediation["description"]
+    assert remediation["target"] == {"scope": scope, "kind": "unknown"}
+    assert remediation["next_action"]["id"] == action_id
+    assert remediation["next_action"]["read_only"] is True
+    assert remediation["operator_action"] == operator_action
+    assert files(old_project) == before
+
+
+@pytest.mark.parametrize(
+    ("backend_result", "status"), [(False, "error"), (True, "degraded")]
+)
+def test_index_reports_uncertain_writers_without_changing_error_code(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    backend_result: bool,
+    status: str,
+) -> None:
+    from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
+
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.resources.catalog_read import WorkplaceSearchCatalogReader
+    from processforge_core.resources.index_maintenance import (
+        WorkplaceIndexMaintenanceService,
+    )
+
+    def unknown_writers(*_args: Any) -> Any:
+        if backend_result:
+            return SimpleNamespace(
+                maintenance_tick=lambda **_: {
+                    "action": "failed_refresh",
+                    "after": {
+                        "status": "degraded",
+                        "error": "execution_activity_unknown",
+                    },
+                }
+            )
+        raise ExecutionError("execution_activity_unknown")
+
+    monkeypatch.setattr(WorkplaceSearchCatalogReader, "runtime_snapshot", lambda _: {})
+    command = WorkplaceIndexMaintenanceCommand(
+        maintenance_factory=lambda workplace: WorkplaceIndexMaintenanceService(
+            workplace, backend_factory=unknown_writers
+        )
+    )
+    arguments = argparse.Namespace(apply=True, workplace=tmp_path, json=True)
+    assert command.execute(arguments) == 1
+    row = json.loads(capsys.readouterr().out)["results"][0]
+    assert row["status"] == status
+    assert row["error"] == "search_maintenance_failed"
+    remediation = row["remediation"]
+    assert remediation["target"] == {"scope": "unknown", "kind": "unknown"}
+    assert remediation["next_action"] == {"id": "cli:runtime status", "read_only": True}
+    assert remediation["operator_action"] == "verify_storage_owner_and_writer_activity"
 
 
 def test_ordinary_write_never_invokes_legacy_migration(
