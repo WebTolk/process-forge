@@ -43,8 +43,13 @@ class ReleaseQualityTests(unittest.TestCase):
             _root: Path,
             directory: Path,
             operation: str,
-            *_arguments: Any,
+            _arguments: tuple[str, ...],
+            environment: dict[str, str],
         ) -> dict[str, object]:
+            if operation == "test":
+                compact_root = Path(environment["PF_COMPACT_TEST_ROOT"])
+                self.assertTrue(compact_root.is_dir())
+                self.assertEqual(compact_root.parent, directory)
             if operation == "versions":
                 (directory / "versions.log").write_text(
                     '{"tools":{"ruff":"example"}}', encoding="utf-8"
@@ -133,6 +138,11 @@ class ReleaseQualityTests(unittest.TestCase):
             </testsuite></testsuites>""",
             encoding="utf-8",
         )
+        (self.source / "pytest-native.xml").write_text(
+            '<testsuites><testsuite><testcase classname="tests.native_control.test_release_reports" '
+            'name="test_exact_outputs"><error/></testcase></testsuite></testsuites>',
+            encoding="utf-8",
+        )
         (self.source / "coverage.json").write_text(
             '{"meta":{"branch_coverage":true},"totals":{"num_branches":31}}',
             encoding="utf-8",
@@ -141,12 +151,16 @@ class ReleaseQualityTests(unittest.TestCase):
             evidence = release_quality._test_evidence(self.source)
         self.assertEqual(evidence["passed"], 1)
         self.assertEqual(evidence["failures"], 1)
-        self.assertEqual(evidence["errors"], 1)
+        self.assertEqual(evidence["errors"], 2)
         self.assertEqual(
             evidence["failed_test_ids"], ["tests.runtime.test_switch::test_history"]
         )
         self.assertEqual(
-            evidence["error_test_ids"], ["tests.runtime.test_switch::test_enrollment"]
+            evidence["error_test_ids"],
+            [
+                "tests.native_control.test_release_reports::test_exact_outputs",
+                "tests.runtime.test_switch::test_enrollment",
+            ],
         )
         self.assertEqual(evidence["inapplicable"], 1)
         self.assertEqual(evidence["unqualified_skips"], 1)
@@ -155,6 +169,38 @@ class ReleaseQualityTests(unittest.TestCase):
             ["tests.runtime.test_switch::test_required"],
         )
         self.assertEqual(evidence["coverage"]["num_branches"], 31)
+
+    def test_cold_start_suites_run_once_even_if_the_main_tests_fail(self) -> None:
+        """Exercise both registered pytest invocations and preserve the first failure."""
+        from subprocess import CompletedProcess
+        from unittest.mock import Mock
+
+        runner = Mock()
+        runner.plan.return_value.command = ("python", "-m", "pytest")
+        runner.plan.return_value.directory = self.source
+        runner.plan.return_value.environment = {}
+        with (
+            patch.object(release_quality, "_evidence", return_value={}),
+            patch.object(
+                release_quality.subprocess,
+                "run",
+                side_effect=[CompletedProcess([], 1), CompletedProcess([], 0)],
+            ),
+        ):
+            result = release_quality._check(
+                runner, self.source, self.source, "test", ("--cov-branch",), {}
+            )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["exit_code"], 1)
+        main, cold = (call.args[2] for call in runner.plan.call_args_list)
+        excluded = {
+            arg.removeprefix("--ignore=") for arg in main if arg.startswith("--ignore=")
+        }
+        self.assertEqual(excluded, {path for path in cold if path.startswith("tests/")})
+        self.assertIn("tests", main)
+        self.assertNotIn("--cov-append", main)
+        self.assertIn("--cov-append", cold)
+        self.assertIn(f"--junitxml={self.source / 'pytest-native.xml'}", cold)
 
     def test_audit_includes_all_visible_distribution_locations(self) -> None:
         """Detect a package visible only after pytest's shared site initialization."""

@@ -40,14 +40,14 @@ def load_native() -> Any:
 @pytest.fixture
 def sealed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     native = load_native()
-    image = native.NativeImage.__new__(native.NativeImage)
-    image.root = tmp_path.resolve()
-    image.files = {
+    payload = {
         "tools/pinned.py": b"answer = 42\n",
         "processes/core/pinned.yaml": b"id: captured-core\n",
         "processes/user/pinned.yaml": b"id: captured-private\n",
     }
-    image._active = False
+    image = native.NativeImage.from_publication(
+        tmp_path, native.Publication(payload, "", "")
+    )
     # Restore every process-global hook installed by activate at fixture exit.
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
@@ -431,15 +431,13 @@ def test_live_private_catalog_coexists_with_captured_core_and_release_policy(
                 stream.write(raw)
         put('processes/user/nested/user.yml', b'id: private-user\\nname: First\\n')
         put('processes/custom/custom.yaml', b'id: private-custom\\n')
-        put('processes/core/core.yaml', b'id: disk-drift\\n')
-        image = native.NativeImage.__new__(native.NativeImage)
-        image.root = root.resolve()
-        image.files = {
+        payload = {
             path.relative_to(source).as_posix(): path.read_bytes()
             for path in (source / 'src').rglob('*.py')
         }
-        image.files['processes/core/core.yaml'] = b'id: captured-core\\n'
-        image._active = False
+        payload['processes/core/core.yaml'] = b'id: captured-core\\n'
+        put('processes/core/core.yaml', b'id: disk-drift\\n')
+        image = native.NativeImage.from_publication(root, native.Publication(payload, '', ''))
         image.activate()
         from processforge_core.process_catalog.models import ProcessCatalogContext
         from processforge_core.process_catalog.service import process_catalog_entries, resolve_process_definition
