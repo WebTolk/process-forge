@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 QA = Path(
     os.environ.get(
         "PF_UPDATE_CLI_TEST_ROOT",
-        str(ROOT.parents[0] / "exit-qa" / "execution_regression"),
+        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
+        / "update-cli-tests",
     )
 ).absolute()
 

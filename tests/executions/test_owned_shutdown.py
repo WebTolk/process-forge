@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BASE_PYTHON = str(getattr(sys, "_base_executable"))
 QA = Path(
     os.environ.get(
-        "OWNED_SHUTDOWN_TEST_ROOT", str(ROOT.parent / "qa/owned-shutdown-tests")
+        "OWNED_SHUTDOWN_TEST_ROOT",
+        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
+        / "owned-shutdown-tests",
     )
 ).resolve()
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
