@@ -17,6 +17,7 @@ from typing import Any
 from ..common.ids import opaque_identity_digest, safe_id
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.project_event_publication import _publish_staged, _sync_parent
+from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.storage_migration import StorageMigrationHost, _safe
 from .store import History, encode
 
@@ -108,20 +109,7 @@ def _retired_workplace_sources(workplace: Path) -> Iterator[tuple[str, str]]:
 
 def has_workplace_history_backup(workplace: Path) -> bool:
     """Detect a previous import even before its first source was retired."""
-    bundle = _safe(workplace / "maintenance/history-v1")
-    if any(
-        _safe(bundle / name).exists()
-        for name in (
-            "registry-checkpoint",
-            "registry-preparation",
-            "source-inventory",
-            "initial-source-set",
-        )
-    ):
-        return True
-    if next(_retired_workplace_sources(workplace), None) is not None:
-        return True
-    return _safe(bundle / "originals").is_dir()
+    return _safe(workplace / "maintenance/history-v1").exists()
 
 
 def _validate_saved_sources(
@@ -285,13 +273,13 @@ def _import(
 
 
 def _verify_journal_backup(
-    workplace: Path, backup: Path | None, available: dict[str, str]
+    workplace: Path, backup: Path, available: dict[str, str]
 ) -> None:
     """Compare every original path and hash with a separate pre-import Workplace backup."""
     from ..project.metadata import declared_workplace_id
+    from ..runtime.host_registry import HostRegistry
+    from .registry_checkpoint import verify_journal_owner
 
-    if backup is None:
-        raise MaintenanceError("history_source_inventory_required")
     root = _safe(backup).resolve()
     live = workplace.resolve()
     if root.is_relative_to(live) or live.is_relative_to(root) or not root.is_dir():
@@ -304,6 +292,7 @@ def _verify_journal_backup(
         or declared_workplace_id(_safe(root / "workplace.yaml")) != owner_id
     ):
         raise MaintenanceError("history_backup_invalid")
+    verify_journal_owner(HostRegistry(live), root)
     expected = {}
     for source in sources(History(root, "workplace")):
         relative = source.path.relative_to(root)
@@ -343,7 +332,7 @@ def _prepare_workplace_registry(
             for source in files
         }
         available = retired | active
-        known = source_checkpoint.verify(bundle, available)
+        source_checkpoint.verify(bundle, available)
         initial = source_checkpoint.initial(bundle)
         originals = _safe(bundle / "originals")
         saved = set()
@@ -366,14 +355,21 @@ def _prepare_workplace_registry(
             active_backups={
                 path: digest for path, digest in active.items() if digest in saved
             },
-            backups_started=originals.is_dir() or initial is not None or bool(known),
+            initial_token=initial.host_token if initial else None,
+            backups_started=bundle.exists(),
             resume=resume,
             verified_host_backup=verified_host_backup,
         )
         registered = checkpoint.registered
         _validate_saved_sources(owner.root, registered, set(active))
-        planned = checkpoint.inventory if checkpoint.inventory is not None else initial
-        if initial is not None and not initial.items() <= available.items():
+        planned = (
+            checkpoint.inventory
+            if checkpoint.inventory is not None
+            else initial.records
+            if initial
+            else None
+        )
+        if initial is not None and not initial.records.items() <= available.items():
             raise MaintenanceError("history_backup_invalid")
         if planned is not None:
             if not planned.items() <= available.items() or (
@@ -385,11 +381,31 @@ def _prepare_workplace_registry(
                 )
             ):
                 raise MaintenanceError("history_backup_invalid")
-        needs_inventory = planned is None and (
-            resume or checkpoint.started or known or originals.is_dir() or retired
+        completed_legacy = (
+            checkpoint.ready
+            and bool(registered)
+            and not active
+            and registered == retired
+            and saved == set(registered.values())
         )
-        if needs_inventory or verified_journal_backup is not None:
-            _verify_journal_backup(owner.root, verified_journal_backup, available)
+        needs_inventory = (
+            planned is None
+            and not completed_legacy
+            and (resume or checkpoint.started or bundle.exists())
+        )
+        inputs = {}
+        if checkpoint.host_backup:
+            inputs["verified_host_backup"] = checkpoint.host_backup
+        if verified_journal_backup is not None:
+            try:
+                _verify_journal_backup(owner.root, verified_journal_backup, available)
+                inputs["verified_journal_backup"] = "verified"
+            except (MaintenanceError, OSError, ValueError):
+                inputs["verified_journal_backup"] = "invalid"
+        elif needs_inventory:
+            inputs["verified_journal_backup"] = "required"
+        if any(state != "verified" for state in inputs.values()):
+            raise HistoryRecoveryError(inputs)
         if host is None:
             return available
         if has_ledger:
@@ -408,8 +424,10 @@ def _prepare_workplace_registry(
         if initial is None and (
             files or checkpoint.started or verified_journal_backup is not None
         ):
-            source_checkpoint.publish_initial(bundle, available)
-        if files and not checkpoint.bound:
+            source_checkpoint.publish_initial(
+                bundle, available, registry_checkpoint.binding_token(registry)
+            )
+        if (files or completed_legacy) and not checkpoint.bound:
             registry_checkpoint.bind(registry, receipt)
         if files or checkpoint.started or initial is not None:
             source_checkpoint.pin(registry, available, checkpoint.inventory)

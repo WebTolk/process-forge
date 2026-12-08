@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..database import DatabaseError, DatabaseTarget, SchemaDefinition, SchemaManager
+from ..database import (
+    Database,
+    DatabaseError,
+    DatabaseTarget,
+    SchemaDefinition,
+    SchemaManager,
+)
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
 from ..maintenance.project_event_publication import (
@@ -73,6 +80,54 @@ def _read_proof(path: Path) -> bytes | None:
     return proof
 
 
+def binding_token(registry: HostRegistry) -> str:
+    """Identify the Host state selected for the first durable source receipt."""
+    with registry._open(registry._marker()) as con:
+        return _token(con) or _initial_token(con)
+
+
+def verify_journal_owner(registry: HostRegistry, root: Path) -> None:
+    """Validate all Host identity witnesses in a separately located Workplace copy."""
+    copy = HostRegistry(root)
+    path = _safe(copy.path)
+    try:
+        marker = copy._marker()
+        witness = _read_proof(_safe(copy.witness))
+        if marker is None and _safe(copy.selector).exists():
+            state = json.loads(copy.selector.read_bytes())
+            if not isinstance(state, dict):
+                raise MaintenanceError("history_backup_invalid")
+            owner = state.get("workplace_root")
+            if owner is not None and (
+                not isinstance(owner, str) or Path(owner) != registry.workplace
+            ):
+                raise MaintenanceError("history_backup_invalid")
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = _safe(Path(str(path) + suffix))
+            if sidecar.exists() and not path.is_file():
+                raise MaintenanceError("history_backup_invalid")
+        if not path.exists():
+            if marker or witness:
+                raise MaintenanceError("history_backup_invalid")
+            return
+        if not path.is_file() or path.samefile(registry.path):
+            raise MaintenanceError("history_backup_invalid")
+        manager = SchemaManager()
+        live = registry._database(registry.path, registry._marker())
+        identity = manager.inspect(live, ()).identity
+        if identity is None or not identity.store_id:
+            raise MaintenanceError("history_backup_invalid")
+        copied = Database(live.driver, DatabaseTarget(path, identity))
+        if (
+            manager.inspect(copied, ()).identity != identity
+            or (marker is not None and marker != identity.store_id)
+            or (witness is not None and witness != identity.store_id.encode("ascii"))
+        ):
+            raise MaintenanceError("history_backup_invalid")
+    except (DatabaseError, OSError, ValueError) as error:
+        raise MaintenanceError("history_backup_invalid") from error
+
+
 def _confirm_backup(
     registry: HostRegistry, current: sqlite3.Connection, backup: Path | None
 ) -> None:
@@ -103,6 +158,8 @@ class RegistryEvidence:
     registered: dict[str, str]
     inventory: dict[str, str] | None
     started: bool
+    ready: bool
+    host_backup: str | None
 
 
 def verify(
@@ -111,6 +168,7 @@ def verify(
     sources: dict[str, str],
     *,
     active_backups: dict[str, str],
+    initial_token: str | None,
     backups_started: bool,
     resume: bool,
     verified_host_backup: Path | None,
@@ -118,21 +176,35 @@ def verify(
     """Read both sides of the checkpoint before any Host or archive mutation."""
     expected = _read_proof(receipt)
     preparation = _read_proof(registry._safe(receipt.with_name("registry-preparation")))
-    if expected is not None and preparation is not None and expected != preparation:
+    proofs = {
+        value
+        for value in (
+            expected,
+            preparation,
+            initial_token.encode("ascii") if initial_token else None,
+        )
+        if value is not None
+    }
+    if len(proofs) > 1:
         raise MaintenanceError("history_backup_invalid")
-    proof = expected or preparation
+    proof = next(iter(proofs), None)
     if not registry._safe(registry.path).is_file():
         if proof is not None or sources or backups_started or resume:
             raise MaintenanceError("history_workplace_registry_missing")
-        return RegistryEvidence(False, {}, None, False)
+        return RegistryEvidence(False, {}, None, False, False, None)
     with registry._open(registry._marker()) as con:
         token = _token(con)
         inventory = database_inventory(con)
         registered = {}
+        ready = False
+        host_backup = None
         if con.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='history_sources'"
         ).fetchone():
             registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+            ready = con.execute(
+                "SELECT state FROM history_control WHERE singleton=1"
+            ).fetchone() == ("ready",)
         if any(registered.get(path) != digest for path, digest in sources.items()):
             raise MaintenanceError("history_backup_invalid")
         if proof is not None:
@@ -150,12 +222,21 @@ def verify(
                 registered.get(path) != digest
                 for path, digest in active_backups.items()
             ):
-                _confirm_backup(registry, con, verified_host_backup)
+                if verified_host_backup is None:
+                    host_backup = "required"
+                else:
+                    try:
+                        _confirm_backup(registry, con, verified_host_backup)
+                        host_backup = "verified"
+                    except MaintenanceError:
+                        host_backup = "invalid"
     return RegistryEvidence(
         expected is not None and token is not None,
         registered,
         inventory,
         bool(token or proof or registered),
+        ready,
+        host_backup,
     )
 
 

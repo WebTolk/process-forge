@@ -56,6 +56,45 @@ _GUIDANCE = {
 }
 
 
+class HistoryRecoveryError(MaintenanceError):
+    """Report all independent backups needed to verify an interrupted Workplace import."""
+
+    def __init__(self, inputs: dict[str, str]) -> None:
+        binding = next(
+            name
+            for state in ("invalid", "required")
+            for name, result in inputs.items()
+            if result == state
+        )
+        self.reason = binding.removeprefix("verified_") + "_" + inputs[binding]
+        self.inputs = inputs
+        super().__init__(
+            "history_source_inventory_required"
+            if self.reason == "journal_backup_required"
+            else "history_backup_invalid"
+        )
+
+
+_BACKUP_GUIDANCE = {
+    "host_backup_required": (
+        "Original Workplace Host backup required",
+        "verify_original_host_backup",
+    ),
+    "host_backup_invalid": (
+        "Workplace Host backup does not match the interrupted import",
+        "restore_and_verify_original_host_backup",
+    ),
+    "journal_backup_required": (
+        "Complete pre-import Workplace journal backup required",
+        "verify_complete_preimport_journal_backup",
+    ),
+    "journal_backup_invalid": (
+        "Workplace journal backup has a different owner or source set",
+        "restore_and_verify_original_journal_backup",
+    ),
+}
+
+
 class StorageTargetError(MaintenanceError):
     """Report a blocker detected while checking one owner-selected target."""
 
@@ -105,6 +144,32 @@ def storage_report_remediation(
     guidance = storage_remediation(
         code, scope=scope, kind=kind, bindings=bindings, inspect_options=inspect_options
     )
+    if (
+        guidance
+        and isinstance(failure, dict)
+        and failure.get("reason") in _BACKUP_GUIDANCE
+    ):
+        inputs = failure["inputs"]
+        recovery = guidance["remediation"]
+        title, action = _BACKUP_GUIDANCE[failure["reason"]]
+        description = ["Keep writers stopped."]
+        if "verified_host_backup" in inputs:
+            description.append(
+                "Supply --verified-host-backup with a separate offline registry.sqlite3 matching the exact interrupted Host state."
+            )
+        if "verified_journal_backup" in inputs:
+            description.append(
+                "Supply --verified-journal-backup with a complete pre-import backup of this Workplace and restore every journal at its original path."
+            )
+        description.append(
+            "Inspect with these bindings, then use the same bindings with --resume --offline-confirmed."
+        )
+        recovery.update(
+            title=title, description=" ".join(description), operator_action=action
+        )
+        recovery["next_action"]["context_arguments"].update(
+            {"--" + name.replace("_", "-"): name for name in inputs}
+        )
     if code == "storage_resume_required" and guidance:
         checkpoints = report.get("checkpoints", [])
         if checkpoints:

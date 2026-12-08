@@ -95,6 +95,7 @@ def _main_in_operation(
             run_project_event_migration,
         )
         from processforge_core.maintenance.remediation import (
+            HistoryRecoveryError,
             StorageTargetError,
             storage_report_remediation,
         )
@@ -160,15 +161,11 @@ def _main_in_operation(
             parser.error("--project-root or --workplace-root required")
         if args.history and getattr(args, args.history + "_root") is None:
             parser.error("--history requires the root of the selected owner")
-        if args.verified_host_backup and not (
-            args.history == "workplace" and args.resume
-        ):
-            parser.error("--verified-host-backup requires --history workplace --resume")
-        if args.verified_journal_backup and not (
-            args.history == "workplace" and args.resume
+        if (args.verified_host_backup or args.verified_journal_backup) and not (
+            args.history == "workplace" and (args.resume or args.inspect)
         ):
             parser.error(
-                "--verified-journal-backup requires --history workplace --resume"
+                "verified backups require --history workplace with --inspect or --resume"
             )
         if args.project_database and args.project_root is None:
             parser.error("--project-database requires --project-root")
@@ -269,7 +266,15 @@ def _main_in_operation(
                     pinned,
                 )
                 if operation == "inspect":
-                    result = migrate(owner, apply=False)
+                    result = migrate(
+                        owner,
+                        apply=False,
+                        resume=bool(
+                            args.verified_host_backup or args.verified_journal_backup
+                        ),
+                        verified_host_backup=args.verified_host_backup,
+                        verified_journal_backup=args.verified_journal_backup,
+                    )
                 else:
                     with host.service._admitted_gate(
                         host.context, owner.directory, None
@@ -340,6 +345,8 @@ def _main_in_operation(
             )
             if isinstance(error, StorageTargetError):
                 result["selected_target"] = error.selected_target
+            if isinstance(error, HistoryRecoveryError):
+                result["error"].update(reason=error.reason, inputs=error.inputs)
         if (
             host is not None
             and (result.get("error") or {}).get("code") == "storage_resume_required"
@@ -370,7 +377,13 @@ def _main_in_operation(
                 owner_scope=owner_scope,
                 bindings=tuple(
                     name
-                    for name in ("project_root", "workplace_root", "device_config")
+                    for name in (
+                        "project_root",
+                        "workplace_root",
+                        "device_config",
+                        "verified_host_backup",
+                        "verified_journal_backup",
+                    )
                     if getattr(args, name) is not None
                 ),
                 inspect_options=("--project-events",) if args.project_events else (),

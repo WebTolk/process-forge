@@ -73,31 +73,35 @@ retrying. Keep writers stopped and use `--history workplace --resume --offline-c
 with the same Workplace after correcting an interruption.
 
 Before copying journal bytes, PF commits the complete set of source paths and
-SHA-256 hashes through the Workplace database driver. An immutable first copy
-in `maintenance/history-v1/initial-source-set` covers an interruption before that commit. Resume checks the Host
+SHA-256 hashes through the Workplace database driver. Before that commit, PF
+writes one immutable receipt in `maintenance/history-v1/initial-source-set`
+binding all names and hashes to the exact Host state. Resume checks the Host
 checkpoint, the saved originals and the active or retired journal bytes. If a
 journal disappeared or changed during an interruption, restore its original
 bytes at the same path and resume.
 
 An older importer could stop before recording which Host it was using. An
-earlier Host can have the same UUID and still lack sessions. If resume reports
-`history_backup_invalid` after restoring the journal files, use an independent
-offline backup known to contain the Host state at the interruption. Restore
-that state to the Workplace and pass the retained backup for comparison:
+earlier Host can have the same UUID and still lack sessions. If PF reports
+`host_backup_required` or `host_backup_invalid` in `error.reason`, restore the
+Host state at the interruption and select an independent offline copy of that state.
+The following example covers an interruption that requires both backups.
 
 ```bash
-python tools/migrate-storage.py --history workplace --workplace-root <workplace> --resume --offline-confirmed --verified-host-backup <absolute-backup-file> --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --inspect --verified-host-backup <host-backup-file> --verified-journal-backup <workplace-backup-directory> --json
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --resume --offline-confirmed --verified-host-backup <host-backup-file> --verified-journal-backup <workplace-backup-directory> --json
 ```
 
 PF compares the complete logical databases through the storage driver. A live
 registry path or a copy made from an uncertain restore cannot establish which
-sessions existed. If an older import has no complete source inventory, PF returns
-`history_source_inventory_required`. Restore the journal files to their original
-relative paths. Use `--verified-journal-backup <absolute-directory>` on resume
-to identify a separate, complete offline backup of the same Workplace from before
-the import. It contains `workplace.yaml` and the journals in their original
-directory layout. When both proofs are required, pass both backup options in
-one command. Once verified, ordinary `--resume` reuses the recorded inventory.
+sessions existed. PF recognizes a completed older import from the committed
+ready state, registered sources, verified originals and retired files. An
+ambiguous interruption requires a separate complete offline backup of the same
+Workplace from before the import. Restore the journals to their original paths.
+PF checks their names and bytes and the backup's Host identity when present.
+The JSON response lists the status of each backup in `error.inputs` and the
+required arguments for read-only inspection in `remediation.next_action`.
+After inspection, keep the same bindings for the offline resume. Later retries
+use the recorded inventory.
 
 ## Upgrade an enrolled project
 

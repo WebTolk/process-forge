@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..database import SchemaDefinition, SchemaManager
@@ -48,8 +49,14 @@ def _decoded(text: str) -> dict[str, str]:
     return records
 
 
-def initial(bundle: Path) -> dict[str, str] | None:
-    """Read the complete first source set, including the empty set."""
+@dataclass(frozen=True)
+class InitialSources:
+    records: dict[str, str]
+    host_token: str | None
+
+
+def initial(bundle: Path) -> InitialSources | None:
+    """Read the initial source set and, when available, its pre-import Host binding."""
     try:
         raw = _safe(bundle / "initial-source-set").read_bytes()
     except FileNotFoundError:
@@ -58,16 +65,22 @@ def initial(bundle: Path) -> dict[str, str] | None:
     if hashlib.sha256(payload).hexdigest().encode("ascii") != checksum:
         raise MaintenanceError("history_backup_invalid")
     try:
-        return _decoded(payload.decode("utf-8"))
+        content = payload.decode("utf-8")
+        if content.startswith("v2\n"):
+            token, _, encoded = content[3:].partition("\n")
+            if not re.fullmatch(r"[a-f0-9]{32}", token):
+                raise MaintenanceError("history_backup_invalid")
+            return InitialSources(_decoded(encoded), token)
+        return InitialSources(_decoded(content), None)
     except UnicodeError as error:
         raise MaintenanceError("history_backup_invalid") from error
 
 
-def publish_initial(bundle: Path, records: dict[str, str]) -> None:
-    """Keep the original input set across a failure before the first SQL commit."""
+def publish_initial(bundle: Path, records: dict[str, str], host_token: str) -> None:
+    """Publish the complete source set and exact Host state in one immutable receipt."""
     bundle.mkdir(parents=True, exist_ok=True)
     _sync_parent(bundle)
-    raw = _encoded(records).encode("utf-8")
+    raw = f"v2\n{host_token}\n{_encoded(records)}".encode("utf-8")
     publish_immutable_bytes(
         _safe(bundle / "initial-source-set"),
         hashlib.sha256(raw).hexdigest().encode("ascii") + b"\n" + raw,

@@ -386,6 +386,40 @@ def test_large_session_paging_uses_scoped_sql_indexes(project):
     assert [r["message_id"] for r in rows] == ["89998", "89999"] and cursor == "89998"
 
 
+def _offline_workplace_host(workplace):
+    from processforge_core.composition import build_storage_migration_host
+
+    device = workplace.parent / "unused-device.yaml"
+    return build_storage_migration_host(
+        workplace_root=workplace,
+        project_root=None,
+        device_config_path=device,
+        configuration=build_configuration_provider(
+            device_config_path=device, workplace_root=workplace
+        ),
+        offline_confirmed=True,
+    )
+
+
+def _occupy_retirement_during_import(workplace, destination):
+    from processforge_core.history import registry_checkpoint
+
+    def interrupt(*args):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(b"occupied")
+        raise OSError("interrupted before registry checkpoint")
+
+    with (
+        patch.object(registry_checkpoint, "bind", side_effect=interrupt),
+        pytest.raises(OSError, match="before registry checkpoint"),
+    ):
+        migrate(
+            History(workplace, "workplace"),
+            apply=True,
+            host=_offline_workplace_host(workplace),
+        )
+
+
 @pytest.mark.parametrize("registered", [False, True], ids=["no-host", "legacy-host"])
 def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
     workplace = project.parent / "workplace"
@@ -470,8 +504,7 @@ def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
 
     # Block retirement after the SQL import. A resume must keep the original
     # store and row identities and finish using the already-committed import.
-    retired.parent.mkdir(parents=True)
-    retired.write_bytes(b"occupied")
+    _occupy_retirement_during_import(workplace, retired)
     code, report = run("--apply", "--offline-confirmed")
     assert code == 1 and "history_retirement_conflict" in json.dumps(report), report
     assert source.read_bytes() == original
@@ -657,8 +690,6 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
     retired_resource = evidence / "retired" / resource.relative_to(workplace)
     retired_ledger = evidence / "retired" / ledger.relative_to(workplace)
     occupied = retired_resource if before_retirement else retired_ledger
-    occupied.parent.mkdir(parents=True)
-    occupied.write_bytes(b"occupied")
     earlier = registry.directory.with_name("before-history-registry")
     with ExecutionAdmission().workplace(workplace):
         registry.ensure(legacy_ledger_migration=True)
@@ -666,6 +697,7 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
             shutil.copytree(registry.directory, earlier)
         registry.merge({"sessions": {"kept": {"agent_id": "stable-agent"}}})
 
+    _occupy_retirement_during_import(workplace, occupied)
     interrupted = _workplace_history_command(workplace, "--apply")
     assert interrupted.returncode == 1
     assert (
@@ -1094,6 +1126,166 @@ def test_legacy_first_source_copy_requires_the_entire_original_path_mapping(
         assert (
             bundle / "retired" / journal.relative_to(workplace)
         ).read_bytes() == original
+
+
+@pytest.mark.parametrize("existing_host", [False, True])
+def test_first_source_receipt_allows_recovery_with_the_exact_host(
+    project, existing_host
+):
+    from processforge_core.history import source_checkpoint
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: first-receipt}\n", encoding="utf-8"
+    )
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    record = {"session_id": "kept", "event": "agent.checked_in"}
+    original = seed(ledger, record, record)
+    registry = HostRegistry(workplace)
+    if existing_host:
+        with ExecutionAdmission().workplace(workplace):
+            registry.ensure(legacy_ledger_migration=True)
+            earlier = workplace.parent / "earlier-host"
+            shutil.copytree(registry.directory, earlier)
+            registry.merge({"sessions": {"kept": {"agent_id": "stable-agent"}}})
+    publish = source_checkpoint.publish_initial
+
+    def interrupt(*args):
+        publish(*args)
+        raise OSError("interrupted after first durable receipt")
+
+    with (
+        patch.object(source_checkpoint, "publish_initial", side_effect=interrupt),
+        pytest.raises(OSError, match="first durable receipt"),
+    ):
+        migrate(
+            History(workplace, "workplace"),
+            apply=True,
+            host=_offline_workplace_host(workplace),
+        )
+    bundle = workplace / "maintenance/history-v1"
+    assert (bundle / "initial-source-set").is_file()
+    assert not (bundle / "registry-preparation").exists()
+    assert not (bundle / "registry-checkpoint").exists()
+    inspection = _workplace_history_command(workplace, "--inspect")
+    assert inspection.returncode == 0, inspection.stdout
+    assert json.loads(inspection.stdout)["status"] == "migration_required"
+    if existing_host:
+        exact = workplace.parent / "exact-host"
+        registry.directory.rename(exact)
+        earlier.rename(registry.directory)
+        refused = _workplace_history_command(workplace, "--apply")
+        assert refused.returncode == 1
+        assert json.loads(refused.stdout)["error"]["code"] == "history_backup_invalid"
+        assert ledger.read_bytes() == original
+        registry.directory.rename(earlier)
+        exact.rename(registry.directory)
+    for action in ("--resume", "--apply", "--resume"):
+        result = _workplace_history_command(workplace, action)
+        assert result.returncode == 0, result.stdout
+        assert json.loads(result.stdout)["records"] == 2
+    assert list(History(workplace, "workplace").entries("ledger")) == [record, record]
+    if existing_host:
+        assert registry.snapshot(sessions=True)["sessions"] == {
+            "kept": {"agent_id": "stable-agent"}
+        }
+
+
+def test_complete_legacy_import_upgrades_from_its_own_receipts(project):
+    from processforge_core.history import registry_checkpoint, source_checkpoint
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: completed}\n", encoding="utf-8"
+    )
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    record = {"session_id": "kept", "event": "agent.checked_in"}
+    seed(ledger, record, record)
+    owner = History(workplace, "workplace")
+    with (
+        patch.object(source_checkpoint, "publish_initial"),
+        patch.object(source_checkpoint, "pin"),
+        patch.object(registry_checkpoint, "bind"),
+    ):
+        assert (
+            migrate(owner, apply=True, host=_offline_workplace_host(workplace))[
+                "records"
+            ]
+            == 2
+        )
+    bundle = workplace / "maintenance/history-v1"
+    for action in ("--inspect", "--apply", "--resume", "--resume"):
+        outcome = _workplace_history_command(workplace, action)
+        assert outcome.returncode == 0, outcome.stdout
+        assert json.loads(outcome.stdout)["status"] == "ready"
+        assert json.loads(outcome.stdout)["records"] == 2
+        assert (bundle / "initial-source-set").is_file() == (action != "--inspect")
+    assert list(owner.entries("ledger")) == [record, record]
+
+
+def test_legacy_recovery_requires_backups_from_the_same_workplace(project):
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    other = project.parent / "other-workplace"
+    for root in (workplace, other):
+        root.mkdir()
+        (root / "workplace.yaml").write_text(
+            "workplace: {id: duplicate}\n", encoding="utf-8"
+        )
+        with ExecutionAdmission().workplace(root):
+            HostRegistry(root).ensure()
+        seed(root / "runtime/events/events.ndjson", {"event_id": "resource"})
+    registry = HostRegistry(workplace)
+    assert HostRegistry(other)._marker() != registry._marker()
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    record = {"session_id": "kept", "event": "agent.checked_in"}
+    original = seed(ledger, record, record, record)
+    trusted = workplace.parent / "complete-workplace"
+    shutil.copytree(workplace, trusted)
+    host = ["--verified-host-backup", str(HostRegistry(trusted).path)]
+    bundle = workplace / "maintenance/history-v1"
+    bundle.mkdir(parents=True)
+    ledger.unlink()
+    for action in ("--inspect", "--apply", "--resume"):
+        refused = _workplace_history_command(workplace, action)
+        assert refused.returncode == 1
+        report = json.loads(refused.stdout)
+        assert report["error"]["reason"] == "host_backup_required"
+        assert set(report["error"]["inputs"].values()) == {"required"}
+        assert set(report["error"]["inputs"]) == {
+            "verified_host_backup",
+            "verified_journal_backup",
+        }
+    for journals in (other, trusted, workplace.parent / "missing"):
+        for action in ("--inspect", "--resume"):
+            refused = _workplace_history_command(
+                workplace, action, *host, "--verified-journal-backup", str(journals)
+            )
+            assert refused.returncode == 1, refused.stdout
+            report = json.loads(refused.stdout)
+            assert report["error"]["reason"] == "journal_backup_invalid"
+            assert report["error"]["inputs"] == {
+                "verified_host_backup": "verified",
+                "verified_journal_backup": "invalid",
+            }
+            args = report["remediation"]["next_action"]["context_arguments"]
+            assert args["--verified-host-backup"] == "verified_host_backup"
+            assert args["--verified-journal-backup"] == "verified_journal_backup"
+            assert list(bundle.iterdir()) == []
+    ledger.write_bytes(original)
+    both = [*host, "--verified-journal-backup", str(trusted)]
+    checked = _workplace_history_command(workplace, "--inspect", *both)
+    assert checked.returncode == 0, checked.stdout
+    assert json.loads(checked.stdout)["status"] == "migration_required"
+    assert list(bundle.iterdir()) == []
+    recovered = _workplace_history_command(workplace, "--resume", *both)
+    assert recovered.returncode == 0, recovered.stdout
+    assert json.loads(recovered.stdout)["records"] == 4
+    assert list(History(workplace, "workplace").entries("ledger")) == [record] * 3
 
 
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
