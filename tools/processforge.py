@@ -21666,6 +21666,7 @@ def command_core_update_apply(args: argparse.Namespace) -> int:
             expected_installed_version=getattr(
                 args, "expected_installed_version", None
             ),
+            require_managed_writer=getattr(args, "require_managed_writer", False),
             workplace_root=Path(args.workplace_root).expanduser().resolve()
             if args.workplace_root
             else None,

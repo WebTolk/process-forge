@@ -919,6 +919,7 @@ def apply_update(
     force_local_modifications: bool = False,
     workplace_root: Path | None = None,
     expected_installed_version: str | None = None,
+    require_managed_writer: bool = False,
 ) -> dict[str, Any]:
     if not confirm:
         raise CoreUpdateError(
@@ -944,6 +945,7 @@ def apply_update(
         workplace_root=workplace_root,
         force_local_modifications=force_local_modifications,
         expected_installed_version=expected_installed_version,
+        require_managed_writer=require_managed_writer,
     )
 
 

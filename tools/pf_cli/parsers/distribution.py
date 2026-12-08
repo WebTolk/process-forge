@@ -381,6 +381,11 @@ class CoreUpdateCommandParser:
             action="store_true",
             help="Allow replacing locally modified PF-owned files after backup.",
         )
+        core_update_apply.add_argument(
+            "--require-managed-writer",
+            action="store_true",
+            help="Require a verified writer lease from the controlling installer.",
+        )
         core_update_apply.set_defaults(func=self._core_update_apply)
         for parser in (core_update_plan, core_update_apply):
             parser.add_argument(
