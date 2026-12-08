@@ -158,29 +158,41 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
         ("passed", "failures", "errors", "inapplicable", "unqualified_skips"), 0
     )
     skipped: list[str] = []
+    failed: set[str] = set()
+    errors: set[str] = set()
     allowed = _PLATFORM_SKIPS.get(system(), set())
     for case in report.iter("testcase"):
         skip = case.find("skipped")
+        # Parameter representations and tracebacks can contain private fixture data.
+        classname = case.get("classname", "")
+        function = re.match(r"[^\W\d]\w*", case.get("name", ""))
+        test_id = (
+            classname + "::" + function[0]
+            if function and re.fullmatch(r"\w+(?:\.\w+)*", classname)
+            else "unknown_test"
+        )
         if case.find("failure") is not None:
             counts["failures"] += 1
+            failed.add(test_id)
         elif case.find("error") is not None:
             counts["errors"] += 1
+            errors.add(test_id)
         elif skip is not None:
             reason = skip.get("message", "")
-            classname = case.get("classname", "")
             if skip.get("type") == "pytest.skip" and (
                 reason in allowed or (classname, reason) in _PARAMETER_SKIPS
             ):
                 counts["inapplicable"] += 1
             else:
                 counts["unqualified_skips"] += 1
-                # Strip parameter representations, which may contain test data.
-                skipped.append(classname + "::" + case.get("name", "").split("[", 1)[0])
+                skipped.append(test_id)
         else:
             counts["passed"] += 1
     coverage = json.loads((directory / "coverage.json").read_text(encoding="utf-8"))
     return {
         **counts,
+        "failed_test_ids": sorted(failed),
+        "error_test_ids": sorted(errors),
         "unqualified_test_ids": sorted(set(skipped)),
         "branch_coverage": coverage["meta"]["branch_coverage"],
         "coverage": coverage["totals"],

@@ -118,6 +118,12 @@ class ReleaseQualityTests(unittest.TestCase):
         (self.source / "pytest.xml").write_text(
             """<testsuites><testsuite>
             <testcase classname="tests.runtime.test_switch" name="test_success"/>
+            <testcase classname="tests.runtime.test_switch" name="test_history[fixture]">
+                <failure>private detail</failure>
+            </testcase>
+            <testcase classname="tests.runtime.test_switch" name="test_enrollment (fixture='private')">
+                <error>private detail</error>
+            </testcase>
             <testcase classname="tests.runtime.test_switch" name="test_linux">
                 <skipped type="pytest.skip" message="Linux procfs identity"/>
             </testcase>
@@ -134,6 +140,14 @@ class ReleaseQualityTests(unittest.TestCase):
         with patch.object(release_quality, "system", return_value="Windows"):
             evidence = release_quality._test_evidence(self.source)
         self.assertEqual(evidence["passed"], 1)
+        self.assertEqual(evidence["failures"], 1)
+        self.assertEqual(evidence["errors"], 1)
+        self.assertEqual(
+            evidence["failed_test_ids"], ["tests.runtime.test_switch::test_history"]
+        )
+        self.assertEqual(
+            evidence["error_test_ids"], ["tests.runtime.test_switch::test_enrollment"]
+        )
         self.assertEqual(evidence["inapplicable"], 1)
         self.assertEqual(evidence["unqualified_skips"], 1)
         self.assertEqual(

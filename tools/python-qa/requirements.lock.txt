@@ -1,4 +1,4 @@
-# Resolved shared QA tools and dependencies on Python 3.14; bootstrap pip is supplied by venv.
+# Resolved shared QA dependencies, including the packaging tools used by the release checks.
 ast_serialize==0.13.1
 bandit==1.9.4
 boolean.py==5.0
@@ -9,7 +9,7 @@ colorama==0.4.6
 coverage==7.16.2
 cyclonedx-python-lib==11.12.0
 defusedxml==0.7.1
-filelock==4.2.4
+filelock==4.3.0
 idna==3.20
 iniconfig==2.3.1
 librt==0.16.0
@@ -22,6 +22,7 @@ mypy_extensions==1.1.0
 packageurl-python==0.17.6
 packaging==26.3
 pathspec==1.1.1
+pip==26.2
 pip-requirements-parser==32.0.1
 pip_api==0.0.35
 pip_audit==2.10.1
@@ -36,6 +37,7 @@ PyYAML==6.0.3
 requests==2.34.2
 rich==15.0.0
 ruff==0.17.1
+setuptools==84.1.0; python_version < "3.12"
 sortedcontainers==2.4.0
 stevedore==5.9.1
 tomli==2.5.0
