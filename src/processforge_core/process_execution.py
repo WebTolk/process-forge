@@ -1979,6 +1979,7 @@ class ProcessExecutionService:
         from .executions.model import ExecutionError
         from .maintenance.contracts import MaintenanceError
         from .maintenance.first_write import ensure_execution_storage_ready
+        from .maintenance.remediation import storage_remediation
 
         try:
             ensure_execution_storage_ready(self.project_root, self.workplace_root)
@@ -1988,7 +1989,20 @@ class ProcessExecutionService:
             ExecutionError,
             MaintenanceError,
         ) as error:
-            return self._blocked(error.code)
+            kind = (
+                "executions"
+                if error.code == "storage_migration_required"
+                else "unknown"
+            )
+            return self._blocked(
+                error.code,
+                **storage_remediation(
+                    error.code,
+                    scope="project",
+                    kind=kind,
+                    optional_bindings=("workplace_root",),
+                ),
+            )
         return None
 
     def _blocked(
