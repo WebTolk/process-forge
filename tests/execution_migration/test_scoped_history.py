@@ -596,9 +596,21 @@ def _workplace_history_command(workplace, action):
 
 
 @pytest.mark.parametrize(
-    "checkpoint", ("before-retirement", "after-retirement", "earlier-registry")
+    ("before_retirement", "registry_state", "backup_fault"),
+    [
+        (True, "missing", None),
+        (False, "missing", None),
+        (False, "stale", None),
+        (True, "stale", None),
+        (False, "exact", "missing"),
+        (False, "exact", "corrupt"),
+        (False, "stale-unpublished", None),
+        (False, "stale-unselected", None),
+    ],
 )
-def test_workplace_resume_requires_registry_at_import_checkpoint(project, checkpoint):
+def test_workplace_resume_requires_registry_at_import_checkpoint(
+    project, before_retirement, registry_state, backup_fault
+):
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     workplace = project.parent / "workplace"
@@ -616,14 +628,15 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(project, checkp
     evidence = workplace / "maintenance/history-v1"
     retired_resource = evidence / "retired" / resource.relative_to(workplace)
     retired_ledger = evidence / "retired" / ledger.relative_to(workplace)
-    occupied = retired_resource if checkpoint == "before-retirement" else retired_ledger
+    occupied = retired_resource if before_retirement else retired_ledger
     occupied.parent.mkdir(parents=True)
     occupied.write_bytes(b"occupied")
     earlier = registry.directory.with_name("before-history-registry")
-    if checkpoint == "earlier-registry":
-        with ExecutionAdmission().workplace(workplace):
-            registry.ensure(legacy_ledger_migration=True)
-        shutil.copytree(registry.directory, earlier)
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure(legacy_ledger_migration=True)
+        if registry_state.startswith("stale"):
+            shutil.copytree(registry.directory, earlier)
+        registry.merge({"sessions": {"kept": {"agent_id": "stable-agent"}}})
 
     interrupted = _workplace_history_command(workplace, "--apply")
     assert interrupted.returncode == 1
@@ -632,23 +645,31 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(project, checkp
     )
     occupied.unlink()
     resource_copy = evidence / "originals" / hashlib.sha256(resource_bytes).hexdigest()
-    resource_location = (
-        resource if checkpoint == "before-retirement" else retired_resource
-    )
+    resource_location = resource if before_retirement else retired_resource
     assert (
         resource_copy.read_bytes() == resource_location.read_bytes() == resource_bytes
     )
     identity = registry.witness.read_bytes()
     saved_registry = registry.directory.with_name("saved-host-registry")
-    registry.directory.rename(saved_registry)
-
-    if checkpoint == "earlier-registry":
+    if registry_state != "exact":
+        registry.directory.rename(saved_registry)
+    if registry_state.startswith("stale"):
         earlier.rename(registry.directory)
         assert registry.witness.read_bytes() == identity
+    if registry_state in {"stale-unpublished", "stale-unselected"}:
+        with closing(sqlite3.connect(registry.path)) as db, db:
+            db.execute("UPDATE host_control SET published=0")
+    if registry_state == "stale-unselected":
+        registry.selector.unlink()
+    if backup_fault == "missing":
+        resource_copy.unlink()
+    elif backup_fault == "corrupt":
+        resource_copy.write_bytes(b"damaged")
+
     expected_error = (
-        "history_backup_invalid"
-        if checkpoint == "earlier-registry"
-        else "history_workplace_registry_missing"
+        "history_workplace_registry_missing"
+        if registry_state == "missing"
+        else "history_backup_invalid"
     )
     for _ in range(2):
         refused = _workplace_history_command(workplace, "--resume")
@@ -656,23 +677,98 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(project, checkp
         assert json.loads(refused.stdout)["error"]["code"] == expected_error
         assert ledger.read_bytes() == ledger_bytes
         assert resource_location.read_bytes() == resource_bytes
-        assert resource_copy.read_bytes() == resource_bytes
-    if checkpoint == "earlier-registry":
-        assert registry.witness.read_bytes() == identity
+        if registry_state in {"stale-unpublished", "stale-unselected"}:
+            with closing(sqlite3.connect(registry.path)) as db:
+                assert db.execute("SELECT published FROM host_control").fetchone() == (
+                    0,
+                )
+            assert registry.selector.exists() == (registry_state == "stale-unpublished")
+    if registry_state.startswith("stale"):
         registry.directory.rename(earlier)
-    else:
+    if registry_state == "missing":
         assert not registry.directory.exists()
+    if registry_state != "exact":
+        saved_registry.rename(registry.directory)
+    if backup_fault:
+        resource_copy.write_bytes(resource_bytes)
 
-    saved_registry.rename(registry.directory)
-    resumed = _workplace_history_command(workplace, "--resume")
-    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
-    report = json.loads(resumed.stdout)
-    assert (report["status"], report["records"]) == ("ready", 2)
+    for _ in range(2):
+        resumed = _workplace_history_command(workplace, "--resume")
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        report = json.loads(resumed.stdout)
+        assert (report["status"], report["records"]) == ("ready", 2)
     assert registry.witness.read_bytes() == identity
+    assert registry.snapshot(sessions=True)["sessions"] == {
+        "kept": {"agent_id": "stable-agent"}
+    }
     history = History(workplace, "workplace")
     assert list(history.entries("resource")) == [resource_row]
     assert list(history.entries("ledger")) == [ledger_row]
+    assert resource_copy.read_bytes() == retired_resource.read_bytes() == resource_bytes
     assert retired_ledger.read_bytes() == ledger_bytes
+
+
+@pytest.mark.parametrize("cut", ["receipt-publication", "source-backup"])
+def test_workplace_resume_before_history_transaction_commits(project, cut):
+    from processforge_core.database import DatabaseError
+    from processforge_core.history import migration, registry_checkpoint
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: resume}\n", encoding="utf-8"
+    )
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    record = {"session_id": "kept", "event": "agent.checked_in"}
+    source = seed(ledger, record)
+    registry = HostRegistry(workplace)
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure(legacy_ledger_migration=True)
+        registry.merge({"sessions": {"kept": {"agent_id": "stable-agent"}}})
+
+    backup = migration._backup
+
+    def stop_after_backup(path, directory):
+        backup(path, directory)
+        raise OSError("interrupted during import")
+
+    fault = (
+        patch.object(
+            registry_checkpoint,
+            "publish_immutable_bytes",
+            side_effect=OSError("interrupted during import"),
+        )
+        if cut == "receipt-publication"
+        else patch.object(migration, "_backup", side_effect=stop_after_backup)
+    )
+    expected_error = (
+        pytest.raises(OSError, match="interrupted during import")
+        if cut == "receipt-publication"
+        else pytest.raises(DatabaseError, match="database_io_failed")
+    )
+    with fault, expected_error:
+        migrate(
+            History(workplace, "workplace"),
+            apply=True,
+            host=host_for(project, workplace),
+        )
+    assert ledger.read_bytes() == source
+    with registry._open(registry._marker()) as con:
+        token = con.execute(
+            "SELECT token FROM workplace_history_checkpoint"
+        ).fetchone()[0]
+    receipt = workplace / "maintenance/history-v1/registry-checkpoint"
+    assert receipt.exists() == (cut == "source-backup")
+    for _ in range(2):
+        resumed = _workplace_history_command(workplace, "--resume")
+        assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+        assert json.loads(resumed.stdout)["records"] == 1
+    assert receipt.read_bytes() == token.encode("ascii")
+    assert list(History(workplace, "workplace").entries("ledger")) == [record]
+    assert registry.snapshot(sessions=True)["sessions"] == {
+        "kept": {"agent_id": "stable-agent"}
+    }
 
 
 @pytest.mark.parametrize("published", [2, None])

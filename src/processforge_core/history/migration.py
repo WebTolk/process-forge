@@ -91,19 +91,26 @@ def _retired_workplace_sources(workplace: Path) -> Iterator[tuple[str, str]]:
     bundle = _safe(workplace / "maintenance/history-v1")
     retired = _safe(bundle / "retired")
     originals = _safe(bundle / "originals")
-    if not retired.is_dir() or not originals.is_dir():
+    if not retired.is_dir():
         return
     for source in sources(History(retired, "workplace")):
+        relative = source.path.relative_to(retired)
+        if _safe(workplace / relative).exists():
+            continue  # An occupied destination is checked when retiring its active source.
         digest = _verified_original(source.path, originals)
-        if digest is not None:
-            yield source.path.relative_to(retired).as_posix(), digest
+        if digest is None:
+            raise MaintenanceError("history_backup_invalid")
+        yield relative.as_posix(), digest
 
 
 def has_workplace_history_backup(workplace: Path) -> bool:
     """Detect a previous import even before its first source was retired."""
+    bundle = _safe(workplace / "maintenance/history-v1")
+    if _safe(bundle / "registry-checkpoint").exists():
+        return True
     if next(_retired_workplace_sources(workplace), None) is not None:
         return True
-    originals = _safe(workplace / "maintenance/history-v1/originals")
+    originals = _safe(bundle / "originals")
     return originals.is_dir() and any(
         _verified_original(source.path, originals) is not None
         for source in sources(History(workplace, "workplace"))
@@ -247,32 +254,51 @@ def _import(
     return digest, count
 
 
+def _prepare_workplace_registry(
+    owner: History, files: list[Source], host: StorageMigrationHost
+) -> None:
+    from ..project.metadata import declared_workplace_id
+    from ..runtime.execution_admission import ExecutionAdmission
+    from ..runtime.host_registry import HostRegistry
+    from . import registry_checkpoint
+
+    registry = HostRegistry(owner.root)
+    bundle = _safe(owner.root / "maintenance/history-v1")
+    receipt = _safe(bundle / "registry-checkpoint")
+    with ExecutionAdmission().workplace(owner.root):
+        committed = dict(_retired_workplace_sources(owner.root))
+        originals = _safe(bundle / "originals")
+        if not receipt.exists() and originals.is_dir():
+            # Legacy imports without a checkpoint must prove already backed-up input in SQL.
+            for source in files:
+                digest = _verified_original(source.path, originals)
+                if digest is not None:
+                    committed[source.path.relative_to(owner.root).as_posix()] = digest
+        bound = registry_checkpoint.verify(registry, receipt, committed)
+        if not any(source.kind == "ledger" for source in files):
+            return
+        missing_selector = not registry._safe(registry.selector).exists()
+        if missing_selector:
+            context = host.context
+            if context.workplace_root != registry.workplace:
+                raise MaintenanceError("storage_enrollment_conflict")
+            if declared_workplace_id(_safe(owner.root / "workplace.yaml")) is None:
+                raise MaintenanceError("owner_identity_required")
+            if host.service.safety(context).state != "proven":
+                raise MaintenanceError("storage_offline_confirmation_required")
+        registry.ensure(legacy_ledger_migration=missing_selector)
+        if not bound:
+            registry_checkpoint.bind(registry, receipt)
+
+
 def migrate(
     owner: History, *, apply: bool, host: StorageMigrationHost | None = None
 ) -> dict[str, Any]:
     files = list(sources(owner))
     if apply and owner.scope == "workplace":
-        from ..project.metadata import declared_workplace_id
-        from ..runtime.execution_admission import ExecutionAdmission
-        from ..runtime.host_registry import HostRegistry
-
         if host is None:
             raise MaintenanceError("storage_host_required")
-        if any(source.kind == "ledger" for source in files):
-            registry = HostRegistry(owner.root)
-            if not registry._safe(registry.selector).exists():
-                context = host.context
-                if context.workplace_root != registry.workplace:
-                    raise MaintenanceError("storage_enrollment_conflict")
-                if declared_workplace_id(_safe(owner.root / "workplace.yaml")) is None:
-                    raise MaintenanceError("owner_identity_required")
-                if host.service.safety(context).state != "proven":
-                    raise MaintenanceError("storage_offline_confirmation_required")
-                registry.ensure(legacy_ledger_migration=True)
-            else:
-                # The selector can already be durable while publication is pending.
-                with ExecutionAdmission().workplace(owner.root):
-                    registry.ensure()
+        _prepare_workplace_registry(owner, files, host)
 
     report: dict[str, Any] = {
         "scope": owner.scope,
@@ -284,9 +310,13 @@ def migrate(
         if con is None:
             return {**report, "status": "migration_required"}
         registered = dict(con.execute("SELECT path,digest FROM history_sources"))
-        if owner.scope == "workplace" and any(
-            registered.get(path) != digest
-            for path, digest in _retired_workplace_sources(owner.root)
+        if (
+            not apply
+            and owner.scope == "workplace"
+            and any(
+                registered.get(path) != digest
+                for path, digest in _retired_workplace_sources(owner.root)
+            )
         ):
             raise MaintenanceError("history_backup_invalid")
         if apply:
