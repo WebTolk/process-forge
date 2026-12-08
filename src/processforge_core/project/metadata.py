@@ -67,6 +67,11 @@ class ProjectMetadataReader:
         if not manifest:
             return None
         path = Path(str(manifest)).expanduser()
-        if not path.is_absolute():
-            path = (self.project_root / path).resolve()
-        return path
+        if path.is_absolute():
+            return path
+        project_path = (self.project_root / path).resolve()
+        if project_path.is_file():
+            return project_path
+        # Older local configurations stored paths relative to their own directory.
+        config_path = self.resolve_reference(str(path))
+        return config_path if config_path.is_file() else project_path

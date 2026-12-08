@@ -15441,7 +15441,7 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     if local_manifest.is_file():
         checks.append(check("PASS", "process-forge.local.yaml found"))
-        workplace = _ProjectMetadataReader(project_root).workplace_manifest()
+        workplace = _ProjectSnapshotSourcesReader(project_root).workplace_manifest_path(local_manifest)
         if workplace and workplace.is_file():
             workplace_manifest_path = workplace
             checks.append(check("PASS", "workplace manifest is reachable"))

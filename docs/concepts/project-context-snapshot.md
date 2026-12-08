@@ -174,8 +174,10 @@ fingerprints for both snapshot assembly and freshness checks. It reads current
 bytes on each operation, preserves missing records and private display refs,
 and retains existing duplicate records and extension filters. For a structured
 `workplace.manifest` declaration, the snapshot and Work operations use the same
-project metadata reader. A relative path starts at the project root. Snapshots
-also fingerprint historical raw-text references in older local configurations. Active
+project metadata reader. Relative paths start at the project root. If the manifest
+is missing there, the reader checks the path relative to the local configuration
+directory, as used in older installations. Snapshots and `doctor-project` also
+recognize historical raw-text references in those configurations. Active
 official packs use the shared `OfficialProcessPackReader` with the existing
 list-only registry selection.
 

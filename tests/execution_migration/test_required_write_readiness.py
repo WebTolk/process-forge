@@ -248,9 +248,9 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
 
 
 @pytest.mark.parametrize("flow_style", [False, True])
-@pytest.mark.parametrize("relative", [False, True])
+@pytest.mark.parametrize("base", ["absolute", "project", "local_config"])
 def test_work_admission_uses_the_declared_project_workplace(
-    tmp_path: Path, flow_style: bool, relative: bool
+    tmp_path: Path, flow_style: bool, base: str
 ) -> None:
     from processforge_core.project.coordination_state import (
         ProjectCoordinationStateService,
@@ -265,7 +265,13 @@ def test_work_admission_uses_the_declared_project_workplace(
     manifest = workplace / "workplace.yaml"
     write_yaml_file(manifest, {"coordination": {"default_project_mode": "simple"}})
     write_yaml_file(workplace / "registries/tools.yaml", {"tools": []})
-    reference = "../workplace/workplace.yaml" if relative else manifest.as_posix()
+    reference = {
+        "absolute": manifest.as_posix(),
+        "project": "../workplace/workplace.yaml",
+        "local_config": "../../workplace/workplace.yaml",
+    }[base]
+    if base == "project":
+        write_yaml_file(project / "workplace/workplace.yaml", {"id": "other-workplace"})
     if flow_style:
         local.write_text(
             json.dumps({"workplace": {"manifest": reference}}), encoding="utf-8"
@@ -283,6 +289,57 @@ def test_work_admission_uses_the_declared_project_workplace(
     assert fingerprints["workplace-tool-registry"]["checksum"] != "missing"
     with state.mutation_admission(project, workplace):
         assert state.work_write_route(project, workplace, "garage") == ("garage", None)
+
+
+@pytest.mark.parametrize(
+    "structured", [True, False], ids=["workplace", "raw-reference"]
+)
+def test_legacy_workplace_command_change_expires_public_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, structured: bool
+) -> None:
+    """Keep the original registry observable when its command changes after upgrade."""
+    from smoke_conversation_completeness import pf, setup_basic_project
+
+    device = str(tmp_path / "device")
+    monkeypatch.setenv("XDG_CONFIG_HOME", device)
+    monkeypatch.setenv("LOCALAPPDATA", device)
+    workplace, project = setup_basic_project(tmp_path, "legacy", garage_hooks=False)
+    local = project / ".pf/process-forge.local.yaml"
+    configuration = core.load_yaml_document(local)
+    reference = {"manifest": "../../legacy-workplace/workplace.yaml"}
+    configuration.pop("workplace")
+    configuration["workplace" if structured else "legacy"] = reference
+    write_yaml_file(local, configuration)
+    registry = workplace / "registries/tools.yaml"
+    tools: dict[str, Any] = {
+        "schema_version": 1,
+        "tools": [
+            {
+                "id": "test-runner",
+                "name": "Project tests",
+                "capability": "quality.tests",
+                "command": "python -m pytest",
+                "scope": "workplace",
+                "status": "optional",
+            }
+        ],
+    }
+    write_yaml_file(registry, tools)
+    core.write_project_context_snapshot_outputs(project)
+    arguments = ("project-context-check", "--project-root", str(project), "--json")
+    assert json.loads(pf(*arguments))["status"] == "fresh"
+
+    tools["tools"][0]["command"] = "python -m pytest --strict-markers"
+    write_yaml_file(registry, tools)
+    checked = json.loads(pf(*arguments))
+    assert checked["status"] == "stale"
+    assert checked["policy_action"] == "ask_operator"
+    assert {
+        "reason": "source changed: workplace-tool-registry-registries-tools-yaml"
+    } in checked["stale_resources"]
+    assert "workplace manifest is reachable" in pf(
+        "doctor-project", "--project-root", str(project)
+    )
 
 
 def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
