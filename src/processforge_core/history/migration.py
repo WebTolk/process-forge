@@ -82,9 +82,11 @@ def _digest(path: Path) -> str:
 def _verified_original(source: Path, originals: Path) -> str | None:
     digest = _digest(source)
     original = _safe(originals / digest)
-    if original.is_file() and _digest(original) == digest:
-        return digest
-    return None
+    if not original.exists():
+        return None
+    if not original.is_file() or _digest(original) != digest:
+        raise MaintenanceError("history_backup_invalid")
+    return digest
 
 
 def _retired_workplace_sources(workplace: Path) -> Iterator[tuple[str, str]]:
@@ -106,15 +108,37 @@ def _retired_workplace_sources(workplace: Path) -> Iterator[tuple[str, str]]:
 def has_workplace_history_backup(workplace: Path) -> bool:
     """Detect a previous import even before its first source was retired."""
     bundle = _safe(workplace / "maintenance/history-v1")
-    if _safe(bundle / "registry-checkpoint").exists():
+    if any(
+        _safe(bundle / name).exists()
+        for name in ("registry-checkpoint", "registry-preparation")
+    ):
         return True
     if next(_retired_workplace_sources(workplace), None) is not None:
         return True
-    originals = _safe(bundle / "originals")
-    return originals.is_dir() and any(
-        _verified_original(source.path, originals) is not None
-        for source in sources(History(workplace, "workplace"))
-    )
+    return _safe(bundle / "originals").is_dir()
+
+
+def _validate_saved_sources(
+    directory: Path, registered: dict[str, str], active: set[str]
+) -> None:
+    """Every committed source must still have its original and active or retired bytes."""
+    bundle = directory / "maintenance/history-v1"
+    for path, digest in registered.items():
+        if not isinstance(path, str) or not isinstance(digest, str):
+            raise MaintenanceError("history_backup_invalid")
+        relative = Path(path)
+        if (
+            relative.is_absolute()
+            or ".." in relative.parts
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        ):
+            raise MaintenanceError("history_backup_invalid")
+        current = (
+            directory / relative if path in active else bundle / "retired" / relative
+        )
+        for copy in (current, bundle / "originals" / digest):
+            if not _safe(copy).is_file() or _digest(copy) != digest:
+                raise MaintenanceError("history_backup_invalid")
 
 
 def _backup(source: Path, directory: Path) -> tuple[Path, str, int]:
@@ -255,7 +279,7 @@ def _import(
 
 
 def _prepare_workplace_registry(
-    owner: History, files: list[Source], host: StorageMigrationHost
+    owner: History, files: list[Source], host: StorageMigrationHost, *, resume: bool
 ) -> None:
     from ..project.metadata import declared_workplace_id
     from ..runtime.execution_admission import ExecutionAdmission
@@ -274,8 +298,17 @@ def _prepare_workplace_registry(
                 digest = _verified_original(source.path, originals)
                 if digest is not None:
                     committed[source.path.relative_to(owner.root).as_posix()] = digest
-        bound = registry_checkpoint.verify(registry, receipt, committed)
-        if not any(source.kind == "ledger" for source in files):
+        has_ledger = any(source.kind == "ledger" for source in files)
+        bound, registered = registry_checkpoint.verify(
+            registry,
+            receipt,
+            committed,
+            backups_started=originals.is_dir(),
+            resume=resume and has_ledger,
+        )
+        active = {source.path.relative_to(owner.root).as_posix() for source in files}
+        _validate_saved_sources(owner.root, registered, active)
+        if not has_ledger:
             return
         missing_selector = not registry._safe(registry.selector).exists()
         if missing_selector:
@@ -292,13 +325,17 @@ def _prepare_workplace_registry(
 
 
 def migrate(
-    owner: History, *, apply: bool, host: StorageMigrationHost | None = None
+    owner: History,
+    *,
+    apply: bool,
+    host: StorageMigrationHost | None = None,
+    resume: bool = False,
 ) -> dict[str, Any]:
     files = list(sources(owner))
     if apply and owner.scope == "workplace":
         if host is None:
             raise MaintenanceError("storage_host_required")
-        _prepare_workplace_registry(owner, files, host)
+        _prepare_workplace_registry(owner, files, host, resume=resume)
 
     report: dict[str, Any] = {
         "scope": owner.scope,
@@ -396,21 +433,8 @@ def migrate(
     if apply:
         with owner.connection(write=True, migrate=True) as con:
             assert con is not None
-            for path, digest in con.execute("SELECT path,digest FROM history_sources"):
-                relative = Path(path)
-                if (
-                    relative.is_absolute()
-                    or ".." in relative.parts
-                    or not re.fullmatch(r"[a-f0-9]{64}", digest)
-                ):
-                    raise MaintenanceError("history_backup_invalid")
-                evidence = owner.directory / "maintenance/history-v1"
-                for copy in (
-                    evidence / "retired" / relative,
-                    evidence / "originals" / digest,
-                ):
-                    if not _safe(copy).is_file() or _digest(copy) != digest:
-                        raise MaintenanceError("history_backup_invalid")
+            registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+            _validate_saved_sources(owner.directory, registered, set())
             con.execute("UPDATE history_control SET state='ready' WHERE singleton=1")
             report["records"] = con.execute(
                 "SELECT coalesce(sum(records),0) FROM history_sources"

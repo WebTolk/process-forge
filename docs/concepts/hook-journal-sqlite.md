@@ -72,6 +72,12 @@ If there is evidence of a missing Host registry, recover that registry before
 retrying. Keep writers stopped and use `--history workplace --resume --offline-confirmed`
 with the same Workplace after correcting an interruption.
 
+Resume checks the Host against its checkpoint and verifies each committed source
+against its saved original and its active or retired file before moving the next
+journal. If it reports `history_backup_invalid`, restore the matching Host
+database and journal copies from the same migration. An earlier backup can have
+the same Host UUID and omit sessions registered before the import.
+
 ## Upgrade an enrolled project
 
 Fresh onboarding creates the journal tables in the selected database. A released project continues using its enrolled journal stores until the consolidation plan is published. For an

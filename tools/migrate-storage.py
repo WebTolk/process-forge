@@ -258,7 +258,9 @@ def _main_in_operation(
                             raise MaintenanceError(
                                 "storage_offline_confirmation_required"
                             )
-                        result = migrate(owner, apply=True, host=host)
+                        result = migrate(
+                            owner, apply=True, host=host, resume=operation == "resume"
+                        )
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
 

@@ -604,6 +604,7 @@ def _workplace_history_command(workplace, action):
         (True, "stale", None),
         (False, "exact", "missing"),
         (False, "exact", "corrupt"),
+        (False, "exact", "retired-missing"),
         (False, "stale-unpublished", None),
         (False, "stale-unselected", None),
     ],
@@ -665,6 +666,8 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
         resource_copy.unlink()
     elif backup_fault == "corrupt":
         resource_copy.write_bytes(b"damaged")
+    elif backup_fault == "retired-missing":
+        retired_resource.unlink()
 
     expected_error = (
         "history_workplace_registry_missing"
@@ -676,7 +679,10 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
         assert refused.returncode == 1, refused.stdout + refused.stderr
         assert json.loads(refused.stdout)["error"]["code"] == expected_error
         assert ledger.read_bytes() == ledger_bytes
-        assert resource_location.read_bytes() == resource_bytes
+        if backup_fault == "retired-missing":
+            assert not resource_location.exists()
+        else:
+            assert resource_location.read_bytes() == resource_bytes
         if registry_state in {"stale-unpublished", "stale-unselected"}:
             with closing(sqlite3.connect(registry.path)) as db:
                 assert db.execute("SELECT published FROM host_control").fetchone() == (
@@ -689,7 +695,9 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
         assert not registry.directory.exists()
     if registry_state != "exact":
         saved_registry.rename(registry.directory)
-    if backup_fault:
+    if backup_fault == "retired-missing":
+        retired_resource.write_bytes(resource_bytes)
+    elif backup_fault:
         resource_copy.write_bytes(resource_bytes)
 
     for _ in range(2):
@@ -708,8 +716,18 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
     assert retired_ledger.read_bytes() == ledger_bytes
 
 
-@pytest.mark.parametrize("cut", ["receipt-publication", "source-backup"])
-def test_workplace_resume_before_history_transaction_commits(project, cut):
+@pytest.mark.parametrize(
+    ("cut", "restore"),
+    [
+        ("receipt-publication", "exact"),
+        ("receipt-publication", "earlier"),
+        ("receipt-publication", "missing"),
+        ("preparation", "exact"),
+        ("preparation", "earlier"),
+        ("source-backup", "exact"),
+    ],
+)
+def test_workplace_resume_before_history_transaction_commits(project, cut, restore):
     from processforge_core.database import DatabaseError
     from processforge_core.history import migration, registry_checkpoint
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -723,11 +741,22 @@ def test_workplace_resume_before_history_transaction_commits(project, cut):
     record = {"session_id": "kept", "event": "agent.checked_in"}
     source = seed(ledger, record)
     registry = HostRegistry(workplace)
+    earlier = workplace.parent / "earlier-host"
     with ExecutionAdmission().workplace(workplace):
         registry.ensure(legacy_ledger_migration=True)
+        if restore == "earlier":
+            shutil.copytree(registry.directory, earlier)
         registry.merge({"sessions": {"kept": {"agent_id": "stable-agent"}}})
 
     backup = migration._backup
+    publish = registry_checkpoint.publish_immutable_bytes
+
+    def interrupt_publication(path, data):
+        if cut == "receipt-publication" and path.name == "registry-checkpoint":
+            raise OSError("interrupted during import")
+        publish(path, data)
+        if cut == "preparation" and path.name == "registry-preparation":
+            raise OSError("interrupted during import")
 
     def stop_after_backup(path, directory):
         backup(path, directory)
@@ -737,34 +766,57 @@ def test_workplace_resume_before_history_transaction_commits(project, cut):
         patch.object(
             registry_checkpoint,
             "publish_immutable_bytes",
-            side_effect=OSError("interrupted during import"),
+            side_effect=interrupt_publication,
         )
-        if cut == "receipt-publication"
+        if cut != "source-backup"
         else patch.object(migration, "_backup", side_effect=stop_after_backup)
     )
-    expected_error = (
-        pytest.raises(OSError, match="interrupted during import")
-        if cut == "receipt-publication"
-        else pytest.raises(DatabaseError, match="database_io_failed")
-    )
-    with fault, expected_error:
+    error, message = {
+        "preparation": (ValueError, "database_io_failed"),
+        "receipt-publication": (OSError, "interrupted during import"),
+        "source-backup": (DatabaseError, "database_io_failed"),
+    }[cut]
+    with fault, pytest.raises(error, match=message):
         migrate(
             History(workplace, "workplace"),
             apply=True,
             host=host_for(project, workplace),
         )
     assert ledger.read_bytes() == source
-    with registry._open(registry._marker()) as con:
-        token = con.execute(
-            "SELECT token FROM workplace_history_checkpoint"
-        ).fetchone()[0]
     receipt = workplace / "maintenance/history-v1/registry-checkpoint"
+    preparation = receipt.with_name("registry-preparation")
+    proof = preparation.read_bytes()
     assert receipt.exists() == (cut == "source-backup")
+    with registry._open(registry._marker()) as con:
+        token = registry_checkpoint._token(con)
+    assert token == (None if cut == "preparation" else proof.decode("ascii"))
+    if restore != "exact":
+        saved = workplace.parent / "complete-host"
+        registry.directory.rename(saved)
+        if restore == "earlier":
+            earlier.rename(registry.directory)
+        for _ in range(2):
+            rejected = _workplace_history_command(workplace, "--resume")
+            assert rejected.returncode == 1, rejected.stdout
+            assert json.loads(rejected.stdout)["error"]["code"] == (
+                "history_workplace_registry_missing"
+                if restore == "missing"
+                else "history_backup_invalid"
+            )
+            assert preparation.read_bytes() == proof
+            assert not receipt.exists()
+            assert ledger.read_bytes() == source
+        if restore == "earlier":
+            registry.directory.rename(earlier)
+        saved.rename(registry.directory)
     for _ in range(2):
         resumed = _workplace_history_command(workplace, "--resume")
         assert resumed.returncode == 0, resumed.stdout + resumed.stderr
         assert json.loads(resumed.stdout)["records"] == 1
-    assert receipt.read_bytes() == token.encode("ascii")
+    assert receipt.read_bytes() == proof
+    assert preparation.read_bytes() == proof
+    with registry._open(registry._marker()) as con:
+        assert registry_checkpoint._token(con) == proof.decode("ascii")
     assert list(History(workplace, "workplace").entries("ledger")) == [record]
     assert registry.snapshot(sessions=True)["sessions"] == {
         "kept": {"agent_id": "stable-agent"}
