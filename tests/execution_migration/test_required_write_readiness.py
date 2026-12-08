@@ -247,6 +247,44 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
     ]
 
 
+@pytest.mark.parametrize("flow_style", [False, True])
+@pytest.mark.parametrize("relative", [False, True])
+def test_work_admission_uses_the_declared_project_workplace(
+    tmp_path: Path, flow_style: bool, relative: bool
+) -> None:
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.project.metadata import ProjectMetadataReader
+    from processforge_core.project.snapshot_sources import ProjectSnapshotSourcesReader
+
+    project = tmp_path / "project"
+    local = project / ".pf/process-forge.local.yaml"
+    local.parent.mkdir(parents=True)
+    workplace = tmp_path / "workplace"
+    manifest = workplace / "workplace.yaml"
+    write_yaml_file(manifest, {"coordination": {"default_project_mode": "simple"}})
+    write_yaml_file(workplace / "registries/tools.yaml", {"tools": []})
+    reference = "../workplace/workplace.yaml" if relative else manifest.as_posix()
+    if flow_style:
+        local.write_text(
+            json.dumps({"workplace": {"manifest": reference}}), encoding="utf-8"
+        )
+    else:
+        write_yaml_file(local, {"workplace": {"manifest": reference}})
+
+    state = ProjectCoordinationStateService()
+    assert ProjectMetadataReader(project).workplace_manifest() == manifest
+    assert state.resolve_project_workplace_manifest(project) == manifest
+    fingerprints = {
+        item["kind"]: item for item in ProjectSnapshotSourcesReader(project).read()
+    }
+    assert fingerprints["workplace"]["checksum"] != "missing"
+    assert fingerprints["workplace-tool-registry"]["checksum"] != "missing"
+    with state.mutation_admission(project, workplace):
+        assert state.work_write_route(project, workplace, "garage") == ("garage", None)
+
+
 def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
     from pf_runtime import host, mcp_server
 

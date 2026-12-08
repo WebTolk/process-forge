@@ -103,8 +103,10 @@ MCP. Он лежит в `.pf/runtime/cache/` и остается private.
 Core `ProjectSnapshotSourcesReader` собирает прежние упорядоченные fingerprints
 источников для сборки snapshot и проверки свежести. Каждая операция читает
 текущее содержимое; missing records, private display refs, повторные записи и
-фильтры расширений сохранены. Ссылка на Workplace manifest из local config
-сохраняет прежний контракт разбора raw text. Выбор active official packs общий
+фильтры расширений сохранены. Снимок и операции Work читают поле
+`workplace.manifest` через общий читатель метаданных проекта. Относительный
+путь отсчитывается от корня проекта. Для старых конфигураций снимок также
+учитывает исторические текстовые ссылки на манифест. Выбор active official packs общий
 для потребителей и принадлежит `OfficialProcessPackReader` с прежней list-only
 семантикой реестра.
 

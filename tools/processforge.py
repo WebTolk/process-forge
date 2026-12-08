@@ -5101,7 +5101,7 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         if workplace_manifest_path.is_file():
             distribution_root = resolve_distribution_path(workplace_manifest_path, "processforge")
     elif local_config.is_file():
-        workplace_manifest_path = _project_coordination_state.resolve_workplace_manifest(local_config)
+        workplace_manifest_path = _ProjectSnapshotSourcesReader(project_root).workplace_manifest_path(local_config)
         if workplace_manifest_path and workplace_manifest_path.is_file():
             distribution_root = resolve_distribution_path(workplace_manifest_path, "processforge")
     elif isinstance(manifest_data.get("workplace"), dict) and manifest_data["workplace"].get("reference") == "auto":
@@ -15240,8 +15240,7 @@ def command_context_resolve(args: argparse.Namespace) -> int:
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
     if getattr(args, "platform", None) or getattr(args, "process", None) or getattr(args, "specialization", None):
-        flow_root = locate_flow_root(project_root)
-        workplace_manifest = _project_coordination_state.resolve_workplace_manifest(flow_root / "process-forge.local.yaml") if (flow_root / "process-forge.local.yaml").is_file() else None
+        workplace_manifest = _ProjectMetadataReader(project_root).workplace_manifest()
         if getattr(args, "workplace", None):
             workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(Path(args.workplace).expanduser())
         platform_ids = [str(item) for item in as_list(getattr(args, "platform", []))]
@@ -15442,7 +15441,7 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     if local_manifest.is_file():
         checks.append(check("PASS", "process-forge.local.yaml found"))
-        workplace = _project_coordination_state.resolve_workplace_manifest(local_manifest)
+        workplace = _ProjectMetadataReader(project_root).workplace_manifest()
         if workplace and workplace.is_file():
             workplace_manifest_path = workplace
             checks.append(check("PASS", "workplace manifest is reachable"))
@@ -15922,7 +15921,7 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     local_manifest = flow_root / "process-forge.local.yaml"
     if local_manifest.is_file():
-        workplace = _project_coordination_state.resolve_workplace_manifest(local_manifest)
+        workplace = _ProjectMetadataReader(project_root).workplace_manifest()
         if workplace and workplace.is_file():
             distribution_root = resolve_distribution_path(workplace, "processforge")
     if not distribution_root:

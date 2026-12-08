@@ -172,8 +172,10 @@ according to policy.
 Core `ProjectSnapshotSourcesReader` collects the existing ordered source
 fingerprints for both snapshot assembly and freshness checks. It reads current
 bytes on each operation, preserves missing records and private display refs,
-and retains existing duplicate records and extension filters. The local
-Workplace manifest reference retains its raw-text parsing contract. Active
+and retains existing duplicate records and extension filters. For a structured
+`workplace.manifest` declaration, the snapshot and Work operations use the same
+project metadata reader. A relative path starts at the project root. Snapshots
+also fingerprint historical raw-text references in older local configurations. Active
 official packs use the shared `OfficialProcessPackReader` with the existing
 list-only registry selection.
 

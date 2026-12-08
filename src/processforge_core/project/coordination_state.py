@@ -18,6 +18,7 @@ from processforge_core.project.coordination import (
     DIRECTOR_OFFICE_DEFAULTS,
     ProjectCoordinationReader,
 )
+from processforge_core.project.metadata import ProjectMetadataReader
 from processforge_core.project.snapshot_sources import (
     local_workplace_manifest_reference,
 )
@@ -192,7 +193,9 @@ class ProjectCoordinationStateService:
         flow_root = self.inputs.locate_flow_root(project_root)
         local_config = flow_root / "process-forge.local.yaml"
         if local_config.is_file():
-            return self.resolve_workplace_manifest(local_config)
+            return ProjectMetadataReader(
+                project_root, self.documents
+            ).workplace_manifest()
         manifest = flow_root / "process-forge.yaml"
         if manifest.is_file():
             data = self.documents.load(manifest)
