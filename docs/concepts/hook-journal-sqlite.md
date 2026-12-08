@@ -101,7 +101,10 @@ PF checks their names and bytes and the backup's Host identity when present.
 The JSON response lists the status of each backup in `error.inputs` and the
 required arguments for read-only inspection in `remediation.next_action`.
 After inspection, keep the same bindings for the offline resume. Later retries
-use the recorded inventory.
+use the recorded inventory, including a confirmed empty inventory. If PF reports
+`host_checkpoint_mismatch`, restore the active Host database to the checkpoint
+and run the returned inspection. A journal backup marked `pending` can be
+verified once that Host has been restored.
 
 ## Upgrade an enrolled project
 

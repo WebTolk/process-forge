@@ -18,13 +18,14 @@ from ..database import (
 )
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
+from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.project_event_publication import (
     _sync_parent,
     publish_immutable_bytes,
 )
 from ..maintenance.storage_migration import _safe
 from ..runtime.host_registry import HostRegistry
-from .source_checkpoint import database_inventory
+from .source_checkpoint import InitialSources, database_inventory
 
 _NAMESPACE = "workplace_history_checkpoint"
 _DDL = (
@@ -168,10 +169,11 @@ def verify(
     sources: dict[str, str],
     *,
     active_backups: dict[str, str],
-    initial_token: str | None,
+    initial: InitialSources | None,
     backups_started: bool,
     resume: bool,
     verified_host_backup: Path | None,
+    journal_backup_supplied: bool,
 ) -> RegistryEvidence:
     """Read both sides of the checkpoint before any Host or archive mutation."""
     expected = _read_proof(receipt)
@@ -181,7 +183,9 @@ def verify(
         for value in (
             expected,
             preparation,
-            initial_token.encode("ascii") if initial_token else None,
+            initial.host_token.encode("ascii")
+            if initial and initial.host_token
+            else None,
         )
         if value is not None
     }
@@ -205,11 +209,14 @@ def verify(
             ready = con.execute(
                 "SELECT state FROM history_control WHERE singleton=1"
             ).fetchone() == ("ready",)
-        if any(registered.get(path) != digest for path, digest in sources.items()):
-            raise MaintenanceError("history_backup_invalid")
         if proof is not None:
             if (token or _initial_token(con)).encode("ascii") != proof:
-                raise MaintenanceError("history_backup_invalid")
+                inputs = {"host_checkpoint": "mismatch"}
+                if initial is None:
+                    inputs["verified_journal_backup"] = (
+                        "pending" if journal_backup_supplied else "required"
+                    )
+                raise HistoryRecoveryError(inputs)
         elif token is None and (resume or backups_started):
             published = con.execute(
                 "SELECT published FROM host_control WHERE singleton=1"
@@ -230,6 +237,8 @@ def verify(
                         host_backup = "verified"
                     except MaintenanceError:
                         host_backup = "invalid"
+        if any(registered.get(path) != digest for path, digest in sources.items()):
+            raise MaintenanceError("history_backup_invalid")
     return RegistryEvidence(
         expected is not None and token is not None,
         registered,

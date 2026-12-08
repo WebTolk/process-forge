@@ -1226,6 +1226,136 @@ def test_complete_legacy_import_upgrades_from_its_own_receipts(project):
     assert list(owner.entries("ledger")) == [record, record]
 
 
+def test_confirmed_empty_legacy_import_keeps_its_checkpoint(project):
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: empty}\n", encoding="utf-8"
+    )
+    registry = HostRegistry(workplace)
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure()
+        registry.merge({"sessions": {"kept": {"agent_id": "operator"}}})
+    journals = project.parent / "workplace-backup"
+    shutil.copytree(workplace, journals)
+    applied = _workplace_history_command(workplace, "--apply")
+    assert applied.returncode == 0, applied.stdout
+    assert json.loads(applied.stdout)["records"] == 0
+    exact = project.parent / "host.sqlite3"
+    shutil.copy2(registry.path, exact)
+    bindings = [
+        "--verified-host-backup",
+        str(exact),
+        "--verified-journal-backup",
+        str(journals),
+    ]
+    for action, options in (
+        ("--resume", bindings),
+        ("--resume", []),
+        ("--inspect", []),
+        ("--apply", []),
+    ):
+        result = _workplace_history_command(workplace, action, *options)
+        assert result.returncode == 0, result.stdout
+        report = json.loads(result.stdout)
+        assert (report["status"], report["files"], report["records"]) == ("ready", 0, 0)
+        assert registry.snapshot(sessions=True)["sessions"] == {
+            "kept": {"agent_id": "operator"}
+        }
+        with registry._open(registry._marker()) as con:
+            assert con.execute(
+                "SELECT inventory FROM workplace_history_inputs"
+            ).fetchone() == ("{}",)
+            assert con.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def test_legacy_checkpoint_mismatch_returns_executable_inspection(project):
+    from processforge_core.history import registry_checkpoint
+    from processforge_core.history.migration import _backup
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: rollback}\n", encoding="utf-8"
+    )
+    registry = HostRegistry(workplace)
+    earlier = project.parent / "earlier.sqlite3"
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure()
+        shutil.copy2(registry.path, earlier)
+        registry.merge({"sessions": {"kept": {"agent_id": "operator"}}})
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    original = seed(ledger, {"session_id": "kept", "event": "agent.checked_in"})
+    journals = project.parent / "workplace-backup"
+    shutil.copytree(workplace, journals)
+    bundle = workplace / "maintenance/history-v1"
+    registry_checkpoint.bind(registry, bundle / "registry-checkpoint")
+    _backup(ledger, bundle / "originals")
+    exact = project.parent / "exact.sqlite3"
+    shutil.copy2(registry.path, exact)
+    shutil.copy2(earlier, registry.path)
+    context = {
+        "workplace_root": str(workplace),
+        "device_config": str(workplace.parent / "device.yaml"),
+        "verified_journal_backup": str(journals),
+    }
+    for supplied, status in (
+        ([], "required"),
+        (["--verified-journal-backup", str(journals)], "pending"),
+    ):
+        rejected = _workplace_history_command(workplace, "--resume", *supplied)
+        assert rejected.returncode == 1
+        failure = json.loads(rejected.stdout)
+        assert failure["error"] == {
+            "code": "history_backup_invalid",
+            "reason": "host_checkpoint_mismatch",
+            "inputs": {
+                "host_checkpoint": "mismatch",
+                "verified_journal_backup": status,
+            },
+        }
+        action = failure["remediation"]["next_action"]
+        assert action["arguments"] == ["--history", "workplace", "--inspect"]
+        assert set(action["context_arguments"].values()) == set(context)
+        assert (
+            failure["remediation"]["operator_action"]
+            == "restore_checkpointed_workplace_host"
+        )
+        assert ledger.read_bytes() == original
+    shutil.copy2(exact, registry.path)
+    args = [
+        value
+        for flag, name in action["context_arguments"].items()
+        for value in (flag, context[name])
+    ]
+    accepted = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / action["entrypoint"]),
+            *action["arguments"],
+            *args,
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert accepted.returncode == 0, accepted.stdout
+    assert json.loads(accepted.stdout)["status"] == "migration_required"
+    resumed = _workplace_history_command(
+        workplace, "--resume", "--verified-journal-backup", str(journals)
+    )
+    assert resumed.returncode == 0, resumed.stdout
+    assert json.loads(resumed.stdout)["records"] == 1
+    assert registry.snapshot(sessions=True)["sessions"] == {
+        "kept": {"agent_id": "operator"}
+    }
+
+
 def test_legacy_recovery_requires_backups_from_the_same_workplace(project):
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 

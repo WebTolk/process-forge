@@ -355,10 +355,11 @@ def _prepare_workplace_registry(
             active_backups={
                 path: digest for path, digest in active.items() if digest in saved
             },
-            initial_token=initial.host_token if initial else None,
+            initial=initial,
             backups_started=bundle.exists(),
             resume=resume,
             verified_host_backup=verified_host_backup,
+            journal_backup_supplied=verified_journal_backup is not None,
         )
         registered = checkpoint.registered
         _validate_saved_sources(owner.root, registered, set(active))
@@ -421,15 +422,18 @@ def _prepare_workplace_registry(
             registry.ensure(legacy_ledger_migration=missing_selector)
         elif files:
             registry.ensure()
-        if initial is None and (
-            files or checkpoint.started or verified_journal_backup is not None
+        if (
+            files
+            or checkpoint.started
+            or initial is not None
+            or verified_journal_backup is not None
         ):
-            source_checkpoint.publish_initial(
-                bundle, available, registry_checkpoint.binding_token(registry)
-            )
-        if (files or completed_legacy) and not checkpoint.bound:
-            registry_checkpoint.bind(registry, receipt)
-        if files or checkpoint.started or initial is not None:
+            if initial is None:
+                source_checkpoint.publish_initial(
+                    bundle, available, registry_checkpoint.binding_token(registry)
+                )
+            if not checkpoint.bound:
+                registry_checkpoint.bind(registry, receipt)
             source_checkpoint.pin(registry, available, checkpoint.inventory)
         return available
 

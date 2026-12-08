@@ -62,7 +62,7 @@ class HistoryRecoveryError(MaintenanceError):
     def __init__(self, inputs: dict[str, str]) -> None:
         binding = next(
             name
-            for state in ("invalid", "required")
+            for state in ("mismatch", "invalid", "required")
             for name, result in inputs.items()
             if result == state
         )
@@ -76,6 +76,10 @@ class HistoryRecoveryError(MaintenanceError):
 
 
 _BACKUP_GUIDANCE = {
+    "host_checkpoint_mismatch": (
+        "Active Workplace Host registry differs from its migration checkpoint",
+        "restore_checkpointed_workplace_host",
+    ),
     "host_backup_required": (
         "Original Workplace Host backup required",
         "verify_original_host_backup",
@@ -153,6 +157,10 @@ def storage_report_remediation(
         recovery = guidance["remediation"]
         title, action = _BACKUP_GUIDANCE[failure["reason"]]
         description = ["Keep writers stopped."]
+        if failure["reason"] == "host_checkpoint_mismatch":
+            description.append(
+                "Restore the active Host registry from its exact offline backup at the interrupted checkpoint."
+            )
         if "verified_host_backup" in inputs:
             description.append(
                 "Supply --verified-host-backup with a separate offline registry.sqlite3 matching the exact interrupted Host state."
@@ -168,7 +176,11 @@ def storage_report_remediation(
             title=title, description=" ".join(description), operator_action=action
         )
         recovery["next_action"]["context_arguments"].update(
-            {"--" + name.replace("_", "-"): name for name in inputs}
+            {
+                "--" + name.replace("_", "-"): name
+                for name in ("verified_host_backup", "verified_journal_backup")
+                if name in inputs
+            }
         )
     if code == "storage_resume_required" and guidance:
         checkpoints = report.get("checkpoints", [])
