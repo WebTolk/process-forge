@@ -67,6 +67,23 @@ Successful file replacement with failed or unverified startup returns exit 2
 and a separate `runtime_lifecycle` result; inspect Runtime before explicitly
 retrying its start. This option never imports project journals.
 
+The channel updater gives its installer separate deadlines for checking supported
+options, planning and applying. A timed-out apply retains the external installer
+and the pinned ZIP. Use that installer to inspect `core-update repair` for the
+same Core. A live or unverified installer tree blocks another writer. After its
+exit is confirmed, follow the repair result with the original archive. Managed
+Runtime startup has its own deadline and reports its result separately.
+
+For the published 1.3.0 to 1.3.1 upgrade, the controller recognizes the
+verified 1.3.1 ZIP by its SHA-256. It runs that installer in one process. Its
+file-maintenance lock then covers every write until completion or process exit.
+Other channel installers must support managed writer ownership.
+
+On Linux, launch the channel updater as the ordinary account that maintains the
+installation. If the controller cannot preserve that account's filesystem
+permissions and verify process ownership, it reports
+`core_installer_containment_unavailable` before starting the installer.
+
 Backups, progress/failure journals, private data and manifest-last verification
 are preserved. Installer and target roots must not overlap. Historical native
 enrollment markers are neither required nor interpreted as update authority;
