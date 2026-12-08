@@ -112,10 +112,11 @@ def test_required_forge_refuses_work_before_storage_or_files(
 
 
 @pytest.mark.parametrize(
-    ("director_enabled", "expected_reason"),
+    ("director_enabled", "rebind", "expected_reason"),
     [
-        (False, "forge_runtime_required_but_unavailable"),
-        (True, "work_coordination_owner_changed"),
+        (False, False, "forge_runtime_required_but_unavailable"),
+        (True, False, "work_coordination_owner_changed"),
+        (True, True, "work_coordination_owner_changed"),
     ],
 )
 @pytest.mark.parametrize(
@@ -127,6 +128,7 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
     director_enabled: bool,
+    rebind: bool,
     expected_reason: str,
 ) -> None:
     from processforge_core.maintenance import first_write, fresh_project
@@ -157,6 +159,23 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
         == "simple"
     )
     flow = project / ".pf"
+    local = flow / "process-forge.local.yaml"
+    if rebind:
+        write_yaml_file(
+            local, {"workplace": {"manifest": str(workplace / "workplace.yaml")}}
+        )
+        destination = tmp_path / "other-workplace"
+        write_yaml_file(
+            destination / "workplace.yaml",
+            {
+                "coordination": {
+                    "default_project_mode": "organized",
+                    "director_enabled": True,
+                }
+            },
+        )
+        for path in state.director_office_paths(destination).values():
+            path.mkdir(parents=True, exist_ok=True)
     for relative in (
         "runs/run/run.yaml",
         "runs/run/completion-intent.yaml",
@@ -203,12 +222,20 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
         with ExecutionAdmission().workplace(workplace):
             requested = pool.submit(calls[operation])
             assert waiting.wait(5)
-            state.update_workplace_coordination(
-                workplace,
-                lambda config: config.update(
-                    default_project_mode="organized", director_enabled=director_enabled
-                ),
-            )
+            if rebind:
+                write_yaml_file(
+                    local,
+                    {"workplace": {"manifest": str(destination / "workplace.yaml")}},
+                )
+                before[local] = local.read_bytes()
+            else:
+                state.update_workplace_coordination(
+                    workplace,
+                    lambda config: config.update(
+                        default_project_mode="organized",
+                        director_enabled=director_enabled,
+                    ),
+                )
         result = requested.result(timeout=10)
 
     assert result["reason"] == expected_reason

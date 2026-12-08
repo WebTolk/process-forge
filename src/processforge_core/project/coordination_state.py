@@ -110,13 +110,17 @@ class ProjectCoordinationStateService:
         from ..executions.model import ExecutionError
         from ..runtime.execution_admission import ExecutionAdmission
 
-        explicit = str(workplace_root) if workplace_root is not None else None
-        manifest = self.resolve_project_workplace_manifest(project_root, explicit)
+        declared = self.resolve_project_workplace_manifest(project_root)
+        manifest = (
+            self.workplace_manifest_path_from_root(workplace_root)
+            if workplace_root is not None
+            else declared
+        )
         workplace = manifest.parent.resolve() if manifest is not None else None
         with ExecutionAdmission().maintenance(project_root, workplace):
-            if (
-                self.resolve_project_workplace_manifest(project_root, explicit)
-                != manifest
+            current = self.resolve_project_workplace_manifest(project_root)
+            if current != declared or (
+                current is not None and current.parent.resolve() != workplace
             ):
                 raise ExecutionError("work_coordination_owner_changed")
             yield

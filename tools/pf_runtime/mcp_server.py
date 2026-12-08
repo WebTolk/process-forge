@@ -245,7 +245,11 @@ def operator_work_start(
     project = runtime.host.resolve_project(start["project_root"], runtime.core)
     declared = ProjectMetadataReader(project).workplace_manifest()
     if declared is not None and declared.parent.resolve() != workplace.resolve():
-        return {"action": "blocked", "reason": "configuration_scope_invalid"}
+        return {
+            "action": "blocked",
+            "reason": "configuration_scope_invalid",
+            "project_write_allowed": False,
+        }
     return tool_result(
         "pf.work.start", start, workplace, "", runtime, operator_security=security
     )
