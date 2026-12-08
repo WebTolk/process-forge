@@ -15,6 +15,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -254,8 +255,36 @@ def _read_import_snapshot(
         raise MaintenanceError("migration_source_changed")
 
 
+class _DivergentHistory(MaintenanceError):
+    """The verified backup belongs to a different sequence of admissions."""
+
+
+def _verify_admission_prefix(
+    snapshot: sqlite3.Connection, current: sqlite3.Connection, sequence: int
+) -> None:
+    """A pre-import backup must describe the same append-only admissions."""
+    if sequence > _admission_sequence(current):
+        raise _DivergentHistory("migration_legacy_receipt_required")
+    query = (
+        "SELECT a.seq, a.event_id, a.payload_hash, e.event_id FROM admissions AS a "
+        "LEFT JOIN events AS e ON e.seq = a.seq WHERE a.seq <= ? ORDER BY a.seq"
+    )
+    saved = snapshot.execute(query, (sequence,))
+    active = current.execute(query, (sequence,))
+    for before, live in zip_longest(saved, active):
+        if before is None or live is None or before[:2] != live[:2]:
+            raise _DivergentHistory("migration_legacy_receipt_required")
+        if before[2] != live[2]:
+            raise MaintenanceError("journal_migration_record_mismatch")
+        if before[3] is not None and before[3] != live[3]:
+            raise _DivergentHistory("migration_legacy_receipt_required")
+
+
 def _snapshot_before_import(
-    receipt: _PreviousImport, backup: BackupPort, driver: SQLiteDriver
+    receipt: _PreviousImport,
+    backup: BackupPort,
+    driver: SQLiteDriver,
+    current: sqlite3.Connection,
 ) -> _ImportSnapshot | None:
     if receipt.backup_kind is None:
         return None
@@ -280,6 +309,7 @@ def _snapshot_before_import(
         ):
             raise MaintenanceError("migration_legacy_receipt_required")
         sequence = _admission_sequence(snapshot)
+        _verify_admission_prefix(snapshot, current, sequence)
         imported = (
             receipt.before > 0
             and metadata(snapshot, "legacy_imported", domain="events") == "1"
@@ -339,23 +369,64 @@ def _previous_import_chain(
     connection: sqlite3.Connection,
 ) -> list[_ImportStep]:
     by_manifest: dict[str, list[_PreviousImport]] = {}
-    latest_count = 0
+    current_manifest = json.dumps(manifest, sort_keys=True)
     for receipt in receipts:
         if receipt.after <= history_count:
             key = json.dumps(receipt.sources, sort_keys=True)
             by_manifest.setdefault(key, []).append(receipt)
-            latest_count = max(latest_count, receipt.after)
 
     # Each predecessor is checked against the exact admissions present at that
     # boundary. Different receipts may end at the same manifest and row count.
     queue: deque[tuple[Path | None, list[object], int, _ImportSnapshot | None]] = deque(
         [(None, manifest, history_count, None)]
     )
-    parents: dict[Path, Path | None] = {}
+    visited: set[Path] = set()
     verified: dict[Path, _ImportStep | None] = {}
     successors: dict[Path, list[Path | None]] = {}
     first_imports: list[Path] = []
     backup_error: MaintenanceError | None = None
+    divergent: set[Path] = set()
+
+    def verify_receipt(receipt: _PreviousImport) -> _ImportStep | None:
+        nonlocal backup_error
+        path = receipt.result
+        if path not in verified:
+            try:
+                verified[path] = (
+                    receipt,
+                    _snapshot_before_import(receipt, backup, driver, connection),
+                )
+            except _DivergentHistory:
+                divergent.add(path)
+                verified[path] = None
+            except MaintenanceError as error:
+                verified[path] = None
+                if (
+                    backup_error is None
+                    and error.code != "migration_legacy_receipt_required"
+                ):
+                    backup_error = error
+        return verified[path]
+
+    # A later import of a different manifest requires its successor receipt,
+    # unless the backup positively identifies a discarded database branch.
+    lowest_current = min(
+        (entry.after for entry in by_manifest.get(current_manifest, ())),
+        default=history_count,
+    )
+    latest_other_manifest = 0
+    for entry in sorted(receipts, key=lambda item: item.after, reverse=True):
+        if entry.after <= lowest_current:
+            break
+        if (
+            entry.after > history_count
+            or json.dumps(entry.sources, sort_keys=True) == current_manifest
+        ):
+            continue
+        verify_receipt(entry)
+        if entry.result not in divergent:
+            latest_other_manifest = entry.after
+            break
     while queue:
         child, sources, count, boundary = queue.popleft()
         source = connection if boundary is None else None
@@ -365,24 +436,11 @@ def _previous_import_chain(
                 path = receipt.result
                 if (
                     receipt.after > count
-                    or (boundary is None and receipt.after != latest_count)
+                    or (boundary is None and receipt.after < latest_other_manifest)
                     or path == child
                 ):
                     continue
-                if path not in verified:
-                    try:
-                        verified[path] = (
-                            receipt,
-                            _snapshot_before_import(receipt, backup, driver),
-                        )
-                    except MaintenanceError as error:
-                        verified[path] = None
-                        if (
-                            backup_error is None
-                            and error.code != "migration_legacy_receipt_required"
-                        ):
-                            backup_error = error
-                step = verified[path]
+                step = verify_receipt(receipt)
                 if step is None:
                     continue
                 _, snapshot = step
@@ -399,9 +457,9 @@ def _previous_import_chain(
                     ):
                         continue
                 successors.setdefault(path, []).append(child)
-                if path in parents:
+                if path in visited:
                     continue
-                parents[path] = child
+                visited.add(path)
                 if snapshot is not None and snapshot.manifest is not None:
                     queue.append((path, snapshot.manifest, receipt.before, snapshot))
                 else:
@@ -411,29 +469,20 @@ def _previous_import_chain(
             raise backup_error
         raise MaintenanceError("migration_legacy_receipt_required")
 
-    _require_consistent_import_history(
-        first_imports, successors, verified, history_count
-    )
-    chain = []
-    current: Path | None = first_imports[0]
-    while current is not None:
-        step = verified[current]
-        assert step is not None
-        chain.append(step)
-        current = parents[current]
-    return chain
+    return _consistent_import_steps(first_imports, successors, verified, history_count)
 
 
-def _require_consistent_import_history(
+def _consistent_import_steps(
     first_imports: list[Path],
     successors: dict[Path, list[Path | None]],
     verified: dict[Path, _ImportStep | None],
     history_count: int,
-) -> None:
+) -> list[_ImportStep]:
     # Follow the successful paths back to the current journal. An admission
     # cannot be archived on one complete path and live on another.
     live: list[tuple[int, int]] = []
     archived: list[tuple[int, int]] = []
+    steps: list[_ImportStep] = []
     pending = deque(first_imports)
     seen = set(first_imports)
     for path in first_imports:
@@ -444,6 +493,7 @@ def _require_consistent_import_history(
         path = pending.popleft()
         step = verified[path]
         assert step is not None
+        steps.append(step)
         receipt = step[0]
         if receipt.before < receipt.after:
             archived.append((receipt.before, receipt.after))
@@ -462,6 +512,7 @@ def _require_consistent_import_history(
             span = next(imported, None)
         if start < end and span is not None and span[0] < end:
             raise MaintenanceError("migration_legacy_receipt_required")
+    return steps
 
 
 def _failure_code(error: BaseException) -> str:
@@ -703,12 +754,6 @@ class JournalMaintenanceService:
                     destinations[physical[path]] = _database_identity(physical[path])
                     barriers[-1] = (owner, path, destinations[physical[path]])
                     with transaction(connection):
-                        set_metadata(
-                            connection,
-                            "migration_state",
-                            "importing",
-                            domain="events" if owner is events else "raw",
-                        )
                         if owner is events:
                             assert operation is not None
                             self._restore_previous_import_order(
@@ -719,6 +764,12 @@ class JournalMaintenanceService:
                                 physical[path],
                                 driver,
                             )
+                        set_metadata(
+                            connection,
+                            "migration_state",
+                            "importing",
+                            domain="events" if owner is events else "raw",
+                        )
             report["migration_state"] = "importing"
             before = self._statistics(events, raw, event_path, raw_path)
             report["before_counts"] = before
@@ -948,6 +999,14 @@ class JournalMaintenanceService:
         if metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") == "1":
             return
         manifest = legacy_import_manifest(connection)
+        if (
+            manifest is None
+            and metadata(connection, "migration_state", domain="events") == "importing"
+            and connection.execute("SELECT 1 FROM events LIMIT 1").fetchone()
+            is not None
+        ):
+            # A 1.3.x batch may already be committed without an origin marker.
+            raise MaintenanceError("migration_legacy_receipt_required")
         if manifest is not None and legacy_import_order_pending(connection, manifest):
             assert self._backup is not None
             history_count = int(
@@ -961,11 +1020,13 @@ class JournalMaintenanceService:
             chain = _previous_import_chain(
                 receipts, manifest, history_count, self._backup, driver, connection
             )
-            spans = [
-                (receipt.before, receipt.after)
-                for receipt, _snapshot in chain
-                if receipt.before < receipt.after
-            ]
+            spans = sorted(
+                {
+                    (receipt.before, receipt.after)
+                    for receipt, _snapshot in chain
+                    if receipt.before < receipt.after
+                }
+            )
             ProcessEventJournal._restore_legacy_admission_times(connection, spans)
             for _receipt, snapshot in chain:
                 if snapshot is None:

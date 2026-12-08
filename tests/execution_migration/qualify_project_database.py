@@ -57,8 +57,9 @@ def exercise(project, workplace, phase):
         "payload": "original",
     }
     pending = {**record, "raw_event_id": "pending", "raw_payload_hash": "pending"}
+    release_event_id = "release-event"
     event = {
-        "event_id": "release-event",
+        "event_id": release_event_id,
         "event_type": "worker.check",
         "data": {"verification_fingerprint": "verify"},
     }
@@ -75,19 +76,89 @@ def exercise(project, workplace, phase):
         assert events.append(paths["events"], event, queue_dispatch=True)
     elif phase == "recovered":
         for event_id in ("evt_legacy_before_cutover", "evt_legacy_after_cutover"):
-            assert events.get(paths["events"], event_id)["event_id"] == event_id
+            imported_event = events.get(paths["events"], event_id)
+            assert imported_event is not None and imported_event["event_id"] == event_id
         assert events.get(paths["events"], "after-upgrade") is not None
     else:
         assert raw.accept(paths["raw"], record)["deduplicated"]
         assert raw.result(paths["raw"], "release") == {"delivered": True}
         assert [x["record"] for x in raw.records(paths["raw"])] == [record, pending]
-        assert events.get(paths["events"], event["event_id"]) == event
-        assert events.pending_dispatch(paths["events"], event_id=event["event_id"]) == [
+        assert events.get(paths["events"], release_event_id) == event
+        assert events.pending_dispatch(paths["events"], event_id=release_event_id) == [
             event
         ]
         assert events.append(paths["events"], {"event_id": "after-upgrade"})
         raw.finish(paths["raw"], "pending", {"done": True})
         assert [x["record"] for x in raw.records(paths["raw"])] == [record]
+
+
+def qualify_receipt_recovery(released: Path, candidate: Path, scratch: Path) -> None:
+    fixture = Path(__file__).with_name("qualify_journal_recovery.py")
+
+    for scenario in (
+        "recorded-tail",
+        "recorded-tail-new-manifest",
+        "unrecorded-first",
+        "unrecorded-last",
+        "interrupted",
+    ):
+        root = scratch / scenario
+        interrupted = scenario == "interrupted"
+        run(
+            released,
+            fixture,
+            "produce",
+            scenario,
+            root,
+            expect=79 if interrupted else 0,
+        )
+        project, workplace = root / "project", root / "workplace"
+        flow = project / ".pf"
+        db = flow / "runtime/events/events.sqlite3"
+        source = db.with_suffix(".ndjson")
+        original = source.read_bytes()
+        command = (
+            "tools/migrate-hook-journals.py",
+            "--project-root",
+            project,
+            "--workplace",
+            workplace,
+            "--apply",
+        )
+        if interrupted:
+            (before_import,) = (flow / "runtime/journal-maintenance").glob(
+                "operation-*/backups/events/database.sqlite3"
+            )
+            refused = json.loads(run(candidate, *command, expect=1))
+            assert refused["error"] == "migration_legacy_receipt_required", refused
+            with closing(sqlite3.connect(db)) as connection:
+                assert connection.execute("SELECT count(*) FROM events").fetchone() == (
+                    501,
+                )
+                assert connection.execute(
+                    "SELECT value FROM journal_metadata WHERE key='migration_state'"
+                ).fetchone() == ("importing",)
+                assert (
+                    connection.execute(
+                        "SELECT value FROM journal_metadata WHERE key='legacy_admission_time.receipts_checked'"
+                    ).fetchone()
+                    is None
+                )
+            # The operator restores the actual pre-import backup before retrying.
+            with (
+                closing(sqlite3.connect(before_import)) as src,
+                closing(sqlite3.connect(db)) as dst,
+            ):
+                src.backup(dst)
+        result = json.loads(run(candidate, *command))
+        assert result["applied"] and result["imported_counts"]["events"] == (
+            501 if interrupted else 0
+        ), result
+        run(candidate, fixture, "read", db)
+        repeated = json.loads(run(candidate, *command))
+        assert repeated["applied"] and repeated["imported_counts"]["events"] == 0
+        assert source.read_bytes() == original
+        print(f"{scenario} passed", flush=True)
 
 
 def qualify(archive, scratch):
@@ -207,6 +278,7 @@ def qualify(archive, scratch):
         ).fetchone() == (2,)
     selected = json.loads(run(candidate, *command, "--project-events", "--inspect"))
     assert selected["targets"][0]["target_relative_path"] == "data/pf.sqlite3"
+    qualify_receipt_recovery(released, candidate, scratch / "receipt-recovery")
     print("Published v1.3.1 -> unified project database: passed", flush=True)
 
 
