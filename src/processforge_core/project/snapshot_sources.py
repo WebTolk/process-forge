@@ -47,8 +47,13 @@ class ProjectSnapshotSourcesReader:
         default_factory=FileDigestReader, kw_only=True, repr=False, compare=False
     )
 
-    @staticmethod
-    def _workplace_manifest_path(local_config: Path) -> Path | None:
+    def workplace_manifest_path(self, local_config: Path) -> Path | None:
+        """Fingerprint the bound Workplace, with support for historical raw references."""
+        declared = ProjectMetadataReader(
+            self.project_root, self.documents
+        ).workplace_manifest()
+        if declared is not None:
+            return declared
         workplace = local_workplace_manifest_reference(
             local_config.read_text(encoding="utf-8", errors="replace"),
         )
@@ -99,7 +104,7 @@ class ProjectSnapshotSourcesReader:
         )
         if not local_config.is_file():
             return {}
-        workplace_path = self._workplace_manifest_path(local_config)
+        workplace_path = self.workplace_manifest_path(local_config)
         if workplace_path is None:
             return {}
         variants: dict[str, tuple[str, str, str]] = {}
@@ -153,7 +158,7 @@ class ProjectSnapshotSourcesReader:
                     local_config, "local_config", "local-config", private=True
                 )
             )
-            workplace_path = self._workplace_manifest_path(local_config)
+            workplace_path = self.workplace_manifest_path(local_config)
             if workplace_path is not None:
                 sources.append(
                     self.fingerprint(

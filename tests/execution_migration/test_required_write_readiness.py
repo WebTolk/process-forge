@@ -7,6 +7,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -49,6 +51,295 @@ def files(project: Path) -> dict[Path, bytes]:
 
 def forbidden(*_args: Any, **_kwargs: Any) -> Any:
     pytest.fail("ordinary mutation reached before SQL readiness")
+
+
+@pytest.mark.parametrize("project_mode", ["organized", "inherit"])
+def test_required_forge_refuses_work_before_storage_or_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_mode: str
+) -> None:
+    from processforge_core.maintenance import first_write
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.work.continuation import ContinuationService
+
+    project = tmp_path / "project"
+    workplace = tmp_path / "workplace"
+    write_yaml_file(
+        project / ".pf/process-forge.yaml",
+        {"project": {"id": "owner-test"}, "coordination": {"mode": project_mode}},
+    )
+    write_yaml_file(
+        workplace / "workplace.yaml",
+        {
+            "coordination": {
+                "default_project_mode": "organized",
+                "director_enabled": False,
+            }
+        },
+    )
+    state = ProjectCoordinationStateService()
+    for path in state.director_office_paths(workplace).values():
+        path.mkdir(parents=True, exist_ok=True)
+    assert state.effective_project_coordination(project, str(workplace))[
+        "director_office_exists"
+    ]
+    before = files(project)
+    monkeypatch.setattr(first_write, "ensure_execution_storage_ready", forbidden)
+    service = ProcessExecutionService(project, workplace, core)
+    continuation = ContinuationService(project, workplace, core)
+    results = [
+        service.start(objective="Require the project's Forge"),
+        service.transition(outcome="completed", run_id="run", assignment_id="task"),
+        continuation.request("resume", continuation_id="previous"),
+        continuation.request(
+            "cancel_work",
+            run_id="run",
+            assignment_id="task",
+            context_id="task-capsule",
+            capsule_checksum="sha256:" + "a" * 64,
+            reason="test",
+            apply=True,
+        ),
+    ]
+    assert all(
+        result["reason"] == "forge_runtime_required_but_unavailable"
+        for result in results
+    )
+    assert all(result["project_write_allowed"] is False for result in results)
+    assert files(project) == before
+
+
+@pytest.mark.parametrize(
+    ("director_enabled", "rebind", "expected_reason"),
+    [
+        (False, False, "forge_runtime_required_but_unavailable"),
+        (True, False, "work_coordination_owner_changed"),
+        (True, True, "work_coordination_owner_changed"),
+    ],
+)
+@pytest.mark.parametrize(
+    "operation",
+    ["start", "transition", "continuation-create", "continuation-resume", "cancel"],
+)
+def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    director_enabled: bool,
+    rebind: bool,
+    expected_reason: str,
+) -> None:
+    from processforge_core.maintenance import first_write, fresh_project
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.work.continuation import ContinuationService
+
+    project = tmp_path / "project"
+    project.mkdir()
+    assert fresh_project.create_project_storage_root(project)
+    write_yaml_file(
+        project / ".pf/process-forge.yaml",
+        {"project": {"id": "owner-test"}, "coordination": {"mode": "inherit"}},
+    )
+    workplace = tmp_path / "workplace"
+    write_yaml_file(
+        workplace / "workplace.yaml",
+        {"coordination": {"default_project_mode": "simple", "director_enabled": False}},
+    )
+    state = ProjectCoordinationStateService()
+    for path in state.director_office_paths(workplace).values():
+        path.mkdir(parents=True, exist_ok=True)
+    assert (
+        state.effective_project_coordination(project, str(workplace))["effective_mode"]
+        == "simple"
+    )
+    flow = project / ".pf"
+    local = flow / "process-forge.local.yaml"
+    if rebind:
+        write_yaml_file(
+            local, {"workplace": {"manifest": str(workplace / "workplace.yaml")}}
+        )
+        destination = tmp_path / "other-workplace"
+        write_yaml_file(
+            destination / "workplace.yaml",
+            {
+                "coordination": {
+                    "default_project_mode": "organized",
+                    "director_enabled": True,
+                }
+            },
+        )
+        for path in state.director_office_paths(destination).values():
+            path.mkdir(parents=True, exist_ok=True)
+    for relative in (
+        "runs/run/run.yaml",
+        "runs/run/completion-intent.yaml",
+        "assignments/task.yaml",
+        "contexts/continuations/previous.yaml",
+    ):
+        write_yaml_file(flow / relative, {"untouched": relative})
+    before = files(project)
+    monkeypatch.setattr(first_write, "ensure_execution_storage_ready", forbidden)
+
+    service = ProcessExecutionService(project, workplace, core)
+    continuation = ContinuationService(project, workplace, core)
+    binding = {"run_id": "run", "assignment_id": "task", "context_id": "task-capsule"}
+    calls = {
+        "start": lambda: service.start(objective="Owner changed during the request"),
+        "transition": lambda: service.transition(outcome="completed", **binding),
+        "continuation-create": lambda: continuation.request(
+            "create", continuation_id="new", **binding, apply=True
+        ),
+        "continuation-resume": lambda: continuation.request(
+            "resume", continuation_id="previous"
+        ),
+        "cancel": lambda: continuation.request(
+            "cancel_work",
+            **binding,
+            capsule_checksum="sha256:" + "a" * 64,
+            reason="test",
+            apply=True,
+        ),
+    }
+
+    waiting = threading.Event()
+    owner_thread = threading.get_ident()
+    gate_path = workplace / "runtime/pf-runtime/execution-admission"
+    real_gate = ExecutionAdmission._gate
+
+    def observe_gate(admission, path, deadline):
+        if path == gate_path and threading.get_ident() != owner_thread:
+            waiting.set()
+        return real_gate(admission, path, deadline)
+
+    monkeypatch.setattr(ExecutionAdmission, "_gate", observe_gate)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with ExecutionAdmission().workplace(workplace):
+            requested = pool.submit(calls[operation])
+            assert waiting.wait(5)
+            if rebind:
+                write_yaml_file(
+                    local,
+                    {"workplace": {"manifest": str(destination / "workplace.yaml")}},
+                )
+                before[local] = local.read_bytes()
+            else:
+                state.update_workplace_coordination(
+                    workplace,
+                    lambda config: config.update(
+                        default_project_mode="organized",
+                        director_enabled=director_enabled,
+                    ),
+                )
+        result = requested.result(timeout=10)
+
+    assert result["reason"] == expected_reason
+    assert result["project_write_allowed"] is False
+    after = files(project)
+    assert {path: after[path] for path in before} == before
+    assert not [
+        path for path in after.keys() - before.keys() if path.parent != flow / "runtime"
+    ]
+
+
+@pytest.mark.parametrize("flow_style", [False, True])
+@pytest.mark.parametrize("base", ["absolute", "project", "local_config"])
+def test_work_admission_uses_the_declared_project_workplace(
+    tmp_path: Path, flow_style: bool, base: str
+) -> None:
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.project.metadata import ProjectMetadataReader
+    from processforge_core.project.snapshot_sources import ProjectSnapshotSourcesReader
+
+    project = tmp_path / "project"
+    local = project / ".pf/process-forge.local.yaml"
+    local.parent.mkdir(parents=True)
+    workplace = tmp_path / "workplace"
+    manifest = workplace / "workplace.yaml"
+    write_yaml_file(manifest, {"coordination": {"default_project_mode": "simple"}})
+    write_yaml_file(workplace / "registries/tools.yaml", {"tools": []})
+    reference = {
+        "absolute": manifest.as_posix(),
+        "project": "../workplace/workplace.yaml",
+        "local_config": "../../workplace/workplace.yaml",
+    }[base]
+    if base == "project":
+        write_yaml_file(project / "workplace/workplace.yaml", {"id": "other-workplace"})
+    if flow_style:
+        local.write_text(
+            json.dumps({"workplace": {"manifest": reference}}), encoding="utf-8"
+        )
+    else:
+        write_yaml_file(local, {"workplace": {"manifest": reference}})
+
+    state = ProjectCoordinationStateService()
+    assert ProjectMetadataReader(project).workplace_manifest() == manifest
+    assert state.resolve_project_workplace_manifest(project) == manifest
+    fingerprints = {
+        item["kind"]: item for item in ProjectSnapshotSourcesReader(project).read()
+    }
+    assert fingerprints["workplace"]["checksum"] != "missing"
+    assert fingerprints["workplace-tool-registry"]["checksum"] != "missing"
+    with state.mutation_admission(project, workplace):
+        assert state.work_write_route(project, workplace, "garage") == ("garage", None)
+
+
+@pytest.mark.parametrize(
+    "structured", [True, False], ids=["workplace", "raw-reference"]
+)
+def test_legacy_workplace_command_change_expires_public_context(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, structured: bool
+) -> None:
+    """Keep the original registry observable when its command changes after upgrade."""
+    from smoke_conversation_completeness import pf, setup_basic_project
+
+    device = str(tmp_path / "device")
+    monkeypatch.setenv("XDG_CONFIG_HOME", device)
+    monkeypatch.setenv("LOCALAPPDATA", device)
+    workplace, project = setup_basic_project(tmp_path, "legacy", garage_hooks=False)
+    local = project / ".pf/process-forge.local.yaml"
+    configuration = core.load_yaml_document(local)
+    reference = {"manifest": "../../legacy-workplace/workplace.yaml"}
+    configuration.pop("workplace")
+    configuration["workplace" if structured else "legacy"] = reference
+    write_yaml_file(local, configuration)
+    registry = workplace / "registries/tools.yaml"
+    tools: dict[str, Any] = {
+        "schema_version": 1,
+        "tools": [
+            {
+                "id": "test-runner",
+                "name": "Project tests",
+                "capability": "quality.tests",
+                "command": "python -m pytest",
+                "scope": "workplace",
+                "status": "optional",
+            }
+        ],
+    }
+    write_yaml_file(registry, tools)
+    core.write_project_context_snapshot_outputs(project)
+    arguments = ("project-context-check", "--project-root", str(project), "--json")
+    assert json.loads(pf(*arguments))["status"] == "fresh"
+
+    tools["tools"][0]["command"] = "python -m pytest --strict-markers"
+    write_yaml_file(registry, tools)
+    checked = json.loads(pf(*arguments))
+    assert checked["status"] == "stale"
+    assert checked["policy_action"] == "ask_operator"
+    assert {
+        "reason": "source changed: workplace-tool-registry-registries-tools-yaml"
+    } in checked["stale_resources"]
+    assert "workplace manifest is reachable" in pf(
+        "doctor-project", "--project-root", str(project)
+    )
 
 
 def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
@@ -272,7 +563,8 @@ def test_typed_storage_refusal_matches_in_cli_and_mcp(
         monkeypatch.setenv(variable, str(old_project.parent / "device"))
     before = files(old_project)
 
-    def refuse(*_args: Any) -> Any:
+    def refuse(*_args: Any, initialize: bool) -> Any:
+        assert initialize is False
         raise MaintenanceError(reason)
 
     monkeypatch.setattr(first_write, "_ensure_execution_storage_ready", refuse)
@@ -363,19 +655,26 @@ def test_ordinary_write_never_invokes_legacy_migration(
     assert files(old_project) == before
 
 
+@pytest.mark.parametrize("check_receipt", [False, True])
 def test_storage_io_failure_has_typed_path_free_boundary(
-    old_project: Path, monkeypatch: pytest.MonkeyPatch
+    old_project: Path, monkeypatch: pytest.MonkeyPatch, check_receipt: bool
 ) -> None:
-    from processforge_core.maintenance import first_write
+    from processforge_core.maintenance import first_write, fresh_project
 
     failure = PermissionError("private storage path")
 
     def unreadable(*_args: Any, **_kwargs: Any) -> Any:
         raise failure
 
-    monkeypatch.setattr(first_write, "select_execution_storage", unreadable)
+    if check_receipt:
+        monkeypatch.setattr(fresh_project, "_receipt", unreadable)
+    else:
+        monkeypatch.setattr(first_write, "select_execution_storage", unreadable)
     with pytest.raises(MaintenanceError, match="^storage_activity_unknown$") as result:
-        core._storage_first_write(old_project)
+        if check_receipt:
+            first_write.preflight_existing_execution_storage(old_project, None)
+        else:
+            core._storage_first_write(old_project)
     assert result.value.__cause__ is failure
     assert "private" not in str(result.value)
 

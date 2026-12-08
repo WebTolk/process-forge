@@ -53,6 +53,12 @@ Effective mode resolution:
   Director Office.
 - `inherit` follows the workplace default.
 
+Work start and stage transitions check this effective mode before their first
+write. If an organized project loses its Workplace Director, both CLI and MCP
+report `forge_runtime_required_but_unavailable` through the local backend.
+Existing Office directories and a previously issued assignment do not provide
+an active Director. Context and Work status remain available for inspection.
+
 Automatic hook collection follows this resolved mode. Forge always admits its
 gatekeeper; Garage defaults to no collection and can opt in through inherited
 `runtime.garage_hooks` configuration. See [hook configuration](runtime-configuration.md).
