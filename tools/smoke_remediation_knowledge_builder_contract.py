@@ -87,7 +87,9 @@ def main() -> int:
             "$",
         )
         if schema_errors:
-            failures.append("built package is schema-invalid: " + "; ".join(schema_errors))
+            failures.append(
+                "built package is schema-invalid: " + "; ".join(schema_errors)
+            )
         if package.get("kind") != "mixed":
             failures.append(f"built package kind is not mixed: {package.get('kind')!r}")
 

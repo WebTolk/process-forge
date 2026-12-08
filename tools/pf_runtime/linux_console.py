@@ -71,7 +71,11 @@ def _exclusive_terminal(pid: int, device: int) -> bool:
         for count, entry in enumerate(processes):
             if count >= _PROCESS_SCAN_LIMIT or time.monotonic() > deadline:
                 return False
-            if not entry.name.isascii() or not entry.name.isdecimal() or int(entry.name) == pid:
+            if (
+                not entry.name.isascii()
+                or not entry.name.isdecimal()
+                or int(entry.name) == pid
+            ):
                 continue
             try:
                 fields = _process_fields(int(entry.name))
@@ -121,7 +125,11 @@ def _owned_terminal(window_id: int) -> _Terminal | None:
     executable = shutil.which(program)
     if not executable or not Path(executable).samefile(Path("/proc/self/exe")):
         return None
-    children = (parent_root / "task" / str(parent_pid) / "children").read_text(encoding="ascii").split()
+    children = (
+        (parent_root / "task" / str(parent_pid) / "children")
+        .read_text(encoding="ascii")
+        .split()
+    )
     if children != [str(pid)]:
         return None
     if not _exclusive_terminal(pid, input_stat.st_rdev):
@@ -147,26 +155,48 @@ def _run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
 
 
 def _properties(xprop: str, window_id: int) -> str | None:
-    result = _run([
-        xprop, "-id", str(window_id), "_NET_WM_PID", "WM_CLASS", "WM_STATE", "_NET_WM_STATE",
-    ])
+    result = _run(
+        [
+            xprop,
+            "-id",
+            str(window_id),
+            "_NET_WM_PID",
+            "WM_CLASS",
+            "WM_STATE",
+            "_NET_WM_STATE",
+        ]
+    )
     return result.stdout if result.returncode == 0 else None
 
 
 def _matches_window(properties: str, terminal: _Terminal) -> bool:
-    window_pid = re.search(r"^_NET_WM_PID\(CARDINAL\) = ([0-9]+)\s*$", properties, re.MULTILINE)
-    window_class = re.search(r'^WM_CLASS\(STRING\) = "[^"\r\n]*", "XTerm"\s*$', properties, re.MULTILINE)
-    return bool(window_pid and int(window_pid[1]) == terminal.parent_pid and window_class)
+    window_pid = re.search(
+        r"^_NET_WM_PID\(CARDINAL\) = ([0-9]+)\s*$", properties, re.MULTILINE
+    )
+    window_class = re.search(
+        r'^WM_CLASS\(STRING\) = "[^"\r\n]*", "XTerm"\s*$', properties, re.MULTILINE
+    )
+    return bool(
+        window_pid and int(window_pid[1]) == terminal.parent_pid and window_class
+    )
 
 
 def _window_state(properties: str) -> str | None:
-    state = re.search(r"^WM_STATE\(WM_STATE\):[ \t]*\n[ \t]+window state: (Normal|Iconic)[ \t]*$", properties, re.MULTILINE)
+    state = re.search(
+        r"^WM_STATE\(WM_STATE\):[ \t]*\n[ \t]+window state: (Normal|Iconic)[ \t]*$",
+        properties,
+        re.MULTILINE,
+    )
     return state[1] if state else None
 
 
 def _is_minimized(properties: str) -> bool:
     hidden = re.search(r"^_NET_WM_STATE\(ATOM\) = (.*)$", properties, re.MULTILINE)
-    return bool(_window_state(properties) == "Iconic" and hidden and "_NET_WM_STATE_HIDDEN" in hidden[1].strip().split(", "))
+    return bool(
+        _window_state(properties) == "Iconic"
+        and hidden
+        and "_NET_WM_STATE_HIDDEN" in hidden[1].strip().split(", ")
+    )
 
 
 def minimize_console() -> str:
@@ -178,16 +208,32 @@ def minimize_console() -> str:
     """
     if sys.platform != "linux":
         return "unsupported"
-    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("XDG_SESSION_TYPE", "").lower() not in ("", "x11"):
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get(
+        "XDG_SESSION_TYPE", ""
+    ).lower() not in ("", "x11"):
         return "unsupported"
-    if any(os.environ.get(name) for name in (
-        "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY", "ZELLIJ", "ZELLIJ_SESSION_NAME",
-    )) or os.environ.get("TERM", "").startswith(("screen", "tmux")):
+    if any(
+        os.environ.get(name)
+        for name in (
+            "SSH_CONNECTION",
+            "SSH_CLIENT",
+            "SSH_TTY",
+            "TMUX",
+            "STY",
+            "ZELLIJ",
+            "ZELLIJ_SESSION_NAME",
+        )
+    ) or os.environ.get("TERM", "").startswith(("screen", "tmux")):
         return "unavailable"
     if not re.fullmatch(r":[0-9]+(?:\.[0-9]+)?", os.environ.get("DISPLAY", "")):
         return "unavailable"
     try:
-        if sys.stdout is None or not sys.stdout.isatty() or sys.stdin is None or not sys.stdin.isatty():
+        if (
+            sys.stdout is None
+            or not sys.stdout.isatty()
+            or sys.stdin is None
+            or not sys.stdin.isatty()
+        ):
             return "unavailable"
         window_id = _window_id(os.environ.get("WINDOWID", ""))
         if window_id is None:
@@ -218,7 +264,10 @@ def minimize_console() -> str:
             properties = _properties(xprop, window_id)
             if properties is None:
                 return "failed"
-            if not _matches_window(properties, terminal) or _owned_terminal(window_id) != terminal:
+            if (
+                not _matches_window(properties, terminal)
+                or _owned_terminal(window_id) != terminal
+            ):
                 return "not_owned"
             if _is_minimized(properties):
                 return "minimized"

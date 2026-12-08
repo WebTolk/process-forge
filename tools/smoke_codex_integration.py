@@ -16,7 +16,14 @@ INSTALLER = ROOT / "tools" / "pf_runtime" / "codex_integration.py"
 
 
 def invoke(*args: str) -> dict[str, object]:
-    result = subprocess.run([sys.executable, str(INSTALLER), *args], cwd=ROOT, text=True, encoding="utf-8", capture_output=True, timeout=30)
+    result = subprocess.run(
+        [sys.executable, str(INSTALLER), *args],
+        cwd=ROOT,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        timeout=30,
+    )
     if result.returncode != 0:
         raise AssertionError(result.stderr)
     return json.loads(result.stdout)
@@ -28,9 +35,27 @@ def main() -> int:
         codex = root / ".codex"
         codex.mkdir()
         target = codex / "hooks.json"
-        target.write_text(json.dumps({"description": "operator hooks", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "operator-hook"}]}]}}), encoding="utf-8")
+        target.write_text(
+            json.dumps(
+                {
+                    "description": "operator hooks",
+                    "hooks": {
+                        "Stop": [
+                            {"hooks": [{"type": "command", "command": "operator-hook"}]}
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
         dry_run = invoke("install", "--project-root", str(root))
-        if dry_run.get("applied") or json.loads(target.read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]["command"] != "operator-hook":
+        if (
+            dry_run.get("applied")
+            or json.loads(target.read_text(encoding="utf-8"))["hooks"]["Stop"][0][
+                "hooks"
+            ][0]["command"]
+            != "operator-hook"
+        ):
             raise AssertionError("dry-run modified an existing hook configuration")
         installed = invoke("install", "--project-root", str(root), "--apply")
         if not installed.get("backup") or not Path(str(installed["backup"])).is_file():
@@ -42,9 +67,18 @@ def main() -> int:
         for event, groups in installed_config["hooks"].items():
             for group in groups:
                 for handler in group.get("hooks", []):
-                    if handler.get("commandWindows", "").endswith("codex_hooks.py\""):
-                        if not handler.get("command") or handler.get("timeout") != 3 or (event != "SessionEnd" and handler.get("async") is not True):
-                            raise AssertionError("observation hooks were not configured as bounded background work")
+                    if handler.get("commandWindows", "").endswith('codex_hooks.py"'):
+                        if (
+                            not handler.get("command")
+                            or handler.get("timeout") != 3
+                            or (
+                                event != "SessionEnd"
+                                and handler.get("async") is not True
+                            )
+                        ):
+                            raise AssertionError(
+                                "observation hooks were not configured as bounded background work"
+                            )
         repeated = invoke("install", "--project-root", str(root), "--apply")
         if repeated.get("changed_events"):
             raise AssertionError("hook installation was not idempotent")

@@ -12,7 +12,12 @@ from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
 
 
 def labels(root: Path) -> set[str]:
-    return {command.label for command in ReleaseCommandPlanBuilder().release_test_commands(root, clean_first=True, public=True)}
+    return {
+        command.label
+        for command in ReleaseCommandPlanBuilder().release_test_commands(
+            root, clean_first=True, public=True
+        )
+    }
 
 
 def main() -> int:

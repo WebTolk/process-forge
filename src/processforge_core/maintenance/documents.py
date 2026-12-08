@@ -23,25 +23,37 @@ class UpdateDocumentReader:
         self.inputs = ContextContractInputs()
         self.schema_checks = UpdateSchemaChecks(distribution_root)
 
-    def registry_file(self, workplace_root: Path, registry_key: str, default_name: str) -> Path:
+    def registry_file(
+        self, workplace_root: Path, registry_key: str, default_name: str
+    ) -> Path:
         manifest = workplace_root / "workplace.yaml"
         if manifest.is_file():
             data = self.inputs.load_yaml_document(manifest)
             registries = data.get("registries") if isinstance(data, dict) else None
             raw = registries.get(registry_key) if isinstance(registries, dict) else None
             if isinstance(raw, str) and raw.strip():
-                references = WorkspacePathReferenceReader(workplace_root, workplace_root, inputs=self.inputs)
-                return references.path_resolution_to_path(references.workplace_path_resolution(workplace_root, raw))
+                references = WorkspacePathReferenceReader(
+                    workplace_root, workplace_root, inputs=self.inputs
+                )
+                return references.path_resolution_to_path(
+                    references.workplace_path_resolution(workplace_root, raw)
+                )
         return workplace_root / "registries" / default_name
 
     def source_registry(self, workplace_root: Path) -> Path:
-        return self.registry_file(workplace_root, "update_sources", "update-sources.yaml")
+        return self.registry_file(
+            workplace_root, "update_sources", "update-sources.yaml"
+        )
 
     def installed_registry(self, workplace_root: Path) -> Path:
-        return self.registry_file(workplace_root, "installed_subjects", "installed-subjects.yaml")
+        return self.registry_file(
+            workplace_root, "installed_subjects", "installed-subjects.yaml"
+        )
 
     def overrides_path(self, workplace_root: Path) -> Path:
-        return self.registry_file(workplace_root, "update_site_overrides", "update-site-overrides.yaml")
+        return self.registry_file(
+            workplace_root, "update_site_overrides", "update-site-overrides.yaml"
+        )
 
     def derived_sites_path(self, workplace_root: Path) -> Path:
         return workplace_root / "runtime" / "update" / "installed-update-sites.json"
@@ -80,14 +92,28 @@ class UpdateDocumentReader:
             candidates.extend(sorted(root.glob(pattern)))
         return [path.resolve() for path in candidates if path.is_file()]
 
-    def registry_paths(self, workplace_root: Path, registry_name: str, collection_key: str) -> list[Path]:
+    def registry_paths(
+        self, workplace_root: Path, registry_name: str, collection_key: str
+    ) -> list[Path]:
         data = self.yaml(workplace_root / "registries" / registry_name)
-        entries = data.get(collection_key) if isinstance(data.get(collection_key), list) else []
+        entries = (
+            data.get(collection_key)
+            if isinstance(data.get(collection_key), list)
+            else []
+        )
         paths: list[Path] = []
-        references = WorkspacePathReferenceReader(workplace_root, workplace_root, inputs=self.inputs)
+        references = WorkspacePathReferenceReader(
+            workplace_root, workplace_root, inputs=self.inputs
+        )
         for entry in entries:
             if isinstance(entry, dict) and isinstance(entry.get("path"), str):
-                paths.append(references.path_resolution_to_path(references.workplace_path_resolution(workplace_root, str(entry.get("path")))))
+                paths.append(
+                    references.path_resolution_to_path(
+                        references.workplace_path_resolution(
+                            workplace_root, str(entry.get("path"))
+                        )
+                    )
+                )
         return paths
 
     def index(self, distribution_root: Path) -> dict[str, Any]:
@@ -147,7 +173,12 @@ class UpdateDocumentReader:
         return self.runtime_root(workplace_root) / "notifications.json"
 
     def staged_path(self, workplace_root: Path, candidate_id: str) -> Path:
-        return self.runtime_root(workplace_root) / "staged" / candidate_id / "stage-record.yaml"
+        return (
+            self.runtime_root(workplace_root)
+            / "staged"
+            / candidate_id
+            / "stage-record.yaml"
+        )
 
     def staged_record(self, workplace_root: Path, candidate_id: str) -> dict[str, Any]:
         return self.yaml(self.staged_path(workplace_root, candidate_id))
@@ -156,4 +187,9 @@ class UpdateDocumentReader:
         return self.runtime_root(workplace_root) / "backups" / candidate_id
 
     def applied_path(self, workplace_root: Path, candidate_id: str) -> Path:
-        return self.runtime_root(workplace_root) / "applied" / candidate_id / "apply-record.yaml"
+        return (
+            self.runtime_root(workplace_root)
+            / "applied"
+            / candidate_id
+            / "apply-record.yaml"
+        )

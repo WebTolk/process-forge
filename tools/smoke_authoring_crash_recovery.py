@@ -45,12 +45,22 @@ def crash_after_publish_rolls_back(processforge: object, root: Path) -> None:
     journal, staged = processforge.stage_authoring_plan(plan)
     processforge.validate_staged_authoring_plan(plan, journal, staged)
     records = journal["writes"]
-    processforge.publish_authoring_write(plan, plan.authoritative_writes[0], records[0], staged, journal)
-    processforge.publish_authoring_write(plan, plan.authoritative_writes[1], records[1], staged, journal)
+    processforge.publish_authoring_write(
+        plan, plan.authoritative_writes[0], records[0], staged, journal
+    )
+    processforge.publish_authoring_write(
+        plan, plan.authoritative_writes[1], records[1], staged, journal
+    )
     journal_path = _authoring_input_service.journal_path(plan)
     assert load_journal(journal_path)["state"] == "prepared"
-    assert processforge.recover_authoring_transaction(journal_path, apply=False) == "prepared"
-    assert processforge.recover_authoring_transaction(journal_path, apply=True) == "rolled_back"
+    assert (
+        processforge.recover_authoring_transaction(journal_path, apply=False)
+        == "prepared"
+    )
+    assert (
+        processforge.recover_authoring_transaction(journal_path, apply=True)
+        == "rolled_back"
+    )
     assert existing.read_text(encoding="utf-8") == "before\n"
     assert not created.exists(), "created file survived rollback recovery"
     assert not created.parent.exists(), "created directory survived rollback recovery"
@@ -83,10 +93,15 @@ def corrupted_backup_requires_manual_recovery(processforge: object, root: Path) 
     journal, staged = processforge.stage_authoring_plan(plan)
     processforge.validate_staged_authoring_plan(plan, journal, staged)
     record = journal["writes"][0]
-    processforge.publish_authoring_write(plan, plan.authoritative_writes[0], record, staged, journal)
+    processforge.publish_authoring_write(
+        plan, plan.authoritative_writes[0], record, staged, journal
+    )
     Path(record["backup_path"]).write_text("corrupt\n", encoding="utf-8")
     journal_path = _authoring_input_service.journal_path(plan)
-    assert processforge.recover_authoring_transaction(journal_path, apply=True) == "recovery_required"
+    assert (
+        processforge.recover_authoring_transaction(journal_path, apply=True)
+        == "recovery_required"
+    )
     recovered = load_journal(journal_path)
     assert recovered["rollback_verified"] is False
     assert recovered["recovery_errors"], "corrupted backup recovery recorded no error"

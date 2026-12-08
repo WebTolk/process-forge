@@ -5,7 +5,16 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE_ROOTS = ["docs", "examples", "packages", "packs", "templates", "schemas", "processes", "prompts"]
+ACTIVE_ROOTS = [
+    "docs",
+    "examples",
+    "packages",
+    "packs",
+    "templates",
+    "schemas",
+    "processes",
+    "prompts",
+]
 PROCESS_REF = re.compile(
     r"(?:\.\./)?(?:(?:examples/domain-packs|packs/official)/[a-z0-9][a-z0-9_-]*/)?processes/[a-z0-9][a-z0-9_-]*\.yaml"
 )
@@ -18,7 +27,15 @@ def iter_files() -> list[Path]:
         if path.is_file():
             files.append(path)
         elif path.is_dir():
-            files.extend(sorted(child for child in path.rglob("*") if child.is_file() and child.suffix.lower() in {".md", ".yaml", ".yml", ".json", ".txt"}))
+            files.extend(
+                sorted(
+                    child
+                    for child in path.rglob("*")
+                    if child.is_file()
+                    and child.suffix.lower()
+                    in {".md", ".yaml", ".yml", ".json", ".txt"}
+                )
+            )
     return files
 
 
@@ -29,7 +46,9 @@ def main() -> int:
         for match in PROCESS_REF.finditer(text):
             value = match.group(0)
             normalized = value.removeprefix("../")
-            if normalized.startswith(("processes/core/", "processes/user/", "processes/custom/")):
+            if normalized.startswith(
+                ("processes/core/", "processes/user/", "processes/custom/")
+            ):
                 continue
             if normalized.startswith(("examples/domain-packs/", "packs/official/")):
                 continue

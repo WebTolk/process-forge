@@ -5,10 +5,6 @@ from typing import Any
 from processforge_core.common.values import as_list, string_list
 
 
-
-
-
-
 class ProcessArtifactDeclarationPolicy:
     """Collect artifact identifiers declared by a process definition."""
 
@@ -16,11 +12,20 @@ class ProcessArtifactDeclarationPolicy:
         definitions = process.get("artifact_definitions")
         if isinstance(definitions, dict):
             return {str(key) for key in definitions.keys()}
-        return {str(item.get("id")) for item in as_list(definitions) if isinstance(item, dict) and item.get("id")}
+        return {
+            str(item.get("id"))
+            for item in as_list(definitions)
+            if isinstance(item, dict) and item.get("id")
+        }
 
     def declared_ids(self, process: dict[str, Any]) -> set[str]:
         ids = self.defined_ids(process)
-        for key in ["input_definitions", "external_artifacts", "virtual_artifacts", "generated_files"]:
+        for key in [
+            "input_definitions",
+            "external_artifacts",
+            "virtual_artifacts",
+            "generated_files",
+        ]:
             value = process.get(key)
             if isinstance(value, dict):
                 ids.update(str(item) for item in value.keys())
@@ -34,5 +39,7 @@ class ProcessArtifactDeclarationPolicy:
         produced: set[str] = set()
         for stage in as_list(process.get("stages")):
             if isinstance(stage, dict):
-                produced.update(str(item) for item in string_list(stage.get("produced_artifacts")))
+                produced.update(
+                    str(item) for item in string_list(stage.get("produced_artifacts"))
+                )
         return produced

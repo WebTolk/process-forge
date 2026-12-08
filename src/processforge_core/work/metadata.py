@@ -12,8 +12,28 @@ from ..documents.reader import YamlDocumentReader
 from .inventory import WorkInventory
 
 
-RUN_FIELDS = ("id", "status", "process", "objective", "tasks", "created_at", "updated_at", "__yaml_error__")
-ASSIGNMENT_FIELDS = ("id", "run_id", "status", "stage", "process", "objective", "session", "created_at", "updated_at", "__yaml_error__")
+RUN_FIELDS = (
+    "id",
+    "status",
+    "process",
+    "objective",
+    "tasks",
+    "created_at",
+    "updated_at",
+    "__yaml_error__",
+)
+ASSIGNMENT_FIELDS = (
+    "id",
+    "run_id",
+    "status",
+    "stage",
+    "process",
+    "objective",
+    "session",
+    "created_at",
+    "updated_at",
+    "__yaml_error__",
+)
 
 
 @dataclass
@@ -26,9 +46,13 @@ class WorkMetadataReadPass:
     """
 
     project_root: Path
-    documents: YamlDocumentReader = field(default_factory=lambda: YamlDocumentReader(_parse_simple_yaml))
+    documents: YamlDocumentReader = field(
+        default_factory=lambda: YamlDocumentReader(_parse_simple_yaml)
+    )
     _paths: tuple[Path, ...] | None = field(default=None, init=False, repr=False)
-    _values: dict[tuple[Path, tuple[str, ...]], dict[str, Any]] = field(default_factory=dict, init=False, repr=False)
+    _values: dict[tuple[Path, tuple[str, ...]], dict[str, Any]] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _exists: dict[Path, bool] = field(default_factory=dict, init=False, repr=False)
 
     @property
@@ -37,7 +61,9 @@ class WorkMetadataReadPass:
 
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
         if self._paths is None:
-            self._paths = tuple(WorkInventory(self.flow_root, self.documents.load).run_paths())
+            self._paths = tuple(
+                WorkInventory(self.flow_root, self.documents.load).run_paths()
+            )
         for path in self._paths:
             yield path, self._read(path, RUN_FIELDS)
 
@@ -68,14 +94,23 @@ class WorkMetadataReadPass:
         return copy.deepcopy(self._values[key])
 
     def completion_inputs(
-        self, path: Path, run: dict[str, Any], assignment: dict[str, Any], entry_id: str, *,
-        valid_id: Callable[[str], bool], load_assignment: Callable[[str], dict[str, Any]],
+        self,
+        path: Path,
+        run: dict[str, Any],
+        assignment: dict[str, Any],
+        entry_id: str,
+        *,
+        valid_id: Callable[[str], bool],
+        load_assignment: Callable[[str], dict[str, Any]],
         intent_path: Callable[[str], Path],
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Keep journal validation with its existing owner and full live inputs."""
         run_id = str(run.get("id") or "")
         assignment_id = str(assignment.get("id") or "")
-        if (valid_id(run_id) and valid_id(assignment_id)
-                and intent_path(run_id).is_file()):
+        if (
+            valid_id(run_id)
+            and valid_id(assignment_id)
+            and intent_path(run_id).is_file()
+        ):
             return self.documents.load(path), load_assignment(entry_id)
         return run, assignment

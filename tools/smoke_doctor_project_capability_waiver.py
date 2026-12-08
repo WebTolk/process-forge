@@ -45,7 +45,11 @@ def main() -> None:
             yaml.safe_dump(
                 {
                     "schema_version": 1,
-                    "project": {"id": "capability-waiver-fixture", "name": "Capability Waiver Fixture", "type": "generic"},
+                    "project": {
+                        "id": "capability-waiver-fixture",
+                        "name": "Capability Waiver Fixture",
+                        "type": "generic",
+                    },
                     "required_capabilities": ["filesystem.read", "filesystem.write"],
                     "optional_capabilities": [],
                 },
@@ -54,11 +58,34 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        require_ok(run_pf("workplace-init", "--profile", "generic", "--workplace", str(workplace), "--apply"))
-        init = run_pf("project-init", "--project-root", str(project), "--workplace", str(workplace), "--answers", str(answers), "--apply")
-        if not (project / ".pf" / "artifacts" / "global-resource-matching-report.md").is_file():
+        require_ok(
+            run_pf(
+                "workplace-init",
+                "--profile",
+                "generic",
+                "--workplace",
+                str(workplace),
+                "--apply",
+            )
+        )
+        init = run_pf(
+            "project-init",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--answers",
+            str(answers),
+            "--apply",
+        )
+        if not (
+            project / ".pf" / "artifacts" / "global-resource-matching-report.md"
+        ).is_file():
             raise AssertionError(init.stdout + init.stderr)
-        if "status: blocked" not in init.stdout or "doctor:\n  status: fail" not in init.stdout:
+        if (
+            "status: blocked" not in init.stdout
+            or "doctor:\n  status: fail" not in init.stdout
+        ):
             raise AssertionError(init.stdout + init.stderr)
 
         before = run_pf("doctor-project", "--project-root", str(project))

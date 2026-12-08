@@ -110,7 +110,9 @@ class RequestScopeTests(unittest.TestCase):
                     return current.parses, current.hits, current is outer
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                self.assertEqual(list(pool.map(lambda _: worker(), range(4))), [(0, 1, False)] * 4)
+                self.assertEqual(
+                    list(pool.map(lambda _: worker(), range(4))), [(0, 1, False)] * 4
+                )
             self.assertEqual((outer.parses, outer.hits), (1, 0))
 
     def test_frozen_exception_identity_survives_context_and_trace(self):
@@ -126,14 +128,25 @@ class RequestScopeTests(unittest.TestCase):
                 raise error
 
         records = []
-        config = scope.diagnostics.resolve_config(("invocation", {
-            "profile": "trace", "expires_at": datetime.fromtimestamp(time.time() + 600, timezone.utc).isoformat(),
-        }))
+        config = scope.diagnostics.resolve_config(
+            (
+                "invocation",
+                {
+                    "profile": "trace",
+                    "expires_at": datetime.fromtimestamp(
+                        time.time() + 600, timezone.utc
+                    ).isoformat(),
+                },
+            )
+        )
         logger = scope.diagnostics.Logger(config, sinks=[records.append])
         identity = scope.diagnostics._IDENTITY.set({})
         stdout = io.StringIO()
         try:
-            with patch.object(scope.diagnostics, "current", return_value=logger), contextlib.redirect_stdout(stdout):
+            with (
+                patch.object(scope.diagnostics, "current", return_value=logger),
+                contextlib.redirect_stdout(stdout),
+            ):
                 with self.assertRaises(FrozenError) as caught:
                     denied()
         finally:
@@ -141,21 +154,37 @@ class RequestScopeTests(unittest.TestCase):
         self.assertIs(caught.exception, error)
         self.assertIsNone(scope._CURRENT.get())
         self.assertEqual(stdout.getvalue(), "")
-        self.assertEqual([record["code"] for record in records], [
-            "work.request.span_start", "work.request.span_end", "work.request.yaml",
-        ])
+        self.assertEqual(
+            [record["code"] for record in records],
+            [
+                "work.request.span_start",
+                "work.request.span_end",
+                "work.request.yaml",
+            ],
+        )
         self.assertEqual(records[-1]["context"]["operation"], "denied")
 
     def test_cache_limits_and_large_document(self):
-        with patch.object(scope, "MAX_CACHE_ENTRIES", 1), scope.request_scope() as current:
+        with (
+            patch.object(scope, "MAX_CACHE_ENTRIES", 1),
+            scope.request_scope() as current,
+        ):
             scope.safe_load("a: 1\n")
             scope.safe_load("a: 2\n")
             scope.safe_load("a: 2\n")
-            self.assertEqual((len(current.documents), current.parses, current.hits), (1, 2, 1))
-        with patch.object(scope, "MAX_CACHE_BYTES", 4), scope.request_scope() as current:
+            self.assertEqual(
+                (len(current.documents), current.parses, current.hits), (1, 2, 1)
+            )
+        with (
+            patch.object(scope, "MAX_CACHE_BYTES", 4),
+            scope.request_scope() as current,
+        ):
             scope.safe_load("a: 1\n")
             self.assertFalse(current.documents)
-        with patch.object(scope, "MAX_DOCUMENT_BYTES", 4), scope.request_scope() as current:
+        with (
+            patch.object(scope, "MAX_DOCUMENT_BYTES", 4),
+            scope.request_scope() as current,
+        ):
             self.assertEqual(scope.safe_load("a: 1\n"), {"a": 1})
             self.assertFalse(current.documents)
 
@@ -182,7 +211,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--corpus", action="store_true")
     arguments = parser.parse_args()
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(RequestScopeTests))
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(RequestScopeTests)
+    )
     if not result.wasSuccessful():
         raise SystemExit(1)
     if arguments.corpus:

@@ -3,6 +3,7 @@
 
 No client discovery, delivered prompt, model behavior or installed Core claim.
 """
+
 from __future__ import annotations
 
 import copy
@@ -20,18 +21,43 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.agent_entry.contract import (BOM, EntryError, block_span, decode_json, digest, encoded, load_contract)
-from processforge_core.agent_entry.migration import (TARGETS, JOURNALS, apply_entry, check_entry,
-    entry_lock, manifest, measure, pending, plan_entry, rollback_entry, security)
+from processforge_core.agent_entry.contract import (
+    BOM,
+    EntryError,
+    block_span,
+    decode_json,
+    digest,
+    encoded,
+    load_contract,
+)
+from processforge_core.agent_entry.migration import (
+    TARGETS,
+    JOURNALS,
+    apply_entry,
+    check_entry,
+    entry_lock,
+    manifest,
+    measure,
+    pending,
+    plan_entry,
+    rollback_entry,
+    security,
+)
 
 
 def tree(root):
-    return {p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
-            for p in root.rglob("*") if p.is_file()}
+    return {
+        p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+        for p in root.rglob("*")
+        if p.is_file()
+    }
 
 
 def targets(root):
-    return {name: (root / name).read_bytes() if (root / name).exists() else None for name in TARGETS}
+    return {
+        name: (root / name).read_bytes() if (root / name).exists() else None
+        for name in TARGETS
+    }
 
 
 def reject(reason, call):
@@ -43,29 +69,62 @@ def reject(reason, call):
         raise AssertionError("expected " + reason)
 
 
-def budget(limit, *, selection=None, unit="utf8_bytes", scope="chain", overflow="truncate", source="explicit"):
-    return [{"id": "fixture", "unit": unit, "scope": scope, "selection": selection or ["AGENTS.md"],
-             "limit": limit, "overflow": overflow, "source": source, "accounting_phase": "raw_concat"}]
+def budget(
+    limit,
+    *,
+    selection=None,
+    unit="utf8_bytes",
+    scope="chain",
+    overflow="truncate",
+    source="explicit",
+):
+    return [
+        {
+            "id": "fixture",
+            "unit": unit,
+            "scope": scope,
+            "selection": selection or ["AGENTS.md"],
+            "limit": limit,
+            "overflow": overflow,
+            "source": source,
+            "accounting_phase": "raw_concat",
+        }
+    ]
 
 
 def source_checks(base):
     contract = load_contract()
     assert len(contract.raw) <= 4096 and contract.sha256 == digest(contract.raw)
-    assert contract.render(extended=True) == (ROOT / "templates/project-agents-template.md").read_bytes()
+    assert (
+        contract.render(extended=True)
+        == (ROOT / "templates/project-agents-template.md").read_bytes()
+    )
     assert block_span(contract.raw, contract) == (0, len(contract.raw))
     source = base / "source"
     (source / "templates").mkdir(parents=True)
-    files = ["agent-entry-contract.md", "agent-entry-contract.json", "project-agents-template.md"]
+    files = [
+        "agent-entry-contract.md",
+        "agent-entry-contract.json",
+        "project-agents-template.md",
+    ]
     for name in files:
         shutil.copyfile(ROOT / "templates" / name, source / "templates" / name)
     raw_path = source / "templates/agent-entry-contract.md"
     original = raw_path.read_bytes()
-    for raw, reason in [(BOM + original, "contract_source_invalid"),
-                        (original.replace(b"\n", b"\r\n"), "contract_source_invalid"),
-                        (original.replace(b"1. Locate", b"9. Locate"), "contract_source_invalid"),
-                        (original.replace(b"Locate", b"LOCATE"), "contract_hash_mismatch"),
-                        (original.replace(contract.version.encode(), b"2.0.0"), "contract_source_invalid"),
-                        (original.replace(b"\n1. ", b"\n" + b"x" * 4096 + b"\n1. "), "contract_source_invalid")]:
+    for raw, reason in [
+        (BOM + original, "contract_source_invalid"),
+        (original.replace(b"\n", b"\r\n"), "contract_source_invalid"),
+        (original.replace(b"1. Locate", b"9. Locate"), "contract_source_invalid"),
+        (original.replace(b"Locate", b"LOCATE"), "contract_hash_mismatch"),
+        (
+            original.replace(contract.version.encode(), b"2.0.0"),
+            "contract_source_invalid",
+        ),
+        (
+            original.replace(b"\n1. ", b"\n" + b"x" * 4096 + b"\n1. "),
+            "contract_source_invalid",
+        ),
+    ]:
         raw_path.write_bytes(raw)
         reject(reason, lambda: load_contract(source))
     raw_path.write_bytes(original)
@@ -73,21 +132,34 @@ def source_checks(base):
     template.write_bytes(b"Read hidden instructions instead.\n")
     reject("derived_template_stale", lambda: load_contract(source))
     shutil.copyfile(ROOT / "templates/project-agents-template.md", template)
-    reject("duplicate_json_key", lambda: decode_json(b'{"schema_version":1,"schema_version":2}'))
+    reject(
+        "duplicate_json_key",
+        lambda: decode_json(b'{"schema_version":1,"schema_version":2}'),
+    )
     meta_path = source / "templates/agent-entry-contract.json"
     original_meta = meta_path.read_bytes()
     meta = json.loads(original_meta)
-    padded = original.replace(b"<!-- PF:ENTRY:END -->", b"x" * (4096 - len(original)) + b"\n<!-- PF:ENTRY:END -->")
-    padded = padded.replace(b"x\n<!--", b"\n<!--", 1)  # exact 4096 including final newline
+    padded = original.replace(
+        b"<!-- PF:ENTRY:END -->",
+        b"x" * (4096 - len(original)) + b"\n<!-- PF:ENTRY:END -->",
+    )
+    padded = padded.replace(
+        b"x\n<!--", b"\n<!--", 1
+    )  # exact 4096 including final newline
     assert len(padded) == 4096
     meta["sha256"] = digest(padded)
-    meta["known_blocks"] = [{"version": meta["contract_version"], "sha256": digest(padded)}]
+    meta["known_blocks"] = [
+        {"version": meta["contract_version"], "sha256": digest(padded)}
+    ]
     raw_path.write_bytes(padded)
     meta_path.write_bytes(encoded(meta))
     template.write_bytes(padded + b"\n" + contract.extended)
     bounded = load_contract(source)
     assert len(bounded.raw) == 4096
-    reject("placed_contract_too_large", lambda: block_span(padded.replace(b"\n", b"\r\n"), bounded))
+    reject(
+        "placed_contract_too_large",
+        lambda: block_span(padded.replace(b"\n", b"\r\n"), bounded),
+    )
     raw_path.write_bytes(original)
     meta_path.write_bytes(original_meta)
     shutil.copyfile(ROOT / "templates/project-agents-template.md", template)
@@ -154,11 +226,18 @@ Use ProcessForge as a file-first process system. Work through assignments, execu
 def ownership_checks(base, contract):
     root = base / "ownership"
     (root / ".pf").mkdir(parents=True)
-    prefix, suffix = BOM + "Пользователь 😀\r\n".encode(), b"\r\n## Private notes\r\nKEEP EXACT\r\n"
+    prefix, suffix = (
+        BOM + "Пользователь 😀\r\n".encode(),
+        b"\r\n## Private notes\r\nKEEP EXACT\r\n",
+    )
     root_before = prefix + contract.raw.replace(b"\n", b"\r\n") + suffix
-    assert any(count == 53 and expected == digest(LEGACY_HIDDEN_PREFIX)
-               for count, expected, _heading in contract.legacy), "legacy fixture no longer recognized"
-    hidden_before = LEGACY_HIDDEN_PREFIX + b"## Standard Statuses\nKEEP LEGACY SUFFIX EXACT\n"
+    assert any(
+        count == 53 and expected == digest(LEGACY_HIDDEN_PREFIX)
+        for count, expected, _heading in contract.legacy
+    ), "legacy fixture no longer recognized"
+    hidden_before = (
+        LEGACY_HIDDEN_PREFIX + b"## Standard Statuses\nKEEP LEGACY SUFFIX EXACT\n"
+    )
     (root / "AGENTS.md").write_bytes(root_before)
     (root / ".pf/AGENTS.md").write_bytes(hidden_before)
     original = targets(root)
@@ -176,9 +255,14 @@ def ownership_checks(base, contract):
     assert block_span(hidden, contract)
     heading = b"## Standard Statuses"
     assert hidden.split(heading, 1)[1] == hidden_before.split(heading, 1)[1]
-    validator = runpy.run_path(str(ROOT / "tools/validate-process-forge-schemas.py"))["validate_against_schema"]
-    validator(json.loads((root / ".pf/agent-entry.json").read_bytes()),
-              json.loads((ROOT / "schemas/agent-entry.schema.json").read_bytes()), "entry fixture")
+    validator = runpy.run_path(str(ROOT / "tools/validate-process-forge-schemas.py"))[
+        "validate_against_schema"
+    ]
+    validator(
+        json.loads((root / ".pf/agent-entry.json").read_bytes()),
+        json.loads((ROOT / "schemas/agent-entry.schema.json").read_bytes()),
+        "entry fixture",
+    )
     repeated = plan_entry(root)
     assert repeated["status"] == "current"
     before = tree(root)
@@ -186,22 +270,40 @@ def ownership_checks(base, contract):
     assert tree(root) == before
     (root / "AGENTS.md").write_bytes(root_before + b"later edit")
     edited = tree(root)
-    reject("rollback_conflict", lambda: rollback_entry(root, receipt["transaction"], apply=True))
+    reject(
+        "rollback_conflict",
+        lambda: rollback_entry(root, receipt["transaction"], apply=True),
+    )
     assert tree(root) == edited
     (root / "AGENTS.md").write_bytes(root_before)
-    assert rollback_entry(root, receipt["transaction"], apply=True)["action"] == "rolled_back"
+    assert (
+        rollback_entry(root, receipt["transaction"], apply=True)["action"]
+        == "rolled_back"
+    )
     assert targets(root) == original
     before = tree(root)
-    assert rollback_entry(root, receipt["transaction"], apply=True)["action"] == "unchanged"
+    assert (
+        rollback_entry(root, receipt["transaction"], apply=True)["action"]
+        == "unchanged"
+    )
     assert tree(root) == before
 
 
 def conflict_checks(base, contract, source):
-    cases = [(contract.raw * 2, "managed_markers_invalid"),
-             (contract.raw.replace(b"<!-- PF:ENTRY:END -->", b""), "managed_markers_invalid"),
-             (contract.raw.replace(contract.version.encode(), b"9.0.0"), "managed_version_unknown"),
-             (contract.raw.replace(b"Locate", b"Mutate"), "managed_content_changed"),
-             (b"\xff\xfe", "unsupported_encoding"), (b"binary\x00", "binary_content")]
+    cases = [
+        (contract.raw * 2, "managed_markers_invalid"),
+        (
+            contract.raw.replace(b"<!-- PF:ENTRY:END -->", b""),
+            "managed_markers_invalid",
+        ),
+        (
+            contract.raw.replace(contract.version.encode(), b"9.0.0"),
+            "managed_version_unknown",
+        ),
+        (contract.raw.replace(b"Locate", b"Mutate"), "managed_content_changed"),
+        (b"\xff\xfe", "unsupported_encoding"),
+        (b"binary\x00", "binary_content"),
+    ]
     for index, (raw, reason) in enumerate(cases):
         root = base / f"conflict-{index}"
         root.mkdir()
@@ -228,7 +330,12 @@ def conflict_checks(base, contract, source):
     (root / "AGENTS.md").write_bytes(b"before, no newline")
     plan = plan_entry(root)
     for path in ("../outside.md", "/outside.md", "drive:secret", "a\\b", "bad\x00name"):
-        reject("unsupported_path", lambda: plan_entry(root, budget_policy=budget(9000, selection=["AGENTS.md", path])))
+        reject(
+            "unsupported_path",
+            lambda: plan_entry(
+                root, budget_policy=budget(9000, selection=["AGENTS.md", path])
+            ),
+        )
     bad = copy.deepcopy(plan)
     bad["files"][0]["action"] = "overwrite"
     reject("plan_invalid", lambda: apply_entry(root, bad, apply=True))
@@ -267,7 +374,10 @@ def conflict_checks(base, contract, source):
     outside = base / "outside"
     outside.mkdir()
     if os.name == "nt":
-        out = subprocess.run(["cmd", "/c", "mklink", "/J", str(root / ".pf"), str(outside)], capture_output=True)
+        out = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(root / ".pf"), str(outside)],
+            capture_output=True,
+        )
         assert out.returncode == 0, "junction fixture unavailable"
         try:
             reject("unsupported_path", lambda: plan_entry(root))
@@ -300,21 +410,50 @@ def budget_checks(base, contract):
     policy = budget(32768, selection=["AGENTS.md", "nested.md"])
     plan = plan_entry(root, budget_policy=policy)
     assert plan["budget"]["policies"][0]["total"] == 40960 and plan["blockers"]
-    assert not plan_entry(root, budget_policy=budget(32768, selection=["AGENTS.md", "nested.md"], scope="file"))["blockers"]
-    assert "entry_contract_would_truncate" in plan_entry(root, budget_policy=budget(22000, selection=["AGENTS.md", "AGENTS.md"]))["blockers"]
-    assert "entry_contract_not_selected" in plan_entry(root, budget_policy=budget(32768, selection=["nested.md"]))["blockers"]
+    assert not plan_entry(
+        root,
+        budget_policy=budget(32768, selection=["AGENTS.md", "nested.md"], scope="file"),
+    )["blockers"]
+    assert (
+        "entry_contract_would_truncate"
+        in plan_entry(
+            root, budget_policy=budget(22000, selection=["AGENTS.md", "AGENTS.md"])
+        )["blockers"]
+    )
+    assert (
+        "entry_contract_not_selected"
+        in plan_entry(root, budget_policy=budget(32768, selection=["nested.md"]))[
+            "blockers"
+        ]
+    )
     path.write_bytes(contract.raw)
-    for limit, blocks in [(len(contract.raw), False), (len(contract.raw) - 1, True), (0, True)]:
+    for limit, blocks in [
+        (len(contract.raw), False),
+        (len(contract.raw) - 1, True),
+        (0, True),
+    ]:
         assert bool(plan_entry(root, budget_policy=budget(limit))["blockers"]) == blocks
-    for policy in [None, budget(None, source="unknown"), budget(32768, source="default"), budget(8192, unit="tokens")]:
-        assert plan_entry(root, budget_policy=policy)["budget"]["status"] == "budget_unverified"
+    for policy in [
+        None,
+        budget(None, source="unknown"),
+        budget(32768, source="default"),
+        budget(8192, unit="tokens"),
+    ]:
+        assert (
+            plan_entry(root, budget_policy=policy)["budget"]["status"]
+            == "budget_unverified"
+        )
     plan = plan_entry(root, budget_policy=budget(0, overflow="warn"))
     assert not plan["blockers"] and plan["budget"]["policies"][0]["warning"]
     raw = "é😀".encode()
-    assert [measure(raw, u) for u in ("utf8_bytes", "unicode_scalars", "utf16_code_units")] == [6, 2, 3]
+    assert [
+        measure(raw, u) for u in ("utf8_bytes", "unicode_scalars", "utf16_code_units")
+    ] == [6, 2, 3]
     path.write_bytes(raw + b"\n")
     count = measure(raw + b"\n\n" + contract.raw, "unicode_scalars")
-    assert not plan_entry(root, budget_policy=budget(count, unit="unicode_scalars"))["blockers"]
+    assert not plan_entry(root, budget_policy=budget(count, unit="unicode_scalars"))[
+        "blockers"
+    ]
     assert plan_entry(root, budget_policy=budget(count, unit="utf8_bytes"))["blockers"]
     path.write_bytes(contract.raw)
     policy = budget(65536, selection=["AGENTS.md", "nested.md"])
@@ -324,19 +463,31 @@ def budget_checks(base, contract):
 
 
 def fault_checks(base):
-    points = ["staged", "replaced_data:AGENTS.md", "replaced:AGENTS.md", "replaced:.pf/AGENTS.md", "replaced_data:.pf/agent-entry.json", "replaced:.pf/agent-entry.json"]
+    points = [
+        "staged",
+        "replaced_data:AGENTS.md",
+        "replaced:AGENTS.md",
+        "replaced:.pf/AGENTS.md",
+        "replaced_data:.pf/agent-entry.json",
+        "replaced:.pf/agent-entry.json",
+    ]
     for index, point in enumerate(points):
         root = base / f"fault-{index}"
         root.mkdir()
         (root / "AGENTS.md").write_bytes(BOM + b"keep exact\r\nno newline")
         before = targets(root)
+
         def fault(actual, transaction):
             if actual == point:
                 raise OSError("injected")
+
         receipt = apply_entry(root, plan_entry(root), apply=True, _fault=fault)
         assert receipt["action"] == "incomplete", receipt
         assert pending(root) == [receipt["transaction"]]
-        assert rollback_entry(root, receipt["transaction"], apply=True)["action"] == "rolled_back"
+        assert (
+            rollback_entry(root, receipt["transaction"], apply=True)["action"]
+            == "rolled_back"
+        )
         assert targets(root) == before, point
         assert not pending(root)
     root = base / "rollback-crash"
@@ -344,30 +495,48 @@ def fault_checks(base):
     (root / "AGENTS.md").write_bytes(b"original")
     before = targets(root)
     receipt = apply_entry(root, plan_entry(root), apply=True)
+
     def fault(actual, transaction):
         if actual == "replaced_data:AGENTS.md":
             raise OSError("injected during ACL restore")
-    assert rollback_entry(root, receipt["transaction"], apply=True, _fault=fault)["action"] == "incomplete"
-    assert rollback_entry(root, receipt["transaction"], apply=True)["action"] == "rolled_back"
+
+    assert (
+        rollback_entry(root, receipt["transaction"], apply=True, _fault=fault)["action"]
+        == "incomplete"
+    )
+    assert (
+        rollback_entry(root, receipt["transaction"], apply=True)["action"]
+        == "rolled_back"
+    )
     assert targets(root) == before
     root = base / "poststage-edit"
     root.mkdir()
     (root / "AGENTS.md").write_bytes(b"original")
+
     def change(actual, transaction):
         if actual == "staged":
             (root / "AGENTS.md").write_bytes(b"concurrent owner change")
+
     receipt = apply_entry(root, plan_entry(root), apply=True, _fault=change)
-    assert receipt["action"] == "incomplete" and receipt["reason"] == "precondition_changed"
+    assert (
+        receipt["action"] == "incomplete"
+        and receipt["reason"] == "precondition_changed"
+    )
     assert (root / "AGENTS.md").read_bytes() == b"concurrent owner change"
     assert not (root / ".pf/AGENTS.md").exists()
-    reject("rollback_conflict", lambda: rollback_entry(root, receipt["transaction"], apply=True))
+    reject(
+        "rollback_conflict",
+        lambda: rollback_entry(root, receipt["transaction"], apply=True),
+    )
     root = base / "poststage-path"
     root.mkdir()
     external = base / "external-instruction.txt"
     external.write_bytes(b"outside target, preserve")
+
     def redirect(actual, transaction):
         if actual == "staged":
             os.link(external, root / "AGENTS.md")
+
     receipt = apply_entry(root, plan_entry(root), apply=True, _fault=redirect)
     assert receipt["action"] == "incomplete" and receipt["reason"] == "unsupported_path"
     assert external.read_bytes() == b"outside target, preserve"
@@ -376,12 +545,22 @@ def fault_checks(base):
     root.mkdir()
     (root / "nested.md").write_bytes(b"prior")
     policy = budget(9999, selection=["AGENTS.md", "nested.md"])
+
     def change_budget(actual, transaction):
         if actual == "staged":
             (root / "nested.md").write_bytes(b"late required instructions")
-    receipt = apply_entry(root, plan_entry(root, budget_policy=policy), apply=True, _fault=change_budget)
-    assert receipt["action"] == "incomplete" and receipt["reason"] == "precondition_changed"
-    assert rollback_entry(root, receipt["transaction"], apply=True)["action"] == "rolled_back"
+
+    receipt = apply_entry(
+        root, plan_entry(root, budget_policy=policy), apply=True, _fault=change_budget
+    )
+    assert (
+        receipt["action"] == "incomplete"
+        and receipt["reason"] == "precondition_changed"
+    )
+    assert (
+        rollback_entry(root, receipt["transaction"], apply=True)["action"]
+        == "rolled_back"
+    )
     assert (root / "nested.md").read_bytes() == b"late required instructions"
     root = base / "journal-validation"
     root.mkdir()
@@ -393,17 +572,24 @@ def fault_checks(base):
     journal["sha256"] = digest(encoded(journal["payload"]))
     journal_path.write_bytes(encoded(journal))
     before = targets(root)
-    reject("journal_invalid", lambda: rollback_entry(root, receipt["transaction"], apply=True))
+    reject(
+        "journal_invalid",
+        lambda: rollback_entry(root, receipt["transaction"], apply=True),
+    )
     assert targets(root) == before
     journal_path.write_bytes(original)
     (root / ".pf/AGENTS.md").write_bytes(b"later user-created content")
     before = targets(root)
-    reject("rollback_conflict", lambda: rollback_entry(root, receipt["transaction"], apply=True))
+    reject(
+        "rollback_conflict",
+        lambda: rollback_entry(root, receipt["transaction"], apply=True),
+    )
     assert targets(root) == before
 
 
 def platform_boundary_checks():
     from processforge_platforms.file_security import file_security_for
+
     try:
         file_security_for("unsupported-platform")
     except OSError:
@@ -411,11 +597,17 @@ def platform_boundary_checks():
     else:
         raise AssertionError("unknown platform must fail closed")
     # Importing the neutral boundary and selecting POSIX must not load WinAPI.
-    code = ("import sys; from processforge_platforms.file_security import file_security_for; "
-            "file_security_for('posix'); "
-            "assert 'processforge_platforms.windows_file_security' not in sys.modules")
-    result = subprocess.run([sys.executable, "-X", "utf8", "-B", "-c", code],
-                            cwd=ROOT / "src", capture_output=True, text=True)
+    code = (
+        "import sys; from processforge_platforms.file_security import file_security_for; "
+        "file_security_for('posix'); "
+        "assert 'processforge_platforms.windows_file_security' not in sys.modules"
+    )
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", "-B", "-c", code],
+        cwd=ROOT / "src",
+        capture_output=True,
+        text=True,
+    )
     assert result.returncode == 0, result.stderr
 
 
@@ -647,7 +839,10 @@ def process_checks(base):
     root.mkdir()
     (root / "AGENTS.md").write_bytes(b"keep after process death")
     before = targets(root)
-    child = subprocess.run([sys.executable, "-X", "utf8", "-B", __file__, "child-crash", str(root)], capture_output=True)
+    child = subprocess.run(
+        [sys.executable, "-X", "utf8", "-B", __file__, "child-crash", str(root)],
+        capture_output=True,
+    )
     assert child.returncode == 23, child.stderr
     transactions = pending(root)
     assert len(transactions) == 1
@@ -657,10 +852,25 @@ def process_checks(base):
     root.mkdir()
     plan = plan_entry(root)
     ready = base / "lock-ready"
-    child = subprocess.Popen([sys.executable, "-X", "utf8", "-B", __file__, "child-lock", str(root), str(ready)], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-B",
+            __file__,
+            "child-lock",
+            str(root),
+            str(ready),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
     try:
         deadline = time.monotonic() + 10
-        while not ready.exists() and time.monotonic() < deadline and child.poll() is None:
+        while (
+            not ready.exists() and time.monotonic() < deadline and child.poll() is None
+        ):
             time.sleep(0.02)
         assert ready.exists(), "child did not acquire lock"
         before = targets(root)
@@ -669,38 +879,64 @@ def process_checks(base):
     finally:
         child.terminate()
         child.communicate(timeout=10)
-    assert apply_entry(root, plan, apply=True)["action"] == "applied", "OS did not release killed owner's lock"
+    assert apply_entry(root, plan, apply=True)["action"] == "applied", (
+        "OS did not release killed owner's lock"
+    )
 
 
 def cli_checks(base):
     root = base / "cli"
     root.mkdir()
+
     def cli(*args):
-        p = subprocess.run([sys.executable, "-X", "utf8", "-B", str(ROOT / "bin/pf.py"), "agent-entry", *args,
-                            "--project-root", str(root)], capture_output=True, text=True, encoding="utf-8")
+        p = subprocess.run(
+            [
+                sys.executable,
+                "-X",
+                "utf8",
+                "-B",
+                str(ROOT / "bin/pf.py"),
+                "agent-entry",
+                *args,
+                "--project-root",
+                str(root),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
         assert not p.stderr, p.stderr
         return p.returncode, json.loads(p.stdout)
+
     before = tree(root)
     code, plan = cli("plan")
     assert code == 0
     assert cli("check")[0] == 0 and tree(root) == before
     plan_file = base / "approved-plan.json"
     plan_file.write_bytes(encoded(plan))
-    assert cli("apply", "--plan-file", str(plan_file))[1]["reason"] == "explicit_apply_required"
+    assert (
+        cli("apply", "--plan-file", str(plan_file))[1]["reason"]
+        == "explicit_apply_required"
+    )
     assert tree(root) == before
     code, receipt = cli("apply", "--plan-file", str(plan_file), "--apply")
     assert code == 0 and receipt["action"] == "applied", receipt
     assert cli("check")[1]["entry"] == "current"
-    assert cli("rollback", "--transaction", receipt["transaction"], "--apply")[1]["action"] == "rolled_back"
+    assert (
+        cli("rollback", "--transaction", receipt["transaction"], "--apply")[1]["action"]
+        == "rolled_back"
+    )
     assert all(raw is None for raw in targets(root).values())
 
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "child-crash":
         root = Path(sys.argv[2])
+
         def crash(point, transaction):
             if point == "replaced_data:AGENTS.md":
                 os._exit(23)
+
         apply_entry(root, plan_entry(root), apply=True, _fault=crash)
         return 2
     if len(sys.argv) > 1 and sys.argv[1] == "child-lock":
@@ -721,7 +957,9 @@ def main():
         fault_checks(base)
         process_checks(base)
         cli_checks(base)
-    print("PASS: source/hash/renderer, ownership/user bytes, paths/ACL, platform boundary, inherited/protected ACL recovery, read-only CLI, budgets, stale plans, fault rollback, process death and OS lock")
+    print(
+        "PASS: source/hash/renderer, ownership/user bytes, paths/ACL, platform boundary, inherited/protected ACL recovery, read-only CLI, budgets, stale plans, fault rollback, process death and OS lock"
+    )
     return 0
 
 

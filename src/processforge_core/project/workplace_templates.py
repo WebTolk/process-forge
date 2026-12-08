@@ -28,27 +28,62 @@ class WorkplaceFileBuilder:
         self.terms = WorkplaceTermsBuilder()
         self.profile_packs = OfficialPackProfileReader(distribution_root)
 
-    def build_workplace_files(self, root: Path, answers: dict[str, Any]) -> dict[Path, str]:
+    def build_workplace_files(
+        self, root: Path, answers: dict[str, Any]
+    ) -> dict[Path, str]:
         from processforge_core.configuration import PFConfig
+
         defaults = self.setup_answers.workplace_defaults(root, answers)
         profile = str(answers.get("profile") or "generic").strip() or "generic"
-        paths_answers = answers.get("paths", {}) if isinstance(answers.get("paths"), dict) else {}
-        policies_answers = answers.get("policies", {}) if isinstance(answers.get("policies"), dict) else {}
-        coordination_answers = answers.get("coordination", {}) if isinstance(answers.get("coordination"), dict) else {}
-        director_answers = coordination_answers.get("director", {}) if isinstance(coordination_answers.get("director"), dict) else {}
-        workplace_parameters = answers.get("parameters") if isinstance(answers.get("parameters"), dict) else {}
+        paths_answers = (
+            answers.get("paths", {}) if isinstance(answers.get("paths"), dict) else {}
+        )
+        policies_answers = (
+            answers.get("policies", {})
+            if isinstance(answers.get("policies"), dict)
+            else {}
+        )
+        coordination_answers = (
+            answers.get("coordination", {})
+            if isinstance(answers.get("coordination"), dict)
+            else {}
+        )
+        director_answers = (
+            coordination_answers.get("director", {})
+            if isinstance(coordination_answers.get("director"), dict)
+            else {}
+        )
+        workplace_parameters = (
+            answers.get("parameters")
+            if isinstance(answers.get("parameters"), dict)
+            else {}
+        )
         workplace_coordination = self.coordination.workplace_defaults()
-        workplace_coordination["director_enabled"] = bool(coordination_answers.get("director_enabled", False))
-        workplace_coordination["director_office_enabled"] = bool(coordination_answers.get("director_office_enabled", False))
-        workplace_coordination["default_project_mode"] = self.coordination.workplace_mode(coordination_answers.get("default_project_mode", "simple"))
-        workplace_coordination["director"].update({key: value for key, value in director_answers.items() if value not in (None, "")})
+        workplace_coordination["director_enabled"] = bool(
+            coordination_answers.get("director_enabled", False)
+        )
+        workplace_coordination["director_office_enabled"] = bool(
+            coordination_answers.get("director_office_enabled", False)
+        )
+        workplace_coordination["default_project_mode"] = (
+            self.coordination.workplace_mode(
+                coordination_answers.get("default_project_mode", "simple")
+            )
+        )
+        workplace_coordination["director"].update(
+            {
+                key: value
+                for key, value in director_answers.items()
+                if value not in (None, "")
+            }
+        )
         path_constants = dict(_core_resources_registries.DEFAULT_PATH_CONSTANTS)
         answer_constants = paths_answers.get("path_constants")
         if isinstance(answer_constants, dict):
             for key, value in answer_constants.items():
                 if isinstance(key, str) and value not in (None, ""):
                     path_constants[key] = str(value)
-    
+
         workplace = {
             "schema_version": 1,
             "workplace": {
@@ -92,7 +127,9 @@ class WorkplaceFileBuilder:
             "policies": {
                 "prefer_project_overrides": True,
                 "require_explicit_override_for_locked_policies": True,
-                "shell_is_fallback": bool(policies_answers.get("shell_is_fallback", True)),
+                "shell_is_fallback": bool(
+                    policies_answers.get("shell_is_fallback", True)
+                ),
                 "prefer_secret_refs": True,
                 "public_exports_must_sanitize_secrets": True,
                 "require_public_cleanliness_check": True,
@@ -108,15 +145,17 @@ class WorkplaceFileBuilder:
                 "allow_fallback_tools": True,
             },
         }
-    
+
         knowledge_entries = self.setup_answers.dict_entries_from_answers(
             paths_answers.get("knowledge_roots"), "knowledge-root", "workplace"
         )
         for entry in knowledge_entries:
             entry["visibility"] = "private"
             entry["indexing_policy"] = "allowed"
-    
-        package_entries = self.setup_answers.dict_entries_from_answers(paths_answers.get("package_roots"), "package-root", "workplace")
+
+        package_entries = self.setup_answers.dict_entries_from_answers(
+            paths_answers.get("package_roots"), "package-root", "workplace"
+        )
         if not package_entries:
             package_entries = [
                 {
@@ -129,8 +168,12 @@ class WorkplaceFileBuilder:
                     "default": True,
                 }
             ]
-        template_entries = self.setup_answers.dict_entries_from_answers(paths_answers.get("template_roots"), "template-root", "workplace")
-        distribution_entries = self.setup_answers.dict_entries_from_answers(paths_answers.get("distributions"), "distribution", "workplace")
+        template_entries = self.setup_answers.dict_entries_from_answers(
+            paths_answers.get("template_roots"), "template-root", "workplace"
+        )
+        distribution_entries = self.setup_answers.dict_entries_from_answers(
+            paths_answers.get("distributions"), "distribution", "workplace"
+        )
         if not distribution_entries:
             distribution_entries = [
                 {
@@ -172,8 +215,10 @@ class WorkplaceFileBuilder:
             )
             entry.setdefault("version", version)
             entry.setdefault("channel", channel)
-        active_process_packs = self.profile_packs.official_pack_registry_entries_for_profile(profile)
-    
+        active_process_packs = (
+            self.profile_packs.official_pack_registry_entries_for_profile(profile)
+        )
+
         agents = f"""# ProcessForge Workplace Layer
 
 This directory is a ProcessForge workplace layer.
@@ -192,7 +237,7 @@ This directory is a ProcessForge workplace layer.
 - Project public files must not contain local absolute paths.
 - Project settings may override workplace defaults only through merge policy.
 """
-    
+
         report = f"""# Workplace Init Report
 
 ## Status
@@ -231,7 +276,7 @@ applied
 - Secret refs are preferred for portable data; local private parameter files may carry inline credentials when the operator accepts that risk.
 - Project public manifests must keep local paths out.
 """
-    
+
         bootstrap_report = f"""# Workplace Bootstrap Report
 
 ## Status
@@ -257,7 +302,7 @@ created
 
 `workplace-init --apply` runs `doctor-workplace` automatically and updates this report with the doctor result.
 """
-    
+
         bootstrap_review = """# Workplace Bootstrap Review
 
 ## Reviewed Object
@@ -272,7 +317,7 @@ pending
 
 This review is finalized after `doctor-workplace` runs.
 """
-    
+
         workplace_handoff = """# Handoff: workplace-initialization -> project-onboarding
 
 Objective:
@@ -301,7 +346,7 @@ Required checks:
 Next recommended action:
 Run `project-onboard` for a concrete project.
 """
-    
+
         files = {
             root / "AGENTS.md": agents,
             root / "workplace.yaml": dump_yaml(workplace),
@@ -310,7 +355,9 @@ Run `project-onboard` for a concrete project.
             root / "registries" / "distributions.yaml": dump_yaml(
                 {"schema_version": 1, "distributions": distribution_entries}
             ),
-            root / "registries" / "platforms.yaml": dump_yaml({"schema_version": 1, "platforms": []}),
+            root / "registries" / "platforms.yaml": dump_yaml(
+                {"schema_version": 1, "platforms": []}
+            ),
             root / "registries" / "knowledge-roots.yaml": dump_yaml(
                 {"schema_version": 1, "knowledge_roots": knowledge_entries}
             ),
@@ -328,9 +375,20 @@ Run `project-onboard` for a concrete project.
                     },
                 }
             ),
-            root / "registries" / "tools.yaml": dump_yaml({"schema_version": 1, "tools": []}),
-            root / "registries" / "mcp.yaml": dump_yaml({"schema_version": 1, "mcp_servers": []}),
-            root / "registries" / "parameters.yaml": dump_yaml({"schema_version": 1, "kind": "processforge.parameters", "scope": "workplace", "parameters": workplace_parameters}),
+            root / "registries" / "tools.yaml": dump_yaml(
+                {"schema_version": 1, "tools": []}
+            ),
+            root / "registries" / "mcp.yaml": dump_yaml(
+                {"schema_version": 1, "mcp_servers": []}
+            ),
+            root / "registries" / "parameters.yaml": dump_yaml(
+                {
+                    "schema_version": 1,
+                    "kind": "processforge.parameters",
+                    "scope": "workplace",
+                    "parameters": workplace_parameters,
+                }
+            ),
             root / "registries" / "specializations.yaml": dump_yaml(
                 {"schema_version": 1, "specializations": []}
             ),
@@ -338,10 +396,18 @@ Run `project-onboard` for a concrete project.
                 {"schema_version": 1, "project_classifiers": []}
             ),
             root / "registries" / "process-packs.yaml": dump_yaml(
-                {"schema_version": 1, "profile": profile, "process_packs": active_process_packs}
+                {
+                    "schema_version": 1,
+                    "profile": profile,
+                    "process_packs": active_process_packs,
+                }
             ),
-            root / "registries" / "agents.yaml": dump_yaml({"schema_version": 1, "agents": []}),
-            root / "registries" / "runtime-drivers.yaml": dump_yaml(self.runtime_drivers.default_registry()),
+            root / "registries" / "agents.yaml": dump_yaml(
+                {"schema_version": 1, "agents": []}
+            ),
+            root / "registries" / "runtime-drivers.yaml": dump_yaml(
+                self.runtime_drivers.default_registry()
+            ),
             root / "registries" / "update-sources.yaml": dump_yaml(
                 {
                     "schema_version": 1,

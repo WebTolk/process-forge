@@ -5,13 +5,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge import ReleaseCommandResult, run_release_command, write_release_test_report
+from processforge import (
+    ReleaseCommandResult,
+    run_release_command,
+    write_release_test_report,
+)
 
 
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pf-release-trace-") as raw:
         root = Path(raw)
-        result = run_release_command("fake-timeout-smoke", [sys.executable, "-c", "import time; time.sleep(2)"], root, timeout=1)
+        result = run_release_command(
+            "fake-timeout-smoke",
+            [sys.executable, "-c", "import time; time.sleep(2)"],
+            root,
+            timeout=1,
+        )
         assert result.status == "FAIL", result
         assert result.code == 124, result
         assert "timeout after 1s" in result.output, result.output
@@ -37,7 +46,9 @@ def main() -> int:
             elapsed_seconds=result.elapsed_seconds,
             trace_smokes=True,
         )
-        trace = (root / ".pf" / "runtime" / "release-test" / "latest-trace.ndjson").read_text(encoding="utf-8")
+        trace = (
+            root / ".pf" / "runtime" / "release-test" / "latest-trace.ndjson"
+        ).read_text(encoding="utf-8")
         assert "fake-timeout-smoke" in trace, trace
         assert '"timeout_reason": "timeout"' in trace, trace
     print("PASS: release-test trace timeout reporting")

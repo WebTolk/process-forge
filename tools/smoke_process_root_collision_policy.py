@@ -31,14 +31,23 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pf-process-collision-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()
-        (project / ".pf" / "process-forge.yaml").write_text("schema_version: 1\nid: smoke\n", encoding="utf-8")
+        (project / ".pf" / "process-forge.yaml").write_text(
+            "schema_version: 1\nid: smoke\n", encoding="utf-8"
+        )
         for root, name in [("core", "Core Duplicate"), ("user", "User Duplicate")]:
             path = project / "processes" / root / "duplicate-flow.yaml"
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(PROCESS.format(name=name), encoding="utf-8")
-        entry = next(item for item in process_catalog_entries(project, strict=True) if item.process_id == "duplicate-flow")
+        entry = next(
+            item
+            for item in process_catalog_entries(project, strict=True)
+            if item.process_id == "duplicate-flow"
+        )
         assert entry.origin == "user"
-        assert any("duplicate process_id duplicate-flow" in warning for warning in entry.warnings)
+        assert any(
+            "duplicate process_id duplicate-flow" in warning
+            for warning in entry.warnings
+        )
     print("PASS: process root collision policy")
     return 0
 

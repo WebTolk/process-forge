@@ -28,7 +28,9 @@ def load_module(module_name: str, path: Path) -> Any:
     return module
 
 
-def run_python(*args: str, input_text: str | None = None, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_python(
+    *args: str, input_text: str | None = None, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
@@ -57,17 +59,27 @@ def main() -> int:
     assert runtime.service.__name__ == "pf_runtime.service"
     assert runtime.service.host is runtime.host
 
-    adapter_runtime = bootstrap.bootstrap_runtime(REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py")
+    adapter_runtime = bootstrap.bootstrap_runtime(
+        REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py"
+    )
     assert adapter_runtime.core is runtime.core
 
-    mcp_server = load_module("processforge_core_smoke_mcp_server", REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py")
-    codex_hooks = load_module("processforge_core_smoke_codex_hooks", REPO_ROOT / "tools" / "pf_runtime" / "codex_hooks.py")
+    mcp_server = load_module(
+        "processforge_core_smoke_mcp_server",
+        REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py",
+    )
+    codex_hooks = load_module(
+        "processforge_core_smoke_codex_hooks",
+        REPO_ROOT / "tools" / "pf_runtime" / "codex_hooks.py",
+    )
     assert mcp_server.runtime_bootstrap().core is runtime.core
     assert mcp_server.runtime_bootstrap().host is runtime.host
     assert codex_hooks.runtime_bootstrap().core is runtime.core
     assert codex_hooks.runtime_bootstrap().service is runtime.service
 
-    mcp_help = run_python("tools/pf_runtime/mcp_server.py", "--workplace", str(REPO_ROOT), "--help")
+    mcp_help = run_python(
+        "tools/pf_runtime/mcp_server.py", "--workplace", str(REPO_ROOT), "--help"
+    )
     assert mcp_help.returncode == 0, mcp_help.stderr
 
     hook_payload = json.dumps(
@@ -88,8 +100,12 @@ def main() -> int:
     )
     assert hook_debug.returncode == 0, hook_debug.stderr
     assert not hook_debug.stdout
-    diagnostic_rows = [json.loads(line) for line in hook_debug.stderr.splitlines() if line.strip()]
-    result = next(row["context"] for row in diagnostic_rows if row.get("code") == "hook.result")
+    diagnostic_rows = [
+        json.loads(line) for line in hook_debug.stderr.splitlines() if line.strip()
+    ]
+    result = next(
+        row["context"] for row in diagnostic_rows if row.get("code") == "hook.result"
+    )
     assert result["status"] == "ignored"
     assert result["reason"] == "not_processforge_project"
 

@@ -39,7 +39,9 @@ def test_authoring_aggregate_exit(root: Path) -> None:
     project = root / "project"
     (project / ".pf").mkdir(parents=True)
     (project / ".pf" / "process-forge.yaml").write_text(
-        "\n".join(["schema_version: 1", "project:", "  id: aggregate-gate-fixture", ""]),
+        "\n".join(
+            ["schema_version: 1", "project:", "  id: aggregate-gate-fixture", ""]
+        ),
         encoding="utf-8",
     )
 
@@ -54,15 +56,23 @@ def test_authoring_aggregate_exit(root: Path) -> None:
         processforge.command_knowledge_package_parity_check = lambda _args: 0
         processforge.command_platform_parity_check = lambda _args: 0
         ReportProjectionReader.resource_status = (
-            lambda _self, _project, kind, _resource: ("FAIL", "fixture-review.md")
-            if kind == "template"
-            else ("PASS", "fixture-review.md")
+            lambda _self, _project, kind, _resource: (
+                ("FAIL", "fixture-review.md")
+                if kind == "template"
+                else ("PASS", "fixture-review.md")
+            )
         )
         with contextlib.redirect_stdout(io.StringIO()):
-            code = processforge.command_authoring_parity_check_all(authoring_args(project))
+            code = processforge.command_authoring_parity_check_all(
+                authoring_args(project)
+            )
         if code == 0:
-            raise AssertionError("authoring-parity-check-all returned zero for a resource FAIL")
-        summary = processforge.read_yaml_file(project / ".pf" / "artifacts" / "parity" / "summary.yaml")
+            raise AssertionError(
+                "authoring-parity-check-all returned zero for a resource FAIL"
+            )
+        summary = processforge.read_yaml_file(
+            project / ".pf" / "artifacts" / "parity" / "summary.yaml"
+        )
         if summary.get("result") != "FAIL":
             raise AssertionError(f"unexpected aggregate summary: {summary}")
     finally:
@@ -73,7 +83,9 @@ def test_authoring_aggregate_exit(root: Path) -> None:
         ReportProjectionReader.resource_status = original_status
 
 
-def fake_result(command: ReleaseCommand, *, fail: bool = False) -> processforge.ReleaseCommandResult:
+def fake_result(
+    command: ReleaseCommand, *, fail: bool = False
+) -> processforge.ReleaseCommandResult:
     return processforge.ReleaseCommandResult(
         label=command.label,
         status="FAIL" if fail else "PASS",
@@ -92,7 +104,9 @@ def fake_result(command: ReleaseCommand, *, fail: bool = False) -> processforge.
 def test_public_gate_expansion(root: Path) -> None:
     commands = [
         ReleaseCommand("public-a", ["public-a"], 10, public_gate=True),
-        ReleaseCommand("internal", ["internal"], 10, layer="development", public_gate=False),
+        ReleaseCommand(
+            "internal", ["internal"], 10, layer="development", public_gate=False
+        ),
         ReleaseCommand("public-b", ["public-b"], 10, public_gate=True),
     ]
     executed: list[str] = []
@@ -100,18 +114,33 @@ def test_public_gate_expansion(root: Path) -> None:
     original_run = processforge.run_release_command
     original_public_checks = processforge.public_release_checks
     try:
-        ReleaseCommandPlanBuilder.release_test_commands = lambda _self, _root, clean_first=True, public=False: list(commands)
+        ReleaseCommandPlanBuilder.release_test_commands = (
+            lambda _self, _root, clean_first=True, public=False: list(commands)
+        )
 
-        def run(label: str, _command: list[str], _cwd: Path, timeout: int, allow_warn: bool = False, *, layer: str = "public", public_gate: bool = True) -> processforge.ReleaseCommandResult:
+        def run(
+            label: str,
+            _command: list[str],
+            _cwd: Path,
+            timeout: int,
+            allow_warn: bool = False,
+            *,
+            layer: str = "public",
+            public_gate: bool = True,
+        ) -> processforge.ReleaseCommandResult:
             del allow_warn
             command = next(item for item in commands if item.label == label)
             executed.append(label)
             return fake_result(command)
 
         processforge.run_release_command = run
-        processforge.public_release_checks = lambda _root: [processforge.check("PASS", "fixture public checks")]
+        processforge.public_release_checks = lambda _root: [
+            processforge.check("PASS", "fixture public checks")
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
-            code = processforge.command_release_test(release_args(root, only=["public-gate"]))
+            code = processforge.command_release_test(
+                release_args(root, only=["public-gate"])
+            )
         if code != 0:
             raise AssertionError(f"public-gate fixture returned {code}")
         if executed != ["public-a", "public-b"]:
@@ -128,29 +157,47 @@ def test_public_gate_failure_and_empty_selection(root: Path) -> None:
     original_public_checks = processforge.public_release_checks
     try:
         public = ReleaseCommand("public-fail", ["public-fail"], 10, public_gate=True)
-        def public_commands(_self, _root: Path, *, clean_first: bool = True, public: bool = False) -> list[ReleaseCommand]:
+
+        def public_commands(
+            _self, _root: Path, *, clean_first: bool = True, public: bool = False
+        ) -> list[ReleaseCommand]:
             del clean_first, public
             return [public_command]
 
         public_command = public
         ReleaseCommandPlanBuilder.release_test_commands = public_commands
         processforge.run_release_command = (
-            lambda label, command, cwd, timeout, allow_warn=False, *, layer="public", public_gate=True: fake_result(public, fail=True)
+            lambda label, command, cwd, timeout, allow_warn=False, *, layer="public", public_gate=True: (
+                fake_result(public, fail=True)
+            )
         )
-        processforge.public_release_checks = lambda _root: [processforge.check("PASS", "fixture public checks")]
+        processforge.public_release_checks = lambda _root: [
+            processforge.check("PASS", "fixture public checks")
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
-            code = processforge.command_release_test(release_args(root, only=["public-gate"]))
+            code = processforge.command_release_test(
+                release_args(root, only=["public-gate"])
+            )
         if code == 0:
-            raise AssertionError("public-gate hid an intentional public command failure")
+            raise AssertionError(
+                "public-gate hid an intentional public command failure"
+            )
 
-        internal = ReleaseCommand("internal", ["internal"], 10, layer="development", public_gate=False)
-        def internal_commands(_self, _root: Path, *, clean_first: bool = True, public: bool = False) -> list[ReleaseCommand]:
+        internal = ReleaseCommand(
+            "internal", ["internal"], 10, layer="development", public_gate=False
+        )
+
+        def internal_commands(
+            _self, _root: Path, *, clean_first: bool = True, public: bool = False
+        ) -> list[ReleaseCommand]:
             del clean_first, public
             return [internal]
 
         ReleaseCommandPlanBuilder.release_test_commands = internal_commands
         with contextlib.redirect_stdout(io.StringIO()):
-            code = processforge.command_release_test(release_args(root, only=["public-gate"]))
+            code = processforge.command_release_test(
+                release_args(root, only=["public-gate"])
+            )
         if code == 0:
             raise AssertionError("public-gate accepted an empty command selection")
     finally:

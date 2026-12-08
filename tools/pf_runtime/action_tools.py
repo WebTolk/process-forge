@@ -44,8 +44,12 @@ TOOL_DESCRIPTIONS = {
 }
 
 MUTATING_TOOL_NAMES = {
-    "pf.worker.prepare", "pf.worker.start", "pf.worker.status", "pf.worker.collect",
-    "pf.session.heartbeat", "pf.chat.record",
+    "pf.worker.prepare",
+    "pf.worker.start",
+    "pf.worker.status",
+    "pf.worker.collect",
+    "pf.session.heartbeat",
+    "pf.chat.record",
 }
 
 WORK_TOOL_NAMES = {name for name in TOOL_DESCRIPTIONS if name.startswith("pf.worker.")}
@@ -64,21 +68,29 @@ def action_tool_schema(name: str) -> dict[str, Any]:
     if name not in TOOL_DESCRIPTIONS:
         raise ActionToolError("unknown_tool")
     properties: dict[str, Any] = {
-        "project_root": {"type": "string"}, "session_id": {"type": "string"},
+        "project_root": {"type": "string"},
+        "session_id": {"type": "string"},
     }
     required: list[str] = []
     if name == "pf.actions.list":
-        properties.update({
-            "query": {"type": "string", "maxLength": 256},
-            "surface": {"type": "string", "enum": ["cli", "mcp"]},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-            "offset": {"type": "integer", "minimum": 0},
-        })
+        properties.update(
+            {
+                "query": {"type": "string", "maxLength": 256},
+                "surface": {"type": "string", "enum": ["cli", "mcp"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "offset": {"type": "integer", "minimum": 0},
+            }
+        )
     if name == "pf.actions.describe":
         properties["action_id"] = {"type": "string", "minLength": 1, "maxLength": 256}
         required.append("action_id")
     if name.startswith("pf.actions.") or name in WORK_TOOL_NAMES:
-        properties.update({key: {"type": "string", "minLength": 1} for key in ("run_id", "assignment_id", "context_id")})
+        properties.update(
+            {
+                key: {"type": "string", "minLength": 1}
+                for key in ("run_id", "assignment_id", "context_id")
+            }
+        )
     if name in WORK_TOOL_NAMES:
         required.extend(["run_id", "assignment_id", "context_id"])
     if name in {"pf.runtime_driver.describe", "pf.worker.prepare", "pf.worker.start"}:
@@ -87,17 +99,27 @@ def action_tool_schema(name: str) -> dict[str, Any]:
     if name == "pf.runtime_driver.describe":
         properties["catalog"] = {"type": "boolean"}
     if name in {"pf.worker.prepare", "pf.worker.start"}:
-        properties.update({
-            "model": {"type": "string", "minLength": 1, "maxLength": 256},
-            "reasoning_effort": {"type": "string", "minLength": 1, "maxLength": 128},
-        })
+        properties.update(
+            {
+                "model": {"type": "string", "minLength": 1, "maxLength": 256},
+                "reasoning_effort": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                },
+            }
+        )
     if name in MUTATING_TOOL_NAMES:
         properties["apply"] = {"type": "boolean"}
         required.append("apply")
     if name == "pf.chat.record":
         properties["content"] = {"type": "string", "minLength": 1, "maxLength": 32768}
         required.append("content")
-    result: dict[str, Any] = {"type": "object", "properties": properties, "additionalProperties": False}
+    result: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": False,
+    }
     if required:
         result["required"] = required
     return result
@@ -117,7 +139,13 @@ class ActionToolDependencies:
 class ActionToolService:
     """Adapt only the declared operations; native implementations retain authority."""
 
-    def __init__(self, dependencies: ActionToolDependencies, project_root: Path, workplace: Path, session_id: str):
+    def __init__(
+        self,
+        dependencies: ActionToolDependencies,
+        project_root: Path,
+        workplace: Path,
+        session_id: str,
+    ):
         self._dependencies = dependencies
         self._project = project_root
         self._workplace = workplace
@@ -125,21 +153,41 @@ class ActionToolService:
 
     def _work(self, arguments: Mapping[str, Any], *, execution: bool) -> dict[str, Any]:
         keys = ("run_id", "assignment_id", "context_id")
-        if not all(isinstance(arguments.get(key), str) and arguments[key].strip() for key in keys):
+        if not all(
+            isinstance(arguments.get(key), str) and arguments[key].strip()
+            for key in keys
+        ):
             raise ActionToolError("work_selectors_required")
         state = self._dependencies.work_state(**{key: arguments[key] for key in keys})
-        if (state.get("run", {}).get("id"), state.get("assignment", {}).get("id"), state.get("context", {}).get("id")) != tuple(arguments[key] for key in keys):
+        if (
+            state.get("run", {}).get("id"),
+            state.get("assignment", {}).get("id"),
+            state.get("context", {}).get("id"),
+        ) != tuple(arguments[key] for key in keys):
             raise ActionToolError("work_context_mismatch")
         if state.get("context", {}).get("validation", {}).get("status") != "valid":
             raise ActionToolError("work_context_invalid")
         if execution:
-            if state.get("run", {}).get("status") in {"completed", "failed", "cancelled"} or state.get("assignment", {}).get("status") in {"done", "completed", "failed", "cancelled"}:
+            if state.get("run", {}).get("status") in {
+                "completed",
+                "failed",
+                "cancelled",
+            } or state.get("assignment", {}).get("status") in {
+                "done",
+                "completed",
+                "failed",
+                "cancelled",
+            }:
                 raise ActionToolError("work_is_terminal")
-            if state.get("execution_readiness", {}).get("status") != "ready" or state.get("blockers"):
+            if state.get("execution_readiness", {}).get(
+                "status"
+            ) != "ready" or state.get("blockers"):
                 raise ActionToolError("work_not_ready")
         return state
 
-    def _invoke(self, command: list[str], values: Mapping[str, Any], *, workplace: bool = False) -> NativeResult:
+    def _invoke(
+        self, command: list[str], values: Mapping[str, Any], *, workplace: bool = False
+    ) -> NativeResult:
         argv = command + ["--project-root=" + str(self._project)]
         if workplace:
             argv.append("--workplace=" + str(self._workplace))
@@ -153,8 +201,14 @@ class ActionToolService:
 
     @staticmethod
     def _failure(name: str, result: NativeResult) -> dict[str, Any]:
-        return {"schema_version": 1, "kind": name, "status": "blocked", "reason": "native_operation_failed", "native_exit_code": result.exit_code,
-                "native_diagnostic": result.output[-2000:]}
+        return {
+            "schema_version": 1,
+            "kind": name,
+            "status": "blocked",
+            "reason": "native_operation_failed",
+            "native_exit_code": result.exit_code,
+            "native_diagnostic": result.output[-2000:],
+        }
 
     def _drivers(self) -> tuple[NativeResult, list[dict[str, str]]]:
         result = self._invoke(["runtime-driver", "list"], {}, workplace=True)
@@ -173,14 +227,25 @@ class ActionToolService:
         if name in MUTATING_TOOL_NAMES and arguments.get("apply") is not True:
             raise ActionToolError("apply_required")
         if name.startswith("pf.actions."):
-            selectors = [key in arguments for key in ("run_id", "assignment_id", "context_id")]
+            selectors = [
+                key in arguments for key in ("run_id", "assignment_id", "context_id")
+            ]
             if any(selectors) and not all(selectors):
                 raise ActionToolError("work_selectors_required")
             state = self._work(arguments, execution=False) if all(selectors) else None
             from pf_runtime.action_catalog import catalog_payload
 
-            catalogue_payload = catalog_payload(self._dependencies.parser_factory, operation=name.rsplit(".", 1)[1], version=self._dependencies.version,
-                                   **{key: arguments[key] for key in ("action_id", "query", "surface", "limit", "offset") if key in arguments}, work_state=state)
+            catalogue_payload = catalog_payload(
+                self._dependencies.parser_factory,
+                operation=name.rsplit(".", 1)[1],
+                version=self._dependencies.version,
+                **{
+                    key: arguments[key]
+                    for key in ("action_id", "query", "surface", "limit", "offset")
+                    if key in arguments
+                },
+                work_state=state,
+            )
             if (
                 self._dependencies.identity is not None
                 and "provenance" in catalogue_payload
@@ -205,7 +270,12 @@ class ActionToolService:
             if result.exit_code:
                 return self._failure(name, result)
             if name.endswith(".list"):
-                return {"schema_version": 1, "kind": name, "status": "ready", "drivers": rows}
+                return {
+                    "schema_version": 1,
+                    "kind": name,
+                    "status": "ready",
+                    "drivers": rows,
+                }
             if arguments["driver"] not in {row["id"] for row in rows}:
                 raise ActionToolError("driver_not_registered")
             driver_ref = self._dependencies.registered_driver_ref(arguments["driver"])
@@ -221,13 +291,31 @@ class ActionToolService:
             if not isinstance(document, dict):
                 raise ActionToolError("native_result_invalid")
             # Driver manifests may contain argv/environment values; return metadata only.
-            metadata = {key: deepcopy(document[key]) for key in ("schema_version", "id", "name", "version", "status", "kind", "description") if key in document}
+            metadata = {
+                key: deepcopy(document[key])
+                for key in (
+                    "schema_version",
+                    "id",
+                    "name",
+                    "version",
+                    "status",
+                    "kind",
+                    "description",
+                )
+                if key in document
+            }
             if catalog:
                 model_catalog = document.get("model_catalog")
                 if not isinstance(model_catalog, dict):
                     raise ActionToolError("native_result_invalid")
                 metadata["model_catalog"] = model_catalog
-            return {"schema_version": 1, "kind": name, "status": "ready", "driver": metadata, "native_validation_required": True}
+            return {
+                "schema_version": 1,
+                "kind": name,
+                "status": "ready",
+                "driver": metadata,
+                "native_validation_required": True,
+            }
         if name in WORK_TOOL_NAMES:
             self._work(arguments, execution=name != "pf.worker.status")
             operation = name.rsplit(".", 1)[1]
@@ -238,17 +326,41 @@ class ActionToolService:
                     return self._failure(name, result)
                 if arguments["driver"] not in {row["id"] for row in rows}:
                     raise ActionToolError("driver_not_registered")
-                values["driver"] = self._dependencies.registered_driver_ref(arguments["driver"])
-                values.update({key: arguments[key] for key in ("model", "reasoning_effort") if key in arguments})
+                values["driver"] = self._dependencies.registered_driver_ref(
+                    arguments["driver"]
+                )
+                values.update(
+                    {
+                        key: arguments[key]
+                        for key in ("model", "reasoning_effort")
+                        if key in arguments
+                    }
+                )
             if operation == "start":
                 values["detach"] = True
             result = self._invoke(["worker-run", operation], values)
             if result.exit_code:
                 if operation == "status" and result.value == {"status": "not_prepared"}:
-                    return {"schema_version": 1, "kind": name, "status": "not_prepared", "work": {key: arguments[key] for key in ("run_id", "assignment_id", "context_id")}}
+                    return {
+                        "schema_version": 1,
+                        "kind": name,
+                        "status": "not_prepared",
+                        "work": {
+                            key: arguments[key]
+                            for key in ("run_id", "assignment_id", "context_id")
+                        },
+                    }
                 return self._failure(name, result)
-            payload: dict[str, Any] = {"schema_version": 1, "kind": name, "status": "accepted", "native_exit_code": 0,
-                                       "work": {key: arguments[key] for key in ("run_id", "assignment_id", "context_id")}}
+            payload: dict[str, Any] = {
+                "schema_version": 1,
+                "kind": name,
+                "status": "accepted",
+                "native_exit_code": 0,
+                "work": {
+                    key: arguments[key]
+                    for key in ("run_id", "assignment_id", "context_id")
+                },
+            }
             if operation == "status":
                 worker = result.value
                 if not isinstance(worker, dict):
@@ -262,15 +374,36 @@ class ActionToolService:
             if not self._session_id:
                 raise ActionToolError("missing_session")
             record = self._dependencies.session_record()
-            if record.get("session_id") != self._session_id or not record.get("agent_id"):
+            if record.get("session_id") != self._session_id or not record.get(
+                "agent_id"
+            ):
                 raise ActionToolError("unknown_session")
             if name == "pf.session.heartbeat":
-                result = self._invoke(["session-heartbeat"], {"agent": record["agent_id"], "session": self._session_id}, workplace=True)
+                result = self._invoke(
+                    ["session-heartbeat"],
+                    {"agent": record["agent_id"], "session": self._session_id},
+                    workplace=True,
+                )
             else:
-                result = self._invoke(["chat-record"], {"session_id": self._session_id, "participant": record["agent_id"], "participant_type": "agent",
-                                                         "participant_role": "agent", "role": "assistant", "content": arguments["content"]})
+                result = self._invoke(
+                    ["chat-record"],
+                    {
+                        "session_id": self._session_id,
+                        "participant": record["agent_id"],
+                        "participant_type": "agent",
+                        "participant_role": "agent",
+                        "role": "assistant",
+                        "content": arguments["content"],
+                    },
+                )
             if result.exit_code:
                 return self._failure(name, result)
-            return {"schema_version": 1, "kind": name, "status": "completed", "session_id": self._session_id, "agent_id": record["agent_id"],
-                    "native_summary": result.stdout[-2000:].strip()}
+            return {
+                "schema_version": 1,
+                "kind": name,
+                "status": "completed",
+                "session_id": self._session_id,
+                "agent_id": record["agent_id"],
+                "native_summary": result.stdout[-2000:].strip(),
+            }
         raise ActionToolError("unknown_tool")

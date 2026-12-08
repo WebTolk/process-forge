@@ -1,4 +1,5 @@
 """Existing CompletionIntentReadService responsibilities with explicit operation dependencies."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -12,14 +13,18 @@ class CompletionIntentReadService:
     intent_path: Callable[[str], Path] = field(repr=False, compare=False)
     valid_id: Callable[[str], bool] = field(repr=False, compare=False)
     load_document: Callable[[Path], dict[str, Any]] = field(repr=False, compare=False)
-    validate: Callable[[Any, dict[str, Any], dict[str, Any], Path], str | None] = field(repr=False, compare=False)
+    validate: Callable[[Any, dict[str, Any], dict[str, Any], Path], str | None] = field(
+        repr=False, compare=False
+    )
 
     def path(self, run_id: str) -> Path:
-        return self.run_path(run_id).parent / 'completion-intent.yaml'
+        return self.run_path(run_id).parent / "completion-intent.yaml"
 
-    def load(self, run: dict[str, Any], assignment: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
-        run_id = str(run.get('id') or '')
-        assignment_id = str(assignment.get('id') or '')
+    def load(
+        self, run: dict[str, Any], assignment: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        run_id = str(run.get("id") or "")
+        assignment_id = str(assignment.get("id") or "")
         if not self.valid_id(run_id) or not self.valid_id(assignment_id):
             return (None, None)
         path = self.intent_path(run_id)
@@ -28,6 +33,6 @@ class CompletionIntentReadService:
         try:
             intent = self.load_document(path)
         except (OSError, ValueError, TypeError) as exc:
-            return (None, f'journal unreadable: {exc}')
+            return (None, f"journal unreadable: {exc}")
         error = self.validate(intent, run, assignment, path)
         return (intent, None) if error is None else (None, error)

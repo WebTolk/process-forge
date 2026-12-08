@@ -257,7 +257,10 @@ class SourceConsumerValidation(unittest.TestCase):
 
                     database = project / ".pf/data/pf.sqlite3"
                     with closing(sqlite3.connect(database)) as store, store:
-                        written = store.execute("UPDATE history_records SET record=? WHERE kind=\'chat\' AND stream=?", ("{broken", "release-gate"))
+                        written = store.execute(
+                            "UPDATE history_records SET record=? WHERE kind='chat' AND stream=?",
+                            ("{broken", "release-gate"),
+                        )
                         self.assertEqual(written.rowcount, 1)
                 else:
                     (project / ".gitignore").unlink()

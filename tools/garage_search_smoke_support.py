@@ -97,22 +97,34 @@ def register_fixture_resource(
     return f"{package_id}:{resource_id}"
 
 
-def select_fixture_resource(project: Path, workplace: Path, package_id: str, resource_id: str) -> None:
+def select_fixture_resource(
+    project: Path, workplace: Path, package_id: str, resource_id: str
+) -> None:
     """Select a registered package/resource using normal project refresh."""
 
     manifest_path = project / ".pf" / "process-forge.yaml"
-    manifest: dict[str, Any] = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    manifest: dict[str, Any] = (
+        yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    )
     stack = manifest.setdefault("knowledge_stack", [])
-    if not any(isinstance(item, dict) and item.get("id") == package_id for item in stack):
+    if not any(
+        isinstance(item, dict) and item.get("id") == package_id for item in stack
+    ):
         stack.append({"id": package_id, "version": "1.0.0", "source": "workplace"})
     requirements = manifest.setdefault("context_requirements", {})
     packages = requirements.setdefault("knowledge_packages", [])
-    if not any(isinstance(item, dict) and item.get("id") == package_id for item in packages):
+    if not any(
+        isinstance(item, dict) and item.get("id") == package_id for item in packages
+    ):
         packages.append({"id": package_id, "constraint": "*", "required": True})
     resources = requirements.setdefault("knowledge_resources", [])
-    if not any(isinstance(item, dict) and item.get("id") == resource_id for item in resources):
+    if not any(
+        isinstance(item, dict) and item.get("id") == resource_id for item in resources
+    ):
         resources.append({"id": resource_id, "constraint": "*", "required": True})
-    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    manifest_path.write_text(
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     run_cli(
         "project-context-refresh",
         "--project-root",
@@ -127,12 +139,24 @@ def empty_fixture_authorization(project: Path, workplace: Path) -> None:
     """Refresh a project whose manifest selects no searchable resources."""
 
     manifest_path = project / ".pf" / "process-forge.yaml"
-    manifest: dict[str, Any] = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
-    manifest["knowledge_stack"] = [item for item in manifest.get("knowledge_stack", []) if isinstance(item, dict) and item.get("id") == "processforge.core"]
+    manifest: dict[str, Any] = (
+        yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    )
+    manifest["knowledge_stack"] = [
+        item
+        for item in manifest.get("knowledge_stack", [])
+        if isinstance(item, dict) and item.get("id") == "processforge.core"
+    ]
     requirements = manifest.setdefault("context_requirements", {})
-    requirements["knowledge_packages"] = [item for item in requirements.get("knowledge_packages", []) if isinstance(item, dict) and item.get("id") == "processforge.core"]
+    requirements["knowledge_packages"] = [
+        item
+        for item in requirements.get("knowledge_packages", [])
+        if isinstance(item, dict) and item.get("id") == "processforge.core"
+    ]
     requirements["knowledge_resources"] = []
-    manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    manifest_path.write_text(
+        yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8"
+    )
     run_cli(
         "project-context-refresh",
         "--project-root",

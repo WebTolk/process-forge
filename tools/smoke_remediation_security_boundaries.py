@@ -47,23 +47,39 @@ def tree_fingerprint(root: Path) -> dict[str, str]:
     }
 
 
-def require_rejected_without_write(workplace: Path, command: str, resource_id: str, *, apply: bool) -> None:
+def require_rejected_without_write(
+    workplace: Path, command: str, resource_id: str, *, apply: bool
+) -> None:
     before = tree_fingerprint(workplace.parent)
-    args = [command, "--workplace", str(workplace), "--id", resource_id, "--title", "Boundary Fixture"]
+    args = [
+        command,
+        "--workplace",
+        str(workplace),
+        "--id",
+        resource_id,
+        "--title",
+        "Boundary Fixture",
+    ]
     if command == "knowledge-package-create":
         args.extend(["--package-root", "global", "--kind", "documentation"])
     if apply:
         args.append("--apply")
     result = run_pf(*args)
     if result.returncode == 0:
-        raise AssertionError(f"{command} accepted unsafe id {resource_id!r} (apply={apply}):\n{result.stdout}")
+        raise AssertionError(
+            f"{command} accepted unsafe id {resource_id!r} (apply={apply}):\n{result.stdout}"
+        )
     if "invalid" not in result.stdout.lower():
-        raise AssertionError(f"{command} did not explain invalid id {resource_id!r}:\n{result.stdout}")
+        raise AssertionError(
+            f"{command} did not explain invalid id {resource_id!r}:\n{result.stdout}"
+        )
     after = tree_fingerprint(workplace.parent)
     if after != before:
         added = sorted(set(after) - set(before))
         removed = sorted(set(before) - set(after))
-        changed = sorted(path for path in set(before) & set(after) if before[path] != after[path])
+        changed = sorted(
+            path for path in set(before) & set(after) if before[path] != after[path]
+        )
         raise AssertionError(
             f"{command} mutated the tree for unsafe id {resource_id!r} "
             f"(apply={apply}); added={added}, removed={removed}, changed={changed}"
@@ -77,15 +93,21 @@ def main() -> int:
         except SystemExit:
             pass
         else:
-            raise AssertionError(f"resource id control character was accepted: {invalid_control_id!r}")
+            raise AssertionError(
+                f"resource id control character was accepted: {invalid_control_id!r}"
+            )
 
     with tempfile.TemporaryDirectory(prefix="pf-remediation-boundary-") as raw:
         root = Path(raw)
         workplace = write_workspace(root)
         for command in ["knowledge-package-create", "specialization-create"]:
             for resource_id in INVALID_RESOURCE_IDS:
-                require_rejected_without_write(workplace, command, resource_id, apply=False)
-                require_rejected_without_write(workplace, command, resource_id, apply=True)
+                require_rejected_without_write(
+                    workplace, command, resource_id, apply=False
+                )
+                require_rejected_without_write(
+                    workplace, command, resource_id, apply=True
+                )
 
         hub = root / "hub"
         before_hub = tree_fingerprint(root)
@@ -114,9 +136,13 @@ def main() -> int:
         ]:
             result = run_pf(*args)
             if result.returncode == 0 or "invalid" not in result.stdout.lower():
-                raise AssertionError("hub command accepted unsafe package id:" + "\n" + result.stdout)
+                raise AssertionError(
+                    "hub command accepted unsafe package id:" + "\n" + result.stdout
+                )
             if tree_fingerprint(root) != before_hub:
-                raise AssertionError(f"hub command mutated the tree before rejecting unsafe package id: {args[0]}")
+                raise AssertionError(
+                    f"hub command mutated the tree before rejecting unsafe package id: {args[0]}"
+                )
 
         outside_specialization = root / "outside-specialization.yaml"
         write_yaml(
@@ -145,10 +171,19 @@ def main() -> int:
             "--id",
             "specialization.registry-escape",
         )
-        if registry_result.returncode == 0 or "contained" not in registry_result.stdout.lower():
-            raise AssertionError("specialization registry path escape was not rejected:" + "\n" + registry_result.stdout)
+        if (
+            registry_result.returncode == 0
+            or "contained" not in registry_result.stdout.lower()
+        ):
+            raise AssertionError(
+                "specialization registry path escape was not rejected:"
+                + "\n"
+                + registry_result.stdout
+            )
         if tree_fingerprint(root) != registry_before:
-            raise AssertionError("specialization-doctor mutated the tree while rejecting a registry path escape")
+            raise AssertionError(
+                "specialization-doctor mutated the tree while rejecting a registry path escape"
+            )
         write_yaml(registry_path, {"schema_version": 1, "specializations": []})
 
         package_id = "docs.example-v1"
@@ -169,7 +204,9 @@ def main() -> int:
         if package_result.returncode != 0:
             raise AssertionError(package_result.stdout)
         if not (workplace / "packages" / package_id / "package.yaml").is_file():
-            raise AssertionError("valid dotted/dashed knowledge package id was not preserved")
+            raise AssertionError(
+                "valid dotted/dashed knowledge package id was not preserved"
+            )
 
         external_packages = root / "external-packages"
         external_packages.mkdir()
@@ -202,7 +239,9 @@ def main() -> int:
         if external_result.returncode != 0:
             raise AssertionError(external_result.stdout)
         if not (external_packages / external_id / "package.yaml").is_file():
-            raise AssertionError("valid package was not contained in its declared external package root")
+            raise AssertionError(
+                "valid package was not contained in its declared external package root"
+            )
 
         specialization_id = "specialization.release-auditor-v2"
         specialization_result = run_pf(
@@ -218,7 +257,9 @@ def main() -> int:
         if specialization_result.returncode != 0:
             raise AssertionError(specialization_result.stdout)
         if not (workplace / "specializations" / f"{specialization_id}.yaml").is_file():
-            raise AssertionError("valid dotted/dashed specialization id was not preserved")
+            raise AssertionError(
+                "valid dotted/dashed specialization id was not preserved"
+            )
 
     print("PASS: remediation resource authoring security boundaries")
     return 0

@@ -34,9 +34,12 @@ class AuthoringInputService:
         root = runtime_root / "authoring-transactions"
         with owner(runtime_root).connection() as con:
             if con is not None:
-                return [root / tx / "journal.yaml" for (tx,) in con.execute(
-                    "SELECT tx FROM history_authoring_heads WHERE state NOT IN ('rolled_back','committed_audit_complete') ORDER BY tx"
-                )]
+                return [
+                    root / tx / "journal.yaml"
+                    for (tx,) in con.execute(
+                        "SELECT tx FROM history_authoring_heads WHERE state NOT IN ('rolled_back','committed_audit_complete') ORDER BY tx"
+                    )
+                ]
         if not root.is_dir():
             return []
         incomplete: list[Path] = []
@@ -49,7 +52,9 @@ class AuthoringInputService:
 
     def parent_types(self, destination: Path) -> None:
         if destination.exists() and destination.is_dir():
-            raise SystemExit(f"FAIL: authoring destination is a directory: {destination}")
+            raise SystemExit(
+                f"FAIL: authoring destination is a directory: {destination}"
+            )
         parent = destination.parent
         missing: list[Path] = []
         while not parent.exists():
@@ -58,7 +63,9 @@ class AuthoringInputService:
                 break
             parent = parent.parent
         if parent.exists() and not parent.is_dir():
-            raise SystemExit(f"FAIL: authoring destination parent is not a directory: {parent}")
+            raise SystemExit(
+                f"FAIL: authoring destination parent is not a directory: {parent}"
+            )
 
     def parent_chain(self, path: Path) -> list[Path]:
         chain: list[Path] = []

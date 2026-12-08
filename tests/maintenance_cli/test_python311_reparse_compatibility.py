@@ -192,9 +192,7 @@ class ExistingHelperTests(unittest.TestCase):
     """Check remaining distribution guards without invoking any fixtures."""
 
     def test_redirected_helpers_reject_links_and_reparse_metadata(self) -> None:
-        for relative in (
-            "tests/core_properties/test_composition.py",
-        ):
+        for relative in ("tests/core_properties/test_composition.py",):
             helper = redirected_helper(relative)
             for info, expected in (
                 (SimpleNamespace(st_mode=stat.S_IFREG), False),

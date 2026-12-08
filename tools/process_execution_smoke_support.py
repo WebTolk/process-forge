@@ -20,7 +20,9 @@ PROCESS = {
     "status": "active",
     "description": "Three-stage declarative execution fixture.",
     "initial_stage": "prepare",
-    "roles": [{"id": "agent", "title": "Agent", "responsibility": "Execute fixture stages."}],
+    "roles": [
+        {"id": "agent", "title": "Agent", "responsibility": "Execute fixture stages."}
+    ],
     "stages": [
         {
             "id": "prepare",
@@ -55,11 +57,22 @@ PROCESS = {
         },
     ],
     "artifact_definitions": [
-        {"id": value, "title": value.title(), "owner_role": "agent", "lifecycle": ["draft", "approved"]}
+        {
+            "id": value,
+            "title": value.title(),
+            "owner_role": "agent",
+            "lifecycle": ["draft", "approved"],
+        }
         for value in ["brief", "change", "report"]
     ],
     "gates": [
-        {"id": value, "description": value, "blocking": True, "required": True, "type": "checklist"}
+        {
+            "id": value,
+            "description": value,
+            "blocking": True,
+            "required": True,
+            "type": "checklist",
+        }
         for value in ["prepare-ready", "build-ready", "verify-ready"]
     ],
     "evolution_policy": {},
@@ -79,13 +92,32 @@ def fixture() -> Iterator[tuple[Path, Path, dict[str, Any]]]:
         initialize_sql_project(project, workplace)
         process_path = project / "processes" / "custom" / "declarative-smoke.yaml"
         process_path.parent.mkdir(parents=True, exist_ok=True)
-        process_path.write_text(yaml.safe_dump(PROCESS, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        process_path.write_text(
+            yaml.safe_dump(PROCESS, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
         manifest_path = project / ".pf" / "process-forge.yaml"
         manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         manifest["process"] = "declarative-smoke"
-        manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
-        cli("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace), "--reason", "process execution smoke", "--apply")
-        started = call_mcp(workplace, "pf.work.start", {"project_root": str(project), "objective": "Execute declarative smoke"})
+        manifest_path.write_text(
+            yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        cli(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--reason",
+            "process execution smoke",
+            "--apply",
+        )
+        started = call_mcp(
+            workplace,
+            "pf.work.start",
+            {"project_root": str(project), "objective": "Execute declarative smoke"},
+        )
         if started.get("action") != "created_new":
             raise AssertionError(started)
         yield workplace, project, started
@@ -93,8 +125,18 @@ def fixture() -> Iterator[tuple[Path, Path, dict[str, Any]]]:
 
 def stage_evidence(artifact_id: str, gate_id: str) -> list[dict[str, str]]:
     return [
-        {"kind": "artifact", "artifact_id": artifact_id, "status": "ready", "summary": f"{artifact_id} is ready"},
-        {"kind": "gate", "gate_id": gate_id, "status": "passed", "summary": f"{gate_id} passed"},
+        {
+            "kind": "artifact",
+            "artifact_id": artifact_id,
+            "status": "ready",
+            "summary": f"{artifact_id} is ready",
+        },
+        {
+            "kind": "gate",
+            "gate_id": gate_id,
+            "status": "passed",
+            "summary": f"{gate_id} passed",
+        },
     ]
 
 
@@ -102,7 +144,13 @@ def state(workplace: Path, project: Path) -> dict[str, Any]:
     return call_mcp(workplace, "pf.work.state", {"project_root": str(project)})
 
 
-def transition(workplace: Path, project: Path, artifact_id: str, gate_id: str, outcome: str = "completed") -> dict[str, Any]:
+def transition(
+    workplace: Path,
+    project: Path,
+    artifact_id: str,
+    gate_id: str,
+    outcome: str = "completed",
+) -> dict[str, Any]:
     return call_mcp(
         workplace,
         "pf.work.transition",
@@ -127,25 +175,44 @@ def run(project: Path, started: dict[str, Any]) -> dict[str, Any]:
 
 def event_types(project: Path) -> list[str]:
     from smoke_hook_sqlite_support import events
+
     return [str(row.get("event_type")) for row in events(project)]
 
 
 def scenario(name: str) -> None:
     with fixture() as (workplace, project, started):
         if name in {"initial_stage", "start_no_guessing"}:
-            if started.get("stage") != "prepare" or started.get("stage_selection") != "process_initial_stage":
+            if (
+                started.get("stage") != "prepare"
+                or started.get("stage_selection") != "process_initial_stage"
+            ):
                 raise AssertionError(started)
-            capsule = project / ".pf" / "contexts" / "assignment-capsules" / f"{started['assignment_id']}.capsule.yaml"
+            capsule = (
+                project
+                / ".pf"
+                / "contexts"
+                / "assignment-capsules"
+                / f"{started['assignment_id']}.capsule.yaml"
+            )
             if not capsule.is_file():
                 raise AssertionError("start did not create a pinned assignment capsule")
             capsule_data = yaml.safe_load(capsule.read_text(encoding="utf-8"))
-            if not isinstance(capsule_data.get("context"), dict) or capsule_data["context"].get("snapshot_id") != capsule_data.get("context_snapshot", {}).get("id"):
-                raise AssertionError("start did not create a schema-valid context capsule")
+            if not isinstance(capsule_data.get("context"), dict) or capsule_data[
+                "context"
+            ].get("snapshot_id") != capsule_data.get("context_snapshot", {}).get("id"):
+                raise AssertionError(
+                    "start did not create a schema-valid context capsule"
+                )
             return
 
         current = state(workplace, project)
         if name == "state_incomplete_not_blocked":
-            if current.get("action") != "work_incomplete" or current.get("blockers") or "artifact_evidence_missing" not in {item.get("code") for item in current.get("incomplete", [])}:
+            if (
+                current.get("action") != "work_incomplete"
+                or current.get("blockers")
+                or "artifact_evidence_missing"
+                not in {item.get("code") for item in current.get("incomplete", [])}
+            ):
                 raise AssertionError(current)
             return
         if name == "blocked_state_is_distinct":
@@ -153,14 +220,34 @@ def scenario(name: str) -> None:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
             data["stage_status"] = "blocked"
             data["stage_execution"]["blockers"] = [{"code": "operator_input_required"}]
-            path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            path.write_text(
+                yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
             blocked = state(workplace, project)
-            if blocked.get("action") != "work_blocked" or blocked.get("incomplete") is None or {item.get("code") for item in blocked.get("blockers", [])} != {"operator_input_required"}:
+            if (
+                blocked.get("action") != "work_blocked"
+                or blocked.get("incomplete") is None
+                or {item.get("code") for item in blocked.get("blockers", [])}
+                != {"operator_input_required"}
+            ):
                 raise AssertionError(blocked)
             return
         if name == "state_current_stage":
-            required = {"process", "run", "assignment", "stage", "required_inputs", "obligations", "artifacts", "gates", "allowed_outcomes"}
-            if current.get("stage", {}).get("id") != "prepare" or not required.issubset(current):
+            required = {
+                "process",
+                "run",
+                "assignment",
+                "stage",
+                "required_inputs",
+                "obligations",
+                "artifacts",
+                "gates",
+                "allowed_outcomes",
+            }
+            if current.get("stage", {}).get("id") != "prepare" or not required.issubset(
+                current
+            ):
                 raise AssertionError(current)
             return
 
@@ -171,17 +258,27 @@ def scenario(name: str) -> None:
                 {
                     "project_root": str(project),
                     "outcome": "completed",
-                    "evidence": [{"kind": "artifact", "artifact_id": "brief", "status": "ready"}],
+                    "evidence": [
+                        {"kind": "artifact", "artifact_id": "brief", "status": "ready"}
+                    ],
                 },
             )
-            if blocked.get("action") != "incomplete" or blocked.get("reason") != "stage_requirements_incomplete" or "gate_evidence_missing" not in {item.get("code") for item in blocked.get("incomplete", [])}:
+            if (
+                blocked.get("action") != "incomplete"
+                or blocked.get("reason") != "stage_requirements_incomplete"
+                or "gate_evidence_missing"
+                not in {item.get("code") for item in blocked.get("incomplete", [])}
+            ):
                 raise AssertionError(blocked)
             if assignment(project, started).get("stage_status") != "in_progress":
                 raise AssertionError(assignment(project, started))
             return
 
         first = transition(workplace, project, "brief", "prepare-ready")
-        if first.get("action") != "stage_transitioned" or first.get("next_stage_id") != "build":
+        if (
+            first.get("action") != "stage_transitioned"
+            or first.get("next_stage_id") != "build"
+        ):
             raise AssertionError(first)
 
         if name in {"linear", "updates_assignment_stage"}:
@@ -190,11 +287,17 @@ def scenario(name: str) -> None:
             return
         if name == "records_evidence":
             history = assignment(project, started).get("stage_history", [])
-            if not history or {item.get("kind") for item in history[0].get("evidence", [])} != {"artifact", "gate"}:
+            if not history or {
+                item.get("kind") for item in history[0].get("evidence", [])
+            } != {"artifact", "gate"}:
                 raise AssertionError(history)
             return
         if name == "emits_events":
-            required_events = {"process.stage.started", "process.stage.completed", "process.stage.transitioned"}
+            required_events = {
+                "process.stage.started",
+                "process.stage.completed",
+                "process.stage.transitioned",
+            }
             if not required_events.issubset(set(event_types(project))):
                 raise AssertionError(event_types(project))
             return
@@ -204,16 +307,30 @@ def scenario(name: str) -> None:
             changed = yaml.safe_load(process_path.read_text(encoding="utf-8"))
             changed["version"] = "9.9.9"
             changed["stages"][1]["id"] = "changed-live-stage"
-            process_path.write_text(yaml.safe_dump(changed, allow_unicode=True, sort_keys=False), encoding="utf-8")
+            process_path.write_text(
+                yaml.safe_dump(changed, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
             pinned = state(workplace, project)
-            if pinned.get("stage", {}).get("id") != "build" or pinned.get("process", {}).get("version") != "1.0.0":
+            if (
+                pinned.get("stage", {}).get("id") != "build"
+                or pinned.get("process", {}).get("version") != "1.0.0"
+            ):
                 raise AssertionError(pinned)
-            if run(project, started)["process_execution"]["process_fingerprint"] != before["process_fingerprint"]:
+            if (
+                run(project, started)["process_execution"]["process_fingerprint"]
+                != before["process_fingerprint"]
+            ):
                 raise AssertionError("pinned fingerprint changed")
             return
         if name == "branching":
-            retry = transition(workplace, project, "change", "build-ready", outcome="retry")
-            if retry.get("action") != "stage_transitioned" or retry.get("next_stage_id") != "prepare":
+            retry = transition(
+                workplace, project, "change", "build-ready", outcome="retry"
+            )
+            if (
+                retry.get("action") != "stage_transitioned"
+                or retry.get("next_stage_id") != "prepare"
+            ):
                 raise AssertionError(retry)
             return
 
@@ -225,8 +342,22 @@ def scenario(name: str) -> None:
             run_data = run(project, started)
             task_data = assignment(project, started)
             summary = project / ".pf" / "runs" / str(started["run_id"]) / "summary.md"
-            handoff = project / ".pf" / "handoffs" / "runs" / f"{started['run_id']}-handoff.md"
-            if final.get("action") != "run_completed" or run_data.get("status") != "completed" or task_data.get("status") != "done" or not summary.is_file() or not handoff.is_file():
-                raise AssertionError({"final": final, "run": run_data, "assignment": task_data})
+            handoff = (
+                project
+                / ".pf"
+                / "handoffs"
+                / "runs"
+                / f"{started['run_id']}-handoff.md"
+            )
+            if (
+                final.get("action") != "run_completed"
+                or run_data.get("status") != "completed"
+                or task_data.get("status") != "done"
+                or not summary.is_file()
+                or not handoff.is_file()
+            ):
+                raise AssertionError(
+                    {"final": final, "run": run_data, "assignment": task_data}
+                )
             return
         raise AssertionError(f"unknown scenario: {name}")

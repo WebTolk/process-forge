@@ -68,13 +68,17 @@ def errors_for(validator: ModuleType, value: Any, schema: dict[str, Any]) -> lis
     return validator.validate_instance(value, schema, schema, "$")
 
 
-def expect_valid(validator: ModuleType, value: Any, schema: dict[str, Any], label: str) -> None:
+def expect_valid(
+    validator: ModuleType, value: Any, schema: dict[str, Any], label: str
+) -> None:
     errors = errors_for(validator, value, schema)
     if errors:
         fail(f"{label} unexpectedly failed: {'; '.join(errors)}")
 
 
-def expect_invalid(validator: ModuleType, value: Any, schema: dict[str, Any], label: str) -> None:
+def expect_invalid(
+    validator: ModuleType, value: Any, schema: dict[str, Any], label: str
+) -> None:
     if not errors_for(validator, value, schema):
         fail(f"{label} unexpectedly passed")
 
@@ -99,9 +103,19 @@ def validate_package_authority(root: Path, validator: ModuleType) -> None:
         fail("package kind enum differs from the approved authority")
 
     for package_id in ["docs.php", "docs.example-child", "plain-package"]:
-        expect_valid(validator, package_manifest(package_id, "documentation"), schema, f"package id {package_id}")
+        expect_valid(
+            validator,
+            package_manifest(package_id, "documentation"),
+            schema,
+            f"package id {package_id}",
+        )
     for kind in sorted(PACKAGE_KINDS):
-        expect_valid(validator, package_manifest("schema.inventory", kind), schema, f"package kind {kind}")
+        expect_valid(
+            validator,
+            package_manifest("schema.inventory", kind),
+            schema,
+            f"package kind {kind}",
+        )
 
     expect_invalid(
         validator,
@@ -109,8 +123,19 @@ def validate_package_authority(root: Path, validator: ModuleType) -> None:
         schema,
         "forbidden knowledge_package kind",
     )
-    for unsafe_id in ["../escaped", "docs/escaped", "Docs.upper", ".hidden", "docs..double"]:
-        expect_invalid(validator, package_manifest(unsafe_id, "documentation"), schema, f"unsafe id {unsafe_id}")
+    for unsafe_id in [
+        "../escaped",
+        "docs/escaped",
+        "Docs.upper",
+        ".hidden",
+        "docs..double",
+    ]:
+        expect_invalid(
+            validator,
+            package_manifest(unsafe_id, "documentation"),
+            schema,
+            f"unsafe id {unsafe_id}",
+        )
 
     expected = OFFICIAL_KNOWLEDGE_MANIFESTS | SEED_KNOWLEDGE_MANIFESTS
     discovered = {
@@ -122,7 +147,9 @@ def validate_package_authority(root: Path, validator: ModuleType) -> None:
         for path in (root / "seeds" / "knowledge-packages").glob("*.yaml")
     )
     if discovered != expected:
-        fail(f"knowledge inventory differs: expected {sorted(expected)}, got {sorted(discovered)}")
+        fail(
+            f"knowledge inventory differs: expected {sorted(expected)}, got {sorted(discovered)}"
+        )
     for relative_path in sorted(expected):
         path = root / relative_path
         data = validator.load_yaml(path)
@@ -163,28 +190,53 @@ def validate_template_authority(root: Path, validator: ModuleType) -> None:
         "payload": ["files/report.md"],
     }
 
-    expect_invalid(validator, legacy_pre_release, reusable_schema, "legacy pre-release reusable template")
+    expect_invalid(
+        validator,
+        legacy_pre_release,
+        reusable_schema,
+        "legacy pre-release reusable template",
+    )
     expect_valid(validator, reusable_v1, reusable_schema, "reusable template v1")
     empty_files_v1 = dict(reusable_v1)
     empty_files_v1["files"] = []
-    expect_valid(validator, empty_files_v1, reusable_schema, "reusable template v1 with empty files")
-    expect_valid(validator, portable_package, package_schema, "portable template package")
+    expect_valid(
+        validator,
+        empty_files_v1,
+        reusable_schema,
+        "reusable template v1 with empty files",
+    )
+    expect_valid(
+        validator, portable_package, package_schema, "portable template package"
+    )
     expect_valid(
         validator,
         validator.load_yaml(root / "templates" / "template-package.yaml"),
         package_schema,
         "shipped portable template package",
     )
-    expect_invalid(validator, reusable_v1, package_schema, "reusable template as portable package")
-    expect_invalid(validator, portable_package, reusable_schema, "portable package as reusable template")
+    expect_invalid(
+        validator, reusable_v1, package_schema, "reusable template as portable package"
+    )
+    expect_invalid(
+        validator,
+        portable_package,
+        reusable_schema,
+        "portable package as reusable template",
+    )
 
     missing_type = dict(reusable_v1)
     missing_type.pop("type")
-    expect_invalid(validator, missing_type, reusable_schema, "reusable template without type")
+    expect_invalid(
+        validator, missing_type, reusable_schema, "reusable template without type"
+    )
     missing_files = dict(reusable_v1)
     missing_files.pop("files")
-    expect_invalid(validator, missing_files, reusable_schema, "reusable template without files")
-    print("PASS: reusable template v1 and portable template package contracts remain separate")
+    expect_invalid(
+        validator, missing_files, reusable_schema, "reusable template without files"
+    )
+    print(
+        "PASS: reusable template v1 and portable template package contracts remain separate"
+    )
 
 
 def validate_platform_registry_authority(root: Path, validator: ModuleType) -> None:
@@ -207,11 +259,15 @@ def validate_platform_registry_authority(root: Path, validator: ModuleType) -> N
             schema,
             f"platform entry without {missing}",
         )
-    print("PASS: platform registry requires identity, display name, path, package and status")
+    print(
+        "PASS: platform registry requires identity, display name, path, package and status"
+    )
 
 
 def validate_release_inventory(root: Path, validator: ModuleType) -> None:
-    source = (root / "tools" / "validate-process-forge-schemas.py").read_text(encoding="utf-8")
+    source = (root / "tools" / "validate-process-forge-schemas.py").read_text(
+        encoding="utf-8"
+    )
     required_fragments = [
         '(root / "packs" / "official").glob("*/knowledge-packages/*.yaml")',
         '(root / "seeds" / "knowledge-packages").glob("*.yaml")',
@@ -228,12 +284,16 @@ def validate_release_inventory(root: Path, validator: ModuleType) -> None:
     missing = sorted(expected - required_files)
     if missing:
         fail(f"knowledge manifests missing from required release inventory: {missing}")
-    print("PASS: release validator inventory includes bundled/seed knowledge and platform registry")
+    print(
+        "PASS: release validator inventory includes bundled/seed knowledge and platform registry"
+    )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=str(DEFAULT_ROOT), help="ProcessForge root path.")
+    parser.add_argument(
+        "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."
+    )
     args = parser.parse_args()
     root = Path(args.root).expanduser().resolve()
     validator = load_validator(root)

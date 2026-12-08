@@ -43,14 +43,20 @@ class ProcessAuthoringExampleBuilder:
             (example_root / "logic-review.md", review_text.encode("utf-8")),
             (
                 example_root / f"process-authoring-{process_id}-report.md",
-                f"# {title} Process Authoring Report\n\nStatus: authored and applied through ProcessForge process authoring.\n".encode("utf-8"),
+                f"# {title} Process Authoring Report\n\nStatus: authored and applied through ProcessForge process authoring.\n".encode(
+                    "utf-8"
+                ),
             ),
             (
                 example_root / f"process-authoring-{process_id}-review.md",
-                f"# {title} Process Authoring Review\n\nResult: pass.\n".encode("utf-8"),
+                f"# {title} Process Authoring Review\n\nResult: pass.\n".encode(
+                    "utf-8"
+                ),
             ),
             (
                 example_root / f"process-authoring-{process_id}-handoff.md",
-                f"# {title} Process Authoring Handoff\n\nThe example process is ready for `process-doctor` and task-batch use.\n".encode("utf-8"),
+                f"# {title} Process Authoring Handoff\n\nThe example process is ready for `process-doctor` and task-batch use.\n".encode(
+                    "utf-8"
+                ),
             ),
         ]

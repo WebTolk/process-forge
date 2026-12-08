@@ -18,20 +18,28 @@ def marker(root: Path, relative: str) -> Path:
     return path
 
 
-def guarded_paths(pf, project: Path, forbidden: set[Path]) -> tuple[set[str], set[Path]]:
+def guarded_paths(
+    pf, project: Path, forbidden: set[Path]
+) -> tuple[set[str], set[Path]]:
     visited: set[Path] = set()
     scandir = os.scandir
 
     def guarded(path):
         current = Path(path)
-        assert not any(current == item or current.is_relative_to(item) for item in forbidden), current
+        assert not any(
+            current == item or current.is_relative_to(item) for item in forbidden
+        ), current
         visited.add(current)
         return scandir(path)
 
     with patch.object(os, "scandir", guarded):
-        from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
+        from processforge_core.project.classifier_sources import (
+            ProjectClassifierSourceReader,
+        )
 
-        paths = ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).project_available_paths(project)
+        paths = ProjectClassifierSourceReader(
+            Path(__file__).resolve().parents[1]
+        ).project_available_paths(project)
     return paths, visited
 
 
@@ -52,37 +60,77 @@ def check_pruning(pf, root: Path) -> None:
     for index in range(200):
         marker(project, f".pf/artifacts/batch-{index}/fixture/package.json")
     from processforge_core.project.detection import ProjectDetectionService
-    generic = ProjectDetectionService().files(project)
-    from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
 
-    expected = ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).project_available_paths(project, generic)
+    generic = ProjectDetectionService().files(project)
+    from processforge_core.project.classifier_sources import (
+        ProjectClassifierSourceReader,
+    )
+
+    expected = ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).project_available_paths(project, generic)
     actual, visited = guarded_paths(pf, project, forbidden)
     assert actual == expected, (actual - expected, expected - actual)
-    assert visited == {project / relative for relative in (
-        ".", "application", "application/frontend", "application/.pf",
-        ".pf-copy", "empty-marker", "filenames",
-    )}, visited
+    assert visited == {
+        project / relative
+        for relative in (
+            ".",
+            "application",
+            "application/frontend",
+            "application/.pf",
+            ".pf-copy",
+            "empty-marker",
+            "filenames",
+        )
+    }, visited
     assert "empty-marker" in actual and "cache" in actual and "runtime" in actual
     assert "application/.pf/fixture.marker" in actual
     assert ".pf-copy/composer.json" in actual
-    assert product in ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).list_classifier_files(project)
+    assert product in ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).list_classifier_files(project)
     assert any(path.is_relative_to(project / ".pf") for path in generic)
-    inventory = ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).list_classifier_files(project)
-    assert inventory == sorted(inventory, key=lambda path: path.relative_to(project).as_posix())
-    assert not ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).list_classifier_files(root / "absent")
+    inventory = ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).list_classifier_files(project)
+    assert inventory == sorted(
+        inventory, key=lambda path: path.relative_to(project).as_posix()
+    )
+    assert not ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).list_classifier_files(root / "absent")
     # The default classification and inactive-hint paths must use the same walk.
-    with patch.object(ProjectDetectionService, "files", side_effect=AssertionError("generic traversal")):
-        from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
-        from processforge_core.project.initialization_discovery import ProjectDiscoveryReader
-        classified = ProjectDiscoveryReader(ProjectClassifierSourceReader(pf.ROOT)).classify_project(project)
-        from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
+    with patch.object(
+        ProjectDetectionService,
+        "files",
+        side_effect=AssertionError("generic traversal"),
+    ):
+        from processforge_core.project.classifier_sources import (
+            ProjectClassifierSourceReader,
+        )
+        from processforge_core.project.initialization_discovery import (
+            ProjectDiscoveryReader,
+        )
 
-        ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).inactive_official_classifier_hints(None, project)
+        classified = ProjectDiscoveryReader(
+            ProjectClassifierSourceReader(pf.ROOT)
+        ).classify_project(project)
+        from processforge_core.project.classifier_sources import (
+            ProjectClassifierSourceReader,
+        )
+
+        ProjectClassifierSourceReader(
+            Path(__file__).resolve().parents[1]
+        ).inactive_official_classifier_hints(None, project)
     assert classified["status"] == "unclassified", classified
     product.unlink()
-    assert "application/frontend/package.json" not in ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).project_available_paths(project)
+    assert "application/frontend/package.json" not in ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).project_available_paths(project)
     marker(project, "package.json")
-    assert "package.json" in ProjectClassifierSourceReader(Path(__file__).resolve().parents[1]).project_available_paths(project)
+    assert "package.json" in ProjectClassifierSourceReader(
+        Path(__file__).resolve().parents[1]
+    ).project_available_paths(project)
 
 
 def check_links(pf, root: Path) -> None:
@@ -109,22 +157,33 @@ def check_links(pf, root: Path) -> None:
         else:
             created.append(file_link)
         if os.name == "nt":
-            for name, target in (("flow-junction", project / ".pf"), ("cycle-junction", project)):
+            for name, target in (
+                ("flow-junction", project / ".pf"),
+                ("cycle-junction", project),
+            ):
                 junction = project / name
                 # Creation only: cleanup uses Python on this exact owned link.
                 result = subprocess.run(
                     ["cmd", "/c", "mklink", "/J", str(junction), str(target)],
-                    capture_output=True, text=True, timeout=15,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
                 )
                 assert result.returncode == 0, (result.stdout, result.stderr)
                 created.append(junction)
-                assert junction.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                assert (
+                    junction.lstat().st_file_attributes
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
                 forbidden.add(junction)
         paths, visited = guarded_paths(pf, project, forbidden)
         assert "application/main.py" in paths
         assert not any(path.endswith("/package.json") for path in paths), paths
         for link in created:
-            assert link.name in paths, (link, paths)  # Root directory/file marker policy.
+            assert link.name in paths, (
+                link,
+                paths,
+            )  # Root directory/file marker policy.
         assert len(visited) == 2, visited
     finally:
         for link in reversed(created):
@@ -132,7 +191,11 @@ def check_links(pf, root: Path) -> None:
             if link.is_symlink():
                 link.unlink()
             else:
-                assert os.name == "nt" and link.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                assert (
+                    os.name == "nt"
+                    and link.lstat().st_file_attributes
+                    & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                )
                 assert link.resolve().is_relative_to(root.resolve())
                 link.rmdir()
 

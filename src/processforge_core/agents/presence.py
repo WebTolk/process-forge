@@ -28,7 +28,11 @@ class AgentPresenceReader:
         return self.directory / f"{safe_id(agent_id, 'agent')}.json"
 
     def path(self, agent_id: str, session_id: str) -> Path:
-        return self.directory / safe_id(agent_id, "agent") / f"session-{opaque_identity_digest(session_id)}.json"
+        return (
+            self.directory
+            / safe_id(agent_id, "agent")
+            / f"session-{opaque_identity_digest(session_id)}.json"
+        )
 
     def paths(self) -> list[Path]:
         presence_dir = self.directory
@@ -41,9 +45,16 @@ class AgentPresenceReader:
         for path in self.paths():
             item = _read_json(path)
             if isinstance(item, dict) and item:
-                agent_id, session_id = str(item.get("agent_id") or ""), str(item.get("session_id") or "")
+                agent_id, session_id = (
+                    str(item.get("agent_id") or ""),
+                    str(item.get("session_id") or ""),
+                )
                 canonical = self.path(agent_id, session_id)
-                legacy = self.directory / safe_id(agent_id, "agent") / f"{safe_id(session_id, 'session')}.json"
+                legacy = (
+                    self.directory
+                    / safe_id(agent_id, "agent")
+                    / f"{safe_id(session_id, 'session')}.json"
+                )
                 if path not in {canonical, legacy, self.legacy_path(agent_id)}:
                     continue
                 key = (agent_id, session_id)
@@ -59,25 +70,39 @@ class AgentPresenceReader:
         session_id: str | None = None,
         project_id: str | None = None,
     ) -> dict[str, Any]:
-        requested_agent_id = safe_id(agent_id, "agent") if agent_id is not None else None
+        requested_agent_id = (
+            safe_id(agent_id, "agent") if agent_id is not None else None
+        )
         requested_session_id = str(session_id) if session_id is not None else None
         matches: list[dict[str, Any]] = []
         for item in self.records():
-            if requested_agent_id is not None and item.get("agent_id") != requested_agent_id:
+            if (
+                requested_agent_id is not None
+                and item.get("agent_id") != requested_agent_id
+            ):
                 continue
-            if requested_session_id is not None and item.get("session_id") != requested_session_id:
+            if (
+                requested_session_id is not None
+                and item.get("session_id") != requested_session_id
+            ):
                 continue
             if project_id and str(item.get("project_id") or "") != project_id:
                 continue
             matches.append(item)
         if len(matches) == 1:
             return matches[0]
-        if not matches and requested_agent_id is not None and requested_session_id is None:
+        if (
+            not matches
+            and requested_agent_id is not None
+            and requested_session_id is None
+        ):
             legacy = _read_json(self.legacy_path(requested_agent_id))
             if (
                 isinstance(legacy, dict)
                 and legacy.get("agent_id") == requested_agent_id
-                and (not project_id or str(legacy.get("project_id") or "") == project_id)
+                and (
+                    not project_id or str(legacy.get("project_id") or "") == project_id
+                )
             ):
                 return legacy
         return {}

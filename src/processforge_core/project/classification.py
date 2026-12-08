@@ -17,17 +17,21 @@ class ProjectClassifierRulePolicy:
         any_conditions = when.get("any")
         if isinstance(all_conditions, list):
             return bool(all_conditions) and all(
-                isinstance(item, dict) and self._condition_matches(item, available_paths)
+                isinstance(item, dict)
+                and self._condition_matches(item, available_paths)
                 for item in all_conditions
             )
         if isinstance(any_conditions, list):
             return any(
-                isinstance(item, dict) and self._condition_matches(item, available_paths)
+                isinstance(item, dict)
+                and self._condition_matches(item, available_paths)
                 for item in any_conditions
             )
         return False
 
-    def _condition_matches(self, condition: dict[str, Any], available_paths: set[str]) -> bool:
+    def _condition_matches(
+        self, condition: dict[str, Any], available_paths: set[str]
+    ) -> bool:
         exists = condition.get("exists")
         if not isinstance(exists, str) or not exists.strip():
             return False
@@ -40,9 +44,17 @@ def normalize_hint(value: str) -> str:
 
 
 def hint_matches(candidate: str, hints: list[str]) -> bool:
-    candidate_variants = {candidate, normalize_hint(candidate), normalize_hint(candidate).replace(" ", "-")}
+    candidate_variants = {
+        candidate,
+        normalize_hint(candidate),
+        normalize_hint(candidate).replace(" ", "-"),
+    }
     for hint in hints:
-        hint_variants = {hint, normalize_hint(hint), normalize_hint(hint).replace(" ", "-")}
+        hint_variants = {
+            hint,
+            normalize_hint(hint),
+            normalize_hint(hint).replace(" ", "-"),
+        }
         if candidate_variants.intersection(hint_variants):
             return True
     return False

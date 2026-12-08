@@ -21,8 +21,17 @@ import processforge as pf
 from pf_cli.commands.agent_actions import ActionsCommand
 from pf_cli.parsers.agent_actions import ActionsCommandParser
 from pf_runtime import mcp_server
-from pf_runtime.action_catalog import catalog_payload, cli_descriptors, mcp_descriptors, work_facts
-from processforge_core.operations.catalogue import ActionCatalog, ActionDescriptor, WorkFacts
+from pf_runtime.action_catalog import (
+    catalog_payload,
+    cli_descriptors,
+    mcp_descriptors,
+    work_facts,
+)
+from processforge_core.operations.catalogue import (
+    ActionCatalog,
+    ActionDescriptor,
+    WorkFacts,
+)
 
 
 def metadata_parity() -> dict[str, int]:
@@ -31,7 +40,11 @@ def metadata_parity() -> dict[str, int]:
     expected = {}
 
     def walk(current, path, inherited):
-        arguments = inherited + [(path, action) for action in current._actions if not isinstance(action, argparse._SubParsersAction)]
+        arguments = inherited + [
+            (path, action)
+            for action in current._actions
+            if not isinstance(action, argparse._SubParsersAction)
+        ]
         if path and callable(current.get_default("func")):
             expected["cli:" + " ".join(path)] = arguments
         for action in current._actions:
@@ -41,7 +54,9 @@ def metadata_parity() -> dict[str, int]:
 
     walk(parser, (), [])
     assert rows.keys() == expected.keys()
-    assert json.dumps(str(ROOT))[1:-1] not in json.dumps(rows), "catalogue disclosed the distribution's absolute root"
+    assert json.dumps(str(ROOT))[1:-1] not in json.dumps(rows), (
+        "catalogue disclosed the distribution's absolute root"
+    )
     for action_id, original in expected.items():
         projected = rows[action_id]["contract"]["arguments"]
         assert len(projected) == len(original)
@@ -59,7 +74,12 @@ def metadata_parity() -> dict[str, int]:
     assert rows["cli:worker-run status"]["side_effects"]["read_only"] is False
     assert rows["cli:worker-run-status"]["side_effects"]["read_only"] is False
     # All aliases of nested argparse parsers remain actual full routes.
-    related = {"cli:runtime serve", "cli:runtime run", "cli:server serve", "cli:server run"}
+    related = {
+        "cli:runtime serve",
+        "cli:runtime run",
+        "cli:server serve",
+        "cli:server run",
+    }
     for action_id in related:
         assert set(rows[action_id]["aliases"]) == related - {action_id}
     mcp = {item.name: item.detail_payload() for item in mcp_descriptors()}
@@ -99,7 +119,13 @@ def synthetic_parser() -> argparse.ArgumentParser:
     child.add_argument("-n", "--number", type=int, choices=[1, 2, 3], default=2)
     child.add_argument("--include", action="append", nargs="+", default=[])
     child.add_argument("--converted", type=Opaque())
-    child.add_argument("--optional", nargs="?", choices=["auto", "manual"], const="auto", default="manual")
+    child.add_argument(
+        "--optional",
+        nargs="?",
+        choices=["auto", "manual"],
+        const="auto",
+        default="manual",
+    )
     group = child.add_mutually_exclusive_group(required=True)
     group.add_argument("--one", action="store_true")
     group.add_argument("--two", action="store_false")
@@ -113,34 +139,67 @@ def metadata_privacy_and_isolation() -> None:
     parent = catalogue.query(operation="describe", action_id="cli:overview")["action"]
     assert parent["contract"]["invocable_without_subcommand"] is True
     assert parent["contract"]["child_commands"] == ["show", "ls"]
-    found = catalogue.query(operation="describe", action_id="cli:overview show")["action"]
+    found = catalogue.query(operation="describe", action_id="cli:overview show")[
+        "action"
+    ]
     arguments = {item["dest"]: item for item in found["contract"]["arguments"]}
     assert arguments["number"]["option_strings"] == ["-n", "--number"]
-    assert arguments["number"]["default"] == 2 and arguments["number"]["value_type"] == "integer"
+    assert (
+        arguments["number"]["default"] == 2
+        and arguments["number"]["value_type"] == "integer"
+    )
     assert arguments["include"]["collection"] and arguments["include"]["repeatable"]
-    assert arguments["include"]["values_per_occurrence"] == {"minimum": 1, "maximum": None}
+    assert arguments["include"]["values_per_occurrence"] == {
+        "minimum": 1,
+        "maximum": None,
+    }
     assert arguments["converted"]["value_type"] == "native"
     assert arguments["optional"]["const"] == "auto"
     assert found["contract"]["mutually_exclusive_groups"][0]["required"]
     text = json.dumps(found)
-    for private in ("do-not-publish", "private/path", "private\\\\path", "also-do-not-publish", "list-do-not-publish"):
+    for private in (
+        "do-not-publish",
+        "private/path",
+        "private\\\\path",
+        "also-do-not-publish",
+        "list-do-not-publish",
+    ):
         assert private not in text
-    for key in ("private_path", "raw_path", "api_token", "opaque", "opaque_string", "opaque_list"):
+    for key in (
+        "private_path",
+        "raw_path",
+        "api_token",
+        "opaque",
+        "opaque_string",
+        "opaque_list",
+    ):
         assert "default" not in arguments[key] and "default_omitted" in arguments[key]
     before = catalogue.query(operation="describe", action_id="cli:overview show")
     before["action"]["contract"]["arguments"].clear()
     before["provenance"]["version"] = "modified"
     after = catalogue.query(operation="describe", action_id="cli:overview show")
-    assert after["action"]["contract"]["arguments"] and after["provenance"]["version"] == "test"
+    assert (
+        after["action"]["contract"]["arguments"]
+        and after["provenance"]["version"] == "test"
+    )
     original = deepcopy(mcp_server.tool_schema("pf.work.start"))
     mcp = ActionCatalog(mcp_descriptors(), version="test")
-    mcp.query(operation="describe", action_id="mcp:pf.work.start")["action"]["contract"]["inputSchema"]["properties"].clear()
+    mcp.query(operation="describe", action_id="mcp:pf.work.start")["action"][
+        "contract"
+    ]["inputSchema"]["properties"].clear()
     assert mcp_server.tool_schema("pf.work.start") == original
-    assert mcp.query(operation="describe", action_id="mcp:pf.work.start")["action"]["contract"]["inputSchema"] == original
+    assert (
+        mcp.query(operation="describe", action_id="mcp:pf.work.start")["action"][
+            "contract"
+        ]["inputSchema"]
+        == original
+    )
 
 
 def requests_and_provenance() -> None:
-    catalogue = ActionCatalog(cli_descriptors(synthetic_parser()), version="test-version")
+    catalogue = ActionCatalog(
+        cli_descriptors(synthetic_parser()), version="test-version"
+    )
     first = catalogue.query(operation="list", limit=1)
     second = catalogue.query(operation="list", limit=1, offset=1)
     assert first["returned"] == 1 and first["has_more"] and first["next_offset"] == 1
@@ -150,53 +209,111 @@ def requests_and_provenance() -> None:
     assert catalogue.query(operation="list", surface="mcp")["total"] == 0
     assert catalogue.query(operation="list", offset=100000)["returned"] == 0
     unknown = catalogue.query(operation="describe", action_id="cli:missing-command")
-    assert unknown["status"] == "unsupported" and unknown["action_id"] == "cli:missing-command"
+    assert (
+        unknown["status"] == "unsupported"
+        and unknown["action_id"] == "cli:missing-command"
+    )
     assert "action" not in unknown
     assert first["provenance"] == second["provenance"]
-    assert first["provenance"]["installed_build"] == first["provenance"]["connected_host_build"] == "unknown"
+    assert (
+        first["provenance"]["installed_build"]
+        == first["provenance"]["connected_host_build"]
+        == "unknown"
+    )
     assert first["provenance"]["version"] == "test-version"
-    altered = ActionCatalog((*cli_descriptors(synthetic_parser()), ActionDescriptor("cli:new", "cli", "new", "new", "{}")), version="test-version")
-    assert first["provenance"]["catalogue_fingerprint"] != altered.query(operation="list")["provenance"]["catalogue_fingerprint"]
+    altered = ActionCatalog(
+        (
+            *cli_descriptors(synthetic_parser()),
+            ActionDescriptor("cli:new", "cli", "new", "new", "{}"),
+        ),
+        version="test-version",
+    )
+    assert (
+        first["provenance"]["catalogue_fingerprint"]
+        != altered.query(operation="list")["provenance"]["catalogue_fingerprint"]
+    )
 
     def forbidden_parser():
         raise AssertionError("invalid request reached parser construction")
 
-    for patch in ({"operation": "execute"}, {"operation": []}, {"surface": "shell"}, {"surface": []},
-                  {"limit": 0}, {"limit": 101}, {"limit": True}, {"offset": -1}, {"offset": False},
-                  {"query": "q" * 257}, {"operation": "describe", "action_id": ""}):
+    for patch in (
+        {"operation": "execute"},
+        {"operation": []},
+        {"surface": "shell"},
+        {"surface": []},
+        {"limit": 0},
+        {"limit": 101},
+        {"limit": True},
+        {"offset": -1},
+        {"offset": False},
+        {"query": "q" * 257},
+        {"operation": "describe", "action_id": ""},
+    ):
         request = {"operation": "list", **patch}
-        assert catalog_payload(forbidden_parser, version="test", **request)["status"] == "blocked"
+        assert (
+            catalog_payload(forbidden_parser, version="test", **request)["status"]
+            == "blocked"
+        )
     try:
-        catalog_payload(forbidden_parser, operation="list", version="test", arbitrary_command="forbidden")
+        catalog_payload(
+            forbidden_parser,
+            operation="list",
+            version="test",
+            arbitrary_command="forbidden",
+        )
     except TypeError:
         pass
     else:
         raise AssertionError("unknown adapter argument was accepted")
-    state = {"action": "work_ready", "context": {"validation": {"status": "valid", "private": "/private/path"}},
-             "execution_readiness": {"status": "ready"}, "private": "never published"}
+    state = {
+        "action": "work_ready",
+        "context": {"validation": {"status": "valid", "private": "/private/path"}},
+        "execution_readiness": {"status": "ready"},
+        "private": "never published",
+    }
     ready = catalogue.query(operation="list", work=work_facts(state))
     assert ready["work_context"]["execution_readiness"] == "ready"
     assert ready["actions"][0]["permission"]["status"] == "unknown"
     assert ready["actions"][0]["availability"]["status"] == "unknown"
-    assert "/private/path" not in json.dumps(ready) and "never published" not in json.dumps(ready)
-    blocked = catalogue.query(operation="list", work=WorkFacts("explicit", "blocked", "blocked", "work_blocked", True))
-    assert blocked["work_context"]["blockers_present"] and blocked["actions"][0]["permission"]["status"] == "unknown"
+    assert "/private/path" not in json.dumps(
+        ready
+    ) and "never published" not in json.dumps(ready)
+    blocked = catalogue.query(
+        operation="list",
+        work=WorkFacts("explicit", "blocked", "blocked", "work_blocked", True),
+    )
+    assert (
+        blocked["work_context"]["blockers_present"]
+        and blocked["actions"][0]["permission"]["status"] == "unknown"
+    )
 
 
 def exact_cli_work_selection() -> None:
     calls = []
-    state = {"run": {"id": "r"}, "assignment": {"id": "a"}, "context": {"id": "c", "validation": {"status": "valid"}},
-             "execution_readiness": {"status": "ready"}, "action": "work_ready"}
+    state = {
+        "run": {"id": "r"},
+        "assignment": {"id": "a"},
+        "context": {"id": "c", "validation": {"status": "valid"}},
+        "execution_readiness": {"status": "ready"},
+        "action": "work_ready",
+    }
 
     class Native:
         def state(self, **selectors):
             calls.append(selectors)
             return deepcopy(state)
 
-    command = ActionsCommand(parser_factory=synthetic_parser, execution_factory=lambda *_: Native(),
-                             require_flow_root=lambda path: calls.append("flow"), dump_yaml=lambda payload: json.dumps(payload), version="test")
+    command = ActionsCommand(
+        parser_factory=synthetic_parser,
+        execution_factory=lambda *_: Native(),
+        require_flow_root=lambda path: calls.append("flow"),
+        dump_yaml=lambda payload: json.dumps(payload),
+        version="test",
+    )
     parser = argparse.ArgumentParser()
-    ActionsCommandParser(execute=command.execute).register(parser.add_subparsers(required=True).add_parser)
+    ActionsCommandParser(execute=command.execute).register(
+        parser.add_subparsers(required=True).add_parser
+    )
 
     def execute(argv):
         output = io.StringIO()
@@ -206,23 +323,44 @@ def exact_cli_work_selection() -> None:
 
     assert execute(["actions", "list"])[0] == 0 and not calls
     assert execute(["actions", "list", "--project-root", "."])[0] == 0 and not calls
-    for flags in (["--run", "r"], ["--assignment", "a", "--context-id", "c"],
-                  ["--run", "", "--assignment", "a", "--context-id", "c"]):
-        assert execute(["actions", "list", *flags])[1]["reason"] == "work_selectors_required"
+    for flags in (
+        ["--run", "r"],
+        ["--assignment", "a", "--context-id", "c"],
+        ["--run", "", "--assignment", "a", "--context-id", "c"],
+    ):
+        assert (
+            execute(["actions", "list", *flags])[1]["reason"]
+            == "work_selectors_required"
+        )
         assert not calls
     exact = ["--run", "r", "--assignment", "a", "--context-id", "c"]
-    assert execute(["actions", "list", *exact])[1]["reason"] == "project_root_required" and not calls
+    assert (
+        execute(["actions", "list", *exact])[1]["reason"] == "project_root_required"
+        and not calls
+    )
     argv = ["actions", "list", "--project-root", ".", *exact]
     code, ready = execute(argv)
-    assert code == 0 and calls == ["flow", {"run_id": "r", "assignment_id": "a", "context_id": "c", "session_id": ""}]
+    assert code == 0 and calls == [
+        "flow",
+        {"run_id": "r", "assignment_id": "a", "context_id": "c", "session_id": ""},
+    ]
     assert ready["work_context"]["selection"] == "explicit"
     state["execution_readiness"]["status"] = "blocked"
-    assert execute(argv)[1]["work_context"]["execution_readiness"] == "blocked", "state was cached"
+    assert execute(argv)[1]["work_context"]["execution_readiness"] == "blocked", (
+        "state was cached"
+    )
     state["context"]["validation"]["status"] = "blocked"
     assert execute(argv)[1]["reason"] == "work_context_invalid"
     state["context"]["id"] = "other-context"
     assert execute(argv)[1]["reason"] == "work_context_mismatch"
-    for unknown in (["--arbitrary-command", "x"], ["--lim", "1"], ["--limit", "0"], ["--limit", "101"], ["--offset", "-1"], ["--surface", "shell"]):
+    for unknown in (
+        ["--arbitrary-command", "x"],
+        ["--lim", "1"],
+        ["--limit", "0"],
+        ["--limit", "101"],
+        ["--offset", "-1"],
+        ["--surface", "shell"],
+    ):
         with redirect_stderr(io.StringIO()):
             try:
                 parser.parse_args(["actions", "list", *unknown])
@@ -244,17 +382,60 @@ assert 'processforge' not in sys.modules
 assert not any(name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: isolated Core')
 """
-    result = subprocess.run([sys.executable, "-B", "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
-    listed = subprocess.run([sys.executable, "-B", "tools/processforge.py", "actions", "list", "--surface", "mcp", "--limit", "1", "--json"],
-                            cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    listed = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "tools/processforge.py",
+            "actions",
+            "list",
+            "--surface",
+            "mcp",
+            "--limit",
+            "1",
+            "--json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
     assert listed.returncode == 0, listed.stderr
     payload = json.loads(listed.stdout)
     assert payload["returned"] == 1
     assert payload["provenance"]["version"] == pf.CORE_PROPERTIES.loaded.version
-    partial = subprocess.run([sys.executable, "-B", "tools/processforge.py", "actions", "list", "--project-root", "missing-project", "--run", "r", "--json"],
-                             cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30)
-    assert partial.returncode == 1 and json.loads(partial.stdout)["reason"] == "work_selectors_required"
+    partial = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "tools/processforge.py",
+            "actions",
+            "list",
+            "--project-root",
+            "missing-project",
+            "--run",
+            "r",
+            "--json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert (
+        partial.returncode == 1
+        and json.loads(partial.stdout)["reason"] == "work_selectors_required"
+    )
 
 
 def main() -> int:
@@ -263,9 +444,26 @@ def main() -> int:
     requests_and_provenance()
     exact_cli_work_selection()
     isolated_core_and_cli()
-    print(json.dumps({"status": "pass", "checks": ["real_parser_metadata", "advertised_mcp_schema_parity", "aliases_and_parent_handlers",
-                                                    "privacy_and_copy_isolation", "bounds_and_unknown_arguments", "explicit_fresh_work_state",
-                                                    "no_native_execution", "isolated_core_import", "cli_json"], **counts}, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "status": "pass",
+                "checks": [
+                    "real_parser_metadata",
+                    "advertised_mcp_schema_parity",
+                    "aliases_and_parent_handlers",
+                    "privacy_and_copy_isolation",
+                    "bounds_and_unknown_arguments",
+                    "explicit_fresh_work_state",
+                    "no_native_execution",
+                    "isolated_core_import",
+                    "cli_json",
+                ],
+                **counts,
+            },
+            sort_keys=True,
+        )
+    )
     return 0
 
 

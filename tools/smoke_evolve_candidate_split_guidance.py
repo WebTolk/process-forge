@@ -16,7 +16,13 @@ def main() -> int:
         ROOT / "templates" / "process.yaml",
     ]
     text = "\n".join(path.read_text(encoding="utf-8") for path in files)
-    for needle in ["Split candidates", "narrowest safe scope", "target layer", "process improvement", "delivery-profile"]:
+    for needle in [
+        "Split candidates",
+        "narrowest safe scope",
+        "target layer",
+        "process improvement",
+        "delivery-profile",
+    ]:
         if needle not in text:
             raise AssertionError(f"missing split guidance: {needle}")
 

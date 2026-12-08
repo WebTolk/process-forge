@@ -1,4 +1,5 @@
 """Shared privacy patterns and predicates for public content."""
+
 from __future__ import annotations
 
 import json
@@ -17,7 +18,9 @@ LOCAL_PATH_PATTERNS = [
 ]
 
 SECRET_VALUE_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|token|password)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{8,}"),
+    re.compile(
+        r"(?i)(api[_-]?key|token|password)\s*[:=]\s*['\"]?[A-Za-z0-9_./+=-]{8,}"
+    ),
     re.compile(r"-----BEGIN [A-Z ]+PRIVATE KEY-----"),
 ]
 

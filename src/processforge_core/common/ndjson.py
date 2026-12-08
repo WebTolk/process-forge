@@ -12,7 +12,9 @@ class NdjsonReader:
         rows: list[tuple[int, Any, str | None]] = []
         if not path.is_file():
             return rows
-        for line_number, line in enumerate(path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), start=1):
+        for line_number, line in enumerate(
+            path.read_text(encoding="utf-8-sig", errors="replace").splitlines(), start=1
+        ):
             if not line.strip():
                 continue
             try:

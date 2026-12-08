@@ -1,15 +1,27 @@
 #!/usr/bin/env python3
 """Compatibility smoke that bundled domain packs remain inactive by default."""
 
-from smoke_domain_neutral_core_helpers import DOMAIN_CORE_PROCESS_IDS, ROOT, load_processforge
+from smoke_domain_neutral_core_helpers import (
+    DOMAIN_CORE_PROCESS_IDS,
+    ROOT,
+    load_processforge,
+)
 
 
 def main() -> None:
     pf = load_processforge()
     root_packages = {path.stem for path in (ROOT / "packages").glob("*.yaml")}
-    if root_packages.intersection({"process-forge-software-development", "process-forge-content", "process-forge-testing"}):
+    if root_packages.intersection(
+        {
+            "process-forge-software-development",
+            "process-forge-content",
+            "process-forge-testing",
+        }
+    ):
         raise AssertionError(root_packages)
-    core_processes = {path.stem for path in (ROOT / "processes" / "core").glob("*.yaml")}
+    core_processes = {
+        path.stem for path in (ROOT / "processes" / "core").glob("*.yaml")
+    }
     if core_processes.intersection(DOMAIN_CORE_PROCESS_IDS):
         raise AssertionError(core_processes.intersection(DOMAIN_CORE_PROCESS_IDS))
     manifests = sorted((ROOT / "packs" / "official").glob("*/package.yaml"))

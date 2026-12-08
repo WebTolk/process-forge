@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Ingress without history, live overrides, idle projections and Work recovery."""
+
 from __future__ import annotations
 
 import json
@@ -26,7 +27,9 @@ from processforge_core.process_execution import ProcessExecutionService
 def main():
     with tempfile.TemporaryDirectory(prefix="pf-sqlite-runtime-") as directory:
         workplace, project = setup_basic_project(Path(directory), "project")
-        core.configuration_service(workplace / "configuration.yaml").update({"logging.events": False, "logging.raw_hooks": False})
+        core.configuration_service(workplace / "configuration.yaml").update(
+            {"logging.events": False, "logging.raw_hooks": False}
+        )
         from processforge_core.agents.hook_policy import HookDispatchPolicy
         from processforge_core.work.consistency import RunTaskInputReader
 
@@ -34,21 +37,72 @@ def main():
         journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
         raw_journal = RawHookJournal(storage_host=journal.storage_host)
         baseline = journal.count(path)
-        start = native_envelope({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(project), "session_id": "live"})
-        prompt = native_envelope({"hook_event_name": "UserPromptSubmit", "cwd": str(project), "session_id": "live", "turn_id": "turn", "prompt": "Decision without optional history"})
-        with patch.object(host, "rebuild_projection", side_effect=AssertionError("hook rebuilt history")), \
-                patch.object(host, "rebuild_stage_obligations", side_effect=AssertionError("hook rebuilt stages")), \
-                patch.object(ProcessEventJournal, "records", side_effect=AssertionError("hook scanned history")):
+        start = native_envelope(
+            {
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "cwd": str(project),
+                "session_id": "live",
+            }
+        )
+        prompt = native_envelope(
+            {
+                "hook_event_name": "UserPromptSubmit",
+                "cwd": str(project),
+                "session_id": "live",
+                "turn_id": "turn",
+                "prompt": "Decision without optional history",
+            }
+        )
+        with (
+            patch.object(
+                host,
+                "rebuild_projection",
+                side_effect=AssertionError("hook rebuilt history"),
+            ),
+            patch.object(
+                host,
+                "rebuild_stage_obligations",
+                side_effect=AssertionError("hook rebuilt stages"),
+            ),
+            patch.object(
+                ProcessEventJournal,
+                "records",
+                side_effect=AssertionError("hook scanned history"),
+            ),
+        ):
             first = host.ingest_event(start, workplace, core)
             repeated = host.ingest_event(start, workplace, core)
             captured = host.ingest_event(prompt, workplace, core)
-        assert first["accepted"] and repeated["deduplicated"] and captured["chat_message_ids"]
-        assert transcript(project, "live")[0]["message"]["content"] == "Decision without optional history"
+        assert (
+            first["accepted"]
+            and repeated["deduplicated"]
+            and captured["chat_message_ids"]
+        )
+        assert (
+            transcript(project, "live")[0]["message"]["content"]
+            == "Decision without optional history"
+        )
         assert journal.count(path) == baseline
-        pending = native_envelope({"hook_event_name": "PostToolUse", "cwd": str(project), "session_id": "live",
-                                   "tool_name": "Read", "tool_use_id": "pending-dispatch"})
-        with patch.object(HookDispatchPolicy, "selected_hooks", return_value=[{"id": "test"}]), \
-                patch.object(RuntimeHookDispatcher, "dispatch_hooks", side_effect=OSError("after admission, before dispatch")):
+        pending = native_envelope(
+            {
+                "hook_event_name": "PostToolUse",
+                "cwd": str(project),
+                "session_id": "live",
+                "tool_name": "Read",
+                "tool_use_id": "pending-dispatch",
+            }
+        )
+        with (
+            patch.object(
+                HookDispatchPolicy, "selected_hooks", return_value=[{"id": "test"}]
+            ),
+            patch.object(
+                RuntimeHookDispatcher,
+                "dispatch_hooks",
+                side_effect=OSError("after admission, before dispatch"),
+            ),
+        ):
             try:
                 host.ingest_event(pending, workplace, core)
             except OSError:
@@ -56,18 +110,37 @@ def main():
             else:
                 raise AssertionError("dispatch interruption was swallowed")
         assert journal.pending_dispatch(path)
-        with patch.object(RuntimeHookDispatcher, "dispatch_hooks", return_value=[]) as dispatch:
+        with patch.object(
+            RuntimeHookDispatcher, "dispatch_hooks", return_value=[]
+        ) as dispatch:
             host.ingest_event(pending, workplace, core)
             assert dispatch.call_count == 1
         assert not journal.pending_dispatch(path)
         raw_path = project / ".pf/runtime/agent-events/hooks.sqlite3"
         assert raw_journal.count(raw_path) == 0
-        with raw_journal.connection(raw_path, storage_host=raw_journal.storage_host) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM receipts WHERE pending_record IS NOT NULL").fetchone()[0] == 0
-        project_service = core.project_configuration_service(project / ".pf/configuration.yaml")
+        with raw_journal.connection(
+            raw_path, storage_host=raw_journal.storage_host
+        ) as connection:
+            assert (
+                connection.execute(
+                    "SELECT COUNT(*) FROM receipts WHERE pending_record IS NOT NULL"
+                ).fetchone()[0]
+                == 0
+            )
+        project_service = core.project_configuration_service(
+            project / ".pf/configuration.yaml"
+        )
         project_service.create()
         project_service.update({"logging.events": True})
-        tool = native_envelope({"hook_event_name": "PostToolUse", "cwd": str(project), "session_id": "live", "tool_name": "Read", "tool_use_id": "read-1"})
+        tool = native_envelope(
+            {
+                "hook_event_name": "PostToolUse",
+                "cwd": str(project),
+                "session_id": "live",
+                "tool_name": "Read",
+                "tool_use_id": "read-1",
+            }
+        )
         host.ingest_event(tool, workplace, core)
         assert journal.count(path) == baseline + 1
         assert raw_journal.count(raw_path) == 0
@@ -80,14 +153,30 @@ def main():
         host.refresh_stage_obligations(project, core)
         projection = host.stage_obligations_path(project, core)
         before = projection.read_bytes()
-        with patch.object(host, "stage_obligation_rows", side_effect=AssertionError("idle full stage rebuild")):
-            ProcessEventRecorder().append_process_event(project, {"event_id": "evt_ordinary"}, dispatch=False)
+        with patch.object(
+            host,
+            "stage_obligation_rows",
+            side_effect=AssertionError("idle full stage rebuild"),
+        ):
+            ProcessEventRecorder().append_process_event(
+                project, {"event_id": "evt_ordinary"}, dispatch=False
+            )
             host.refresh_stage_obligations(project, core)
         assert projection.read_bytes() == before
         # New verification facts invalidate the projection even with history off.
-        journal.append(path, {"event_id": "evt_verify", "event_type": "passed", "subject": "task",
-                              "data": {"verification_fingerprint": "fp"}}, record=False)
-        with patch.object(host, "stage_obligation_rows", wraps=host.stage_obligation_rows) as build:
+        journal.append(
+            path,
+            {
+                "event_id": "evt_verify",
+                "event_type": "passed",
+                "subject": "task",
+                "data": {"verification_fingerprint": "fp"},
+            },
+            record=False,
+        )
+        with patch.object(
+            host, "stage_obligation_rows", wraps=host.stage_obligation_rows
+        ) as build:
             host.refresh_stage_obligations(project, core)
             assert build.call_count == 1
     with fixture() as (workplace, project, started):
@@ -95,19 +184,38 @@ def main():
         from processforge_core.work.consistency import RunTaskInputReader
         import processforge_core.common.yaml_io as _core_common_yaml_io
 
-        _core_common_yaml_io.write_yaml_file(config, ProjectPFConfig().with_changes({"logging.events": False}).to_dict())
+        _core_common_yaml_io.write_yaml_file(
+            config, ProjectPFConfig().with_changes({"logging.events": False}).to_dict()
+        )
         journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
         event_path = RunTaskInputReader().event_runtime_paths(project)[0]
         before = journal.count(event_path)
-        service = bind_work_summaries(bind_process_events(ProcessExecutionService(project, workplace, core), ProcessEventRecorder()), WorkSummaryRenderer())
+        service = bind_work_summaries(
+            bind_process_events(
+                ProcessExecutionService(project, workplace, core),
+                ProcessEventRecorder(),
+            ),
+            WorkSummaryRenderer(),
+        )
         _proof, evidence = prepare(service, started, project)
         intent = interrupt(service, started, project, evidence, "event", "after")
-        result = bind_work_summaries(bind_process_events(ProcessExecutionService(project, workplace, core), ProcessEventRecorder()), WorkSummaryRenderer()).transition(run_id=started["run_id"], outcome="completed")
+        result = bind_work_summaries(
+            bind_process_events(
+                ProcessExecutionService(project, workplace, core),
+                ProcessEventRecorder(),
+            ),
+            WorkSummaryRenderer(),
+        ).transition(run_id=started["run_id"], outcome="completed")
         assert result["action"] == "run_completed", result
         assert not paths(project, started)["intent"].exists()
         assert journal.count(event_path) == before
-        assert all(journal.contains(event_path, event["event_id"]) for event in intent["final"]["events"])
-    print("PASS: raw/history off, live overrides, conversation delivery, no ingress rebuild/scan, unchanged tick and Work recovery without history")
+        assert all(
+            journal.contains(event_path, event["event_id"])
+            for event in intent["final"]["events"]
+        )
+    print(
+        "PASS: raw/history off, live overrides, conversation delivery, no ingress rebuild/scan, unchanged tick and Work recovery without history"
+    )
 
 
 if __name__ == "__main__":

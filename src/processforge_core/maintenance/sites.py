@@ -46,7 +46,8 @@ class UpdateSitePolicy:
         return (
             isinstance(subject, dict)
             and subject.get("id") == "processforge"
-            and subject.get("type") in ("processforge_distribution", "processforge_core")
+            and subject.get("type")
+            in ("processforge_distribution", "processforge_core")
         )
 
     def core_candidate_site(self, candidate: dict[str, Any]) -> bool:
@@ -74,7 +75,11 @@ class UpdateSitePolicy:
         if isinstance(raw, str) and raw.strip():
             return raw
         manifest_url = self.location(source, "provider")
-        digest = hashlib.sha256(manifest_url.encode("utf-8")).hexdigest()[:12] if manifest_url else "missing"
+        digest = (
+            hashlib.sha256(manifest_url.encode("utf-8")).hexdigest()[:12]
+            if manifest_url
+            else "missing"
+        )
         return f"manifest-{digest}"
 
     def stable_key(self, subject_type: str, subject_id: str, source_id: str) -> str:
@@ -104,10 +109,16 @@ class UpdateSitePolicy:
                 source["channel"] = str(channels[0])
         enabled = bool(site.get("enabled", True))
         preserved = {key: site[key] for key in UPDATE_SOURCE_LOCAL_KEYS if key in site}
-        override = overrides.get(site_id, {}) or overrides.get(subject_id, {}) or overrides.get(f"{subject_type}:{subject_id}", {})
+        override = (
+            overrides.get(site_id, {})
+            or overrides.get(subject_id, {})
+            or overrides.get(f"{subject_type}:{subject_id}", {})
+        )
         if isinstance(override, dict):
             if "enabled" in override or "disabled" in override:
-                enabled = bool(override.get("enabled", not bool(override.get("disabled"))))
+                enabled = bool(
+                    override.get("enabled", not bool(override.get("disabled")))
+                )
             if isinstance(override.get("channels"), list):
                 source["channels"] = override.get("channels")
             if isinstance(override.get("channel"), str):
@@ -123,13 +134,21 @@ class UpdateSitePolicy:
                 source["policy"]["allow_major"] = bool(override.get("allow_major"))
             if "auto_apply" in override:
                 source["policy"]["auto_apply"] = bool(override.get("auto_apply"))
-            preserved_override = override.get("preserved_local") if isinstance(override.get("preserved_local"), dict) else {}
+            preserved_override = (
+                override.get("preserved_local")
+                if isinstance(override.get("preserved_local"), dict)
+                else {}
+            )
             for key in UPDATE_SOURCE_LOCAL_KEYS:
                 if key in override:
                     preserved[key] = override[key]
             preserved.update(preserved_override)
 
-        subject: dict[str, Any] = {"type": subject_type, "id": subject_id, "scope": subject_scope}
+        subject: dict[str, Any] = {
+            "type": subject_type,
+            "id": subject_id,
+            "scope": subject_scope,
+        }
         if installed_version:
             subject["installed_version"] = installed_version
         if parent:
@@ -145,10 +164,14 @@ class UpdateSitePolicy:
             record["preserved_local"] = preserved
         return record
 
-    def policy(self, source: dict[str, Any], installed_subject: dict[str, Any] | None = None) -> dict[str, Any]:
+    def policy(
+        self, source: dict[str, Any], installed_subject: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         policy: dict[str, Any] = {}
         if isinstance(source.get("policy"), dict):
             policy.update(source["policy"])
-        if installed_subject and isinstance(installed_subject.get("update_policy"), dict):
+        if installed_subject and isinstance(
+            installed_subject.get("update_policy"), dict
+        ):
             policy.update(installed_subject["update_policy"])
         return policy

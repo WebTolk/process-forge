@@ -13,11 +13,15 @@ from .metadata import ProjectMetadataReader
 
 
 class ContextResourceReadiness(Protocol):
-    def __call__(self, *, snapshot: dict[str, Any], check: dict[str, Any]) -> dict[str, Any]: ...
+    def __call__(
+        self, *, snapshot: dict[str, Any], check: dict[str, Any]
+    ) -> dict[str, Any]: ...
 
 
 class ContextModeRead(Protocol):
-    def __call__(self, *, snapshot: dict[str, Any], session_id: str) -> dict[str, Any]: ...
+    def __call__(
+        self, *, snapshot: dict[str, Any], session_id: str
+    ) -> dict[str, Any]: ...
 
 
 class ContextDerivedReportRead(Protocol):
@@ -38,13 +42,27 @@ class ProjectContextService:
     workplace_root: Path
     snapshots: ProjectSnapshotReadPort = field(kw_only=True, repr=False, compare=False)
     metadata: ProjectMetadataReader = field(kw_only=True, repr=False, compare=False)
-    context_check: Callable[[], dict[str, Any]] = field(kw_only=True, repr=False, compare=False)
-    runtime_snapshot_resolver: Callable[[], Callable[[dict[str, Any]], dict[str, Any]]] = field(kw_only=True, repr=False, compare=False)
-    resource_readiness: ContextResourceReadiness = field(kw_only=True, repr=False, compare=False)
-    work_summary: Callable[[], dict[str, Any]] = field(kw_only=True, repr=False, compare=False)
-    resource_selection: Callable[[dict[str, Any]], dict[str, Any]] = field(kw_only=True, repr=False, compare=False)
-    diagnostics: Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], list[dict[str, str]]] = field(kw_only=True, repr=False, compare=False)
-    context_readers: Callable[[], ProjectContextReaders] = field(kw_only=True, repr=False, compare=False)
+    context_check: Callable[[], dict[str, Any]] = field(
+        kw_only=True, repr=False, compare=False
+    )
+    runtime_snapshot_resolver: Callable[
+        [], Callable[[dict[str, Any]], dict[str, Any]]
+    ] = field(kw_only=True, repr=False, compare=False)
+    resource_readiness: ContextResourceReadiness = field(
+        kw_only=True, repr=False, compare=False
+    )
+    work_summary: Callable[[], dict[str, Any]] = field(
+        kw_only=True, repr=False, compare=False
+    )
+    resource_selection: Callable[[dict[str, Any]], dict[str, Any]] = field(
+        kw_only=True, repr=False, compare=False
+    )
+    diagnostics: Callable[
+        [dict[str, Any], dict[str, Any], dict[str, Any]], list[dict[str, str]]
+    ] = field(kw_only=True, repr=False, compare=False)
+    context_readers: Callable[[], ProjectContextReaders] = field(
+        kw_only=True, repr=False, compare=False
+    )
 
     def project_id(self) -> str:
         return str(self.metadata.project_id())

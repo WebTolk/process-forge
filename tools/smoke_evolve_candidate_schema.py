@@ -11,14 +11,24 @@ from evolve_smoke_helpers import ROOT, candidate_data, run_pf, write_yaml
 
 
 def main() -> int:
-    schema = json.loads((ROOT / "schemas" / "knowledge-candidate.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads(
+        (ROOT / "schemas" / "knowledge-candidate.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
     if schema["properties"]["kind"].get("const") != "processforge.knowledge_candidate":
         raise AssertionError("knowledge candidate schema kind mismatch")
     target = schema["properties"]["target"]
     if "$ref" not in target:
         raise AssertionError("knowledge candidate target must be an object reference")
     targets = set(schema["$defs"]["candidateDestination"]["properties"]["type"]["enum"])
-    if {"knowledge_package", "template_package", "process_definition", "platform_contract", "project_rule"} - targets:
+    if {
+        "knowledge_package",
+        "template_package",
+        "process_definition",
+        "platform_contract",
+        "project_rule",
+    } - targets:
         raise AssertionError("candidate target enum incomplete")
     with tempfile.TemporaryDirectory(prefix="pf-candidate-schema-") as raw:
         path = Path(raw) / "candidate.yaml"

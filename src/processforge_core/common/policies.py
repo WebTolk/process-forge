@@ -18,6 +18,7 @@ def policy_entries(policy: dict[str, Any], key: str) -> list[dict[str, Any]]:
             entries.append(item)
     return entries
 
+
 def policy_id_matches(identifier: str, entry: dict[str, Any]) -> bool:
     if str(entry.get("id", "")) == identifier:
         return True

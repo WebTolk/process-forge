@@ -24,7 +24,12 @@ def list_value(value: Any) -> list[str]:
             if isinstance(item, str):
                 output.append(item)
             elif isinstance(item, dict):
-                item_id = item.get("id") or item.get("package") or item.get("template") or item.get("capability")
+                item_id = (
+                    item.get("id")
+                    or item.get("package")
+                    or item.get("template")
+                    or item.get("capability")
+                )
                 if item_id:
                     output.append(str(item_id))
         return output

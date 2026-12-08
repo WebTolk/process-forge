@@ -56,7 +56,9 @@ def main() -> None:
             "--workplace",
             str(workplace),
         )
-        assert not any(process_id in active for process_id in DOMAIN_PROCESS_IDS), active
+        assert not any(process_id in active for process_id in DOMAIN_PROCESS_IDS), (
+            active
+        )
 
         registry_path = workplace / "registries" / "project-classifiers.yaml"
         registry = yaml.safe_load(registry_path.read_text(encoding="utf-8"))

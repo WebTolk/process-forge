@@ -46,11 +46,17 @@ def events(project: Path) -> list[Any]:
 
 
 def history_records(database: Path, kind: str, stream: str | None = None) -> list[Any]:
-    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
-        if not sql.execute("SELECT 1 FROM sqlite_schema WHERE name='history_records'").fetchone():
+    with closing(
+        sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
+    ) as sql:
+        if not sql.execute(
+            "SELECT 1 FROM sqlite_schema WHERE name='history_records'"
+        ).fetchone():
             return []
         rows = sql.execute(
-            "SELECT record FROM history_records WHERE kind=?" + (" AND stream=?" if stream is not None else "") + " ORDER BY seq",
+            "SELECT record FROM history_records WHERE kind=?"
+            + (" AND stream=?" if stream is not None else "")
+            + " ORDER BY seq",
             (kind, stream) if stream is not None else (kind,),
         )
         return [json.loads(row[0]) for row in rows]
@@ -60,7 +66,9 @@ def workplace_records(workplace: Path, kind: str) -> list[Any]:
     return history_records(workplace / "runtime/pf-runtime-host/registry.sqlite3", kind)
 
 
-def authoring_fingerprint(root: Path, database: Path, *, include_transactions: bool = True) -> dict[str, str]:
+def authoring_fingerprint(
+    root: Path, database: Path, *, include_transactions: bool = True
+) -> dict[str, str]:
     """Compare all durable rows, including WAL commits; exclude only permitted rollback evidence."""
     result = {}
     for path in sorted(root.rglob("*")):
@@ -73,9 +81,13 @@ def authoring_fingerprint(root: Path, database: Path, *, include_transactions: b
             result[key] = hashlib.sha256(path.read_bytes()).hexdigest()
             continue
         digest = hashlib.sha256()
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as sql:
+        with closing(
+            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as sql:
             sql.execute("BEGIN")
-            for name, kind, definition in sql.execute("SELECT name,type,sql FROM sqlite_schema ORDER BY name"):
+            for name, kind, definition in sql.execute(
+                "SELECT name,type,sql FROM sqlite_schema ORDER BY name"
+            ):
                 digest.update(repr((name, kind, definition)).encode())
                 if kind != "table":
                     continue
@@ -87,7 +99,7 @@ def authoring_fingerprint(root: Path, database: Path, *, include_transactions: b
                         predicate = " WHERE kind!='authoring_transaction'"
                     elif name == "sqlite_sequence":
                         predicate = " WHERE name!='history_records'"
-                quoted = '"' + name.replace('"','""') + '"'
+                quoted = '"' + name.replace('"', '""') + '"'
                 for row in sql.execute("SELECT * FROM " + quoted + predicate):
                     digest.update(repr(row).encode())
         result[key] = digest.hexdigest()

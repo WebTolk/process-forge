@@ -1242,18 +1242,22 @@ class RuntimeProcess:
                 from processforge_core.maintenance.contracts import MaintenanceError
 
                 try:
-                    append_operator_log(runtime.workplace_root, runtime.core, event, **fields)
+                    append_operator_log(
+                        runtime.workplace_root, runtime.core, event, **fields
+                    )
                 except (DatabaseError, MaintenanceError, ValueError, OSError):
                     # An unavailable audit store must not interrupt a rejection or resend an accepted request.
                     with runtime.state_lock:
                         runtime.state["health"] = "degraded"
-                        runtime.state["last_operator_log_error"] = "workplace_history_unavailable"
+                        runtime.state["last_operator_log_error"] = (
+                            "workplace_history_unavailable"
+                        )
 
             def log_message(self, fmt: str, *args: Any) -> None:
                 try:
                     with operation_lease():
                         self.record_request_log(
-                                                        "http.request",
+                            "http.request",
                             message=fmt % args,
                         )
                 except NativeControlError:
@@ -1283,7 +1287,7 @@ class RuntimeProcess:
                 try:
                     with operation_lease():
                         self.record_request_log(
-                                                        "auth.failed",
+                            "auth.failed",
                             path=self.path,
                         )
                 except NativeControlError:
@@ -1587,7 +1591,7 @@ class RuntimeProcess:
                     if isinstance(exc, PermissionError):
                         with operation_lease():
                             self.record_request_log(
-                                                                "request.forbidden",
+                                "request.forbidden",
                                 path=self.path,
                                 error=str(exc),
                             )
@@ -1595,7 +1599,7 @@ class RuntimeProcess:
                         return
                     with operation_lease():
                         self.record_request_log(
-                                                        "request.error",
+                            "request.error",
                             path=self.path,
                             error=str(exc),
                         )
@@ -2141,12 +2145,18 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
     try:
         with ledger.connection() as con:
             if con is None:
-                checks.append(core.check("WARN", "Agent Ledger awaits database initialization"))
+                checks.append(
+                    core.check("WARN", "Agent Ledger awaits database initialization")
+                )
             else:
                 ledger.next_position(con, "ledger", "")
-                checks.append(core.check("PASS", "Agent Ledger readable in workplace database"))
+                checks.append(
+                    core.check("PASS", "Agent Ledger readable in workplace database")
+                )
     except (DatabaseError, MaintenanceError, ValueError, OSError):
-        checks.append(core.check("FAIL", "Agent Ledger unavailable in workplace database"))
+        checks.append(
+            core.check("FAIL", "Agent Ledger unavailable in workplace database")
+        )
     payload = status_payload(workplace_root, core)
     checks.append(
         core.check(

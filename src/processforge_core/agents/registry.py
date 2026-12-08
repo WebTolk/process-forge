@@ -55,7 +55,9 @@ class AgentWorkplaceRegistry:
         self.ensure_agent_workplace_dirs(workplace_root)
         write_yaml_file(self.workplace_agent_registry_path(workplace_root), data)
 
-    def append_agent_ledger_event(self, workplace_root: Path, payload: dict[str, Any]) -> None:
+    def append_agent_ledger_event(
+        self, workplace_root: Path, payload: dict[str, Any]
+    ) -> None:
         self.ensure_agent_workplace_dirs(workplace_root)
         payload.setdefault("schema_version", 1)
         payload.setdefault("recorded_at", now_utc())

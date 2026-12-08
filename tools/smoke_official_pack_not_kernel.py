@@ -30,7 +30,9 @@ def ids_under(root: Path) -> set[str]:
 def main() -> None:
     core_ids = ids_under(ROOT / "processes" / "core")
     official_ids = ids_under(ROOT / "packs" / "official")
-    assert not core_ids.intersection(OFFICIAL_IDS), sorted(core_ids.intersection(OFFICIAL_IDS))
+    assert not core_ids.intersection(OFFICIAL_IDS), sorted(
+        core_ids.intersection(OFFICIAL_IDS)
+    )
     assert OFFICIAL_IDS.issubset(official_ids), sorted(OFFICIAL_IDS - official_ids)
     print("PASS: smoke_official_pack_not_kernel")
 

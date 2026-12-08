@@ -47,7 +47,9 @@ class Fixture(unittest.TestCase):
         return path
 
     def run_document(self, run_id="r1", **extra):
-        return self.document(f"runs/{run_id}/run.yaml", {"id": run_id, "status": "in_progress", **extra})
+        return self.document(
+            f"runs/{run_id}/run.yaml", {"id": run_id, "status": "in_progress", **extra}
+        )
 
 
 class CurrentWorkCharacterization(Fixture):
@@ -56,7 +58,15 @@ class CurrentWorkCharacterization(Fixture):
         self.assertNotIn("processforge_core._legacy_processforge", sys.modules)
 
     def test_missing_root(self):
-        self.assertEqual(self.service.summary(), {"governed": False, "active_runs": [], "active_work": [], "recommendation": "start_work"})
+        self.assertEqual(
+            self.service.summary(),
+            {
+                "governed": False,
+                "active_runs": [],
+                "active_work": [],
+                "recommendation": "start_work",
+            },
+        )
 
     def test_live_sorted_runs(self):
         self.run_document("z")
@@ -69,25 +79,37 @@ class CurrentWorkCharacterization(Fixture):
 
     def test_missing_assignment_fallback(self):
         self.run_document(tasks=[{"id": "t1", "status": "open"}], objective="from run")
-        row, = self.service.items()
-        self.assertEqual((row["assignment_id"], row["objective"], row["status"]), ("t1", "from run", "open"))
+        (row,) = self.service.items()
+        self.assertEqual(
+            (row["assignment_id"], row["objective"], row["status"]),
+            ("t1", "from run", "open"),
+        )
 
     def test_assignment_wins_and_same_run_compacted(self):
         self.run_document(tasks=[{"id": "t1"}, {"id": "t2"}], objective="from run")
         for task in ("t1", "t2"):
-            self.document(f"assignments/{task}.yaml", {"id": task, "status": "open", "objective": "from assignment"})
+            self.document(
+                f"assignments/{task}.yaml",
+                {"id": task, "status": "open", "objective": "from assignment"},
+            )
         summary = self.service.summary()
         self.assertEqual(len(summary["active_work"]), 2)
         self.assertEqual(len(summary["active_runs"]), 1)
         self.assertEqual(summary["active_work"][0]["objective"], "from assignment")
 
     def test_first_assignment_placeholder(self):
-        self.document("assignments/first-assignment.yaml", {"id": "first-assignment", "status": "open", "objective": "bootstrap"})
+        self.document(
+            "assignments/first-assignment.yaml",
+            {"id": "first-assignment", "status": "open", "objective": "bootstrap"},
+        )
         self.assertTrue(self.service.items()[0]["bootstrap_placeholder"])
         self.assertFalse(self.service.summary()["governed"])
 
     def test_objective_placeholder(self):
-        self.run_document(tasks=[{"id": "t1"}], objective="Verify ProcessForge project onboarding checks")
+        self.run_document(
+            tasks=[{"id": "t1"}],
+            objective="Verify ProcessForge project onboarding checks",
+        )
         self.assertEqual(self.service.active_items(), [])
 
     def test_objective_matching_and_history(self):
@@ -114,19 +136,28 @@ class CurrentWorkCharacterization(Fixture):
     def test_no_shared_cache_between_calls(self):
         path = self.run_document()
         self.assertTrue(self.service.summary()["governed"])
-        path.write_text(json.dumps({"id": "r1", "status": "completed"}), encoding="utf-8")
+        path.write_text(
+            json.dumps({"id": "r1", "status": "completed"}), encoding="utf-8"
+        )
         self.assertFalse(self.service.summary()["governed"])
 
     def test_existing_facade_parity(self):
         self.run_document()
         from processforge_core.composition import build_current_work_service
-        self.assertEqual(build_current_work_service(self.project, documents=self.documents).summary(), self.service.summary())
+
+        self.assertEqual(
+            build_current_work_service(
+                self.project, documents=self.documents
+            ).summary(),
+            self.service.summary(),
+        )
 
 
 class CompositionTests(Fixture):
     def setUp(self):
         super().setUp()
         from processforge_core.composition import build_current_work_service
+
         self.build = build_current_work_service
 
     def test_factory_has_no_io_and_injects_exact_port(self):
@@ -146,47 +177,69 @@ class CompositionTests(Fixture):
     def test_default_core_documents_are_live_and_preserve_parser_errors(self):
         service = self.build(self.project)
         path = self.run_document()
-        self.assertTrue(service.summary()['governed'])
-        path.write_text('key: [', encoding='utf-8')
-        self.assertIn('__yaml_error__', service.documents.load(path))
+        self.assertTrue(service.summary()["governed"])
+        path.write_text("key: [", encoding="utf-8")
+        self.assertIn("__yaml_error__", service.documents.load(path))
         path.unlink()
-        self.assertFalse(service.summary()['governed'])
+        self.assertFalse(service.summary()["governed"])
 
     def test_bootstrap_additive_method_and_fields(self):
         from processforge_core.bootstrap import RuntimeBootstrap
+
         module = ModuleType("fake_legacy")
+
         def denied(*args):
             raise AssertionError("Work reader must not call legacy Core")
+
         module.locate_flow_root = denied
         module.load_yaml_document = denied
-        runtime = RuntimeBootstrap(self.project, module, ModuleType("host"), ModuleType("service"))
-        self.assertEqual([f.name for f in fields(runtime)], ["repo_root", "core", "host", "service"])
-        self.assertEqual(runtime.current_work_service(self.project).summary(), self.service.summary())
+        runtime = RuntimeBootstrap(
+            self.project, module, ModuleType("host"), ModuleType("service")
+        )
+        self.assertEqual(
+            [f.name for f in fields(runtime)], ["repo_root", "core", "host", "service"]
+        )
+        self.assertEqual(
+            runtime.current_work_service(self.project).summary(), self.service.summary()
+        )
         self.assertIs(runtime.core, module)
         self.assertNotIn("processforge", sys.modules)
 
     def test_default_record_reader_owns_core_documents(self):
         from processforge_core.work.records import YamlWorkRecordReader
+
         reader = YamlWorkRecordReader(self.project)
-        self.assertEqual(reader.flow_root, self.project / '.pf')
+        self.assertEqual(reader.flow_root, self.project / ".pf")
         self.assertIsInstance(reader.documents, YamlDocumentReader)
-        self.assertNotIn('core', {f.name for f in fields(reader)})
+        self.assertNotIn("core", {f.name for f in fields(reader)})
 
     def test_installed_shaped_package_without_cli(self):
         self.run_document("copied")
         target = self.project / "installed" / "src" / "processforge_core"
-        shutil.copytree(ROOT / "src" / "processforge_core", target, ignore=shutil.ignore_patterns("__pycache__"))
-        script = "\n".join([
-            "import sys", f"sys.path.insert(0, {str(target.parent)!r})",
-            "from pathlib import Path",
-            "from processforge_core.composition import build_current_work_service",
-            f"service = build_current_work_service(Path({str(self.project)!r}))",
-            "assert service.summary()['governed']",
-            "assert service.summary()['active_work'][0]['run_id'] == 'copied'",
-            "assert 'processforge' not in sys.modules",
-            "assert 'pf_runtime.host' not in sys.modules",
-        ])
-        completed = subprocess.run([sys.executable, "-I", "-B", "-c", script], cwd=target.parent, capture_output=True, text=True)
+        shutil.copytree(
+            ROOT / "src" / "processforge_core",
+            target,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+        script = "\n".join(
+            [
+                "import sys",
+                f"sys.path.insert(0, {str(target.parent)!r})",
+                "from pathlib import Path",
+                "from processforge_core.composition import build_current_work_service",
+                f"service = build_current_work_service(Path({str(self.project)!r}))",
+                "assert service.summary()['governed']",
+                "assert service.summary()['active_work'][0]['run_id'] == 'copied'",
+                "assert 'processforge' not in sys.modules",
+                "assert 'pf_runtime.host' not in sys.modules",
+            ]
+        )
+        completed = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", script],
+            cwd=target.parent,
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(completed.returncode, 0, completed.stderr)
 
 

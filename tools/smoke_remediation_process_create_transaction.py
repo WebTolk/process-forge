@@ -41,7 +41,9 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
     from smoke_hook_sqlite_support import authoring_fingerprint
 
-    return authoring_fingerprint(root, root / ".pf/data/pf.sqlite3", include_transactions=include_transactions)
+    return authoring_fingerprint(
+        root, root / ".pf/data/pf.sqlite3", include_transactions=include_transactions
+    )
 
 
 def hash_difference(before: dict[str, str], after: dict[str, str]) -> dict[str, object]:
@@ -286,7 +288,11 @@ def main() -> int:
             finally:
                 processforge.AUTHORING_FAILURE_INJECTOR = None
             current = fingerprint(project, include_transactions=False)
-            phases.append(phase_evidence("rollback", rollback_baseline, current, rollback_baseline))
+            phases.append(
+                phase_evidence(
+                    "rollback", rollback_baseline, current, rollback_baseline
+                )
+            )
             if current != rollback_baseline:
                 failures.append(
                     "process-create rollback did not restore exact authoritative/audit state"

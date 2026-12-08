@@ -19,11 +19,17 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
-    result = run_processforge_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout)
+    result = run_processforge_command(
+        [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
+    )
     if result.timed_out:
-        raise AssertionError("timeout: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if result.returncode != expect:
-        raise AssertionError(f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
+        )
     return result
 
 
@@ -123,44 +129,174 @@ def main() -> int:
         workplace = root / "workplace"
         project = root / "project"
         project.mkdir()
-        (project / "README.md").write_text("# Director inspector boundary smoke\n", encoding="utf-8")
+        (project / "README.md").write_text(
+            "# Director inspector boundary smoke\n", encoding="utf-8"
+        )
 
         pf("workplace-init", "--workplace", str(workplace), "--apply")
-        pf("project-onboard", "--project-root", str(project), "--workplace", str(workplace), "--type", "generic-software-project", "--apply")
-        pf("agent-register", "--workplace", str(workplace), "--agent", "director-local", "--role", "agent-director")
-        pf("agent-register", "--workplace", str(workplace), "--agent", "worker-local", "--role", "worker")
-        pf("agent-checkin", "--workplace", str(workplace), "--agent", "director-local", "--session", "sess-director-001", "--role", "agent-director")
+        pf(
+            "project-onboard",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic-software-project",
+            "--apply",
+        )
+        pf(
+            "agent-register",
+            "--workplace",
+            str(workplace),
+            "--agent",
+            "director-local",
+            "--role",
+            "agent-director",
+        )
+        pf(
+            "agent-register",
+            "--workplace",
+            str(workplace),
+            "--agent",
+            "worker-local",
+            "--role",
+            "worker",
+        )
+        pf(
+            "agent-checkin",
+            "--workplace",
+            str(workplace),
+            "--agent",
+            "director-local",
+            "--session",
+            "sess-director-001",
+            "--role",
+            "agent-director",
+        )
 
         write_route(project)
-        pf("handoff-create", "--project-root", str(project), "--route", "feature-to-worker", "--from-run", "feature-run", "--id", "handoff-boundary", "--apply")
-        pf("agent-director-tick", "--workplace", str(workplace), "--project-root", str(project))
-        handoff = read_yaml(project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml")
+        pf(
+            "handoff-create",
+            "--project-root",
+            str(project),
+            "--route",
+            "feature-to-worker",
+            "--from-run",
+            "feature-run",
+            "--id",
+            "handoff-boundary",
+            "--apply",
+        )
+        pf(
+            "agent-director-tick",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+        )
+        handoff = read_yaml(
+            project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml"
+        )
         if handoff.get("status") != "waiting_for_agent":
-            raise AssertionError(f"director should leave handoff waiting without worker; got {handoff.get('status')}")
+            raise AssertionError(
+                f"director should leave handoff waiting without worker; got {handoff.get('status')}"
+            )
         if lease_files(workplace):
-            raise AssertionError("director should not grant a lease before a matching worker is checked in")
-        assert_no_agent_runs(project, "director created worker runtime files while only routing a handoff")
+            raise AssertionError(
+                "director should not grant a lease before a matching worker is checked in"
+            )
+        assert_no_agent_runs(
+            project,
+            "director created worker runtime files while only routing a handoff",
+        )
 
-        pf("agent-checkin", "--workplace", str(workplace), "--agent", "worker-local", "--session", "sess-worker-001", "--role", "worker")
-        pf("agent-director-tick", "--workplace", str(workplace), "--project-root", str(project))
-        handoff = read_yaml(project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml")
-        assigned = handoff.get("assigned_agent") if isinstance(handoff.get("assigned_agent"), dict) else {}
-        if handoff.get("status") != "ready" or assigned.get("agent_id") != "worker-local":
-            raise AssertionError("director did not assign the checked-in worker to the handoff")
+        pf(
+            "agent-checkin",
+            "--workplace",
+            str(workplace),
+            "--agent",
+            "worker-local",
+            "--session",
+            "sess-worker-001",
+            "--role",
+            "worker",
+        )
+        pf(
+            "agent-director-tick",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+        )
+        handoff = read_yaml(
+            project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml"
+        )
+        assigned = (
+            handoff.get("assigned_agent")
+            if isinstance(handoff.get("assigned_agent"), dict)
+            else {}
+        )
+        if (
+            handoff.get("status") != "ready"
+            or assigned.get("agent_id") != "worker-local"
+        ):
+            raise AssertionError(
+                "director did not assign the checked-in worker to the handoff"
+            )
         leases_before = [item.name for item in lease_files(workplace)]
         if leases_before != ["lease-handoff-boundary-worker-local.yaml"]:
             raise AssertionError(f"unexpected director lease set: {leases_before}")
         ledger_before_inspector = ledger_text(workplace)
-        assert_no_agent_runs(project, "director created worker runtime files after marking handoff ready")
+        assert_no_agent_runs(
+            project, "director created worker runtime files after marking handoff ready"
+        )
 
         plan = root / "inspector-plan.yaml"
         write_plan(plan)
-        pf("orchestrator-plan", "validate", "--project-root", str(project), "--plan", str(plan))
-        pf("orchestrator-plan", "apply", "--project-root", str(project), "--plan", str(plan), "--apply")
-        assert_no_agent_runs(project, "orchestrator plan apply should not start runtime workers with manual start_policy")
+        pf(
+            "orchestrator-plan",
+            "validate",
+            "--project-root",
+            str(project),
+            "--plan",
+            str(plan),
+        )
+        pf(
+            "orchestrator-plan",
+            "apply",
+            "--project-root",
+            str(project),
+            "--plan",
+            str(plan),
+            "--apply",
+        )
+        assert_no_agent_runs(
+            project,
+            "orchestrator plan apply should not start runtime workers with manual start_policy",
+        )
 
-        pf("execution-inspector-run", "--project-root", str(project), "--run", "inspector-run", "--interval", "0", "--max-ticks", "2", "--final-drain-timeout", "5", timeout=180)
-        runtime_root = project / ".pf" / "runtime" / "agent-runs" / "inspector-run" / "inspected-worker"
+        pf(
+            "execution-inspector-run",
+            "--project-root",
+            str(project),
+            "--run",
+            "inspector-run",
+            "--interval",
+            "0",
+            "--max-ticks",
+            "2",
+            "--final-drain-timeout",
+            "5",
+            timeout=180,
+        )
+        runtime_root = (
+            project
+            / ".pf"
+            / "runtime"
+            / "agent-runs"
+            / "inspector-run"
+            / "inspected-worker"
+        )
         command = read_json(runtime_root / "command.json")
         paths = command.get("paths", {})
         for name in ["status", "process", "heartbeat", "exit", "stdout", "stderr"]:
@@ -169,22 +305,34 @@ def main() -> int:
                 raise AssertionError(f"worker command does not declare {name} proof")
             proof = (project / relative).resolve()
             if not proof.is_relative_to(runtime_root.resolve()) or not proof.is_file():
-                raise AssertionError(f"execution inspector did not produce runtime proof: {name}")
+                raise AssertionError(
+                    f"execution inspector did not produce runtime proof: {name}"
+                )
         status = read_json(runtime_root / "status.json")
         if status.get("status") != "completed":
-            raise AssertionError(f"worker runtime should be completed, got {status.get('status')}")
-        assignment = read_yaml(project / ".pf" / "assignments" / "inspected-worker.yaml")
+            raise AssertionError(
+                f"worker runtime should be completed, got {status.get('status')}"
+            )
+        assignment = read_yaml(
+            project / ".pf" / "assignments" / "inspected-worker.yaml"
+        )
         if assignment.get("status") not in {"done", "completed"}:
-            raise AssertionError(f"execution inspector did not collect the completed task, got {assignment.get('status')}")
+            raise AssertionError(
+                f"execution inspector did not collect the completed task, got {assignment.get('status')}"
+            )
         if not (project / ".pf" / "artifacts" / "inspected-report.md").is_file():
             raise AssertionError("worker report was not collected as a required output")
 
         leases_after = [item.name for item in lease_files(workplace)]
         if leases_after != leases_before:
-            raise AssertionError(f"execution inspector changed workplace leases: before={leases_before} after={leases_after}")
+            raise AssertionError(
+                f"execution inspector changed workplace leases: before={leases_before} after={leases_after}"
+            )
         if ledger_text(workplace) != ledger_before_inspector:
             raise AssertionError("execution inspector wrote workplace ledger events")
-        handoff_after = read_yaml(project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml")
+        handoff_after = read_yaml(
+            project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml"
+        )
         if handoff_after != handoff:
             raise AssertionError("execution inspector changed handoff/director state")
 

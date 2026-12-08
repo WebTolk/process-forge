@@ -1,4 +1,5 @@
 """Independent TLS framing, environment and failure qualification for the broker."""
+
 from __future__ import annotations
 
 import argparse
@@ -34,7 +35,9 @@ def openssl_binary():
         candidate = Path(git).resolve().parents[1] / "usr/bin/openssl.exe"
         if candidate.is_file():
             return str(candidate)
-    raise AssertionError("Qualification requires OpenSSL executable (Git for Windows is supported)")
+    raise AssertionError(
+        "Qualification requires OpenSSL executable (Git for Windows is supported)"
+    )
 
 
 def run_checks():
@@ -42,27 +45,57 @@ def run_checks():
     with tempfile.TemporaryDirectory(prefix="pf-egress-tls-") as temporary:
         root = Path(temporary)
         key, certificate = root / "fixture-key.pem", root / "fixture-cert.pem"
-        result = subprocess.run([openssl_binary(), "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                                 "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
-                                 "-keyout", str(key), "-out", str(certificate)], capture_output=True, timeout=30)
+        result = subprocess.run(
+            [
+                openssl_binary(),
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-subj",
+                "/CN=localhost",
+                "-addext",
+                "subjectAltName=IP:127.0.0.1,DNS:localhost",
+                "-keyout",
+                str(key),
+                "-out",
+                str(certificate),
+            ],
+            capture_output=True,
+            timeout=30,
+        )
         assert result.returncode == 0, "synthetic TLS fixture creation failed"
         server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         server_context.load_cert_chain(certificate, key)
         # Test CA is scoped to this in-memory context. No OS certificate store edit.
         client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         client_context.load_verify_locations(cafile=certificate)
-        with patch.dict(os.environ, {"SSLKEYLOGFILE": str(root / "must-not-exist.keys"),
-                                     "SSL_CERT_FILE": str(root / "must-not-read.pem"),
-                                     "SSL_CERT_DIR": str(root / "must-not-read-dir")}):
+        with patch.dict(
+            os.environ,
+            {
+                "SSLKEYLOGFILE": str(root / "must-not-exist.keys"),
+                "SSL_CERT_FILE": str(root / "must-not-read.pem"),
+                "SSL_CERT_DIR": str(root / "must-not-read-dir"),
+            },
+        ):
             actual_context = windows_tls_context()
-            assert actual_context.keylog_filename is None and actual_context.verify_mode == ssl.CERT_REQUIRED
+            assert (
+                actual_context.keylog_filename is None
+                and actual_context.verify_mode == ssl.CERT_REQUIRED
+            )
             assert actual_context.check_hostname and actual_context.get_ca_certs()
             assert not (root / "must-not-exist.keys").exists()
         checks.append("A08 no ambient TLS keylog home or trust-file configuration")
         with recipient(tls=server_context) as (endpoint, capture):
             with fixture(endpoint) as f:
                 f.policy["recipient"]["transport"] = "https-json-v1"
-                with patch("processforge_core.egress.transport.windows_tls_context", return_value=client_context):
+                with patch(
+                    "processforge_core.egress.transport.windows_tls_context",
+                    return_value=client_context,
+                ):
                     s = f.session()
                 view = s.prepare_view()
                 s.dispatch(view, s.authorize(view))
@@ -75,18 +108,38 @@ def run_checks():
                 view = s.prepare_view()
                 denied(lambda: s.dispatch(view, s.authorize(view)), "delivery_unknown")
                 assert not capture
-                checks.append("A26 untrusted TLS certificate sends no application bytes")
+                checks.append(
+                    "A26 untrusted TLS certificate sends no application bytes"
+                )
 
     with recipient() as (proxy, proxy_capture), recipient() as (endpoint, capture):
-        with fixture(endpoint) as f, patch.dict(os.environ, {"HTTP_PROXY": proxy, "HTTPS_PROXY": proxy,
-                                                           "ALL_PROXY": proxy, "NO_PROXY": ""}):
+        with (
+            fixture(endpoint) as f,
+            patch.dict(
+                os.environ,
+                {
+                    "HTTP_PROXY": proxy,
+                    "HTTPS_PROXY": proxy,
+                    "ALL_PROXY": proxy,
+                    "NO_PROXY": "",
+                },
+            ),
+        ):
             s = f.session()
             s.run()
             assert len(capture) == 1 and not proxy_capture
             checks.append("A08 no ambient proxy or extra network recipient")
 
-    for failure in ("redirect", "chunked", "oversize", "duplicate-length", "unknown-field", "range"):
+    for failure in (
+        "redirect",
+        "chunked",
+        "oversize",
+        "duplicate-length",
+        "unknown-field",
+        "range",
+    ):
         captured = []
+
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 captured.append(self.rfile.read(int(self.headers["Content-Length"])))
@@ -96,10 +149,17 @@ def run_checks():
                     self.send_header("Location", "http://127.0.0.1:1/forbidden")
                 if failure == "chunked":
                     self.send_header("Transfer-Encoding", "chunked")
-                body = encoded({"op": "finish", "extra": "must-not-pass"} if failure == "unknown-field"
-                               else {"op": "read", "handle": "0" * 32, "offset": 0, "length": 1} if failure == "range"
-                               else {"op": "finish"})
-                self.send_header("Content-Length", str(1048577 if failure == "oversize" else len(body)))
+                body = encoded(
+                    {"op": "finish", "extra": "must-not-pass"}
+                    if failure == "unknown-field"
+                    else {"op": "read", "handle": "0" * 32, "offset": 0, "length": 1}
+                    if failure == "range"
+                    else {"op": "finish"}
+                )
+                self.send_header(
+                    "Content-Length",
+                    str(1048577 if failure == "oversize" else len(body)),
+                )
                 if failure == "duplicate-length":
                     self.send_header("Content-Length", "1")
                 self.end_headers()
@@ -107,20 +167,28 @@ def run_checks():
                     self.wfile.write(body)
                 except OSError:
                     pass
+
             def log_message(self, *args):
                 pass
+
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             with fixture(f"http://127.0.0.1:{server.server_port}/broker") as f:
-                denied(lambda: f.session().run(), "delivery_unknown", "egress_contract_invalid")
+                denied(
+                    lambda: f.session().run(),
+                    "delivery_unknown",
+                    "egress_contract_invalid",
+                )
                 assert len(captured) == 1
         finally:
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
-    checks.append("A15 A26 redirects streaming oversized duplicate and range responses refused")
+    checks.append(
+        "A15 A26 redirects streaming oversized duplicate and range responses refused"
+    )
 
     with recipient() as (endpoint, capture):
         with fixture(endpoint) as f:
@@ -132,6 +200,7 @@ def run_checks():
             tokens = [s.authorize(first), s.authorize(second)]
             barrier = threading.Barrier(2)
             outcomes = []
+
             def dispatch(view, token):
                 barrier.wait()
                 try:
@@ -139,7 +208,11 @@ def run_checks():
                     outcomes.append("sent")
                 except EgressError as exc:
                     outcomes.append(exc.code)
-            threads = [threading.Thread(target=dispatch, args=pair) for pair in zip((first, second), tokens)]
+
+            threads = [
+                threading.Thread(target=dispatch, args=pair)
+                for pair in zip((first, second), tokens)
+            ]
             for thread in threads:
                 thread.start()
             for thread in threads:
@@ -148,7 +221,9 @@ def run_checks():
             assert outcomes.count("sent") == 1 and len(capture) == 2, outcomes
             assert set(outcomes) <= {"sent", "egress_busy", "attempt_budget_exceeded"}
             assert f.store.inspect(s.key)["disclosures"] == 2
-            checks.append("A15 concurrent reservations never exceed persistent attempt budget")
+            checks.append(
+                "A15 concurrent reservations never exceed persistent attempt budget"
+            )
 
         with fixture(endpoint) as f:
             s = f.session()
@@ -160,9 +235,18 @@ def run_checks():
 
         with fixture(endpoint) as f:
             s = f.session()
-            s.tools["text-stats"] = TrustedTool(("text",), "pure", "public", "none", True,
-                                                lambda args, credential=None: {"changed": True})
-            denied(lambda: s.invoke_tool("text-stats", {"text": "Public"}), "tool_qualification_required")
+            s.tools["text-stats"] = TrustedTool(
+                ("text",),
+                "pure",
+                "public",
+                "none",
+                True,
+                lambda args, credential=None: {"changed": True},
+            )
+            denied(
+                lambda: s.invoke_tool("text-stats", {"text": "Public"}),
+                "tool_qualification_required",
+            )
             checks.append("A26 trusted tool code drift invalidates session")
 
     return {"status": "passed", "checks": len(checks), "cases": checks}
@@ -173,4 +257,8 @@ if __name__ == "__main__":
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
     result = run_checks()
-    print(json.dumps(result) if args.json else "PASS " + str(result["checks"]) + " transport checks")
+    print(
+        json.dumps(result)
+        if args.json
+        else "PASS " + str(result["checks"]) + " transport checks"
+    )

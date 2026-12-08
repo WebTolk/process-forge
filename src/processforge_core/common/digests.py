@@ -1,4 +1,5 @@
 """Existing raw-byte file digests shared by concrete Core readers."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

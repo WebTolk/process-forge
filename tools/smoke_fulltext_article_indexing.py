@@ -51,7 +51,10 @@ def main() -> int:
         if after.get("search_status") != "fresh" or len(results) != 1:
             raise AssertionError(after)
         result = results[0]
-        if result.get("resource_id") != "fixture.article.resource" or result.get("canonical_path") != "garage-stability.md":
+        if (
+            result.get("resource_id") != "fixture.article.resource"
+            or result.get("canonical_path") != "garage-stability.md"
+        ):
             raise AssertionError(after)
     print("PASS: fulltext article fixture is indexed and searchable")
     return 0

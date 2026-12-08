@@ -16,7 +16,10 @@ def _load_api() -> tuple[Any, Any]:
     user = ctypes.WinDLL("user32", use_last_error=True)
     kernel.GetConsoleWindow.argtypes = []
     kernel.GetConsoleWindow.restype = wintypes.HWND
-    kernel.GetConsoleProcessList.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD]
+    kernel.GetConsoleProcessList.argtypes = [
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.DWORD,
+    ]
     kernel.GetConsoleProcessList.restype = wintypes.DWORD
     user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user.GetClassNameW.restype = ctypes.c_int
@@ -62,7 +65,10 @@ def minimize_console() -> str:
         return "unsupported"
     if any(os.environ.get(name) for name in ("WT_SESSION", "WT_PROFILE_ID")):
         return "unsupported"
-    if any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY")):
+    if any(
+        os.environ.get(name)
+        for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY")
+    ):
         return "unavailable"
     try:
         if sys.stdout is None or not sys.stdout.isatty():

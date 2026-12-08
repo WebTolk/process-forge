@@ -4,8 +4,20 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTIVE_ROOTS = ["docs", "examples", "packages", "templates", "schemas", "processes", "prompts"]
-ALLOW = {"docs/concepts/process-directory-layout.md", "docs/ru/concepts/process-directory-layout.md", "tools/smoke_no_removed_process_refs.py"}
+ACTIVE_ROOTS = [
+    "docs",
+    "examples",
+    "packages",
+    "templates",
+    "schemas",
+    "processes",
+    "prompts",
+]
+ALLOW = {
+    "docs/concepts/process-directory-layout.md",
+    "docs/ru/concepts/process-directory-layout.md",
+    "tools/smoke_no_removed_process_refs.py",
+}
 
 
 def iter_files() -> list[Path]:
@@ -15,7 +27,15 @@ def iter_files() -> list[Path]:
         if path.is_file():
             files.append(path)
         elif path.is_dir():
-            files.extend(sorted(child for child in path.rglob("*") if child.is_file() and child.suffix.lower() in {".md", ".yaml", ".yml", ".json", ".txt"}))
+            files.extend(
+                sorted(
+                    child
+                    for child in path.rglob("*")
+                    if child.is_file()
+                    and child.suffix.lower()
+                    in {".md", ".yaml", ".yml", ".json", ".txt"}
+                )
+            )
     return files
 
 

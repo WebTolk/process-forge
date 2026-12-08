@@ -10,12 +10,24 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 
-def write_project(project: Path, *, project_type: str = "software-project", detected_platforms: list[str] | None = None) -> Path:
+def write_project(
+    project: Path,
+    *,
+    project_type: str = "software-project",
+    detected_platforms: list[str] | None = None,
+) -> Path:
     flow = project / ".pf"
     flow.mkdir(parents=True, exist_ok=True)
     detected = ""
     if detected_platforms:
-        detected = "\n".join(["detected:", "  platforms:", *[f"    - {item}" for item in detected_platforms], ""])
+        detected = "\n".join(
+            [
+                "detected:",
+                "  platforms:",
+                *[f"    - {item}" for item in detected_platforms],
+                "",
+            ]
+        )
     (flow / "process-forge.yaml").write_text(
         f"""schema_version: 1
 project:
@@ -33,7 +45,9 @@ process_forge:
 
 def write_workplace(workplace: Path) -> Path:
     (workplace / "registries").mkdir(parents=True, exist_ok=True)
-    (workplace / "platform-contracts" / "platform.example").mkdir(parents=True, exist_ok=True)
+    (workplace / "platform-contracts" / "platform.example").mkdir(
+        parents=True, exist_ok=True
+    )
     (workplace / "workplace.yaml").write_text(
         """schema_version: 1
 registries:
@@ -54,9 +68,15 @@ platforms:
 """,
         encoding="utf-8",
     )
-    (workplace / "registries" / "knowledge-roots.yaml").write_text("schema_version: 1\nknowledge_roots: []\n", encoding="utf-8")
-    (workplace / "registries" / "package-roots.yaml").write_text("schema_version: 1\npackage_roots: []\n", encoding="utf-8")
-    (workplace / "platform-contracts" / "platform.example" / "platform-contract.yaml").write_text(
+    (workplace / "registries" / "knowledge-roots.yaml").write_text(
+        "schema_version: 1\nknowledge_roots: []\n", encoding="utf-8"
+    )
+    (workplace / "registries" / "package-roots.yaml").write_text(
+        "schema_version: 1\npackage_roots: []\n", encoding="utf-8"
+    )
+    (
+        workplace / "platform-contracts" / "platform.example" / "platform-contract.yaml"
+    ).write_text(
         """schema_version: 1
 id: platform.example
 title: Example
@@ -87,6 +107,10 @@ def write_pf_distribution(root: Path) -> Path:
     (root / "processes" / "core").mkdir(parents=True, exist_ok=True)
     (root / "bin" / "pf.py").write_text("# smoke\n", encoding="utf-8")
     (root / "tools" / "processforge.py").write_text("# smoke\n", encoding="utf-8")
-    (root / "schemas" / "process-definition.schema.json").write_text("{}\n", encoding="utf-8")
-    (root / "processes" / "core" / "software-feature-development.yaml").write_text("id: software-feature-development\n", encoding="utf-8")
+    (root / "schemas" / "process-definition.schema.json").write_text(
+        "{}\n", encoding="utf-8"
+    )
+    (root / "processes" / "core" / "software-feature-development.yaml").write_text(
+        "id: software-feature-development\n", encoding="utf-8"
+    )
     return root

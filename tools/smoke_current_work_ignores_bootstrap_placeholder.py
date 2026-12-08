@@ -20,7 +20,16 @@ def main() -> int:
         workplace = root / "workplace"
         project = root / "project"
         cli("workplace-init", "--workplace", str(workplace), "--apply")
-        cli("project-onboard", "--project-root", str(project), "--workplace", str(workplace), "--type", "generic", "--apply")
+        cli(
+            "project-onboard",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic",
+            "--apply",
+        )
         summary = CurrentWorkService(project).summary()
         if summary.get("governed") or summary.get("active_work"):
             raise AssertionError(summary)

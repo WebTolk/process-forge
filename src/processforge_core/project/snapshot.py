@@ -1,4 +1,5 @@
 """Concrete live project snapshot reads, separate from lifecycle authority."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,14 +20,21 @@ class ProjectSnapshotReadService:
     project_root: Path
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),
-        kw_only=True, repr=False, compare=False,
+        kw_only=True,
+        repr=False,
+        compare=False,
     )
     digests: FileDigestReader = field(
-        default_factory=FileDigestReader, kw_only=True, repr=False, compare=False,
+        default_factory=FileDigestReader,
+        kw_only=True,
+        repr=False,
+        compare=False,
     )
 
     def snapshot_path(self) -> Path:
-        path, _markdown = ContextContractInputs().project_context_snapshot_paths(self.project_root)
+        path, _markdown = ContextContractInputs().project_context_snapshot_paths(
+            self.project_root
+        )
         return path
 
     def load(self, path: Path | None = None) -> dict[str, Any]:
@@ -37,7 +45,9 @@ class ProjectSnapshotReadService:
 
 
 def load_snapshot(
-    project_root: Path, *, snapshots: ProjectSnapshotReadPort | None = None,
+    project_root: Path,
+    *,
+    snapshots: ProjectSnapshotReadPort | None = None,
 ) -> dict[str, Any]:
     if snapshots is None:
         from ..composition import build_project_context_snapshot_read_service

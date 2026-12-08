@@ -55,8 +55,19 @@ class ProjectMetadataTests(unittest.TestCase):
                     self.assertEqual(reader.project_id(), expected)
                     self.assertEqual(inputs.project_id(root), expected)
             from processforge_core.common.ids import safe_id
+
             fallback = safe_id(root.name, "project")
-            for text in ("", "null\n", "[]\n", "project: []\n", "project: null\n", "project:\n  id: 0\n", "project:\n  id: false\n", "project:\n  id: ''\n", "project: [broken\n"):
+            for text in (
+                "",
+                "null\n",
+                "[]\n",
+                "project: []\n",
+                "project: null\n",
+                "project:\n  id: 0\n",
+                "project:\n  id: false\n",
+                "project:\n  id: ''\n",
+                "project: [broken\n",
+            ):
                 with self.subTest(text=text):
                     manifest.write_text(text, encoding="utf-8")
                     self.assertEqual(reader.project_id(), fallback)
@@ -71,12 +82,16 @@ class ProjectMetadataTests(unittest.TestCase):
             manifest = root / ".pf" / "process-forge.yaml"
             manifest.parent.mkdir()
             reader = ProjectMetadataReader(root)
-            manifest.write_text("project:\n  id: first\nunknown: preserved\n", encoding="utf-8")
+            manifest.write_text(
+                "project:\n  id: first\nunknown: preserved\n", encoding="utf-8"
+            )
             stat = manifest.stat()
             data = reader.manifest()
             data["project"]["id"] = "caller mutation"
             self.assertEqual(reader.project_id(), "first")
-            manifest.write_text("project:\n  id: other\nunknown: preserved\n", encoding="utf-8")
+            manifest.write_text(
+                "project:\n  id: other\nunknown: preserved\n", encoding="utf-8"
+            )
             os.utime(manifest, ns=(stat.st_atime_ns, stat.st_mtime_ns))
             self.assertEqual(manifest.stat().st_size, stat.st_size)
             self.assertEqual(reader.project_id(), "other")
@@ -86,7 +101,10 @@ class ProjectMetadataTests(unittest.TestCase):
             manifest.write_text("project:\n  id: third\n", encoding="utf-8")
             self.assertEqual(reader.project_id(), "third")
             self.assertEqual(reader.flow_root(prefer_pf=False), root / ".pf")
-            self.assertEqual(ContextContractInputs().locate_flow_root(root, prefer_pf=False), root / ".pf")
+            self.assertEqual(
+                ContextContractInputs().locate_flow_root(root, prefer_pf=False),
+                root / ".pf",
+            )
 
     def test_borrowed_document_reader_and_io_failure(self) -> None:
         class Documents:
@@ -123,10 +141,24 @@ class ProjectMetadataTests(unittest.TestCase):
         root, workplace = Path("uncreated-project"), Path("workplace")
         documents = Documents()
         metadata = FalseyMetadata(root, documents)
-        with patch.object(Path, "is_file", side_effect=AssertionError("constructor filesystem I/O")), \
-             patch.object(Path, "read_text", side_effect=AssertionError("constructor document I/O")):
-            default = build_project_context_service(root, workplace, MetadataRejectingCore())
-            borrowed = build_project_context_service(root, workplace, MetadataRejectingCore(), metadata=metadata)
+        with (
+            patch.object(
+                Path,
+                "is_file",
+                side_effect=AssertionError("constructor filesystem I/O"),
+            ),
+            patch.object(
+                Path,
+                "read_text",
+                side_effect=AssertionError("constructor document I/O"),
+            ),
+        ):
+            default = build_project_context_service(
+                root, workplace, MetadataRejectingCore()
+            )
+            borrowed = build_project_context_service(
+                root, workplace, MetadataRejectingCore(), metadata=metadata
+            )
         self.assertIsInstance(default.metadata, ProjectMetadataReader)
         self.assertIs(borrowed.metadata, metadata)
         self.assertIs(borrowed.metadata.documents, documents)
@@ -152,8 +184,14 @@ class ProjectMetadataTests(unittest.TestCase):
             paths = [root / ".pf/process-forge.yaml" for root in roots]
             for path, identity in zip(paths, ("first", "bravo")):
                 path.parent.mkdir(parents=True)
-                path.write_text(f"project:\n  id: {identity}\nunknown: [retained]\n", encoding="utf-8")
-            first, second = [build_project_context_service(root, Path("w"), MetadataRejectingCore()) for root in roots]
+                path.write_text(
+                    f"project:\n  id: {identity}\nunknown: [retained]\n",
+                    encoding="utf-8",
+                )
+            first, second = [
+                build_project_context_service(root, Path("w"), MetadataRejectingCore())
+                for root in roots
+            ]
             self.assertIsNot(first.metadata, second.metadata)
             stat = paths[0].stat()
             with request_scope.request_scope() as initial:
@@ -162,9 +200,14 @@ class ProjectMetadataTests(unittest.TestCase):
                 document["unknown"].append("caller mutation")
                 self.assertEqual(first.project_id(), "first")
                 self.assertEqual(second.project_id(), "bravo")
-                paths[0].write_text("project:\n  id: other\nunknown: [retained]\n", encoding="utf-8")
+                paths[0].write_text(
+                    "project:\n  id: other\nunknown: [retained]\n", encoding="utf-8"
+                )
                 os.utime(paths[0], ns=(stat.st_atime_ns, stat.st_mtime_ns))
-                self.assertEqual((paths[0].stat().st_size, paths[0].stat().st_mtime_ns), (stat.st_size, stat.st_mtime_ns))
+                self.assertEqual(
+                    (paths[0].stat().st_size, paths[0].stat().st_mtime_ns),
+                    (stat.st_size, stat.st_mtime_ns),
+                )
                 self.assertEqual(first.project_id(), "other")
                 self.assertEqual(first.metadata.manifest()["unknown"], ["retained"])
                 self.assertEqual(second.project_id(), "bravo")
@@ -177,7 +220,9 @@ class ProjectMetadataTests(unittest.TestCase):
             paths[0].unlink()
             self.assertEqual(first.metadata.manifest(), {})
             self.assertEqual(first.project_id(), safe_id(roots[0].name, "project"))
-            paths[0].write_text("project:\n  id: third\nunknown: restored\n", encoding="utf-8")
+            paths[0].write_text(
+                "project:\n  id: third\nunknown: restored\n", encoding="utf-8"
+            )
             self.assertEqual(first.project_id(), "third")
             self.assertEqual(first.metadata.manifest()["unknown"], "restored")
             paths[0].write_text("project: [broken\n", encoding="utf-8")
@@ -185,7 +230,9 @@ class ProjectMetadataTests(unittest.TestCase):
             self.assertEqual(first.project_id(), safe_id(roots[0].name, "project"))
             self.assertEqual(second.project_id(), "bravo")
             paths[0].write_text("project:\n  id: third\n", encoding="utf-8")
-            with patch.object(Path, "read_text", side_effect=OSError("retained metadata I/O failure")):
+            with patch.object(
+                Path, "read_text", side_effect=OSError("retained metadata I/O failure")
+            ):
                 with self.assertRaisesRegex(OSError, "retained metadata I/O failure"):
                     first.project_id()
                 with self.assertRaisesRegex(OSError, "retained metadata I/O failure"):
@@ -199,14 +246,26 @@ class ProjectMetadataTests(unittest.TestCase):
             root = Path(temp)
             manifest = root / ".pf/process-forge.yaml"
             manifest.parent.mkdir()
-            manifest.write_text("project:\n  id: first\nunknown: retained\n", encoding="utf-8")
+            manifest.write_text(
+                "project:\n  id: first\nunknown: retained\n", encoding="utf-8"
+            )
             original_load = YamlDocumentReader.load
             for broken in (False, True):
-                for failure in ("", "check", "snapshot", "manifest-1", "readiness", "manifest-2"):
+                for failure in (
+                    "",
+                    "check",
+                    "snapshot",
+                    "manifest-1",
+                    "readiness",
+                    "manifest-2",
+                ):
                     with self.subTest(broken=broken, failure=failure):
                         events = []
                         reads = []
-                        manifest.write_text("project:\n  id: first\nunknown: retained\n", encoding="utf-8")
+                        manifest.write_text(
+                            "project:\n  id: first\nunknown: retained\n",
+                            encoding="utf-8",
+                        )
 
                         def load(documents, path):
                             events.append("manifest")
@@ -219,7 +278,10 @@ class ProjectMetadataTests(unittest.TestCase):
                             events.append("check")
                             if failure == "check":
                                 raise ValueError(failure)
-                            return {"broken": broken, "status": "broken" if broken else "fresh"}
+                            return {
+                                "broken": broken,
+                                "status": "broken" if broken else "fresh",
+                            }
 
                         class Snapshots:
                             def load(self):
@@ -231,11 +293,16 @@ class ProjectMetadataTests(unittest.TestCase):
                         def readiness(*, snapshot, check):
                             events.append("readiness")
                             self.assertIsNotNone(request_scope._CURRENT.get())
-                            self.assertEqual(snapshot, {} if broken else {"unknown": ["kept"]})
+                            self.assertEqual(
+                                snapshot, {} if broken else {"unknown": ["kept"]}
+                            )
                             if failure == "readiness":
                                 raise ValueError(failure)
                             # Change between reads affects identity; process keeps read 1.
-                            manifest.write_text("project:\n  id: other\nunknown: retained\n", encoding="utf-8")
+                            manifest.write_text(
+                                "project:\n  id: other\nunknown: retained\n",
+                                encoding="utf-8",
+                            )
                             return {"status": "ready"}
 
                         def mode(*, snapshot, session_id):
@@ -268,35 +335,68 @@ class ProjectMetadataTests(unittest.TestCase):
 
                         def readers():
                             events.append("readers")
-                            return ProjectContextReaders(mode=mode, process_summary=process,
-                                derived_reports=reports, boundary=boundary)
+                            return ProjectContextReaders(
+                                mode=mode,
+                                process_summary=process,
+                                derived_reports=reports,
+                                boundary=boundary,
+                            )
 
-                        service = build_project_context_service(root, Path("w"), MetadataRejectingCore())
-                        service = replace(service, snapshots=Snapshots(), context_check=check,
-                            context_readers=readers, resource_readiness=readiness, work_summary=work,
-                            resource_selection=selection, diagnostics=diagnostics)
+                        service = build_project_context_service(
+                            root, Path("w"), MetadataRejectingCore()
+                        )
+                        service = replace(
+                            service,
+                            snapshots=Snapshots(),
+                            context_check=check,
+                            context_readers=readers,
+                            resource_readiness=readiness,
+                            work_summary=work,
+                            resource_selection=selection,
+                            diagnostics=diagnostics,
+                        )
                         expected = ["readers", "check"]
                         if not broken:
                             expected.append("snapshot")
-                        expected += ["manifest", "readiness", "mode", "work", "manifest", "process",
-                                     "selection", "reports", "diagnostics", "boundary"]
+                        expected += [
+                            "manifest",
+                            "readiness",
+                            "mode",
+                            "work",
+                            "manifest",
+                            "process",
+                            "selection",
+                            "reports",
+                            "diagnostics",
+                            "boundary",
+                        ]
                         failing = failure and not (broken and failure == "snapshot")
                         if failing:
-                            marker = "manifest" if failure.startswith("manifest-") else failure
+                            marker = (
+                                "manifest"
+                                if failure.startswith("manifest-")
+                                else failure
+                            )
                             offset = expected.index(marker)
                             if failure == "manifest-2":
                                 offset = expected.index(marker, offset + 1)
-                            expected = expected[:offset + 1]
+                            expected = expected[: offset + 1]
                         with patch.object(YamlDocumentReader, "load", new=load):
                             if failing:
-                                error = OSError if failure.startswith("manifest-") else ValueError
+                                error = (
+                                    OSError
+                                    if failure.startswith("manifest-")
+                                    else ValueError
+                                )
                                 with self.assertRaisesRegex(error, failure):
                                     service.context(session_id="s")
                             else:
                                 payload = service.context(session_id="s")
                                 self.assertEqual(payload["project"]["id"], "other")
-                                self.assertEqual(payload["process"]["manifest"],
-                                    {"project": {"id": "first"}, "unknown": "retained"})
+                                self.assertEqual(
+                                    payload["process"]["manifest"],
+                                    {"project": {"id": "first"}, "unknown": "retained"},
+                                )
                         self.assertEqual(events, expected)
                         self.assertEqual(reads, [manifest] * expected.count("manifest"))
                         self.assertIsNone(request_scope._CURRENT.get())
@@ -304,11 +404,17 @@ class ProjectMetadataTests(unittest.TestCase):
     def test_copied_core_default_without_monolith(self) -> None:
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
             directory = Path(temp)
-            shutil.copytree(ROOT / "src" / "processforge_core", directory / "processforge_core", ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(
+                ROOT / "src" / "processforge_core",
+                directory / "processforge_core",
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
             project = directory / "project"
             manifest = project / ".pf" / "process-forge.yaml"
             manifest.parent.mkdir(parents=True)
-            manifest.write_text("project:\n  id: copied-core\nunknown: [retained]\n", encoding="utf-8")
+            manifest.write_text(
+                "project:\n  id: copied-core\nunknown: [retained]\n", encoding="utf-8"
+            )
             code = """import sys
 from pathlib import Path
 import os
@@ -376,7 +482,13 @@ assert not any(name.startswith('pf_runtime') for name in sys.modules)
 assert not any(name.startswith('processforge_core.interfaces') for name in sys.modules)
 print('COPIED_CORE_METADATA_PASS')
 """
-            result = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(directory)], capture_output=True, text=True, encoding="utf-8", timeout=30)
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c", code, str(directory)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=30,
+            )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("COPIED_CORE_METADATA_PASS", result.stdout)
 

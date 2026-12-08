@@ -40,8 +40,16 @@ capability_waivers:
     reason: runtime access verified; registry provider declaration is pending
     evidence: .pf/artifacts/delivery-report.md"""
 
-    def resource_status(self, project_root: Path, kind: str, resource_id: str) -> tuple[str, str]:
-        report = ProjectMetadataReader(project_root).flow_root() / "reviews" / "parity" / "resources" / f"{safe_id(kind + '-' + resource_id, 'resource')}.md"
+    def resource_status(
+        self, project_root: Path, kind: str, resource_id: str
+    ) -> tuple[str, str]:
+        report = (
+            ProjectMetadataReader(project_root).flow_root()
+            / "reviews"
+            / "parity"
+            / "resources"
+            / f"{safe_id(kind + '-' + resource_id, 'resource')}.md"
+        )
         if not report.is_file():
             return "SKIP", ""
         text = report.read_text(encoding="utf-8", errors="replace")

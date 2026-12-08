@@ -13,21 +13,50 @@ def main() -> int:
         workplace = root / "workplace"
         project = root / "project"
         cli("workplace-init", "--workplace", str(workplace), "--apply")
-        cli("project-onboard", "--project-root", str(project), "--workplace", str(workplace), "--type", "generic", "--apply")
-        payload = call_mcp(workplace, "pf.work.start", {"project_root": str(project), "objective": "Resolve stage automatically"})
-        if payload.get("stage") != "run-intake" or payload.get("stage_selection") != "process_initial_stage":
+        cli(
+            "project-onboard",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic",
+            "--apply",
+        )
+        payload = call_mcp(
+            workplace,
+            "pf.work.start",
+            {"project_root": str(project), "objective": "Resolve stage automatically"},
+        )
+        if (
+            payload.get("stage") != "run-intake"
+            or payload.get("stage_selection") != "process_initial_stage"
+        ):
             raise AssertionError(payload)
         try:
-            call_mcp(workplace, "pf.work.start", {"project_root": str(project), "objective": "Invalid stage path", "preferred_stage": "not-a-stage"})
+            call_mcp(
+                workplace,
+                "pf.work.start",
+                {
+                    "project_root": str(project),
+                    "objective": "Invalid stage path",
+                    "preferred_stage": "not-a-stage",
+                },
+            )
         except AssertionError as exc:
             response = exc.args[0]
-            if not isinstance(response, dict) or response.get("error", {}).get("code") != -32602:
+            if (
+                not isinstance(response, dict)
+                or response.get("error", {}).get("code") != -32602
+            ):
                 raise
             if "result" in response:
                 raise
         else:
             raise AssertionError("public pf.work.start accepted preferred_stage")
-    print("PASS: pf.work.start selects process stages and rejects caller-selected stages")
+    print(
+        "PASS: pf.work.start selects process stages and rejects caller-selected stages"
+    )
     return 0
 
 

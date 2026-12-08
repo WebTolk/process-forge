@@ -29,8 +29,12 @@ def run(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
     if result.returncode != expected:
         raise AssertionError(
             f"command returned {result.returncode}, expected {expected}: {' '.join(args)}\n"
-            + "stdout:" + "\n" + result.stdout
-            + "stderr:" + "\n" + result.stderr
+            + "stdout:"
+            + "\n"
+            + result.stdout
+            + "stderr:"
+            + "\n"
+            + result.stderr
         )
     return result
 
@@ -168,7 +172,9 @@ def main() -> int:
             "audit",
         )
         assert not snapshot.exists(), "platform doctor must not write a stack snapshot"
-        assert sha256(registry_path) == before_registry, "platform doctor mutated registry"
+        assert sha256(registry_path) == before_registry, (
+            "platform doctor mutated registry"
+        )
         assert bytes_if_exists(workplace_events) == events_before
 
     print("PASS: generator/schema alignment regression smoke completed.")

@@ -209,7 +209,10 @@ def prepare_consumer(base: Path, env: dict[str, str]) -> Path:
     from smoke_hook_sqlite_support import event_path, history_records
 
     records = history_records(event_path(project), "chat", "release-gate")
-    if len(records) != 1 or records[0]["message"]["content"] != "Release consumer validation":
+    if (
+        len(records) != 1
+        or records[0]["message"]["content"] != "Release consumer validation"
+    ):
         raise RuntimeError("consumer chat/event fixture was not populated")
     return project
 

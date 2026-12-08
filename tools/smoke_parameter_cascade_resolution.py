@@ -6,7 +6,15 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from specialization_smoke_helpers import read_yaml, require_ok, run_pf, write_project, write_specialization, write_workspace, write_yaml
+from specialization_smoke_helpers import (
+    read_yaml,
+    require_ok,
+    run_pf,
+    write_project,
+    write_specialization,
+    write_workspace,
+    write_yaml,
+)
 
 
 def main() -> None:
@@ -15,7 +23,9 @@ def main() -> None:
         workplace = write_workspace(root)
         workplace_manifest = workplace / "workplace.yaml"
         workplace_data = read_yaml(workplace_manifest)
-        workplace_data.setdefault("registries", {})["parameters"] = "registries/parameters.yaml"
+        workplace_data.setdefault("registries", {})["parameters"] = (
+            "registries/parameters.yaml"
+        )
         write_yaml(workplace_manifest, workplace_data)
         write_yaml(
             workplace / "registries" / "parameters.yaml",
@@ -44,17 +54,28 @@ def main() -> None:
                 },
             },
         )
-        child_contract_path = workplace / "platform-contracts" / "fixture.platform.child" / "platform-contract.yaml"
+        child_contract_path = (
+            workplace
+            / "platform-contracts"
+            / "fixture.platform.child"
+            / "platform-contract.yaml"
+        )
         child_contract = read_yaml(child_contract_path)
         child_contract["parameters"] = {"joomla": {"platform_flag": "child-platform"}}
         write_yaml(child_contract_path, child_contract)
         write_specialization(workplace, "fixture.specialization.parameters")
-        specialization_path = workplace / "specializations" / "fixture.specialization.parameters.yaml"
+        specialization_path = (
+            workplace / "specializations" / "fixture.specialization.parameters.yaml"
+        )
         specialization = read_yaml(specialization_path)
         specialization["parameters"] = {"joomla": {"specialization_flag": "enabled"}}
-        specialization["platform_bindings"][0]["parameters"] = {"joomla": {"binding_flag": "child"}}
+        specialization["platform_bindings"][0]["parameters"] = {
+            "joomla": {"binding_flag": "child"}
+        }
         write_yaml(specialization_path, specialization)
-        project = write_project(root, workplace, specializations=["fixture.specialization.parameters"])
+        project = write_project(
+            root, workplace, specializations=["fixture.specialization.parameters"]
+        )
         write_yaml(
             project / ".pf" / "parameters.yaml",
             {
@@ -75,11 +96,30 @@ def main() -> None:
             },
         )
         (project / ".pf" / "AGENTS.md").write_text(
-            "\n".join(["# AGENTS", "", "parameters:", "  joomla:", "    active_test_stand: should-not-apply", ""]),
+            "\n".join(
+                [
+                    "# AGENTS",
+                    "",
+                    "parameters:",
+                    "  joomla:",
+                    "    active_test_stand: should-not-apply",
+                    "",
+                ]
+            ),
             encoding="utf-8",
         )
-        require_ok(run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace)))
-        snapshot = read_yaml(project / ".pf" / "contexts" / "project-context.snapshot.yaml")
+        require_ok(
+            run_pf(
+                "project-context-refresh",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+            )
+        )
+        snapshot = read_yaml(
+            project / ".pf" / "contexts" / "project-context.snapshot.yaml"
+        )
         params = snapshot["resolved_parameters"]["joomla"]
         if params["active_test_stand"] != "stand1":
             raise AssertionError("workplace scalar was not inherited")
@@ -92,7 +132,10 @@ def main() -> None:
             raise AssertionError("AGENTS.md was parsed as parameters")
         if params["platform_flag"] != "child-platform":
             raise AssertionError("platform parameters were not merged")
-        if params["specialization_flag"] != "enabled" or params["binding_flag"] != "child":
+        if (
+            params["specialization_flag"] != "enabled"
+            or params["binding_flag"] != "child"
+        ):
             raise AssertionError("specialization parameters were not merged")
         if "parameter_resolution" not in snapshot:
             raise AssertionError("parameter resolution metadata missing")
