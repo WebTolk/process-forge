@@ -55,18 +55,23 @@ def assert_service_call(service: Mock, args: argparse.Namespace) -> None:
         confirm=True,
         force_local_modifications=False,
         expected_installed_version=getattr(args, "expected_installed_version", None),
+        require_managed_writer=getattr(args, "require_managed_writer", False),
         workplace_root=Path(args.workplace_root).resolve()
         if args.workplace_root
         else None,
     )
 
 
-@pytest.mark.parametrize("baseline", [None, "1.3.1"])
+@pytest.mark.parametrize(
+    ("baseline", "require_managed_writer"),
+    [(None, False), ("1.3.1", False), ("1.3.1", True)],
+)
 def test_file_only_with_workplace_succeeds_without_doctor(
     cli: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     baseline: str | None,
+    require_managed_writer: bool,
 ) -> None:
     payload = {
         "status": "applied",
@@ -78,6 +83,7 @@ def test_file_only_with_workplace_succeeds_without_doctor(
     monkeypatch.setattr("processforge_core.maintenance.update.apply_update", service)
     args = arguments()
     args.expected_installed_version = baseline
+    args.require_managed_writer = require_managed_writer
     assert cli.command_core_update_apply(args) == 0
     assert_service_call(service, args)
     captured = capsys.readouterr()
