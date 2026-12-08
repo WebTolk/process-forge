@@ -660,10 +660,15 @@ class WorkplaceIndexMaintenanceService:
                 row[key] = value if type(value) is int and value >= 0 else None
             if after.get("error"):
                 row["error"] = _safe_error(after["error"])
+                row.update(
+                    storage_remediation(after["error"], bindings=("workplace_root",))
+                )
         except Exception as error:
             row.update({"status": "error", "error": _safe_error(error)})
             if isinstance(error, (DatabaseError, ExecutionError, MaintenanceError)):
-                row.update(storage_remediation(error.code))
+                row.update(
+                    storage_remediation(error.code, bindings=("workplace_root",))
+                )
         payload = self._payload(reason, row, report=_REPORT)
         try:
             _atomic_write(self.workplace_root / _REPORT, dump_yaml(payload) + "\n")

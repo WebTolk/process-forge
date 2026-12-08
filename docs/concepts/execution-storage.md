@@ -221,15 +221,27 @@ ordinary Work/worker writes with `storage_migration_required` until the operator
 runs the supported migration. Read-only status/config/doctor operations do not
 migrate. Core file replacement does not migrate every project automatically.
 
-Known storage refusals in Work responses, migration reports and search-index
-maintenance reports include a `remediation` object alongside the existing
-status and error code. The object has display text, a `target` with scope
-and storage kind, a read-only `next_action` and an `operator_action`. Unknown
-target facts are marked `unknown`. A blocked storage inspection uses the report's
-pending target to identify the plan to check when that target is unique. For
-`execution_activity_unknown`, check Runtime status, the storage owner and
-writer activity. Apply and resume use the existing admission and operator
-confirmation rules.
+Known storage refusals in Work, migration and index-maintenance responses carry
+a `remediation` object with a title, description, confirmed `target`,
+`next_action` and `operator_action`. A migration CLI selector is recorded
+separately as `requested_target`. Each unconfirmed target field is `unknown`.
+Several pending journals can share a confirmed scope.
+
+For a catalog action, resolve its `id` with `actions describe`. For an action
+with `kind: script`, run the distribution-relative `entrypoint` with Python
+`-B`, append its literal `arguments`, then append each flag in `context_arguments`
+and the value of its named field from the caller's selected context. Use an
+`optional_context_arguments` binding only when that field is present. For example,
+`{"--project-root":"project_root"}` binds the selected project's absolute root.
+
+`--inspect-checkpoints` reads pending storage identity pins, their selected plans
+and the execution initializer without opening SQLite. An empty list means no
+pending checkpoint in this inventory. A verified plan matches its checksum,
+store identity, owner and migration descriptor. A missing, invalid or unavailable
+plan requires recovery of the original evidence before resume. The full
+`--inspect` inventory also probes database schemas and can open WAL coordination
+files. For `execution_activity_unknown`, check Runtime status, the owner and
+writer activity. Apply and resume require their existing admission checks.
 
 In Garage the operator stops PF and all writers before maintenance. In Forge the
 updater stops the single PF executor before replacing files and restarts it after

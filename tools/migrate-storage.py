@@ -95,10 +95,15 @@ def _main_in_operation(
             run_project_event_migration,
         )
         from processforge_core.maintenance.remediation import storage_report_remediation
+        from processforge_core.maintenance.storage_inspection import (
+            checkpoint_report,
+            inspect_checkpoints,
+        )
         from processforge_core.maintenance.storage_migration import (
             StorageMigrationHost,
             StorageMigrationService,
             run_storage_migration,
+            validate_storage_context,
         )
 
         parser = argparse.ArgumentParser(description=__doc__)
@@ -124,6 +129,11 @@ def _main_in_operation(
         )
         modes = parser.add_mutually_exclusive_group()
         modes.add_argument("--inspect", action="store_true")
+        modes.add_argument(
+            "--inspect-checkpoints",
+            action="store_true",
+            help="Check pending storage identity plans and initializer metadata without opening SQLite.",
+        )
         modes.add_argument("--apply", action="store_true")
         modes.add_argument("--resume", action="store_true")
         parser.add_argument("--json", action="store_true")
@@ -145,6 +155,7 @@ def _main_in_operation(
             parser.error(
                 "--project-events requires --project-root and --workplace-root"
             )
+        owner_scope = "unknown"
         operation: Literal["inspect", "apply", "resume"] = (
             "apply" if args.apply else "resume" if args.resume else "inspect"
         )
@@ -198,7 +209,6 @@ def _main_in_operation(
                 assert context is not None
                 from processforge_core.maintenance.storage_migration import (
                     storage_owner_root,
-                    validate_storage_context,
                 )
 
                 roots = {
@@ -213,10 +223,12 @@ def _main_in_operation(
                     raise MaintenanceError("storage_evidence_unsafe")
             unified_events: list[dict[str, object]] = (
                 getattr(host.service, "project_journals", lambda _: [])(host.context)
-                if args.project_events
+                if args.project_events and not args.inspect_checkpoints
                 else []
             )
-            if unified_events:
+            if args.inspect_checkpoints:
+                result = checkpoint_report(host)
+            elif unified_events:
                 result = StorageMigrationService._report("storage-" + operation)
                 result.update(status="ready", phase="ready", targets=unified_events)
                 result["per_target_counts"]["ready"] = len(unified_events)
@@ -244,7 +256,18 @@ def _main_in_operation(
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
 
-                result = consolidate(host, operation)
+                try:
+                    result = consolidate(host, operation)
+                except MaintenanceError as error:
+                    if error.code != "journal_migration_required":
+                        raise
+                    try:
+                        selected = validate_storage_context(host.context)
+                    except (MaintenanceError, OSError):
+                        selected = ()
+                    if any(t.scope == "project" and t.kind == "main" for t in selected):
+                        owner_scope = "project"
+                    raise
             elif not args.project_events:
                 result = run_storage_migration(host, operation=operation)
             elif operation == "inspect":
@@ -273,27 +296,42 @@ def _main_in_operation(
                     operation=operation,
                     expected_target=selected_project_event_target(context),
                 )
+            if (result.get("error") or {}).get("code") == "storage_resume_required":
+                pending = [
+                    row
+                    for row in result.get("targets", ())
+                    if row.get("state") == "pending"
+                ]
+                if pending:
+                    result["checkpoints"] = inspect_checkpoints(host, pending)
         except Exception as error:
             result = StorageMigrationService._failure(
-                StorageMigrationService._report("storage-" + operation), error
+                StorageMigrationService._report(
+                    "storage-inspect-checkpoints"
+                    if args.inspect_checkpoints
+                    else "storage-" + operation
+                ),
+                error,
             )
-        scope, kind = "unknown", "unknown"
-        inspect_options: tuple[str, ...] = ()
         if args.project_events:
             result["requested_target"] = {"kind": "events", "scope": "project"}
-            scope, kind, inspect_options = "project", "events", ("--project-events",)
         elif args.project_database:
-            scope, kind, inspect_options = (
-                "project",
-                "project_database",
-                ("--project-database",),
-            )
+            result["requested_target"] = {
+                "kind": "project_database",
+                "scope": "project",
+            }
         elif args.history:
-            scope, kind = args.history, "history"
-            inspect_options = ("--history", args.history)
+            result["requested_target"] = {"kind": "history", "scope": args.history}
         result.update(
             storage_report_remediation(
-                result, scope=scope, kind=kind, inspect_options=inspect_options
+                result,
+                owner_scope=owner_scope,
+                bindings=tuple(
+                    name
+                    for name in ("project_root", "workplace_root", "device_config")
+                    if getattr(args, name) is not None
+                ),
+                inspect_options=("--project-events",) if args.project_events else (),
             )
         )
         print(

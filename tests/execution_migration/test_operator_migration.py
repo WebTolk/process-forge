@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import mmap
 import os
 import runpy
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -120,8 +124,19 @@ def test_no_confirmation_does_not_start_legacy_migration(legacy: Path):
     assert not (legacy / ".pf/data/execution-storage.json").exists()
 
 
-def test_project_events_refusal_identifies_journal_to_inspect(
-    legacy: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("selector", "requested"),
+    [
+        (["--project-events"], {"scope": "project", "kind": "events"}),
+        (["--project-database"], {"scope": "project", "kind": "project_database"}),
+        (["--history", "workplace"], {"scope": "workplace", "kind": "history"}),
+    ],
+)
+def test_refusal_before_host_qualification_preserves_only_requested_selector(
+    legacy: Path,
+    capsys: pytest.CaptureFixture[str],
+    selector: list[str],
+    requested: dict,
 ) -> None:
     def require_journal_import(**_kwargs: object) -> StorageMigrationHost:
         raise MaintenanceError("journal_migration_required")
@@ -135,7 +150,7 @@ def test_project_events_refusal_identifies_journal_to_inspect(
             str(legacy.parent / "workplace"),
             "--device-config",
             str(legacy.parent / "device.yaml"),
-            "--project-events",
+            *selector,
             "--inspect",
         ],
         host_factory=require_journal_import,
@@ -145,14 +160,46 @@ def test_project_events_refusal_identifies_journal_to_inspect(
     report = json.loads(captured.out)
     assert report["status"] == "failed" and report["blocked"]
     assert report["error"]["code"] == "journal_migration_required"
+    assert report["requested_target"] == requested
+    assert report["targets"] == []
     remediation = report["remediation"]
-    assert remediation["target"] == {"scope": "project", "kind": "events"}
+    assert remediation["target"] == {"scope": "unknown", "kind": "unknown"}
     assert remediation["next_action"] == {
         "id": "cli:journal-maintenance inspect",
         "read_only": True,
     }
     assert remediation["operator_action"] == "confirm_writers_stopped_before_import"
     assert not (legacy / ".pf/data").exists()
+
+
+def test_checkpoint_inspection_reads_initializer_without_sql(
+    legacy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from processforge_core.database import SQLiteDriver
+
+    def unexpected_connection(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("checkpoint inspection opened SQLite")
+
+    monkeypatch.setattr(SQLiteDriver, "_connect", unexpected_connection)
+    marker = legacy / ".pf/maintenance/execution-initialization.json"
+    marker.parent.mkdir()
+    marker.write_text(
+        json.dumps({"schema_version": 1, "state": "pending", "binding": {}}),
+        encoding="utf-8",
+    )
+    before = _inventory(legacy)
+    entry = runpy.run_path(str(SOURCE / "tools/migrate-storage.py"))
+    assert entry["main"](["--project-root", str(legacy), "--inspect-checkpoints"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["checkpoints"] == [
+        {
+            "scope": "project",
+            "kind": "main",
+            "checkpoint": "execution_initializer",
+            "plan_status": "not_applicable",
+        }
+    ]
+    assert _inventory(legacy) == before
 
 
 def test_operator_confirmation_still_requires_actual_admission(legacy: Path):
@@ -328,7 +375,54 @@ def test_offline_execution_resume_after_process_death(legacy: Path, phase: str):
     assert all(path.read_bytes() == raw for path, raw in evidence.items())
 
 
+def _file_hash(path: Path) -> str:
+    if path.stat().st_size == 0:
+        return hashlib.sha256(b"").hexdigest()
+    # SQLite locks byte ranges in live SHM on Windows. Map the same bytes read-only.
+    with (
+        path.open("rb") as stream,
+        mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
+        return hashlib.sha256(data).hexdigest()
+
+
+def _inventory(*roots: Path) -> dict[Path, str | None]:
+    return {
+        path: _file_hash(path) if path.is_file() else None
+        for root in roots
+        for path in root.rglob("*")
+    }
+
+
+def _follow_checkpoint_action(
+    action: dict[str, Any], project: Path, workplace: Path, *, expected: int = 0
+) -> dict[str, Any]:
+    context = {
+        "project_root": project,
+        "workplace_root": workplace,
+        "device_config": project.parent / "device.yaml",
+    }
+    assert action["read_only"] and action["kind"] == "script"
+    assert action["id"] == "script:" + action["entrypoint"]
+    argv = [
+        sys.executable,
+        "-B",
+        str(SOURCE / action["entrypoint"]),
+        *action["arguments"],
+    ]
+    for flag, name in action["context_arguments"].items():
+        argv.extend((flag, str(context[name])))
+    before = _inventory(project, workplace)
+    child = subprocess.run(argv, capture_output=True, text=True, timeout=60, cwd=SOURCE)
+    assert child.returncode == expected, child.stdout + child.stderr
+    assert not child.stderr
+    assert _inventory(project, workplace) == before
+    return json.loads(child.stdout)
+
+
 def test_offline_uuid_resume_after_process_death(tmp_path: Path):
+    import sqlite3
+
     from maintenance_integration.test_acceptance import _cli, _legacy_sources
 
     project, workplace, events, raw, _event = _legacy_sources(tmp_path)
@@ -370,9 +464,69 @@ def test_offline_uuid_resume_after_process_death(tmp_path: Path):
         and target["state"] == "pending"
         for target in report["targets"]
     )
-    assert remediation["next_action"]["arguments"] == ["--inspect"]
-    assert remediation["next_action"]["read_only"] is True
+    action = remediation["next_action"]
+    assert action["context_arguments"] == {
+        "--project-root": "project_root",
+        "--workplace-root": "workplace_root",
+        "--device-config": "device_config",
+    }
+    verified = {
+        "scope": "project",
+        "kind": "events",
+        "plan_status": "verified",
+        "plan_checksum": pending["plan_checksum"],
+    }
+    assert remediation["checkpoints"] == [verified]
+    assert _follow_checkpoint_action(action, project, workplace)["checkpoints"] == [
+        verified
+    ]
     assert remediation["operator_action"] == "verify_plan_and_confirm_writers_stopped"
+
+    plan_file = next(
+        p
+        for p in evidence
+        if p.name == "plan.json" and p.parent.name == pending["plan_checksum"][7:]
+    )
+    original_plan = plan_file.read_bytes()
+    plan_file.unlink()
+    _, missing = invoke(project, "--workplace-root", str(workplace), "--inspect")
+    assert missing["error"] == report["error"]
+    assert missing["remediation"]["checkpoints"][0]["plan_status"] == "missing"
+    assert (
+        missing["remediation"]["operator_action"] == "recover_and_verify_original_plan"
+    )
+    assert (
+        _follow_checkpoint_action(action, project, workplace, expected=1)["checkpoints"]
+        == missing["remediation"]["checkpoints"]
+    )
+    refused, absent_plan = invoke(
+        project, "--workplace-root", str(workplace), "--resume", "--offline-confirmed"
+    )
+    assert (
+        refused.returncode == 1
+        and absent_plan["error"]["code"] == "migration_source_unavailable"
+    )
+    assert pins.read_bytes() == pin_bytes
+    plan_file.write_bytes(b'{"kind":"raw"}')
+    assert (
+        _follow_checkpoint_action(action, project, workplace, expected=1)[
+            "checkpoints"
+        ][0]["plan_status"]
+        == "invalid"
+    )
+    plan_file.write_bytes(original_plan)
+
+    inventory = json.loads(pin_bytes)
+    raw_slot = next(row for row in inventory["slots"] if row["kind"] == "raw")
+    assert raw_slot["state"] == "ready"
+    raw_slot["state"] = "pending"
+    pins.write_text(json.dumps(inventory), encoding="utf-8")
+    _, multiple = invoke(project, "--workplace-root", str(workplace), "--inspect")
+    assert multiple["remediation"]["target"] == {"scope": "project", "kind": "unknown"}
+    checkpoints = _follow_checkpoint_action(action, project, workplace)["checkpoints"]
+    assert {row["kind"] for row in checkpoints} == {"events", "raw"}
+    assert all(row["plan_status"] == "verified" for row in checkpoints)
+    pins.write_bytes(pin_bytes)
     assert pins.read_bytes() == pin_bytes
     assert all(
         path.read_bytes() == data for path, data in {**originals, **evidence}.items()
@@ -388,3 +542,16 @@ def test_offline_uuid_resume_after_process_death(tmp_path: Path):
     assert all(
         path.read_bytes() == data for path, data in {**originals, **evidence}.items()
     )
+    database = project / ".pf/data/pf.sqlite3"
+    with closing(sqlite3.connect(database)) as writer:
+        assert writer.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    assert not database.with_name(database.name + "-shm").exists()
+    assert _follow_checkpoint_action(action, project, workplace)["checkpoints"] == []
+    with closing(sqlite3.connect(database)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("PRAGMA user_version=1")
+        assert database.with_name(database.name + "-shm").exists()
+        assert (
+            _follow_checkpoint_action(action, project, workplace)["checkpoints"] == []
+        )
+        writer.rollback()

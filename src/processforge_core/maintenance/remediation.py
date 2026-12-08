@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .contracts import JsonObject
 
-_STORAGE_INSPECT = "storage-inspect"
+_STORAGE_INSPECT = "script:tools/migrate-storage.py"
 _GUIDANCE = {
     "journal_migration_required": (
         "Legacy journal import required",
@@ -36,24 +36,51 @@ _GUIDANCE = {
 def storage_report_remediation(
     report: JsonObject,
     *,
-    scope: str,
-    kind: str,
-    inspect_options: tuple[str, ...],
+    bindings: tuple[str, ...],
+    owner_scope: str = "unknown",
+    inspect_options: tuple[str, ...] = (),
 ) -> JsonObject:
-    """Use a migration report's verified target facts when they are available."""
+    """Derive the subject from the owner report and preserve partial knowledge."""
     failure = report.get("error")
     code = failure.get("code") if isinstance(failure, dict) else report.get("state")
-    if code == "storage_resume_required":
-        pending = [
-            target
-            for target in report.get("targets", ())
-            if target["state"] == "pending"
-        ]
-        if len(pending) == 1:
-            scope, kind = pending[0]["scope"], pending[0]["kind"]
-    return storage_remediation(
-        code, scope=scope, kind=kind, inspect_options=inspect_options
+    scope, kind = owner_scope, "unknown"
+    pending = [
+        row for row in report.get("targets", ()) if row.get("state") == "pending"
+    ]
+    if code == "storage_resume_required" and pending:
+        scopes = {row["scope"] for row in pending}
+        kinds = {row["kind"] for row in pending}
+        scope = next(iter(scopes)) if len(scopes) == 1 else "unknown"
+        kind = next(iter(kinds)) if len(kinds) == 1 else "unknown"
+    elif report.get("operation") in {
+        "project-database-inspect",
+        "project-database-apply",
+        "project-database-resume",
+    }:
+        # The consolidation report is emitted only after the project owner is bound.
+        scope = "project"
+    guidance = storage_remediation(
+        code, scope=scope, kind=kind, bindings=bindings, inspect_options=inspect_options
     )
+    if code == "storage_resume_required" and guidance:
+        checkpoints = report.get("checkpoints", [])
+        if checkpoints:
+            recovery = guidance["remediation"]
+            recovery["checkpoints"] = checkpoints
+            if any(
+                row["plan_status"] in {"missing", "invalid", "unavailable"}
+                for row in checkpoints
+            ):
+                recovery["description"] = (
+                    "The pending checkpoint could not be verified. Recover the matching original plan before resuming."
+                )
+                recovery["operator_action"] = "recover_and_verify_original_plan"
+            elif any(row["plan_status"] == "not_applicable" for row in checkpoints):
+                recovery["description"] = (
+                    "A fresh execution initializer is pending. Inspect its owner and writer activity before recovery."
+                )
+                recovery["operator_action"] = "verify_pending_execution_initializer"
+    return guidance
 
 
 def storage_remediation(
@@ -61,6 +88,8 @@ def storage_remediation(
     *,
     scope: str = "unknown",
     kind: str = "unknown",
+    bindings: tuple[str, ...] = ("project_root",),
+    optional_bindings: tuple[str, ...] = (),
     inspect_options: tuple[str, ...] = (),
 ) -> JsonObject:
     """Return additive guidance using the storage facts confirmed by the caller."""
@@ -72,8 +101,18 @@ def storage_remediation(
     title, description, action_id, operator_action = _GUIDANCE[code]
     next_action: JsonObject = {"id": action_id, "read_only": True}
     if action_id == _STORAGE_INSPECT:
-        next_action["entrypoint"] = "tools/migrate-storage.py"
-        next_action["arguments"] = ["--inspect", *inspect_options]
+        next_action.update(
+            kind="script",
+            entrypoint="tools/migrate-storage.py",
+            arguments=["--inspect-checkpoints", *inspect_options],
+            context_arguments={
+                "--" + name.replace("_", "-"): name for name in bindings
+            },
+        )
+        if optional_bindings:
+            next_action["optional_context_arguments"] = {
+                "--" + name.replace("_", "-"): name for name in optional_bindings
+            }
 
     return {
         "remediation": {

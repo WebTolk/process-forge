@@ -1996,7 +1996,12 @@ class ProcessExecutionService:
             )
             return self._blocked(
                 error.code,
-                **storage_remediation(error.code, scope="project", kind=kind),
+                **storage_remediation(
+                    error.code,
+                    scope="project",
+                    kind=kind,
+                    optional_bindings=("workplace_root",),
+                ),
             )
         return None
 

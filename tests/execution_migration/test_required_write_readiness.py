@@ -211,10 +211,13 @@ def test_actual_cli_refuses_unmigrated_project_without_private_paths(
         remediation = result["remediation"]
         assert remediation["target"] == {"scope": "project", "kind": "executions"}
         assert remediation["next_action"] == {
-            "id": "storage-inspect",
+            "id": "script:tools/migrate-storage.py",
+            "kind": "script",
             "read_only": True,
             "entrypoint": "tools/migrate-storage.py",
-            "arguments": ["--inspect"],
+            "arguments": ["--inspect-checkpoints"],
+            "context_arguments": {"--project-root": "project_root"},
+            "optional_context_arguments": {"--workplace-root": "workplace_root"},
         }
         assert (
             remediation["operator_action"] == "confirm_writers_stopped_before_migration"
@@ -241,7 +244,7 @@ def test_actual_cli_refuses_unmigrated_project_without_private_paths(
         (
             "storage_resume_required",
             "project",
-            "storage-inspect",
+            "script:tools/migrate-storage.py",
             "verify_plan_and_confirm_writers_stopped",
         ),
         (
@@ -298,8 +301,15 @@ def test_typed_storage_refusal_matches_in_cli_and_mcp(
     assert files(old_project) == before
 
 
+@pytest.mark.parametrize(
+    ("backend_result", "status"), [(False, "error"), (True, "degraded")]
+)
 def test_index_reports_uncertain_writers_without_changing_error_code(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    backend_result: bool,
+    status: str,
 ) -> None:
     from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
 
@@ -310,6 +320,16 @@ def test_index_reports_uncertain_writers_without_changing_error_code(
     )
 
     def unknown_writers(*_args: Any) -> Any:
+        if backend_result:
+            return SimpleNamespace(
+                maintenance_tick=lambda **_: {
+                    "action": "failed_refresh",
+                    "after": {
+                        "status": "degraded",
+                        "error": "execution_activity_unknown",
+                    },
+                }
+            )
         raise ExecutionError("execution_activity_unknown")
 
     monkeypatch.setattr(WorkplaceSearchCatalogReader, "runtime_snapshot", lambda _: {})
@@ -321,7 +341,7 @@ def test_index_reports_uncertain_writers_without_changing_error_code(
     arguments = argparse.Namespace(apply=True, workplace=tmp_path, json=True)
     assert command.execute(arguments) == 1
     row = json.loads(capsys.readouterr().out)["results"][0]
-    assert row["status"] == "error"
+    assert row["status"] == status
     assert row["error"] == "search_maintenance_failed"
     remediation = row["remediation"]
     assert remediation["target"] == {"scope": "unknown", "kind": "unknown"}
