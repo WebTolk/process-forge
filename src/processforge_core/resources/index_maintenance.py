@@ -23,6 +23,10 @@ from typing import IO, Any, Literal, cast
 
 from processforge_core.common.clock import now_utc
 from processforge_core.common.yaml_dump import dump_yaml
+from processforge_core.database import DatabaseError
+from processforge_core.executions.model import ExecutionError
+from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.remediation import storage_remediation
 from processforge_core.resources.catalog_read import WorkplaceSearchCatalogReader
 from processforge_core.resources.index_backend import (
     ResourceIndexBackend,
@@ -551,6 +555,7 @@ class WorkplaceIndexMaintenanceService:
                     )
                 if changed and operation == "workplace":
                     row = result["results"][0]
+                    row.pop("remediation", None)
                     row.update(
                         {
                             "status": "degraded",
@@ -657,6 +662,8 @@ class WorkplaceIndexMaintenanceService:
                 row["error"] = _safe_error(after["error"])
         except Exception as error:
             row.update({"status": "error", "error": _safe_error(error)})
+            if isinstance(error, (DatabaseError, ExecutionError, MaintenanceError)):
+                row.update(storage_remediation(error.code))
         payload = self._payload(reason, row, report=_REPORT)
         try:
             _atomic_write(self.workplace_root / _REPORT, dump_yaml(payload) + "\n")

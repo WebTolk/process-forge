@@ -94,6 +94,7 @@ def _main_in_operation(
         from processforge_core.maintenance.project_event_maintenance import (
             run_project_event_migration,
         )
+        from processforge_core.maintenance.remediation import storage_report_remediation
         from processforge_core.maintenance.storage_migration import (
             StorageMigrationHost,
             StorageMigrationService,
@@ -263,8 +264,25 @@ def _main_in_operation(
             result = StorageMigrationService._failure(
                 StorageMigrationService._report("storage-" + operation), error
             )
+        scope, kind = "unknown", "unknown"
+        inspect_options: tuple[str, ...] = ()
         if args.project_events:
             result["requested_target"] = {"kind": "events", "scope": "project"}
+            scope, kind, inspect_options = "project", "events", ("--project-events",)
+        elif args.project_database:
+            scope, kind, inspect_options = (
+                "project",
+                "project_database",
+                ("--project-database",),
+            )
+        elif args.history:
+            scope, kind = args.history, "history"
+            inspect_options = ("--history", args.history)
+        result.update(
+            storage_report_remediation(
+                result, scope=scope, kind=kind, inspect_options=inspect_options
+            )
+        )
         print(
             json.dumps(
                 result,

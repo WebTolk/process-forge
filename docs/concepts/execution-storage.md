@@ -221,6 +221,16 @@ ordinary Work/worker writes with `storage_migration_required` until the operator
 runs the supported migration. Read-only status/config/doctor operations do not
 migrate. Core file replacement does not migrate every project automatically.
 
+Known storage refusals in Work responses, migration reports and search-index
+maintenance reports include a `remediation` object alongside the existing
+status and error code. The object has display text, a `target` with scope
+and storage kind, a read-only `next_action` and an `operator_action`. Unknown
+target facts are marked `unknown`. A blocked storage inspection uses the report's
+pending target to identify the plan to check when that target is unique. For
+`execution_activity_unknown`, check Runtime status, the storage owner and
+writer activity. Apply and resume use the existing admission and operator
+confirmation rules.
+
 In Garage the operator stops PF and all writers before maintenance. In Forge the
 updater stops the single PF executor before replacing files and restarts it after
 maintenance. PF does not claim technical exclusion of arbitrary historical
