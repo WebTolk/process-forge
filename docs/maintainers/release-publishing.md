@@ -1,5 +1,7 @@
 # Release Publishing
 
+Publish the same SemVer 2.0.0 identifier in the release manifest and `VERSION`. Prefix the corresponding Git tag with `v`. [Release version rules](../concepts/update-sites.md#release-versions)
+
 This is the maintainer contract for a public ProcessForge release.
 
 The public `release-test` project gates `events-validate` and `doctor-project`

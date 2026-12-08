@@ -99,6 +99,7 @@ After that merge, mirror and verify the resulting `main` ref as well.
 These are lasting development rules for subsequent releases as well. They define
 required behavior; recording them does not qualify the current implementation.
 
+- Use full SemVer identifiers in `VERSION`, release manifests and update pins. For Git tag `v1.4.0`, publish version `1.4.0`. Verify prerelease precedence, exact pins and mixed-channel selection when changing the updater. [Core release selection](docs/concepts/update-sites.md#release-versions)
 - Development strictly follows [Semantic Versioning 2.0.0](https://semver.org/).
   Assess backward compatibility from the perspective of users and their agents:
   supported workflows, public CLI/API/MCP contracts, integration behavior, and

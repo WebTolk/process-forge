@@ -117,7 +117,7 @@ class UpdateSitePolicy:
                 source["manifest_url"] = override.get("manifest_url")
             if not isinstance(source.get("policy"), dict):
                 source["policy"] = {}
-            if isinstance(override.get("pin_version"), str):
+            if "pin_version" in override:
                 source["policy"]["pin_version"] = override.get("pin_version")
             if "allow_major" in override:
                 source["policy"]["allow_major"] = bool(override.get("allow_major"))

@@ -14,6 +14,8 @@ from typing import Any
 from tools.update_smoke_helpers import (
     disable_distribution_updates,
     make_package_zip,
+    require_ok,
+    run_pf,
     sha256,
     write_json,
     write_yaml,
@@ -245,6 +247,73 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
                         [{"site_id": SITE_ID, "reason": reason}] if reason else []
                     )
                     self.assertEqual(payload["conflicts"], expected_conflicts)
+
+    def test_strict_semver_on_mixed_channel_and_legacy_cache(self) -> None:
+        workplace = self._workplace()
+        _make_workplace(workplace, source_policy={"allow_major": False})
+        _write_stable_manifest(
+            workplace, _release(workplace, "rolling-2026"), _release(workplace, "1.1.0")
+        )
+        self._candidate(self._dry_run(workplace), "1.1.0")
+        self._refresh(workplace, dry_run=False)
+        cache = _read_json(workplace / CANDIDATES)
+        candidate = cache["candidates"][0]
+        candidate["available_version"] = "rolling-2026"
+        write_json(workplace / CANDIDATES, cache)
+        staged = run_pf(
+            "update",
+            "stage",
+            "--candidate",
+            candidate["id"],
+            "--workplace",
+            str(workplace),
+        )
+        self.assertNotEqual(staged.returncode, 0)
+        self.assertIn("SemVer 2.0.0", staged.stdout)
+        self.assertFalse(
+            (workplace / "runtime/update/staged" / candidate["id"]).exists()
+        )
+
+    def test_previously_staged_invalid_release_cannot_verify_or_apply(self) -> None:
+        workplace = self._workplace()
+        _make_workplace(workplace)
+        _write_stable_manifest(workplace, _release(workplace, "1.1.0"))
+        self._refresh(workplace, dry_run=False)
+        cache = _read_json(workplace / CANDIDATES)
+        candidate = cache["candidates"][0]
+        scope = ("--candidate", candidate["id"], "--workplace", str(workplace))
+        require_ok(run_pf("update", "stage", *scope))
+        candidate["available_version"] = "release-b"
+        write_json(workplace / CANDIDATES, cache)
+        registry = workplace / "registries/installed-subjects.yaml"
+        installed = registry.read_bytes()
+        for command in (("verify",), ("apply", "--confirm")):
+            result = run_pf("update", *command, *scope)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SemVer 2.0.0", result.stdout)
+            self.assertEqual(registry.read_bytes(), installed)
+
+    def test_invalid_installed_version_and_pin_report_a_conflict(self) -> None:
+        for bad_installed in (False, True):
+            with self.subTest(bad_installed=bad_installed):
+                workplace = self._workplace()
+                _make_workplace(
+                    workplace,
+                    source_policy={} if bad_installed else {"pin_version": "release-b"},
+                )
+                if bad_installed:
+                    registry = workplace / "registries/installed-subjects.yaml"
+                    registry.write_text(
+                        registry.read_text(encoding="utf-8").replace(
+                            "version: 1.0.0", "version: release-a"
+                        ),
+                        encoding="utf-8",
+                    )
+                _write_stable_manifest(workplace, _release(workplace, "1.1.0"))
+                report = self._dry_run(workplace)
+                self.assertEqual(report["candidates"], [])
+                expected = "installed version" if bad_installed else "pin_version"
+                self.assertIn(expected, report["conflicts"][0]["reason"])
 
     def test_installed_policy_overrides_source_policy(self) -> None:
         workplace = self._workplace()

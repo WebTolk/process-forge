@@ -15,17 +15,20 @@ from ..project_journals import (
     PROJECT_JOURNALS,
     archive_payload,
     bound_database,
+    creation_journal_id,
+    expected_journal_id,
+    journal_import_blocker,
     read_payload,
     require_domains,
     require_execution,
 )
 from ..raw_hook_journal import RawHookJournal
-from ..sqlite_storage import transaction
+from ..sqlite_storage import legacy_events_pending, transaction
 from .backup import SQLiteBackupService
-from .contracts import MaintenanceError, StoreTarget
+from .contracts import MaintenanceError, StorageMigrationContext, StoreTarget
 from .execution_migration import _hash, _read
-from .fresh_project import _domain, _receipt
 from .project_event_publication import publish_immutable_bytes
+from .remediation import StorageTargetError
 from .storage_migration import (
     StorageMigrationHost,
     _connection,
@@ -47,7 +50,11 @@ _SEQUENCES = {"events": ("admissions",), "raw": ("receipts", "quarantine")}
 _ARCHIVED_COLUMN = {"raw_events": 1, "quarantine": 5}
 
 
-def _state(db: Database) -> str:
+def _state(
+    db: Database,
+    context: StorageMigrationContext,
+    targets: dict[str, StoreTarget],
+) -> str:
     with SchemaManager._driver(db)._admin(db.target, mode="ro", timeout_ms=1000) as con:
         require_execution(con, db)
         status = _status(con, db.target.identity, (PROJECT_JOURNALS,))
@@ -62,20 +69,33 @@ def _state(db: Database) -> str:
             is None
         ):
             return "importing"
-        require_domains(con)
-        return "ready"
+        require_domains(
+            con,
+            {
+                kind: expected_journal_id(context, target)
+                for kind, target in targets.items()
+            },
+        )
+        return (
+            journal_import_blocker(con, targets["events"].target.with_suffix(".ndjson"))
+            or "ready"
+        )
 
 
 def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
     context = host.context
     flow = storage_owner_root(context, target)
     slot = _slot(flow, target)
+    expected = creation_journal_id(context, target)
     if slot is not None and slot["state"] != "ready":
-        raise MaintenanceError("storage_resume_required")
+        raise StorageTargetError("storage_resume_required", target)
     if target.target.exists():
         if slot is None:
             raise MaintenanceError("storage_migration_required")
-        return _uuid(slot["store_id"])
+        store_id = _uuid(slot["store_id"])
+        if expected is not None and store_id != expected:
+            raise MaintenanceError("storage_identity_conflict")
+        return store_id
     if slot is not None:
         raise MaintenanceError("storage_identity_conflict")
     if target.kind == "events":
@@ -88,13 +108,26 @@ def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
             project_root=context.project_root,
             workplace_root=context.workplace_root or flow,
         )
-    assert context.project_root is not None
-    receipt = _receipt(context.project_root)
-    return _domain(receipt, target)["store_id"] if receipt else None
+    return expected
+
+
+def _pending_legacy_events(host: StorageMigrationHost, target: StoreTarget) -> bool:
+    """Check the old journal owner before committing to this consolidation."""
+    events = target.target
+    legacy = events.with_suffix(".ndjson")
+    if not events.exists():
+        return legacy_events_pending(legacy)
+    with _connection(events, host.service.driver) as source:
+        pending = legacy_events_pending(legacy, source)
+    if pending:
+        _source_id(host, target)
+    return pending
 
 
 def _plan(host, database, targets, directory, backup):
     """Select immutable verified backups before publishing a resumable plan."""
+    if _pending_legacy_events(host, targets["events"]):
+        raise MaintenanceError("journal_migration_required")
     attempt = uuid4().hex
     evidence = _safe(directory / attempt)
     evidence.mkdir()
@@ -350,7 +383,18 @@ def consolidate(
     flow = storage_owner_root(context, main)
     directory = _safe(flow / "maintenance/project-database-v1")
     plan_path = _safe(directory / "plan.json")
-    state = _state(db)
+    targets: dict[str, StoreTarget] = {t.kind: t for t in chosen if t.kind in _TABLES}
+    if set(targets) != set(_TABLES):
+        raise MaintenanceError("storage_target_invalid")
+    legacy_events = targets["events"].target.with_suffix(".ndjson")
+    state = _state(db, context, targets)
+    if (
+        operation == "inspect"
+        and state == "migration_required"
+        and not plan_path.exists()
+        and _pending_legacy_events(host, targets["events"])
+    ):
+        state = "journal_migration_required"
     report = {
         "operation": "project-database-" + operation,
         "target_relative_path": main.target_relative_path,
@@ -360,9 +404,8 @@ def consolidate(
     }
     if operation == "inspect" or state == "ready":
         return report
-    targets = {t.kind: t for t in chosen if t.kind in _TABLES}
-    if set(targets) != set(_TABLES):
-        raise MaintenanceError("storage_target_invalid")
+    if state not in {"migration_required", "importing"}:
+        raise MaintenanceError(state)
     if operation == "resume" and not plan_path.exists():
         raise MaintenanceError("project_journal_plan_missing")
 
@@ -377,8 +420,11 @@ def consolidate(
     with host.service.registry_lock(
         directory / "migration", timeout_seconds=30, stale_after_seconds=0
     ):
-        if _state(db) == "ready":
+        state = _state(db, context, targets)
+        if state == "ready":
             return {**report, "state": "ready"}
+        if state not in {"migration_required", "importing"}:
+            raise MaintenanceError(state)
         if not plan_path.exists() and state == "importing":
             raise MaintenanceError("project_journal_plan_missing")
         plan = (
@@ -387,6 +433,15 @@ def consolidate(
             else _plan(host, db, targets, directory, backup)
         )
         evidence = _verify_plan(plan, db, targets, directory, backup)
+        expected = {
+            kind: expected_journal_id(context, target)
+            for kind, target in targets.items()
+        }
+        if any(
+            plan["sources"][kind]["store_id"] != store_id
+            for kind, store_id in expected.items()
+        ):
+            raise MaintenanceError("storage_identity_conflict")
         stamp = _hash(plan)
         with host.service._admitted_gate(context, flow, None):
             qualify()
@@ -442,5 +497,8 @@ def consolidate(
                             "INSERT INTO project_journal_domains VALUES(?,?)",
                             (kind, entry["store_id"]),
                         )
-                    require_domains(dst)
+                    require_domains(dst, expected)
+                blocker = journal_import_blocker(dst, legacy_events)
+                if blocker:
+                    raise MaintenanceError(blocker)
         return {**report, "state": "ready", "verified_tables": checks}

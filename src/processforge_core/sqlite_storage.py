@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager, nullcontext
@@ -22,6 +24,9 @@ class JournalError(RuntimeError):
 
 class JournalMigrationRequired(JournalError):
     """The legacy journal needs an explicit, completed import."""
+
+
+LEGACY_ADMISSION_ORDER_CHECKED = "legacy_admission_time.receipts_checked"
 
 
 @contextmanager
@@ -71,6 +76,72 @@ def set_metadata(
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         (key, value),
     )
+
+
+def legacy_import_manifest(connection: sqlite3.Connection) -> list[object] | None:
+    from .maintenance.contracts import MaintenanceError
+
+    encoded = metadata(connection, "legacy_source_manifest", domain="events")
+    if encoded is None:
+        return None
+    try:
+        sources = json.loads(encoded)
+    except ValueError as error:
+        raise MaintenanceError("migration_source_manifest_invalid") from error
+    if not isinstance(sources, list):
+        raise MaintenanceError("migration_source_manifest_invalid")
+    return sources
+
+
+def legacy_import_order_pending(
+    connection: sqlite3.Connection, sources: list[object] | None
+) -> bool:
+    return (
+        sources is not None
+        and metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") != "1"
+        and int(metadata(connection, "history_count", domain="events") or 0) > 0
+    )
+
+
+def legacy_events_pending(
+    path: Path,
+    connection: sqlite3.Connection | None = None,
+) -> bool:
+    """Check the origin of imported admissions and the retained event file."""
+    sources = None
+    if (
+        connection is not None
+        and metadata(connection, "legacy_imported", domain="events") == "1"
+    ):
+        sources = legacy_import_manifest(connection)
+        if legacy_import_order_pending(connection, sources):
+            return True
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+
+    from .maintenance.journal_scan import _signature, _snapshot
+
+    signature = _signature(path)
+    if not signature[2]:
+        return False
+    if sources is None:
+        return True
+    absolute_path = Path(os.path.abspath(path))
+    for source in sources:
+        if (
+            isinstance(source, dict)
+            and isinstance(source.get("path"), str)
+            and Path(source["path"]) == absolute_path
+            and source.get("signature") == list(signature)
+        ):
+            snapshot = _snapshot(path)
+            return (
+                source.get("signature") != snapshot["signature"]
+                or source.get("sha256") != snapshot["sha256"]
+            )
+    return True
 
 
 def _enable_wal(connection: sqlite3.Connection) -> None:
@@ -139,22 +210,17 @@ def _database(
     path = Path(path)
     if path.is_symlink():
         raise JournalError("journal_unsafe_path")
-    legacy_exists = (
-        legacy_path is not None
-        and legacy_path.is_file()
-        and legacy_path.stat().st_size > 0
-    )
     if not path.is_file():
-        if not writable:
-            if legacy_exists:
-                raise JournalMigrationRequired(
-                    "journal_migration_required: run tools/migrate-hook-journals.py"
-                )
-            raise FileNotFoundError(path.name)
-        if legacy_exists and not migrating:
+        if (
+            legacy_path is not None
+            and (not writable or not migrating)
+            and legacy_events_pending(legacy_path)
+        ):
             raise JournalMigrationRequired(
                 "journal_migration_required: run tools/migrate-hook-journals.py"
             )
+        if not writable:
+            raise FileNotFoundError(path.name)
         path.parent.mkdir(parents=True, exist_ok=True)
     target = str(path) if writable else path.resolve().as_uri() + "?mode=ro"
     try:
@@ -211,7 +277,9 @@ def _database(
         if not migrating:
             if metadata(connection, "migration_state") != "ready":
                 raise JournalMigrationRequired("journal_migration_incomplete")
-            if legacy_exists and metadata(connection, "legacy_imported") != "1":
+            if legacy_path is not None and legacy_events_pending(
+                legacy_path, connection
+            ):
                 raise JournalMigrationRequired(
                     "journal_migration_required: run tools/migrate-hook-journals.py"
                 )
@@ -300,9 +368,33 @@ def adapter_identity_access(
     if migrating:
         # Explicit import may read its own importing barrier, but never ignores
         # a pending identity binding or a different owner/store.
+        from .project_journals import creation_journal_id
+
         with storage_host.service._admit(selected_context, None):
             if storage_host.service.safety(selected_context).state != "proven":
                 raise MaintenanceError("storage_offline_confirmation_required")
+            expected = (
+                creation_journal_id(selected_context, target)
+                if target.scope == "project" and target.kind in {"events", "raw"}
+                else None
+            )
+            if writable and target.kind in {"events", "raw"}:
+                from .maintenance.fresh_project import (
+                    ordinary_identity_access,
+                    owns_target,
+                )
+
+                if owns_target(storage_host, target):
+                    from .maintenance.storage_migration import _slot, storage_owner_root
+
+                    identity_root = storage_owner_root(selected_context, target)
+                    slot = _slot(identity_root, target)
+                    if not path.exists() or (
+                        slot is not None and slot["state"] == "pending"
+                    ):
+                        with ordinary_identity_access(storage_host, target) as identity:
+                            yield identity
+                        return
             with storage_identity_access(
                 selected_context,
                 target,
@@ -310,6 +402,8 @@ def adapter_identity_access(
                 driver=storage_host.service.driver,
                 allow_importing=True,
             ) as store_id:
+                if expected is not None and store_id != expected:
+                    raise MaintenanceError("storage_identity_conflict")
                 yield None if store_id is None else (target, store_id)
         return
     if writable and building_search_index and target.scope == "workplace":
@@ -460,6 +554,7 @@ def database(
                     writable=writable,
                     expected=(kind, store_id),
                     migrating=migrating,
+                    legacy_path=legacy_path,
                 ) as connection:
                     yield connection
             return

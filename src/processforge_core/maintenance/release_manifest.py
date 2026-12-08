@@ -12,7 +12,7 @@ from typing import Any
 
 from processforge_core.common.checks import Check, check
 from processforge_core.common.digests import FileDigestReader
-from processforge_core.common.release_identity import HEX64_RE, RELEASE_NAME
+from processforge_core.common.release_identity import HEX64_RE, RELEASE_NAME, release_key
 import processforge_core.maintenance.release_provenance as release_provenance
 
 
@@ -47,6 +47,7 @@ class ReleaseManifestPolicy:
         if not isinstance(data, dict):
             return [check("FAIL", "release manifest v1 is an object")]
         top_keys = {"schema_version", "name", "version", "schema_bundle_version", "release_eligible", "build", "source", "archive", "official_packs", "files"}
+        checks.append(check("PASS" if release_key(data.get("version")) is not None else "FAIL", "release version follows SemVer 2.0.0"))
         unexpected = sorted(set(data) - top_keys)
         missing = sorted(top_keys - set(data))
         checks.append(check("PASS" if not unexpected else "FAIL", "release manifest v1 has no unexpected top-level keys"))
