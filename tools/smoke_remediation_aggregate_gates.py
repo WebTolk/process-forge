@@ -10,9 +10,9 @@ import tempfile
 from pathlib import Path
 
 import processforge
+
 from processforge_core.maintenance.release_commands import ReleaseCommand
 from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
-
 from processforge_core.project.report_read import ReportProjectionReader
 
 

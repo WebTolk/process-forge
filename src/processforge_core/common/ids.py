@@ -15,5 +15,4 @@ def title_from_id(value: str) -> str:
 
 def opaque_identity_digest(identity: str) -> str:
     """Return a filesystem-safe key without normalizing the opaque identity."""
-
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()

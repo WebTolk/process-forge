@@ -231,6 +231,7 @@ def main():
         assert set(p.name for p in root.iterdir()) == {"configuration.yaml.lock"}
         # Optional configuration is produced for newly generated workplaces.
         import processforge as core
+
         from processforge_core.project.workplace_templates import WorkplaceFileBuilder
 
         generated = WorkplaceFileBuilder(core.ROOT).build_workplace_files(root, {})

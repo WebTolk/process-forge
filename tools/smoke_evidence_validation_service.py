@@ -2,16 +2,24 @@
 """Existing evidence validation behavior and explicit facade dependencies."""
 
 from __future__ import annotations
-import argparse, os, subprocess, sys, tempfile, unittest
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 BASELINE = None
 SCRATCH = None
-import copy, hashlib
+import copy
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
+
 from processforge_core import process_execution
 
 

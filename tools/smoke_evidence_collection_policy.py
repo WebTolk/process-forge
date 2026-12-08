@@ -5,7 +5,11 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-import shutil, subprocess, sys, tempfile, unittest
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +19,7 @@ SCRATCH = None
 import copy
 from pathlib import Path
 from types import SimpleNamespace
+
 from processforge_core import process_execution
 
 

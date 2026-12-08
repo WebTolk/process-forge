@@ -3,7 +3,6 @@
 
 from process_execution_smoke_support import scenario
 
-
 if __name__ == "__main__":
     scenario("state_incomplete_not_blocked")
     scenario("blocked_state_is_distinct")

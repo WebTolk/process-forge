@@ -72,7 +72,7 @@ def write_simulated_subagent_reports(
                 [
                     "# Simulated Subagent Report",
                     "",
-                    f"- simulated_subagents: `true`",
+                    "- simulated_subagents: `true`",
                     f"- role: `{role}`",
                     f"- task_id: `{task_id}`",
                     f"- completed_at: `{now_utc()}`",

@@ -48,7 +48,7 @@ def main() -> int:
             [
                 "# Test Echo Worker Report",
                 "",
-                f"- status: `completed`",
+                "- status: `completed`",
                 f"- capsule_exists: `{str(capsule.is_file()).lower()}`",
                 f"- completed_at: `{now_utc()}`",
             ]

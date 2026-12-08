@@ -485,6 +485,7 @@ def assert_runtime_ready(workplace: Path) -> dict[str, object]:
 def pid_liveness_checks() -> None:
     from types import SimpleNamespace
     from unittest.mock import patch
+
     import processforge as core
 
     missing = (

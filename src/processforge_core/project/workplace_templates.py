@@ -219,7 +219,7 @@ class WorkplaceFileBuilder:
             self.profile_packs.official_pack_registry_entries_for_profile(profile)
         )
 
-        agents = f"""# ProcessForge Workplace Layer
+        agents = """# ProcessForge Workplace Layer
 
 This directory is a ProcessForge workplace layer.
 

@@ -425,7 +425,6 @@ def _normalize_source(raw: dict[str, Any], default_mode: str) -> IndexSource:
 
 def normalize_indexing_policy(row: dict[str, Any]) -> dict[str, Any]:
     """Normalize the public indexing contract for one resource."""
-
     raw = row.get("indexing") if isinstance(row.get("indexing"), dict) else None
     if raw is None:
         legacy = str(row.get("index_policy") or "").strip()
@@ -955,7 +954,6 @@ def _documents(resources: list[AuthorizedResource]) -> list[dict[str, Any]]:
 
 def index_path(project_root: Path, workplace_root: Path | None = None) -> Path:
     """Return the private derived search DB path."""
-
     if workplace_root is not None:
         return workplace_root / "runtime" / "search" / "local-resource-search.sqlite"
     return project_root / ".pf" / "runtime" / "local-resource-search" / "search.sqlite"

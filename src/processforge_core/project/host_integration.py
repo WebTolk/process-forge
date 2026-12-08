@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-
 _STATUS_VALUES = {
     "installed",
     "missing",

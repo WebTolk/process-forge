@@ -11,7 +11,6 @@ from pathlib import Path
 
 from pf_runtime.codex_hooks import native_envelope, normalized_event, runtime_bootstrap
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
@@ -118,6 +117,7 @@ def main() -> int:
 
     # Keep the new mode/lifecycle cases in this existing release-test gate.
     import unittest
+
     from smoke_garage_hook_policy import PolicyTests
 
     result = unittest.TextTestRunner(verbosity=2).run(

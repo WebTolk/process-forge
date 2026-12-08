@@ -30,7 +30,6 @@ from ..project.metadata import ProjectMetadataReader
 
 def _registry_lock_try_os_lock(fd: int) -> bool:
     """Take a non-blocking advisory lock on an open registry lock file."""
-
     try:
         if sys.platform == "win32":
             import msvcrt
@@ -56,7 +55,6 @@ def _registry_lock_try_os_lock(fd: int) -> bool:
 
 def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
     """Return liveness, or None when ownership cannot be safely assessed."""
-
     owner_host = str(owner.get("host") or "")
     if owner_host and owner_host != socket.gethostname():
         return None

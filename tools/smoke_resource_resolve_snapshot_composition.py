@@ -28,6 +28,7 @@ from contextlib import ExitStack, chdir
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from processforge_core import garage
 
 RESOURCE_ID = "fixture.knowledge:root"

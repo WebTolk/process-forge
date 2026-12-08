@@ -1,7 +1,14 @@
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+import argparse
+import ast
+import copy
+import json
+import sys
+import tempfile
+import types
 from dataclasses import replace
-import os, subprocess
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,6 +48,7 @@ def fixture(cls, root, **dependencies):
 
 def suite(cls, root):
     from unittest.mock import patch
+
     from processforge_core.work.continuation import ContinuationService
 
     rows = []

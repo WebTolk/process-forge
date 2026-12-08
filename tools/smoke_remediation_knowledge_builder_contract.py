@@ -11,8 +11,8 @@ from pathlib import Path
 
 from evolve_smoke_helpers import init_project, run_pf, write_candidate
 from processforge import load_yaml_document
-from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
 
+from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"

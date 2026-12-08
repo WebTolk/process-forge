@@ -7,10 +7,8 @@ from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
-
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 from smoke_sql_project import initialize_sql_project
-
 
 PROCESS = {
     "schema_version": 1,

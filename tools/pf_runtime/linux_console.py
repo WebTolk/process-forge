@@ -18,7 +18,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-
 _COMMAND_TIMEOUT = 1.0
 _STATE_CHECKS = 4
 _STATE_DELAY = 0.05

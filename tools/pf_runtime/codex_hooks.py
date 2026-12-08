@@ -128,7 +128,6 @@ def normalized_event(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 def native_envelope(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Build a raw Codex envelope; mapping stays in this thin adapter."""
-
     cwd = str(payload.get("cwd") or "")
     hook = str(payload.get("hook_event_name") or "Unknown")
     if not cwd:

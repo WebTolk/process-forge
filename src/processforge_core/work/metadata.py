@@ -11,7 +11,6 @@ from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
 from .inventory import WorkInventory
 
-
 RUN_FIELDS = (
     "id",
     "status",

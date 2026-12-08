@@ -20,7 +20,6 @@ from .resource_material import (
     metadata_descriptor,
 )
 
-
 if TYPE_CHECKING:
     from .material_read import WorkMaterialReadService
     from .resource_context import WorkContractValidator, WorkResourceContextReadService

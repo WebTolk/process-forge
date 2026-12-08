@@ -23,7 +23,6 @@ from pf_runtime.raw_ingress_kernel import (
     recover_stale_lock,
 )
 
-
 FIXED_TIME = datetime(2026, 8, 15, 12, tzinfo=timezone.utc)
 
 

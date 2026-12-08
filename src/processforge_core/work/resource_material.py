@@ -20,7 +20,6 @@ from ..resources.local_search import (
     normalize_indexing_policy,
 )
 
-
 PREFIX = "sha256:"
 MAX_DESCRIPTOR_BYTES = 65536
 MAX_SOURCES = 256

@@ -11,7 +11,6 @@ from pathlib import Path
 
 from processforge_subprocess import diagnostic_text, run_command
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
