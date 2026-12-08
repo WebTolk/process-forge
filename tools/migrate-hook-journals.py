@@ -48,10 +48,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from processforge_core.composition import build_configuration_provider
+from processforge_core.composition import build_journal_maintenance_service
 from processforge_core.configuration import ConfigurationProvider
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance.contracts import JsonObject
-from processforge_core.maintenance.journals import JournalMaintenanceService
 from processforge_core.sqlite_storage import JournalError
 
 
@@ -69,18 +69,13 @@ def migrate(
     from pf_native_control import operation_lease
 
     with operation_lease():
-        provider = (
-            configuration
-            if configuration is not None
-            else build_configuration_provider(
-                project_root=project_root.resolve(),
-                workplace_root=workplace.resolve(),
-                device_config_path=device_config_path,
-            )
+        service = build_journal_maintenance_service(
+            project_root,
+            workplace,
+            configuration=configuration,
+            device_config_path=device_config_path,
         )
-        snapshot = provider.snapshot()
-        pinned = ConfigurationProvider.pinned(snapshot.config, errors=snapshot.errors)
-        return JournalMaintenanceService(configuration=pinned).migrate(
+        return service.migrate(
             project_root,
             workplace,
             apply=apply,
@@ -112,6 +107,9 @@ def main() -> int:
             evidence_dir=args.evidence_dir,
             device_config_path=args.device_config,
         )
+    except DatabaseError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code}, ensure_ascii=True))
+        return 1
     except (JournalError, OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "failed", "error": str(exc)}, ensure_ascii=True))
         return 1

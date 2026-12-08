@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable, Iterable, Iterator
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +17,7 @@ if TYPE_CHECKING:
 from .sqlite_storage import JournalError, database, metadata, set_metadata, transaction
 
 APPLICATION_ID = 0x50464556
+_LEGACY_ADMISSION_TIME = "legacy_admission_time."
 SCHEMA = (
     "CREATE TABLE admissions(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, payload_hash TEXT NOT NULL)",
     "CREATE TABLE events(seq INTEGER PRIMARY KEY, event_id TEXT NOT NULL UNIQUE, event_type TEXT NOT NULL, "
@@ -35,6 +38,41 @@ SCHEMA = (
 
 def _identifier(event: dict[str, Any]) -> str:
     return str(event.get("event_id") or event.get("id") or "")
+
+
+def _legacy_event_time(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (ValueError, OverflowError):
+        return ""
+
+
+def _advance_verification_revision(
+    connection: sqlite3.Connection, sequence: int = 0
+) -> None:
+    current = int(metadata(connection, "verification_revision", domain="events") or 0)
+    set_metadata(
+        connection,
+        "verification_revision",
+        str(max(sequence, current + 1)),
+        domain="events",
+    )
+
+
+def _save_legacy_event_time(
+    connection: sqlite3.Connection, sequence: int, normalized_time: str
+) -> None:
+    set_metadata(
+        connection,
+        f"{_LEGACY_ADMISSION_TIME}{sequence}",
+        normalized_time,
+        domain="events",
+    )
 
 
 def _pending_record(encoded: str) -> tuple[dict[str, Any], list[dict[str, Any]] | None]:
@@ -224,16 +262,26 @@ class ProcessEventJournal:
             "INSERT INTO admissions(event_id, payload_hash) VALUES (?, ?) ON CONFLICT(event_id) DO NOTHING",
             (event_id, digest),
         )
-        if not cursor.rowcount:
-            if migrating:
-                old = connection.execute(
-                    "SELECT payload_hash FROM admissions WHERE event_id = ?",
-                    (event_id,),
+        admitted = bool(cursor.rowcount)
+        if admitted:
+            sequence = cursor.lastrowid
+        elif migrating:
+            sequence, previous_digest = connection.execute(
+                "SELECT seq, payload_hash FROM admissions WHERE event_id = ?",
+                (event_id,),
+            ).fetchone()
+            if previous_digest != digest:
+                raise JournalError("journal_migration_event_id_conflict")
+            if (
+                not record
+                or connection.execute(
+                    "SELECT 1 FROM events WHERE seq = ? AND event_id = ?",
+                    (sequence, event_id),
                 ).fetchone()
-                if old[0] != digest:
-                    raise JournalError("journal_migration_event_id_conflict")
+            ):
+                return False
+        else:
             return False
-        sequence = cursor.lastrowid
         assignment = (
             event.get("assignment") if isinstance(event.get("assignment"), dict) else {}
         )
@@ -266,16 +314,33 @@ class ProcessEventJournal:
                 "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = ?",
                 (metadata_key(connection, "events", "history_count"),),
             )
+        if not admitted:
+            # A restored body belongs to the original admission and its effects.
+            return True
+        legacy_time = ""
+        if migrating:
+            legacy_time = _legacy_event_time(event.get("time"))
+            _save_legacy_event_time(connection, sequence, legacy_time)
         if "verification_fingerprint" in data:
-            connection.execute(
+            updated = connection.execute(
                 "INSERT INTO verification_state VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(assignment_id, event_type) DO UPDATE SET subject = excluded.subject, "
-                "seq = excluded.seq, record = excluded.record",
-                (assignment_id or subject, event_type, subject, sequence, encoded),
+                "seq = excluded.seq, record = excluded.record "
+                "WHERE NOT ? OR (SELECT value FROM journal_metadata "
+                "WHERE key = ? || verification_state.seq) <= ?",
+                (
+                    assignment_id or subject,
+                    event_type,
+                    subject,
+                    sequence,
+                    encoded,
+                    migrating,
+                    metadata_key(connection, "events", _LEGACY_ADMISSION_TIME),
+                    legacy_time,
+                ),
             )
-            set_metadata(
-                connection, "verification_revision", str(sequence), domain="events"
-            )
+            if updated.rowcount:
+                _advance_verification_revision(connection, sequence)
         if queue_dispatch:
             pending = (
                 encoded
@@ -287,6 +352,63 @@ class ProcessEventJournal:
                 (event_id, sequence, pending),
             )
         return True
+
+    @staticmethod
+    def _restore_legacy_admission_times(
+        connection: sqlite3.Connection, spans: list[tuple[int, int]]
+    ) -> None:
+        """Recover provenance for rows counted by completed older imports."""
+        for before, after in spans:
+            for sequence, event_time in connection.execute(
+                "SELECT seq, time FROM events ORDER BY seq LIMIT ? OFFSET ?",
+                (after - before, before),
+            ):
+                _save_legacy_event_time(
+                    connection, sequence, _legacy_event_time(event_time)
+                )
+        if spans:
+            _advance_verification_revision(connection)
+
+    @staticmethod
+    def _restore_unrecorded_verification(
+        connection: sqlite3.Connection, snapshot: sqlite3.Connection
+    ) -> None:
+        """Recover live verification facts overwritten by an older import."""
+        from .project_journals import metadata_key
+
+        prefix = metadata_key(connection, "events", _LEGACY_ADMISSION_TIME)
+        changed = False
+        for saved in snapshot.execute(
+            "SELECT v.assignment_id, v.event_type, v.subject, v.seq, v.record, "
+            "a.event_id, a.payload_hash FROM verification_state AS v "
+            "LEFT JOIN admissions AS a ON a.seq = v.seq "
+            "WHERE NOT EXISTS (SELECT 1 FROM events WHERE events.seq = v.seq)"
+        ):
+            assignment_id, event_type, subject, seq, record, event_id, digest = saved
+            admitted = connection.execute(
+                "SELECT event_id, payload_hash FROM admissions WHERE seq = ? "
+                "AND NOT EXISTS (SELECT 1 FROM journal_metadata WHERE key = ?)",
+                (seq, prefix + str(seq)),
+            ).fetchone()
+            if (
+                admitted is None
+                or tuple(admitted) != (event_id, digest)
+                or hashlib.sha256(record.encode("utf-8")).hexdigest() != digest
+            ):
+                raise JournalError("journal_migration_record_mismatch")
+            restored = connection.execute(
+                "INSERT INTO verification_state VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(assignment_id, event_type) DO UPDATE SET "
+                "subject = excluded.subject, seq = excluded.seq, record = excluded.record "
+                "WHERE verification_state.seq < excluded.seq "
+                "OR EXISTS (SELECT 1 FROM journal_metadata "
+                "WHERE key = ? || verification_state.seq)",
+                (assignment_id, event_type, subject, seq, record, prefix),
+            )
+            if restored.rowcount:
+                changed = True
+        if changed:
+            _advance_verification_revision(connection)
 
     def pending_dispatch(
         self, path: Path, *, event_id: str | None = None, limit: int = 100
@@ -430,6 +552,8 @@ class ProcessEventJournal:
     def latest_assignment_event(
         self, path: Path, assignment_id: str, event_types: set[str]
     ) -> dict[str, Any] | None:
+        from .project_journals import metadata_key
+
         if not event_types:
             return None
         placeholders = ",".join("?" for _ in event_types)
@@ -438,21 +562,32 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
-                candidates = []
-                for table in ("events", "verification_state"):
-                    for column in ("assignment_id", "subject"):
-                        row = connection.execute(
-                            f"SELECT seq, record FROM {table} WHERE {column} = ? "
-                            f"AND event_type IN ({placeholders}) ORDER BY seq DESC LIMIT 1",
-                            values,
-                        ).fetchone()
-                        if row is not None:
-                            candidates.append(row)
-                return (
-                    json.loads(max(candidates, key=lambda row: row[0])[1])
-                    if candidates
-                    else None
-                )
+                prefix = metadata_key(connection, "events", _LEGACY_ADMISSION_TIME)
+                # Current results follow admission order even when the clock moves.
+                # Imported records can supply a result for a project with no current fact.
+                for legacy in (False, True):
+                    source = "IS NOT NULL" if legacy else "IS NULL"
+                    order = (
+                        "origin.value DESC, journal.seq DESC"
+                        if legacy
+                        else "journal.seq DESC"
+                    )
+                    candidates = []
+                    for table in ("events", "verification_state"):
+                        for column in ("assignment_id", "subject"):
+                            row = connection.execute(
+                                f"SELECT origin.value, journal.seq, journal.record FROM {table} AS journal "
+                                "LEFT JOIN journal_metadata AS origin ON origin.key = ? || journal.seq "
+                                f"WHERE journal.{column} = ? AND journal.event_type IN ({placeholders}) "
+                                f"AND origin.key {source} ORDER BY {order} LIMIT 1",
+                                (prefix, *values),
+                            ).fetchone()
+                            if row is not None:
+                                candidates.append(row)
+                    if candidates:
+                        latest = max(candidates, key=lambda row: (row[0] or "", row[1]))
+                        return json.loads(latest[2])
+                return None
         except FileNotFoundError:
             return None
 

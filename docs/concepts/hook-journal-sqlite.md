@@ -83,6 +83,39 @@ publishing both journals together. Originals and migration evidence are kept
 under the project's private state. For older file journals, import and qualify
 the historical stores before consolidating them.
 
+If inspection reports `journal_migration_required`, keep writers stopped and run
+the file import below. This also repairs a project that an earlier consolidation
+reported as `ready` while a file event was missing. The importer selects the
+current journal, verifies matching IDs against their contents and retains the
+original file. Repeat `--project-database --inspect` after the import. If it
+reports `migration_required`, apply the consolidation. A `ready` project can
+resume normal operation.
+
+Imported verification events can supply a result when no live result matches
+the check. They remain queryable in the event history after subsequent checks.
+Live results follow admission order even if the system clock moves backward.
+Projects with older imports report `journal_migration_required` until their
+completed receipts and pre-import backups establish which events were imported.
+The backup can also recover a current verification result stored without a
+history row. Its accepted event ID and payload must match the active journal.
+When a backup records an earlier import, its manifest must match an earlier
+receipt. The backup can also establish ordinary admissions between imports.
+After the first new history row, the utility checks whether skipped admission
+numbers could account for a replay of the last known event source.
+The check fits whole event batches into the gaps in admission order.
+The older importer processed the event file before the raw sources.
+If the gaps could not accommodate such a replay, the live rows keep
+their admission order. Otherwise the utility requires the original receipts and
+backups to confirm their origin.
+Run the import again to check that evidence. Use the original `--evidence-dir`
+if the utility reports `migration_legacy_receipt_required`.
+If receipts are in several directories, copy the complete `operation-*`
+directories with their backup bundles into one new directory. Pass that
+directory as `--evidence-dir` and keep the original evidence intact.
+After a database restoration, older receipts can describe a different history
+of the same admissions. Resolve conflicting receipts using evidence from the
+restored history and retain the other copies outside the recovery catalogs.
+
 ## Temporary file migrator
 
 `tools/migrate-hook-journals.py` is a temporary PF utility. It imports a project's
