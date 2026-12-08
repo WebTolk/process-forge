@@ -129,10 +129,21 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
     else:
         service = core.process_execution_service(old_project)
         result = (
-            service.start(objective="Require migration")
+            service.start(
+                objective="Require migration",
+                process_id="",
+                security=None,
+                scope_intent=None,
+            )
             if operation == "work-start"
             else service.transition(
-                outcome="completed", run_id="run", assignment_id="task"
+                outcome="completed",
+                evidence=[],
+                notes="",
+                run_id="run",
+                assignment_id="task",
+                context_id="",
+                session_id="",
             )
         )
         assert result["action"] == "blocked"

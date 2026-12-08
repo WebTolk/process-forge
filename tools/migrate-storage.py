@@ -107,7 +107,11 @@ def _main_in_operation(
         parser.add_argument("--device-config", type=_absolute)
         parser.add_argument("--evidence-dir", type=_absolute)
         selectors = parser.add_mutually_exclusive_group()
-        selectors.add_argument("--history", choices=("project", "workplace"), help="Import complete journals into the selected owner's database.")
+        selectors.add_argument(
+            "--history",
+            choices=("project", "workplace"),
+            help="Import complete journals into the selected owner's database.",
+        )
         selectors.add_argument(
             "--project-database",
             action="store_true",
@@ -220,13 +224,22 @@ def _main_in_operation(
                 from processforge_core.history.migration import migrate
                 from processforge_core.history.store import History
 
-                owner = History(getattr(args, args.history + "_root"), args.history, args.workplace_root, pinned)
+                owner = History(
+                    getattr(args, args.history + "_root"),
+                    args.history,
+                    args.workplace_root,
+                    pinned,
+                )
                 if operation == "inspect":
                     result = migrate(owner, apply=False)
                 else:
-                    with host.service._admitted_gate(host.context, owner.directory, None):
+                    with host.service._admitted_gate(
+                        host.context, owner.directory, None
+                    ):
                         if host.service.safety(host.context).state != "proven":
-                            raise MaintenanceError("storage_offline_confirmation_required")
+                            raise MaintenanceError(
+                                "storage_offline_confirmation_required"
+                            )
                         result = migrate(owner, apply=True, host=host)
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
