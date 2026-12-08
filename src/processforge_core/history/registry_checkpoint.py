@@ -18,11 +18,11 @@ from ..database import (
 )
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
-from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.project_event_publication import (
     _sync_parent,
     publish_immutable_bytes,
 )
+from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.storage_migration import _safe
 from ..runtime.host_registry import HostRegistry
 from .source_checkpoint import InitialSources, database_inventory
