@@ -10,7 +10,7 @@ from processforge_core import diagnostics
 
 @pytest.fixture
 def project_logger(tmp_path, monkeypatch):
-    records = []
+    records: list[dict[str, object]] = []
     monkeypatch.setattr(
         "processforge_core.history.diagnostic.DiagnosticSink",
         lambda project, values: records.append,
