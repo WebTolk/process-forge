@@ -30,6 +30,11 @@ def managed_core_update(
     args: argparse.Namespace, core: Any, *, resume: bool = False
 ) -> tuple[dict[str, Any], int]:
     """Run only the explicitly selected lifecycle; never migrate project data."""
+    if getattr(args, "require_managed_writer", False):
+        raise CoreUpdateError(
+            "plan_blocked",
+            "the channel controller manages Runtime before launching its file writer",
+        )
     if not args.confirm:
         raise CoreUpdateError(
             "confirm_required", "Runtime management requires --confirm"

@@ -74,6 +74,11 @@ same Core. A live or unverified installer tree blocks another writer. After its
 exit is confirmed, follow the repair result with the original archive. Managed
 Runtime startup has its own deadline and reports its result separately.
 
+For the published 1.3.0 to 1.3.1 upgrade, the controller recognizes the
+verified 1.3.1 ZIP by its SHA-256. It runs that installer in one process. Its
+file-maintenance lock then covers every write until completion or process exit.
+Other channel installers must support managed writer ownership.
+
 On Linux, launch the channel updater as the ordinary account that maintains the
 installation. If the controller cannot preserve that account's filesystem
 permissions and verify process ownership, it reports

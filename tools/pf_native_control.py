@@ -223,7 +223,9 @@ class OwnedJob:
         self.kernel = _kernel()
 
     @classmethod
-    def create(cls, token: str | None = None) -> OwnedJob:
+    def create(
+        cls, token: str | None = None, *, single_process: bool = False
+    ) -> OwnedJob:
         value = token or uuid4().hex
         if len(value) != 32 or any(c not in "0123456789abcdef" for c in value):
             raise NativeControlError()
@@ -239,6 +241,9 @@ class OwnedJob:
                 raise NativeControlError()
             limits = _Extended()
             limits.basic.flags = 0x2000  # KILL_ON_JOB_CLOSE, no breakaway flags.
+            if single_process:
+                limits.basic.flags |= 0x0008  # JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                limits.basic.active = 1
             if not kernel.SetInformationJobObject(
                 handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)
             ):
@@ -342,6 +347,7 @@ def spawn_owned(
     identity: dict[str, Any] | None = None,
     independent: bool = False,
     preserve_filesystem_permissions: bool = False,
+    single_process: bool = False,
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Assign a suspended child to its retained Job before its first instruction.
@@ -357,6 +363,10 @@ def spawn_owned(
         raise TypeError("independent must be a bool")
     if type(preserve_filesystem_permissions) is not bool:
         raise TypeError("preserve_filesystem_permissions must be a bool")
+    if type(single_process) is not bool or (
+        single_process and not preserve_filesystem_permissions
+    ):
+        raise ValueError("single_process requires ordinary filesystem permissions")
     if sys.platform.startswith("linux"):
         from pf_linux_native_control import spawn
 
@@ -367,6 +377,7 @@ def spawn_owned(
             identity=identity,
             independent=independent,
             preserve_filesystem_permissions=preserve_filesystem_permissions,
+            single_process=single_process,
             **options,
         )
     if os.name != "nt":
@@ -376,7 +387,7 @@ def spawn_owned(
         # descendant ownership primitive. No positive tree proof is exported.
         options.setdefault("start_new_session", True)
         return subprocess.Popen(argv, **options)
-    job = OwnedJob.create(token)
+    job = OwnedJob.create(token, single_process=single_process)
     duplicate = wintypes.HANDLE()
     kernel = job.kernel
     process: subprocess.Popen[bytes] | None = None

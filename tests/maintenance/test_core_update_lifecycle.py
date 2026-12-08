@@ -96,6 +96,7 @@ def lifecycle(monkeypatch, tmp_path):
         ("confirm", False, "confirm_required"),
         ("workplace_root", None, "workplace_required"),
         ("archive", None, "archive_required"),
+        ("require_managed_writer", True, "plan_blocked"),
         ("runtime_timeout", float("nan"), "invalid_timeout"),
     ],
 )

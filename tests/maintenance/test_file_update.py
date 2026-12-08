@@ -713,6 +713,7 @@ emit({"ordinary": ordinary, "plan": channel_update(dry_run=True),
     "confirmation",
     [
         "confirmed",
+        "unflagged",
         "unconfirmed",
         "legacy",
         pytest.param(
@@ -748,6 +749,9 @@ def test_channel_apply_timeout_stops_writer_before_resume(
         writer_target = Path(sys.argv[sys.argv.index("--core-root") + 1])
         workplace = Path(sys.argv[sys.argv.index("--workplace-root") + 1])
         assert sys.flags.isolated and sys.flags.dont_write_bytecode
+        if UNFLAGGED:
+            # Earlier controllers delegated native ownership without an option.
+            sys.argv.remove("--require-managed-writer")
         if LEGACY:
             from contextlib import contextmanager
             from processforge_core.runtime.execution_admission import registry_file_lock
@@ -793,6 +797,7 @@ with (workplace / "writer").open("ab", buffering=0) as heartbeat:
     entry = b'if __name__ == "__main__":'
     assert payload[cli].count(entry) == 1
     hook = textwrap.dedent(hook).replace("LEGACY", repr(confirmation == "legacy"))
+    hook = hook.replace("UNFLAGGED", repr(confirmation == "unflagged"))
     hook = hook.replace("WRITER", repr(textwrap.dedent(writer)))
     payload[cli] = payload[cli].replace(entry, hook.encode() + entry)
     build = native.build_publication(

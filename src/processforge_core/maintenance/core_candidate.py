@@ -53,6 +53,11 @@ _INSTALLER_PLAN_TIMEOUT = 120.0
 _INSTALLER_APPLY_TIMEOUT = 600.0
 _PROCESS_EXIT_TIMEOUT = 5.0
 _CHANNEL_RUNTIME_TIMEOUT = 10.0
+# This published installer holds the same file-maintenance mutex during every
+# write, but predates native writer delegation. Only its sealed bytes qualify.
+_LEGACY_FILE_LOCK_ARCHIVE_SHA256 = (
+    "464329c6ad2da66ccc6a73bba2321f9df5fbea99215154732d2037015589f29a"
+)
 
 
 def _update_python_command(
@@ -115,6 +120,7 @@ def _run_installer_python(
     stdout: int | None,
     receipt: Path | None,
     identity: dict[str, str] | None,
+    single_process: bool = False,
 ) -> int:
     if os.name != "nt" and not sys.platform.startswith("linux"):
         raise CoreUpdateError(
@@ -134,6 +140,7 @@ def _run_installer_python(
             identity=identity,
             independent=receipt is None,
             preserve_filesystem_permissions=True,
+            single_process=single_process,
         )
     except OSError as error:
         if getattr(error, "code", None) != "execution_activity_unknown":
@@ -319,6 +326,8 @@ def _run_installer(
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     environment["PYTHONNOUSERSITE"] = "1"
 
+    single_process = False
+
     def run(command: list[str], timeout: float, stdout: int | None = None) -> int:
         return _run_installer_python(
             command,
@@ -328,6 +337,7 @@ def _run_installer(
             stdout=stdout,
             receipt=receipt,
             identity=identity,
+            single_process=single_process,
         )
 
     with tempfile.TemporaryFile() as output:
@@ -346,12 +356,21 @@ def _run_installer(
     if b"--expected-installed-version" in help_options:
         options.extend(["--expected-installed-version", expected_installed_version])
     if not dry_run:
-        if b"--require-managed-writer" not in help_options:
+        if b"--require-managed-writer" in help_options:
+            options.append("--require-managed-writer")
+        elif (
+            receipt is not None
+            and identity is not None
+            and identity["archive_sha256"] == _LEGACY_FILE_LOCK_ARCHIVE_SHA256
+        ):
+            # A previous CLI sees the old mutex only. Bind all legacy writes to
+            # its holder, so its death cannot leave another writer behind.
+            single_process = True
+        else:
             raise CoreUpdateError(
                 "core_installer_writer_unsupported",
                 "target Core installer does not support managed writer exclusion",
             )
-        options.append("--require-managed-writer")
     _check_target_version(core_root, expected_installed_version)
     operation = "plan" if dry_run else "apply"
     try:
@@ -459,7 +478,8 @@ def apply_core_candidate(
                 if dry_run
                 else file_maintenance(target, installer_launch=True)
             )
-            with admission as receipt:
+            with admission as writer:
+                receipt = writer.receipt if writer else None
                 identity = (
                     installer_writer_identity(target, hashlib.sha256(raw).hexdigest())
                     if receipt

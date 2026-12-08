@@ -17,7 +17,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 from .contracts import MaintenanceError
 from .fresh_project import RECEIPT as PROJECT_INITIALIZATION_RECEIPT
@@ -279,6 +279,13 @@ def _retire_writer_receipt(root: Path, receipt: Path) -> None:
         ) from error
 
 
+class _FileMaintenanceLease(NamedTuple):
+    """Report the receipt path and the native ownership verified for this writer."""
+
+    receipt: Path
+    delegated: bool
+
+
 @contextmanager
 def file_maintenance(
     root: Path,
@@ -286,7 +293,7 @@ def file_maintenance(
     installer_launch: bool = False,
     archive_sha256: str = "",
     require_managed_writer: bool = False,
-) -> Iterator[Path]:
+) -> Iterator[_FileMaintenanceLease]:
     """Serialize file writers and preserve a launched installer's native lease."""
     from pf_native_control import _update_target, is_current_native_owner
 
@@ -345,7 +352,7 @@ def file_maintenance(
                         "plan_blocked", "file maintenance exclusion is unavailable"
                     ) from error
             try:
-                yield receipt
+                yield _FileMaintenanceLease(receipt, delegated)
             except CoreUpdateError as error:
                 raise _Failure(error.code, error.message) from error
     except _Failure as error:
@@ -774,12 +781,20 @@ def apply_file_update(
             if relative not in proof["initial"] and current(relative) != content:
                 refuse()
 
-    def run() -> dict[str, Any]:
+    def run(delegated_writer: bool) -> dict[str, Any]:
         require_update_target(root)
         require_offline()
         if resume:
             progress, plan, frozen, proof, release_owned = resume_inputs()
-            return execute(progress, plan, frozen, proof, release_owned, resuming=True)
+            return execute(
+                progress,
+                plan,
+                frozen,
+                proof,
+                release_owned,
+                resuming=True,
+                delegated_writer=delegated_writer,
+            )
         old_raw = read(CORE_MANIFEST_NAME, MAX_MANIFEST)
         old = json.loads(old_raw)
         checked_paths(old, installed_legacy=True)
@@ -867,7 +882,15 @@ def apply_file_update(
             {k: v for k, v in plan.items() if k != "new_manifest"},
         )
         write_json(journal, progress)
-        return execute(progress, plan, frozen, None, release_owned, resuming=False)
+        return execute(
+            progress,
+            plan,
+            frozen,
+            None,
+            release_owned,
+            resuming=False,
+            delegated_writer=delegated_writer,
+        )
 
     def execute(
         progress: dict[str, Any],
@@ -877,6 +900,7 @@ def apply_file_update(
         release_owned: bool,
         *,
         resuming: bool,
+        delegated_writer: bool,
     ) -> dict[str, Any]:
         prefix = "runtime/core-update/backups/" + progress["update_id"]
         backup = _update_target(root, prefix)
@@ -931,7 +955,7 @@ def apply_file_update(
                     initial[relative] = None
                 # Legacy recovery checks version 1 before writing any file.
                 proof = {
-                    "version": 2 if require_managed_writer else 1,
+                    "version": 2 if delegated_writer else 1,
                     "update_id": progress["update_id"],
                     "binding": binding(),
                     "archive": pin(archive_raw),
@@ -1091,7 +1115,7 @@ def apply_file_update(
             root,
             archive_sha256=archive_sha256,
             require_managed_writer=require_managed_writer,
-        ):
+        ) as writer:
             with ExitStack() as lifecycle:
                 try:
                     if workplace_root is not None:
@@ -1124,7 +1148,7 @@ def apply_file_update(
                                 stale_after_seconds=0,
                             )
                         )
-                    return run()
+                    return run(writer.delegated)
                 except CoreUpdateError as error:
                     raise _Failure(error.code, error.message) from error
     except _Failure as error:

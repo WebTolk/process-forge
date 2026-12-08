@@ -466,6 +466,7 @@ def _ordinary_filesystem_ids() -> tuple[int, int]:
 # or utility executable is opened by the child to construct its containment.
 _HELPER = r"""
 import ctypes, json, os, select, signal, socket, subprocess, sys
+import resource
 from pathlib import Path
 
 def drop_namespace_capabilities(libc, uid, gid):
@@ -544,7 +545,13 @@ try:
         environment = packet["environment"]
         environment["PF_NATIVE_NAMESPACE_TOKEN"] = packet["token"]
         environment["PF_NATIVE_NAMESPACE"] = json.dumps(facts, separators=(",", ":"))
-        target = subprocess.Popen(packet["argv"], env=environment, pass_fds=tuple(packet["pass_fds"]))
+        def prevent_child_processes():
+            # Only the unprivileged legacy writer inherits this hard limit.
+            resource.setrlimit(resource.RLIMIT_NPROC, (0, 0))
+        target = subprocess.Popen(
+            packet["argv"], env=environment, pass_fds=tuple(packet["pass_fds"]),
+            preexec_fn=prevent_child_processes if packet["single_process"] else None,
+        )
         root_code = None
         while True:
             try:
@@ -603,6 +610,7 @@ def spawn(
     identity: dict[str, Any] | None = None,
     independent: bool = False,
     preserve_filesystem_permissions: bool = False,
+    single_process: bool = False,
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Publish exact ownership before releasing the target from its GO barrier."""
@@ -610,6 +618,10 @@ def spawn(
         raise TypeError("independent must be a bool")
     if type(preserve_filesystem_permissions) is not bool:
         raise TypeError("preserve_filesystem_permissions must be a bool")
+    if type(single_process) is not bool or (
+        single_process and not preserve_filesystem_permissions
+    ):
+        raise ValueError("single_process requires ordinary filesystem permissions")
     current = inherited(dict(os.environ))
     if independent and (
         token is not None or receipt_path is not None or identity is not None
@@ -691,6 +703,7 @@ def spawn(
             "pass_fds": forwarded,
             "environment": environment,
             "ephemeral": independent,
+            "single_process": single_process,
         }
         if filesystem_ids is not None:
             request["filesystem_ids"] = filesystem_ids
