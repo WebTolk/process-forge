@@ -22,16 +22,23 @@ from processforge_core.work.inspector_runs import InspectorRunDiscovery
 
 @pytest.fixture
 def run_reads(monkeypatch: pytest.MonkeyPatch) -> Counter[Path]:
-    original = Path.read_text
+    original_open = Path.open
     reads: Counter[Path] = Counter()
 
-    def read_text(path: Path, *args: Any, **kwargs: Any) -> str:
-        text = original(path, *args, **kwargs)
+    def open_file(path: Path, *args: Any, **kwargs: Any) -> Any:
+        stream = original_open(path, *args, **kwargs)
         if path.name == "run.yaml":
-            reads[path] += 1
-        return text
+            read = stream.read
 
-    monkeypatch.setattr(Path, "read_text", read_text)
+            def counted_read(*args: Any, **kwargs: Any) -> Any:
+                result = read(*args, **kwargs)
+                reads[path] += 1
+                return result
+
+            setattr(stream, "read", counted_read)
+        return stream
+
+    monkeypatch.setattr(Path, "open", open_file)
     return reads
 
 
@@ -104,6 +111,30 @@ def test_warm_discovery_body_reads_follow_freshness_policy(
     run_reads.clear()
     assert RunTaskInputReader().active_run_ids(tmp_path) == expected
     assert run_reads == Counter([*history, *active])
+
+
+@pytest.mark.parametrize("limit", [0, 2, 8])
+def test_one_open_per_run_on_cold_and_warm_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    history = [_write_run(tmp_path, f"closed-{i}", "completed") for i in range(5)]
+    active = _write_run(tmp_path, "active", "open")
+    _settle_headers()
+    opened: Counter[Path] = Counter()
+    original_open = Path.open
+
+    def count_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        stream = original_open(path, *args, **kwargs)
+        if path.name == "run.yaml":
+            opened[path] += 1
+        return stream
+
+    monkeypatch.setattr(Path, "open", count_open)
+    discovery = InspectorRunDiscovery(max_terminal_runs=limit)
+    for _ in range(2):
+        opened.clear()
+        assert discovery.active_run_ids(tmp_path) == ["active"]
+        assert opened == Counter([*history, active])
 
 
 def test_discovers_atomic_publication_and_status_changes(
@@ -271,19 +302,19 @@ def test_race_with_replacement_does_not_record_a_terminal_observation(
     reusable_clock: None,
 ) -> None:
     path = _write_run(tmp_path, "racing", "completed")
-    read_text = Path.read_text
+    discovery = InspectorRunDiscovery()
+    read_activity = discovery._inputs.read_run_activity
 
-    def replace_after_read(file: Path, *args: Any, **kwargs: Any) -> str:
-        result = read_text(file, *args, **kwargs)
+    def replace_after_read(file: Path, **kwargs: Any) -> tuple[str, str | None]:
+        result = read_activity(file, **kwargs)
         if file == path:
             with atomic_staging(path) as staging:
                 staging.write_text("status: open\n", encoding="utf-8")
                 staging.replace(path)
         return result
 
-    discovery = InspectorRunDiscovery()
     with monkeypatch.context() as scoped:
-        scoped.setattr(Path, "read_text", replace_after_read)
+        scoped.setattr(discovery._inputs, "read_run_activity", replace_after_read)
         assert discovery.active_run_ids(tmp_path) == []
 
     run_reads.clear()

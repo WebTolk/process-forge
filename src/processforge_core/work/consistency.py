@@ -100,13 +100,21 @@ class RunTaskInputReader:
     def run_directory(self, project_root: Path) -> Path:
         return self._context_contract_inputs.locate_flow_root(project_root) / "runs"
 
-    def read_run_activity(self, path: Path) -> tuple[str, str | None]:
+    def read_run_activity(
+        self, path: Path, *, text: str | None = None
+    ) -> tuple[str, str | None]:
         """Return the observed status and the identifier of an active Run."""
         from ..process_execution import ACTIVE_RUN_STATUSES
 
-        data = self._yaml_documents.load_fields(
-            path, ("id", "status", "__yaml_error__")
-        )
+        if text is None:
+            # Some glob implementations yield a name before checking file metadata.
+            try:
+                if not path.is_file():
+                    return "", None
+            except PermissionError:
+                return "", None
+            text = path.read_text(encoding="utf-8", errors="replace")
+        data = self._yaml_documents.parse(text, ("id", "status", "__yaml_error__"))
         if yaml_error(data):
             return "", None
         status = str(data.get("status", ""))
