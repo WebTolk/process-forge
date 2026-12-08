@@ -33,6 +33,7 @@ from pf_runtime import host, mcp_server
 from processforge_core import composition
 from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.configuration.device import DeviceConfigurationSource
+from processforge_core.maintenance import fresh_project
 from processforge_core.project.snapshot import load_snapshot
 from processforge_core.project.source_check import ProjectSnapshotSourceCheckService
 from processforge_core.resources import (
@@ -203,6 +204,8 @@ class ContextIndexIntegrationTests(unittest.TestCase):
 
     def _project(self, name: str) -> Path:
         project = self.root / name
+        project.mkdir()
+        self.assertTrue(fresh_project.create_project_storage_root(project))
         _write_yaml(
             project / ".pf/process-forge.yaml",
             {
@@ -219,6 +222,14 @@ class ContextIndexIntegrationTests(unittest.TestCase):
         _write_yaml(
             project / ".pf/process-forge.local.yaml",
             {"workplace": {"manifest": str(self.workplace / "workplace.yaml")}},
+        )
+        configuration = self.main.build_configuration_provider(
+            project_root=project, workplace_root=self.workplace
+        )
+        self.assertTrue(
+            fresh_project.initialize_project_storage(
+                project, self.workplace, configuration=configuration
+            )
         )
         return project
 
@@ -442,7 +453,9 @@ class ContextIndexIntegrationTests(unittest.TestCase):
                                     {
                                         "project_root": project,
                                         "project_type": "generic",
-                                        "workplace": str(self.workplace),
+                                        "workplace": str(
+                                            self.workplace / "workplace.yaml"
+                                        ),
                                         "agent_entry_plan": {"files": []},
                                     },
                                     {},

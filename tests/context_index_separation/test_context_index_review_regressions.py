@@ -19,6 +19,7 @@ from pf_cli.commands.search_index import (
     SearchIndexStatusCommand,
 )
 
+from processforge_core.history.store import History
 from processforge_core.resources import access, index_maintenance, local_search
 from processforge_core.resources.access import ResourceSearchService
 from processforge_core.resources.index_maintenance import (
@@ -625,10 +626,7 @@ def test_actual_audit_replay_retries_required_notification_until_delivered(
     with redirect_stdout(io.StringIO()):
         replay(receipt, root / "authoring.json", None)
     assert receipt["state"] == "committed_audit_complete"
-    event_file = root / "runtime/events/events.ndjson"
-    rows = [
-        json.loads(line) for line in event_file.read_text(encoding="utf-8").splitlines()
-    ]
+    rows = list(History(root, "workplace").entries("resource"))
     assert len(rows) == len({row["event_id"] for row in rows}) == 3
     assert len(pending_invalidation_notifications(root)) == 3
     assert IndexObservationService(root).observe()["status"] != "fresh"
@@ -1141,24 +1139,22 @@ def test_project_lifecycle_observation_hides_workplace_counts(corpus, monkeypatc
     )
 
 
-def test_main_maps_required_notification_failure_to_safe_nonzero(capsys):
-    main, environment = main_function("main")
-    application = Mock()
-    application.run.side_effect = index_maintenance.IndexMaintenanceError(
-        "search_maintenance_state_write_failed"
+def test_main_maps_required_notification_failure_to_safe_nonzero(capsys, monkeypatch):
+    import processforge as cli
+
+    monkeypatch.setattr(
+        cli.CliApplication,
+        "run",
+        Mock(
+            side_effect=index_maintenance.IndexMaintenanceError(
+                "search_maintenance_state_write_failed"
+            )
+        ),
     )
-    environment.update(
-        {
-            "CliApplication": Mock(return_value=application),
-            "build_parser": Mock(),
-            "project_id": Mock(),
-        }
-    )
-    output = io.StringIO()
-    with redirect_stdout(output):
-        assert main([]) == 1
-    assert output.getvalue() == "FAIL: search_maintenance_state_write_failed\n"
-    assert capsys.readouterr().err == ""
+    assert cli.main([]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "FAIL: search_maintenance_state_write_failed\n"
+    assert captured.err == ""
 
 
 @pytest.mark.parametrize("operation", ["status", "doctor"])
