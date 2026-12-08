@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,14 +29,9 @@ _WORK_EXECUTOR: ContextVar[WorkExecutor | None] = ContextVar(
 )
 
 
-@contextmanager
-def bind_work_executor(owner: WorkExecutor) -> Iterator[None]:
+def bind_work_executor(operation: ExitStack, owner: WorkExecutor) -> None:
     """Keep the executor selected by the native transport for this request."""
-    token = _WORK_EXECUTOR.set(owner)
-    try:
-        yield
-    finally:
-        _WORK_EXECUTOR.reset(token)
+    operation.callback(_WORK_EXECUTOR.reset, _WORK_EXECUTOR.set(owner))
 
 
 @dataclass(frozen=True)

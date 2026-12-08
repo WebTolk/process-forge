@@ -74,7 +74,7 @@ class CliApplication:
                     bind_work_executor,
                 )
 
-                operation.enter_context(bind_work_executor("garage"))
+                bind_work_executor(operation, "garage")
             if args.command != "config":
                 from processforge_core.project.configuration_inputs import (
                     configuration_operation,

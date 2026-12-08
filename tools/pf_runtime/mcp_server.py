@@ -279,7 +279,7 @@ def tool_result(
                 )
 
                 # The stdio bridge selected the local backend before this request.
-                operation.enter_context(bind_work_executor("garage"))
+                bind_work_executor(operation, "garage")
             configured = str(session_id or "")
             requested = str(arguments.get("session_id") or "")
             if configured and requested and configured != requested:

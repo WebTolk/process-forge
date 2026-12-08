@@ -1372,7 +1372,7 @@ class RuntimeProcess:
                                     bind_work_executor,
                                 )
 
-                                native_scope.enter_context(bind_work_executor("forge"))
+                                bind_work_executor(native_scope, "forge")
                             self.handle_post()
                 except NativeControlError:
                     # Epoch/lease refusal is an existing IPC busy envelope;
