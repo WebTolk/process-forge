@@ -69,6 +69,12 @@ class CliApplication:
             entry = current_entry()
             if entry is not None:
                 operation.enter_context(entry.operation())
+            if args.command.partition("-")[0] in {"work", "continuation"}:
+                from processforge_core.project.coordination_state import (
+                    bind_work_executor,
+                )
+
+                bind_work_executor(operation, "garage")
             if args.command != "config":
                 from processforge_core.project.configuration_inputs import (
                     configuration_operation,
@@ -184,6 +190,8 @@ class CliApplication:
             logger,
             "cli",
             str(args.command),
+            defer_project_writes=args.command.partition("-")[0]
+            in {"work", "continuation"},
             project_id=self._project_id_resolver(project)
             if project and (project / ".pf").is_dir()
             else None,
@@ -194,6 +202,7 @@ class CliApplication:
             try:
                 result = args.func(args)
             except ForgeWorkError as exc:
+                diagnostics.refuse_project_write()
                 output = command_output(args)
                 if getattr(args, "json", False):
                     output.write(

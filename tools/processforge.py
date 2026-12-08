@@ -2683,29 +2683,33 @@ def command_project_mode_set(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     mode = _project_coordination_reader.project_mode(args.mode)
-    if mode == "organized":
-        status = _project_coordination_state.effective_project_coordination(
-            project_root, getattr(args, "workplace", None)
-        )
-        if not status["workplace_director_enabled"]:
-            raise SystemExit(
-                "FAIL: organized project mode requires workplace director_enabled=true"
-            )
-        workplace_root = (
-            Path(str(status["workplace_root"]))
-            if status.get("workplace_root")
-            else None
-        )
-        if workplace_root and (
-            args.init_office or status.get("workplace_director_office_enabled")
-        ):
-            initialize_director_office(workplace_root)
-        elif not status.get("director_office_exists"):
-            raise SystemExit(
-                "FAIL: organized project mode requires an initialized Director Office; rerun with --init-office or enable workplace Director Office"
-            )
+    explicit = getattr(args, "workplace", None)
+    workplace = Path(explicit) if explicit else None
     manifest = flow_root / "process-forge.yaml"
-    with project_event_binding_writer_guard(project_root):
+    with (
+        _project_coordination_state.mutation_admission(project_root, workplace),
+        project_event_binding_writer_guard(project_root),
+    ):
+        if mode == "organized":
+            status = _project_coordination_state.effective_project_coordination(
+                project_root, explicit
+            )
+            if not status["workplace_director_enabled"]:
+                raise SystemExit(
+                    "FAIL: organized project mode requires workplace director_enabled=true"
+                )
+            workplace_root = (
+                Path(status["workplace_root"]) if status.get("workplace_root") else None
+            )
+            if workplace_root and (
+                args.init_office or status.get("workplace_director_office_enabled")
+            ):
+                initialize_director_office(workplace_root)
+            elif not status.get("director_office_exists"):
+                raise SystemExit(
+                    "FAIL: organized project mode requires an initialized Director Office; "
+                    "rerun with --init-office or enable workplace Director Office"
+                )
         data = read_yaml_file(manifest)
         coordination = data.get("coordination")
         if not isinstance(coordination, dict):
@@ -5957,9 +5961,9 @@ def build_project_context_snapshot(
                 workplace_manifest_path, "processforge"
             )
     elif local_config.is_file():
-        workplace_manifest_path = (
-            _project_coordination_state.resolve_workplace_manifest(local_config)
-        )
+        workplace_manifest_path = _ProjectSnapshotSourcesReader(
+            project_root
+        ).workplace_manifest_path(local_config)
         if workplace_manifest_path and workplace_manifest_path.is_file():
             distribution_root = resolve_distribution_path(
                 workplace_manifest_path, "processforge"
@@ -19166,14 +19170,7 @@ def command_context_resolve(args: argparse.Namespace) -> int:
         or getattr(args, "process", None)
         or getattr(args, "specialization", None)
     ):
-        flow_root = locate_flow_root(project_root)
-        workplace_manifest = (
-            _project_coordination_state.resolve_workplace_manifest(
-                flow_root / "process-forge.local.yaml"
-            )
-            if (flow_root / "process-forge.local.yaml").is_file()
-            else None
-        )
+        workplace_manifest = _ProjectMetadataReader(project_root).workplace_manifest()
         if getattr(args, "workplace", None):
             workplace_manifest = (
                 _project_coordination_state.workplace_manifest_path_from_root(
@@ -19571,7 +19568,7 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     if local_manifest.is_file():
         checks.append(check("PASS", "process-forge.local.yaml found"))
-        workplace = _project_coordination_state.resolve_workplace_manifest(
+        workplace = _ProjectSnapshotSourcesReader(project_root).workplace_manifest_path(
             local_manifest
         )
         if workplace and workplace.is_file():
@@ -20242,9 +20239,7 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     local_manifest = flow_root / "process-forge.local.yaml"
     if local_manifest.is_file():
-        workplace = _project_coordination_state.resolve_workplace_manifest(
-            local_manifest
-        )
+        workplace = _ProjectMetadataReader(project_root).workplace_manifest()
         if workplace and workplace.is_file():
             distribution_root = resolve_distribution_path(workplace, "processforge")
     if not distribution_root:

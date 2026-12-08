@@ -44,14 +44,28 @@ class ForgeWorkClient:
         }
         arguments["project_root"] = str(self._project)
         try:
-            if name == "pf.work.start":
-                return runtime_work_start(self._workplace, arguments)
-            result = runtime_tool_result(self._workplace, name, arguments)
+            result = (
+                runtime_work_start(self._workplace, arguments)
+                if name == "pf.work.start"
+                else runtime_tool_result(self._workplace, name, arguments)
+            )
         except (BackendUnavailable, HTTPException, OSError, ValueError) as exc:
             raise ForgeWorkError("forge_runtime_unavailable") from exc
         error = result.get("error")
         if isinstance(error, dict):
             raise ForgeWorkError(str(error.get("code") or "forge_operation_failed"))
+        if result.get("action") == "blocked" and (
+            result.get("project_write_allowed") is False
+            or result.get("reason")
+            in {
+                "forge_runtime_required_but_unavailable",
+                "work_coordination_owner_changed",
+                "execution_activity_unknown",
+            }
+        ):
+            from processforge_core.diagnostics import refuse_project_write
+
+            refuse_project_write()
         return result
 
     def start(

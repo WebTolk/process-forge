@@ -89,6 +89,9 @@ _IDENTITY: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
 _PROJECT_WRITABLE = contextvars.ContextVar(
     "pf_diagnostic_project_writable", default=True
 )
+_PROJECT_RECORDS: contextvars.ContextVar[list[tuple[Logger, dict[str, Any]]] | None] = (
+    contextvars.ContextVar("pf_diagnostic_project_records", default=None)
+)
 _CACHE: OrderedDict[Any, Any] = OrderedDict()
 _CACHE_LOCK = threading.RLock()
 _IO_LOCK = threading.RLock()
@@ -748,8 +751,15 @@ class Logger:
                 self._failure("serialization_failures", level)
                 return None
             for sink in self.sinks:
-                if sink is self._project_sink and not _PROJECT_WRITABLE.get():
-                    continue
+                if sink is self._project_sink:
+                    if not _PROJECT_WRITABLE.get():
+                        continue
+                    records = _PROJECT_RECORDS.get()
+                    if records is not None:
+                        # The effective profile already limits detail. Normal
+                        # records, including errors, still belong to this operation.
+                        records.append((self, record))
+                        continue
                 try:
                     sink(record)
                 except BaseException:
@@ -1137,7 +1147,12 @@ def for_stderr(invocation: dict[str, Any]) -> Logger:
 
 @contextlib.contextmanager
 def operation(
-    logger: Logger, component: str, code: str, **identity: Any
+    logger: Logger,
+    component: str,
+    code: str,
+    *,
+    defer_project_writes: bool = False,
+    **identity: Any,
 ) -> Iterator[Logger]:
     base = dict(_IDENTITY.get())
     base.update(identity)
@@ -1145,6 +1160,12 @@ def operation(
     base.setdefault("session_id", None)
     writable_token = _PROJECT_WRITABLE.set(_PROJECT_WRITABLE.get())
     token, identity_token = _CURRENT.set(logger), _IDENTITY.set(base)
+    records: list[tuple[Logger, dict[str, Any]]] = []
+    records_token = (
+        _PROJECT_RECORDS.set(records)
+        if defer_project_writes or _PROJECT_RECORDS.get() is not None
+        else None
+    )
     started = time.perf_counter()
     logger.debug("operation.started", component=component, code=code + ".started")
     try:
@@ -1176,9 +1197,27 @@ def operation(
             code=code + ".completed",
         )
     finally:
+        if records_token is not None:
+            _PROJECT_RECORDS.reset(records_token)
+            if _PROJECT_WRITABLE.get():
+                _publish_project_records(records)
         _IDENTITY.reset(identity_token)
         _CURRENT.reset(token)
         _PROJECT_WRITABLE.reset(writable_token)
+
+
+def _publish_project_records(records: list[tuple[Logger, dict[str, Any]]]) -> None:
+    outer = _PROJECT_RECORDS.get()
+    if outer is not None:
+        outer.extend(records)
+        return
+    for logger, record in records:
+        with logger._lock:
+            try:
+                if logger._project_sink is not None:
+                    logger._project_sink(record)
+            except BaseException:
+                logger._failure("sink_failures", record["severity"])
 
 
 @contextlib.contextmanager

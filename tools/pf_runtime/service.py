@@ -1371,6 +1371,12 @@ class RuntimeProcess:
                         with contextlib.ExitStack() as native_scope:
                             if entry is not None:
                                 native_scope.enter_context(entry.operation())
+                            if self.path in {"/mcp", "/work/start"}:
+                                from processforge_core.project.coordination_state import (
+                                    bind_work_executor,
+                                )
+
+                                bind_work_executor(native_scope, "forge")
                             self.handle_post()
                 except NativeControlError:
                     # Epoch/lease refusal is an existing IPC busy envelope;

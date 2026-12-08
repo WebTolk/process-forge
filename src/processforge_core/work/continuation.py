@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +36,9 @@ if TYPE_CHECKING:
 
 
 class ContinuationError(ValueError):
-    pass
+    def __init__(self, reason: str, *, details: dict[str, Any] | None = None) -> None:
+        super().__init__(reason)
+        self.details = details or {}
 
 
 class ContinuationService:
@@ -62,6 +65,7 @@ class ContinuationService:
             return getattr(self, operation)(**args)
         except (ContinuationError, WorkResourceError) as exc:
             return {
+                **(exc.details if isinstance(exc, ContinuationError) else {}),
                 "schema_version": 1,
                 "kind": "pf.work.cancel"
                 if operation == "cancel_work"
@@ -236,19 +240,18 @@ class ContinuationService:
         apply: bool = False,
         **unused: Any,
     ) -> dict:
-        if apply is True:
-            self._require_storage_write_ready()
-        return self._continuation_publisher().create(
-            continuation_id=continuation_id,
-            run_id=run_id,
-            assignment_id=assignment_id,
-            context_id=context_id,
-            expected_artifacts=expected_artifacts,
-            handoff_id=handoff_id,
-            instruction=instruction,
-            apply=apply,
-            **unused,
-        )
+        with self._work_write_admission(apply=apply):
+            return self._continuation_publisher().create(
+                continuation_id=continuation_id,
+                run_id=run_id,
+                assignment_id=assignment_id,
+                context_id=context_id,
+                expected_artifacts=expected_artifacts,
+                handoff_id=handoff_id,
+                instruction=instruction,
+                apply=apply,
+                **unused,
+            )
 
     def status(self, *, continuation_id: str = "") -> dict:
         return self._status_reader().status(continuation_id=continuation_id)
@@ -277,15 +280,24 @@ class ContinuationService:
         return self._status_reader().selected(session_id)
 
     def resume(self, *, continuation_id: str, session_id: str = "") -> dict:
-        self._require_storage_write_ready()
-        return self._continuation_publisher().resume(
-            continuation_id=continuation_id, session_id=session_id
-        )
+        with self._work_write_admission():
+            return self._continuation_publisher().resume(
+                continuation_id=continuation_id, session_id=session_id
+            )
 
-    def _require_storage_write_ready(self) -> None:
-        blocker = self.work._storage_write_blocker()
-        if blocker is not None:
-            raise ContinuationError(blocker["reason"])
+    @contextmanager
+    def _work_write_admission(
+        self, *, apply: bool = True, requires_storage: bool = True
+    ) -> Iterator[None]:
+        if apply is not True:
+            yield
+            return
+        with self.work._work_write_admission(
+            requires_storage=requires_storage
+        ) as blocker:
+            if blocker is not None:
+                raise ContinuationError(blocker["reason"], details=blocker)
+            yield
 
     def _writer_check(self, binding: dict) -> None:
         self._record_reader().writer_check(binding)
@@ -334,6 +346,7 @@ class ContinuationService:
             self.project, run_id, assignment_id
         )
         with (
+            self._work_write_admission(apply=apply, requires_storage=False),
             self.work._start_lock(),
             worker_lock,
             self.work._run_lock(run_id),

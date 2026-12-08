@@ -245,7 +245,11 @@ def operator_work_start(
     project = runtime.host.resolve_project(start["project_root"], runtime.core)
     declared = ProjectMetadataReader(project).workplace_manifest()
     if declared is not None and declared.parent.resolve() != workplace.resolve():
-        return {"action": "blocked", "reason": "configuration_scope_invalid"}
+        return {
+            "action": "blocked",
+            "reason": "configuration_scope_invalid",
+            "project_write_allowed": False,
+        }
     return tool_result(
         "pf.work.start", start, workplace, "", runtime, operator_security=security
     )
@@ -273,6 +277,13 @@ def tool_result(
             entry = current_entry()
             if entry is not None:
                 operation.enter_context(entry.operation())
+            if isinstance(runtime, _DeferredRuntime):
+                from processforge_core.project.coordination_state import (
+                    bind_work_executor,
+                )
+
+                # The stdio bridge selected the local backend before this request.
+                bind_work_executor(operation, "garage")
             configured = str(session_id or "")
             requested = str(arguments.get("session_id") or "")
             if configured and requested and configured != requested:
@@ -1208,7 +1219,9 @@ def _respond_in_operation(
     from processforge_core import diagnostics
 
     arguments = {}
+    tool_name = ""
     if isinstance(request, dict) and isinstance(request.get("params"), dict):
+        tool_name = str(request["params"].get("name") or "")
         candidate = request["params"].get("arguments")
         arguments = candidate if isinstance(candidate, dict) else {}
     supplied_session = session_id or arguments.get("session_id") or None
@@ -1252,7 +1265,13 @@ def _respond_in_operation(
     }
     if identity["request_id"] is None:
         identity.pop("request_id")  # generated operation id, never a fabricated session
-    with diagnostics.operation(logger, "mcp", "mcp.request", **identity):
+    with diagnostics.operation(
+        logger,
+        "mcp",
+        "mcp.request",
+        defer_project_writes=tool_name.startswith(("pf.work.", "pf.continuation.")),
+        **identity,
+    ):
         response = _respond(request, workplace, session_id, runtime)
         if response and (
             "error" in response or response.get("result", {}).get("isError")
