@@ -484,6 +484,647 @@ def test_channel_installs_verified_bytes_after_download_path_changes(
     assert record["archive_sha256"] == sha(raw)
 
 
+CHANNEL_UPDATE = """
+import hashlib
+import time
+from processforge_core.maintenance import core_candidate
+
+workplace = case / "workplace"
+candidate = {
+    "subject": {"type": "processforge_core", "id": "processforge"},
+    "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    "installed_version": "1.0.0",
+    "available_version": "2.0.0",
+}
+
+def channel_update(*, dry_run):
+    started = time.monotonic()
+    try:
+        status = core_candidate.apply_core_candidate(
+            archive, candidate, target, workplace,
+            dry_run=dry_run, manage_runtime=False,
+        )
+        return {"status": status, "elapsed": time.monotonic() - started}
+    except CoreUpdateError as error:
+        return {"code": error.code, "elapsed": time.monotonic() - started}
+"""
+
+
+@pytest.mark.parametrize("phase", ["help", "plan", "legacy"])
+def test_channel_help_and_plan_deadlines(
+    sealed: Any, fixture: Harness, phase: str
+) -> None:
+    prepare_workplace(fixture)
+    launcher = """
+    import sys
+    import time
+    from pathlib import Path
+
+    phase = PHASE
+    assert sys.flags.isolated and sys.flags.dont_write_bytecode
+    help_requested = "--help" in sys.argv
+    if help_requested and phase != "help":
+        print("usage: ProcessForge core-update plan --core-root --archive")
+    elif phase == "legacy":
+        assert "--expected-installed-version" not in sys.argv
+        assert sys.argv[1:3] == ["core-update", "plan"]
+    else:
+        Path(MARKER).write_text(phase, encoding="utf-8")
+        time.sleep(8)
+    """
+    marker = fixture.root / "entered"
+    launcher = textwrap.dedent(launcher)
+    launcher = launcher.replace("PHASE", repr(phase))
+    launcher = launcher.replace("MARKER", repr(str(marker)))
+    build = sealed["incoming"]({"tools/processforge.py": launcher.encode()})
+    fixture.archive.write_bytes(archive_bytes(build))
+    before = fixture.snapshot()
+    result = fixture.run(
+        CHANNEL_UPDATE
+        + """
+core_candidate._INSTALLER_HELP_TIMEOUT = 2.0
+core_candidate._INSTALLER_PLAN_TIMEOUT = 2.0
+emit(channel_update(dry_run=True))
+""",
+        timeout=15,
+    )
+    if phase == "legacy":
+        assert result["status"] == 0
+    else:
+        assert marker.read_text(encoding="utf-8") == phase
+        assert result["code"] == f"core_installer_{phase}_timeout"
+        assert result["elapsed"] < 6
+    fixture.assert_no_apply(before)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux namespaces and DAC")
+def test_linux_channel_installer_preserves_filesystem_permissions(
+    sealed: Any, fixture: Harness
+) -> None:
+    native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    prepare_workplace(fixture)
+    probe = textwrap.dedent(
+        """
+        import errno
+        import json
+        import os
+        import sys
+        from pathlib import Path
+
+        def inspect_permissions(case, phase):
+            tools = case / "target/tools"
+            directory = tools.stat()
+            assert (directory.st_uid, directory.st_gid) == (os.getuid(), os.getgid())
+            (case / "workplace" / phase).write_bytes(b"allowed")
+            try:
+                with (tools / phase).open("xb"):
+                    pass
+            except PermissionError as error:
+                denied = error.errno
+            else:
+                denied = None
+            status = dict(
+                line.split(":\\t", 1)
+                for line in Path("/proc/self/status").read_text().splitlines()
+                if ":\\t" in line
+            )
+            return {
+                "denied": denied,
+                "uid": status["Uid"].split(),
+                "gid": status["Gid"].split(),
+                "caps": [int(status[name], 16) for name in
+                         ("CapInh", "CapPrm", "CapEff", "CapAmb")],
+                "no_new_privs": int(status["NoNewPrivs"]),
+                "namespaces": [os.readlink("/proc/self/ns/" + name)
+                               for name in ("pid", "user")],
+            }
+        """
+    )
+    observe_installer = textwrap.dedent(
+        """
+        if sys.argv[1:3] in (["core-update", "plan"], ["core-update", "apply"]):
+            case = Path(os.environ["PF_FILE_UPDATE_DAC_FIXTURE"])
+            phase = sys.argv[2] + ("-help" if "--help" in sys.argv else "")
+            receipt = case / "target/runtime/core-update/.file-maintenance.writer.json"
+            result = inspect_permissions(case, phase)
+            result["facts"] = json.loads(os.environ["PF_NATIVE_NAMESPACE"])
+            result["receipt"] = json.loads(receipt.read_bytes()) if receipt.is_file() else None
+            (case / (phase + ".json")).write_text(json.dumps(result), encoding="utf-8")
+        """
+    )
+    payload = {**sealed["manager_build"].payload, **NEW, "VERSION": b"2.0.0\n"}
+    cli = "tools/processforge.py"
+    entry = b'if __name__ == "__main__":'
+    assert payload[cli].count(entry) == 1
+    payload[cli] = payload[cli].replace(
+        entry, (probe + observe_installer).encode() + entry
+    )
+    release = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    raw = archive_bytes(release)
+    fixture.archive.write_bytes(raw)
+    tools = fixture.target / "tools"
+    original_mode = stat.S_IMODE(tools.stat().st_mode)
+    try:
+        tools.chmod(0o555)
+        result = fixture.run(
+            CHANNEL_UPDATE
+            + probe
+            + """
+os.environ["PF_FILE_UPDATE_DAC_FIXTURE"] = str(case)
+ordinary = inspect_permissions(case, "ordinary")
+assert ordinary["denied"] == errno.EACCES and not any(ordinary["caps"]), ordinary
+emit({"ordinary": ordinary, "plan": channel_update(dry_run=True),
+      "apply": channel_update(dry_run=False)})
+""",
+            timeout=60,
+        )
+    finally:
+        tools.chmod(original_mode)
+
+    ordinary = result["ordinary"]
+    for phase in ("plan-help", "plan", "apply-help", "apply"):
+        observed = json.loads((fixture.root / (phase + ".json")).read_bytes())
+        assert observed["denied"] == ordinary["denied"], (phase, observed)
+        assert observed["uid"] == ordinary["uid"] and observed["gid"] == ordinary["gid"]
+        assert observed["caps"] == ordinary["caps"] and observed["no_new_privs"] == 1
+        assert (fixture.root / "workplace" / phase).read_bytes() == b"allowed"
+        facts = observed["facts"]
+        pidns, userns = facts["job_name"].split(":")[-2:]
+        assert observed["namespaces"] == [f"pid:[{pidns}]", f"user:[{userns}]"]
+        assert all(
+            inside != outside
+            for inside, outside in zip(
+                observed["namespaces"], ordinary["namespaces"], strict=True
+            )
+        )
+        if phase.startswith("apply"):
+            assert observed["receipt"] == facts
+            assert facts["identity"]["root"] == str(fixture.target)
+            assert facts["identity"]["archive_sha256"] == sha(raw)
+        else:
+            assert observed["receipt"] is None
+
+    assert result["plan"]["status"] == 0 and result["apply"]["status"] == 1, result
+    state = fixture.target / "runtime/core-update"
+    journal = state / "in-progress.json"
+    progress = json.loads(journal.read_bytes())
+    assert progress["error"]["code"] == "file_operation_failed"
+    assert progress["error"]["errno"] == errno.EACCES
+    assert not (state / ".file-maintenance.writer.json").exists()
+    (retained,) = (fixture.root / "workplace").glob("pf-core-release-*")
+    pinned = retained / "release.zip"
+    assert pinned.read_bytes() == raw
+    resumed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(fixture.manager / cli),
+            "core-update",
+            "repair",
+            "--resume",
+            "--core-root",
+            str(fixture.target),
+            "--workplace-root",
+            str(fixture.root / "workplace"),
+            "--archive",
+            str(pinned),
+            "--confirm",
+        ],
+        cwd=fixture.root,
+        capture_output=True,
+        timeout=40,
+        check=False,
+    )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    applied = json.loads(resumed.stdout)
+    assert applied["status"] == "applied" and applied["resumed"]
+    assert applied["update_id"] == progress["update_id"]
+    assert applied["archive_sha256"] == progress["archive_sha256"] == sha(raw)
+    assert applied["failure_history"] == progress["failure_history"]
+    assert not journal.exists()
+    assert (fixture.target / native.MANIFEST).read_bytes() == release.manifest
+
+
+@pytest.mark.parametrize(
+    "confirmation",
+    [
+        "confirmed",
+        "unflagged",
+        "unconfirmed",
+        "legacy",
+        pytest.param(
+            "previous-boot",
+            marks=pytest.mark.skipif(
+                not sys.platform.startswith("linux"), reason="Linux boot identity"
+            ),
+        ),
+    ],
+)
+def test_channel_apply_timeout_stops_writer_before_resume(
+    sealed: Any, fixture: Harness, confirmation: str
+) -> None:
+    native = sealed["native"]
+    saved_installer = os.environ.get("PF_TEST_SAVED_INSTALLER")
+    if saved_installer is not None:
+        saved_installer = str(Path(saved_installer).resolve(strict=True))
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    old_target_manifest = (fixture.target / native.MANIFEST).read_bytes()
+    prepare_workplace(fixture)
+    payload = {**sealed["manager_build"].payload, **NEW, "VERSION": b"2.0.0\n"}
+    cli = "tools/processforge.py"
+    hook = r"""
+    if LEGACY and "--help" in sys.argv and sys.argv[1:3] == ["core-update", "apply"]:
+        print("usage: ProcessForge core-update apply --core-root --archive --confirm")
+        raise SystemExit(0)
+    if sys.argv[1:3] == ["core-update", "apply"] and "--confirm" in sys.argv:
+        import subprocess
+        import time
+        from pathlib import Path
+        from processforge_core.maintenance import file_update as fixture_file_update
+
+        writer_target = Path(sys.argv[sys.argv.index("--core-root") + 1])
+        workplace = Path(sys.argv[sys.argv.index("--workplace-root") + 1])
+        assert sys.flags.isolated and sys.flags.dont_write_bytecode
+        if UNFLAGGED:
+            # Earlier controllers delegated native ownership without an option.
+            sys.argv.remove("--require-managed-writer")
+        if LEGACY:
+            from contextlib import contextmanager
+            from processforge_core.runtime.execution_admission import registry_file_lock
+
+            @contextmanager
+            def legacy_maintenance(root, **_):
+                lock = root / "runtime/core-update/file-maintenance"
+                with registry_file_lock(lock, timeout_seconds=30, stale_after_seconds=0):
+                    yield
+
+            assert "--expected-installed-version" not in sys.argv
+            fixture_file_update.file_maintenance = legacy_maintenance
+        replace_file = fixture_file_update.os.replace
+
+        def delayed_replace(source, destination, *args, **kwargs):
+            replace_file(source, destination, *args, **kwargs)
+            if Path(destination) == writer_target / "changed.txt":
+                subprocess.Popen(
+                    [sys.executable, "-I", "-B", "-c", WRITER, str(workplace)],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                deadline = time.monotonic() + 40
+                while time.monotonic() < deadline:
+                    if (workplace / "exit-parent").exists():
+                        import os
+
+                        os._exit(37)
+                    time.sleep(0.02)
+
+        fixture_file_update.os.replace = delayed_replace
+    """
+    writer = """
+import sys, time
+from pathlib import Path
+workplace = Path(sys.argv[1])
+deadline = time.monotonic() + 45
+with (workplace / "writer").open("ab", buffering=0) as heartbeat:
+    while time.monotonic() < deadline and not (workplace / "stop-writer").exists():
+        heartbeat.write(b"x")
+        time.sleep(0.03)
+"""
+    entry = b'if __name__ == "__main__":'
+    assert payload[cli].count(entry) == 1
+    hook = textwrap.dedent(hook).replace("LEGACY", repr(confirmation == "legacy"))
+    hook = hook.replace("UNFLAGGED", repr(confirmation == "unflagged"))
+    hook = hook.replace("WRITER", repr(textwrap.dedent(writer)))
+    payload[cli] = payload[cli].replace(entry, hook.encode() + entry)
+    build = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    raw = archive_bytes(build)
+    fixture.archive.write_bytes(raw)
+    result = fixture.run(
+        CHANNEL_UPDATE
+        + """
+import subprocess
+
+from processforge_core.runtime.execution_admission import (
+    _registry_lock_owner_alive, registry_file_lock,
+)
+
+heartbeat = workplace / "writer"
+state = target / "runtime/core-update"
+lock = state / "file-maintenance"
+marker = state / ".file-maintenance.lock"
+receipt = state / ".file-maintenance.writer.json"
+journal = state / "in-progress.json"
+core_candidate._INSTALLER_APPLY_TIMEOUT = 8.0
+core_candidate._PROCESS_EXIT_TIMEOUT = 12.0
+spawn = getattr(core_candidate, "spawn_owned", None)
+retained_owner = None
+observations = {}
+
+def size():
+    return heartbeat.stat().st_size
+
+def contender(label, expected, *, resume=True, installer=None):
+    (retained,) = workplace.glob("pf-core-release-*")
+    pinned = retained / "release.zip"
+    before = journal.read_bytes()
+    before_zip = pinned.read_bytes() if installer is not None else None
+    before_size = size()
+    subcommand = ["repair", "--resume"] if resume else ["apply"]
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", installer or str(manager / "tools/processforge.py"),
+         "core-update", *subcommand, "--core-root", str(target),
+         "--archive", str(pinned), "--confirm", "--workplace-root", str(workplace)],
+        cwd=case, capture_output=True, text=True, timeout=8,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == expected, error
+    assert journal.read_bytes() == before and size() > before_size
+    if before_zip is not None:
+        assert pinned.read_bytes() == before_zip
+    if installer is not None:
+        assert error["message"] == "file recovery proof or target state differs", error
+    observations[label] = {"refusal": error["code"], "before": before_size, "after": size()}
+
+def observe_spawn(*args, **kwargs):
+    process = spawn(*args, **kwargs)
+    if "apply" not in args[0] or "--help" in args[0]:
+        return process
+    owner = process.native_job
+    stop_tree = owner.stop
+
+    def stop_after_parent_exit(*, deadline):
+        global retained_owner
+        assert size() > 0
+        stale = marker.read_bytes()
+        (workplace / "exit-parent").touch()
+        while _registry_lock_owner_alive(json.loads(stale)) is not False:
+            assert time.monotonic() < deadline, "installer parent did not exit"
+            time.sleep(0.02)
+        assert marker.read_bytes() == stale
+        contender("during_teardown", "plan_blocked")
+        if CONFIRMATION in {"unconfirmed", "previous-boot"}:
+            facts = process.native_facts
+            retained_owner = native.reopen_job(facts, pid=facts["pid"], identity=facts["identity"])
+            assert retained_owner is not None and retained_owner.active()
+            return False
+        return stop_tree(deadline=deadline)
+
+    ready_deadline = time.monotonic() + 15
+    try:
+        while not heartbeat.is_file():
+            assert process.poll() is None, "installer exited before starting the writer"
+            assert time.monotonic() < ready_deadline, "installer writer did not start"
+            time.sleep(0.02)
+    except BaseException:
+        try:
+            stop_tree(deadline=time.monotonic() + 5)
+        finally:
+            owner.close()
+        raise
+    owner.stop = stop_after_parent_exit
+    return process
+
+if spawn is not None:
+    core_candidate.spawn_owned = observe_spawn
+try:
+    result = channel_update(dry_run=False)
+    if CONFIRMATION == "legacy":
+        assert not journal.exists() and not heartbeat.exists()
+        emit(result)
+        raise SystemExit(0)
+    if retained_owner is not None:
+        assert receipt.is_file() and marker.is_file()
+        contender("after_unconfirmed_exit", "plan_blocked")
+        if SAVED_INSTALLER is not None:
+            contender("saved_installer_refuses", "plan_blocked", installer=SAVED_INSTALLER)
+        contender("apply_during_recovery", "plan_blocked", resume=False)
+        facts = receipt.read_bytes()
+        try:
+            receipt.write_bytes(b"invalid receipt")
+            contender("unverifiable_receipt", "core_subprocess_exit_unconfirmed")
+            assert receipt.read_bytes() == b"invalid receipt"
+        finally:
+            receipt.write_bytes(facts)
+        assert retained_owner.stop(deadline=time.monotonic() + 5)
+        assert receipt.read_bytes() == facts
+        if CONFIRMATION == "previous-boot":
+            recorded = json.loads(facts)
+            kind, boot_id, ticks = recorded["birth_id"].split(":")
+            previous_boot = "00000000-0000-0000-0000-000000000001"
+            assert boot_id != previous_boot
+            recorded["birth_id"] = f"{kind}:{previous_boot}:{ticks}"
+            receipt.write_text(json.dumps(recorded), encoding="utf-8")
+    # On the checkpoint, the legacy guard is acquirable while the separate
+    # descendant is still writing. Capture growth under the guard in either case.
+    guard = (
+        registry_file_lock(lock, timeout_seconds=1, stale_after_seconds=0)
+        if spawn is None
+        else contextlib.nullcontext()
+    )
+    with guard:
+        before_size = size()
+        time.sleep(0.3)
+        result["writer_stopped"] = size() == before_size
+        result["writer_sizes"] = [before_size, size()]
+    result["observations"] = observations
+    emit(result)
+finally:
+    (workplace / "stop-writer").touch()
+    if retained_owner is not None:
+        retained_owner.close()
+""".replace("CONFIRMATION", repr(confirmation)).replace(
+            "SAVED_INSTALLER", repr(saved_installer)
+        ),
+        timeout=40,
+    )
+    if confirmation == "legacy":
+        assert result["code"] == "core_installer_writer_unsupported", result
+        assert (fixture.target / native.MANIFEST).read_bytes() == old_target_manifest
+        assert (fixture.target / "changed.txt").read_bytes() == OLD["changed.txt"]
+        return
+    assert result["writer_stopped"], result
+    expected_error = (
+        "core_subprocess_exit_unconfirmed"
+        if confirmation in {"unconfirmed", "previous-boot"}
+        else "core_installer_apply_timeout"
+    )
+    assert result["code"] == expected_error, result
+    refusals = {
+        label: observed["refusal"] for label, observed in result["observations"].items()
+    }
+    assert refusals["during_teardown"] == "plan_blocked"
+    if confirmation in {"unconfirmed", "previous-boot"}:
+        assert refusals["after_unconfirmed_exit"] == "plan_blocked"
+        if saved_installer is not None:
+            assert refusals["saved_installer_refuses"] == "plan_blocked"
+        assert refusals["apply_during_recovery"] == "plan_blocked"
+        assert refusals["unverifiable_receipt"] == expected_error
+    assert result["elapsed"] < 25
+    assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+    workplace = fixture.root / "workplace"
+    (retained,) = workplace.glob("pf-core-release-*")
+    pinned = retained / "release.zip"
+    assert pinned.read_bytes() == raw
+    journal = fixture.target / "runtime/core-update/in-progress.json"
+    receipt = journal.with_name(".file-maintenance.writer.json")
+    assert receipt.exists() == (confirmation in {"unconfirmed", "previous-boot"})
+    if "saved_installer_refuses" not in refusals:
+        assert journal.with_name(".file-maintenance.lock").is_file()
+    progress = json.loads(journal.read_bytes())
+    assert progress["recovery_evidence"]["version"] == 2
+    assert progress["archive_sha256"] == sha(raw)
+    assert {"op": "write", "path": "changed.txt"} in progress["pending_operations"]
+    assert (fixture.target / native.MANIFEST).read_bytes() == old_target_manifest
+
+    resumed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(fixture.manager / "tools/processforge.py"),
+            "core-update",
+            "repair",
+            "--core-root",
+            str(fixture.target),
+            "--resume",
+            "--archive",
+            str(pinned),
+            "--confirm",
+            "--workplace-root",
+            str(workplace),
+        ],
+        cwd=fixture.root,
+        env={k: v for k, v in os.environ.items() if not k.startswith("PF_")},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=40,
+        check=False,
+    )
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    applied = json.loads(resumed.stdout)
+    assert applied["status"] == "applied" and applied["resumed"]
+    assert applied["update_id"] == progress["update_id"]
+    assert applied["archive_sha256"] == sha(raw)
+    assert not journal.exists()
+    assert not receipt.exists()
+    for relative, raw in {**NEW, **PRIVATE}.items():
+        assert (fixture.target / relative).read_bytes() == raw
+
+
+@pytest.mark.parametrize("startup", ["timeout", "ready"])
+def test_managed_update_runtime_start_deadline_and_detach(
+    sealed: Any, fixture: Harness, startup: str
+) -> None:
+    native = sealed["native"]
+    shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
+    prepare_workplace(fixture)
+    payload = {**sealed["manager_build"].payload, **NEW, "VERSION": b"2.0.0\n"}
+    if startup == "timeout":
+        cli = "tools/processforge.py"
+        entry = b'if __name__ == "__main__":'
+        hook = """
+        if sys.argv[1:3] == ["runtime", "start"]:
+            import time
+            from pathlib import Path
+
+            workplace = Path(sys.argv[sys.argv.index("--workplace") + 1])
+            (workplace / "startup-entered").write_text("runtime start", encoding="utf-8")
+            time.sleep(12)
+        """
+        assert payload[cli].count(entry) == 1
+        payload[cli] = payload[cli].replace(
+            entry, textwrap.dedent(hook).encode() + entry
+        )
+    build = native.build_publication(
+        payload, version="2.0.0", source={"fixture": True}, generated_at="fixture"
+    )
+    fixture.archive.write_bytes(archive_bytes(build))
+    result = fixture.run(
+        CHANNEL_UPDATE
+        + """
+from types import SimpleNamespace
+
+from pf_cli import core_update_lifecycle
+from pf_runtime import service
+from processforge_core.common.properties import DistributionMetadataReader
+
+core = SimpleNamespace(resolve_workplace_root=lambda _: workplace)
+core_candidate._CHANNEL_RUNTIME_TIMEOUT = 12.0
+if STARTUP == "timeout":
+    core_candidate._CHANNEL_RUNTIME_TIMEOUT = 0.5
+    core_update_lifecycle._RUNTIME_LAUNCH_GRACE = 3.0
+elapsed = None
+launch = core_update_lifecycle.run_update_python
+
+def timed_launch(*args, **kwargs):
+    global elapsed
+    started = time.monotonic()
+    try:
+        return launch(*args, **kwargs)
+    finally:
+        elapsed = time.monotonic() - started
+
+core_update_lifecycle.run_update_python = timed_launch
+try:
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        status = core_candidate.apply_core_candidate(
+            archive, candidate, target, workplace,
+            dry_run=False, manage_runtime=True,
+        )
+    installer_line, archive_line, response_text = output.getvalue().split("\\n", 2)
+    assert installer_line.startswith("CORE_INSTALLER:") and archive_line.startswith("CORE_ARCHIVE:")
+    response = json.loads(response_text)
+    result = {"status": status, "response": response, "elapsed": elapsed}
+    if STARTUP == "ready":
+        observed = service.inspect_lifecycle(workplace, core)
+        result["observed"] = {
+            "kind": observed["kind"],
+            "pid": observed["pid"],
+            "loaded": observed["state"]["core_identity"]["loaded"]["build_id"],
+            "installed": DistributionMetadataReader(target).read().build_id,
+        }
+    emit(result)
+finally:
+    state_path = service.service_path(workplace)
+    state = service.read_json(state_path)
+    if state.get("status") == "ready":
+        code, body = service.http_json(
+            "POST", state["endpoint"] + "/shutdown",
+            token=service.load_token(workplace), payload={}, timeout=2.0,
+        )
+        assert code == 200, body
+        deadline = time.monotonic() + 8
+        while service.read_json(state_path).get("status") != "stopped" or service.lock_path(workplace).exists():
+            assert time.monotonic() < deadline, "fixture Runtime failed to stop"
+            time.sleep(0.05)
+""".replace("STARTUP", repr(startup)),
+        timeout=40,
+    )
+    assert result["response"]["status"] == "applied", result
+    assert (fixture.target / "changed.txt").read_bytes() == NEW["changed.txt"]
+    assert (fixture.target / native.MANIFEST).read_bytes() == build.manifest
+    lifecycle = result["response"]["runtime_lifecycle"]
+    if startup == "timeout":
+        assert result["status"] == 2 and result["elapsed"] < 8
+        assert (fixture.root / "workplace" / "startup-entered").is_file()
+        assert lifecycle["start"] == "timed_out"
+        assert lifecycle["required_action"] == "inspect_runtime_status_and_start"
+    else:
+        assert result["status"] == 0, lifecycle
+        observed = result["observed"]
+        assert observed["kind"] == "ready"
+        assert observed["pid"] == lifecycle["start"]["pid"]
+        assert observed["loaded"] == observed["installed"] != "unknown"
+
+
 @pytest.mark.parametrize("locally_modified", [False, True])
 def test_removed_owned_file_becomes_directory(
     fixture: Harness, sealed: Any, locally_modified: bool
