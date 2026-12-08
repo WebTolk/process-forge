@@ -2048,6 +2048,7 @@ class ProcessExecutionService:
         from .maintenance.contracts import MaintenanceError
         from .maintenance.first_write import ensure_execution_storage_ready
         from .maintenance.fresh_project import _receipt
+        from .maintenance.remediation import storage_remediation
 
         try:
             if check_only_legacy:
@@ -2064,7 +2065,20 @@ class ProcessExecutionService:
             MaintenanceError,
         ) as error:
             refuse_project_write()
-            return self._blocked(error.code)
+            kind = (
+                "executions"
+                if error.code == "storage_migration_required"
+                else "unknown"
+            )
+            return self._blocked(
+                error.code,
+                **storage_remediation(
+                    error.code,
+                    scope="project",
+                    kind=kind,
+                    optional_bindings=("workplace_root",),
+                ),
+            )
         return None
 
     def _blocked(

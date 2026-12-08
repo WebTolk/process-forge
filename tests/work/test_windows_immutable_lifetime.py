@@ -57,6 +57,7 @@ def test_sole_exclusive_binary_noninheritable_descriptor(
     assert case.destination.read_bytes() == case.raw
     assert not list(case.destination.parent.glob("*.tmp"))
     record(
+        tmp_path,
         "sharing-" + kind,
         dict(
             flags=flags,
