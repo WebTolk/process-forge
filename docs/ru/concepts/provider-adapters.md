@@ -16,8 +16,9 @@ from pf_runtime.builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY
 from pf_runtime import host
 from my_application.review_adapter import ReviewHooks
 
-registry = AdapterRegistry([*DEFAULT_ADAPTER_REGISTRY.policies,
-                            ReviewHooks("review", "review-hooks")])
+registry = AdapterRegistry(
+    [*DEFAULT_ADAPTER_REGISTRY.policies, ReviewHooks("review", "review-hooks")]
+)
 result = host.ingest_event(envelope, workplace_root, core, registry=registry)
 ```
 

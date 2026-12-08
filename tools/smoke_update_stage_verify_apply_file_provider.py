@@ -148,7 +148,9 @@ def check_preview_and_verification(root: Path) -> bool:
                     # The normal apply lock leaves a permanent empty registry guard.
                     guard = "registries/.installed-subjects.yaml.lock.guard"
                     guard_path = workplace / guard
-                    assert guard_path.is_file() and guard_path.stat().st_size == 0, guard
+                    assert guard_path.is_file() and guard_path.stat().st_size == 0, (
+                        guard
+                    )
                     del after[guard]
             require_same_tree(before, after)
         except AssertionError as error:
@@ -195,7 +197,9 @@ def check_preview_and_verification(root: Path) -> bool:
         stdout=(verified,),
         writes_verification=True,
     )
-    check("verify-sha", ("verify",), exit_code=1, stdout=(sha_refusal,), tamper_zip=True)
+    check(
+        "verify-sha", ("verify",), exit_code=1, stdout=(sha_refusal,), tamper_zip=True
+    )
     check(
         "apply-policy",
         ("apply", "--confirm"),
@@ -441,7 +445,9 @@ def main() -> int:
         round_trip(Path(raw) / "directory", tool=False)
         round_trip(Path(raw) / "file", tool=True)
         check_initially_absent_package(Path(raw) / "absent")
-        print("PASS: refresh, offline rollback, version-one records, refusals and repeat")
+        print(
+            "PASS: refresh, offline rollback, version-one records, refusals and repeat"
+        )
         return 0 if check_preview_and_verification(Path(raw)) else 1
 
 

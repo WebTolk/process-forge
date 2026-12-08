@@ -14,7 +14,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from processforge_core.resources.local_search import build_index, search
 
 
-def _resource(resource_id: str, root: Path, sources: list[dict[str, object]]) -> dict[str, object]:
+def _resource(
+    resource_id: str, root: Path, sources: list[dict[str, object]]
+) -> dict[str, object]:
     return {
         "id": resource_id,
         "package_id": "fixture",
@@ -24,7 +26,9 @@ def _resource(resource_id: str, root: Path, sources: list[dict[str, object]]) ->
     }
 
 
-def _assert_total(root: Path, snapshot: dict[str, object], query: str, expected: int) -> None:
+def _assert_total(
+    root: Path, snapshot: dict[str, object], query: str, expected: int
+) -> None:
     result = search(root, snapshot, query=query)
     if result.get("total") != expected:
         raise AssertionError({"query": query, "expected": expected, "result": result})
@@ -81,7 +85,9 @@ def check(root: Path) -> int:
     if symlink_supported:
         _assert_total(root, snapshot, "SymlinkEscapeMarker", 0)
 
-    print("PASS: search source containment protects file roots, directory roots, escapes, and symlinks")
+    print(
+        "PASS: search source containment protects file roots, directory roots, escapes, and symlinks"
+    )
     return 0
 
 

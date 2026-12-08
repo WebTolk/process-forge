@@ -6,16 +6,29 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-from specialization_smoke_helpers import resolve_json, write_project, write_specialization, write_workspace
+from specialization_smoke_helpers import (
+    resolve_json,
+    write_project,
+    write_specialization,
+    write_workspace,
+)
 
 
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pf-spec-tools-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)
-        write_specialization(workplace, "fixture.specialization.dev", tool="fixture.tool.a")
-        write_specialization(workplace, "fixture.specialization.content", package="fixture.docs.child-content")
-        write_specialization(workplace, "fixture.specialization.audit", tool="fixture.tool.b")
+        write_specialization(
+            workplace, "fixture.specialization.dev", tool="fixture.tool.a"
+        )
+        write_specialization(
+            workplace,
+            "fixture.specialization.content",
+            package="fixture.docs.child-content",
+        )
+        write_specialization(
+            workplace, "fixture.specialization.audit", tool="fixture.tool.b"
+        )
         project = write_project(root, workplace)
         dev = resolve_json(project, workplace, "fixture.specialization.dev")
         content = resolve_json(project, workplace, "fixture.specialization.content")

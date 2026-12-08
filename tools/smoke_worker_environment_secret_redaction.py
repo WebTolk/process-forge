@@ -38,6 +38,7 @@ def main() -> int:
         }
 
         from processforge_core.runtime.environment import WorkerEnvironmentPolicy
+
         persisted, inherit = WorkerEnvironmentPolicy().build(driver, variables)
         assert inherit is True
         assert inherited_key not in persisted
@@ -46,6 +47,7 @@ def main() -> int:
         assert inherited_value not in json.dumps(persisted, sort_keys=True)
 
         from processforge_core.runtime.environment import WorkerEnvironmentPolicy
+
         launch_env = WorkerEnvironmentPolicy().materialize(
             {"environment": persisted, "environment_inherit": inherit}
         )
@@ -57,7 +59,9 @@ def main() -> int:
         else:
             os.environ[inherited_key] = previous
 
-    print("PASS: inherited worker environment is launch-only and absent from durable command state")
+    print(
+        "PASS: inherited worker environment is launch-only and absent from durable command state"
+    )
     return 0
 
 

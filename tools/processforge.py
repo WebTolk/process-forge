@@ -85,7 +85,6 @@ if TYPE_CHECKING:
     from processforge_core.work.resources import WorkResourceService
 
 
-
 def _bootstrap_repo_src() -> Path:
     repo_root = Path(__file__).resolve().parents[1]
     src_root = repo_root / "src"
@@ -99,12 +98,22 @@ def _bootstrap_repo_src() -> Path:
 
 ROOT = _bootstrap_repo_src()
 
-from processforge_core.resources.identity import ResourceIdentityPolicy, RESOURCE_ID_PATTERN as _resource_id_pattern, WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames
+from processforge_core.resources.identity import (
+    ResourceIdentityPolicy,
+    RESOURCE_ID_PATTERN as _resource_id_pattern,
+    WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames,
+)
 from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
-from processforge_core.work.context_documents import PATH_CONSTANT_PATTERN as _path_constant_pattern
+from processforge_core.work.context_documents import (
+    PATH_CONSTANT_PATTERN as _path_constant_pattern,
+)
 from processforge_core.configuration.project_parameters import ProjectParameterResolver
-from processforge_core.project.overrides import PROJECT_OVERRIDE_MODES as _project_override_modes
-from processforge_core.configuration.assignment_parameters import AssignmentParameterResolver
+from processforge_core.project.overrides import (
+    PROJECT_OVERRIDE_MODES as _project_override_modes,
+)
+from processforge_core.configuration.assignment_parameters import (
+    AssignmentParameterResolver,
+)
 from processforge_core.resources.package_write import PackageManifestWriter
 from processforge_core.resources.private_paths import PrivateResourcePathWriter
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
@@ -122,6 +131,7 @@ from processforge_core.project.workplace_templates import WorkplaceFileBuilder
 from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
 import processforge_core.common.markdown as _core_common_markdown
 import processforge_core.common.release_identity as _core_common_release_identity
+
 # These Core imports require the source/distribution path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
 from processforge_core.composition import (  # noqa: E402
@@ -141,12 +151,25 @@ from processforge_core.project.classification import ProjectClassifierRulePolicy
 from processforge_core.work.context_documents import ContextContractInputs
 from processforge_core.work.scope_conflicts import ScopeConflictService
 from processforge_core.common.digests import FileDigestReader
-from processforge_core.project.metadata import ProjectMetadataReader as _ProjectMetadataReader
-from processforge_core.project.readiness import ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy
-from processforge_core.project.context_policy import ProjectContextPolicy as _ProjectContextPolicy
-from processforge_core.project.resource_snapshot import ResourceSnapshotRules as _ResourceSnapshotRules
-from processforge_core.project.knowledge_selection import KnowledgeResourceSelector as _KnowledgeResourceSelector
-from processforge_core.project.snapshot_sources import ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader, local_workplace_manifest_reference as _local_workplace_manifest_reference
+from processforge_core.project.metadata import (
+    ProjectMetadataReader as _ProjectMetadataReader,
+)
+from processforge_core.project.readiness import (
+    ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy,
+)
+from processforge_core.project.context_policy import (
+    ProjectContextPolicy as _ProjectContextPolicy,
+)
+from processforge_core.project.resource_snapshot import (
+    ResourceSnapshotRules as _ResourceSnapshotRules,
+)
+from processforge_core.project.knowledge_selection import (
+    KnowledgeResourceSelector as _KnowledgeResourceSelector,
+)
+from processforge_core.project.snapshot_sources import (
+    ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader,
+    local_workplace_manifest_reference as _local_workplace_manifest_reference,
+)
 from processforge_core.project.context_read import (
     _diagnose_project_context_check,
     _parse_snapshot_timestamp,
@@ -154,11 +177,19 @@ from processforge_core.project.context_read import (
     _read_project_context_freshness,
     _stale_marker_path,
 )
-from processforge_core.project.context_rules import ProjectContextRules as _ProjectContextRules
-from processforge_core.project.snapshot_rendering import ProjectContextSnapshotRenderer as _ProjectContextSnapshotRenderer
-from processforge_core.project.capability_registry import CapabilityRegistryReader as _CapabilityRegistryReader
+from processforge_core.project.context_rules import (
+    ProjectContextRules as _ProjectContextRules,
+)
+from processforge_core.project.snapshot_rendering import (
+    ProjectContextSnapshotRenderer as _ProjectContextSnapshotRenderer,
+)
+from processforge_core.project.capability_registry import (
+    CapabilityRegistryReader as _CapabilityRegistryReader,
+)
 from processforge_core.project.context_sources import ProjectContextSourcesReader
-from processforge_core.process_catalog.official_read import OfficialProcessPackReader as _OfficialProcessPackReader
+from processforge_core.process_catalog.official_read import (
+    OfficialProcessPackReader as _OfficialProcessPackReader,
+)
 from processforge_core.process_catalog.artifacts import ProcessArtifactDeclarationPolicy
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.sqlite_storage import JournalError
@@ -168,7 +199,9 @@ from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.common.checks import Check, check
 from processforge_core.common.ids import safe_id, title_from_id
 from processforge_core.common.values import string_list
-from processforge_core.process_catalog.authoring import ProcessAuthoringDefinitionBuilder
+from processforge_core.process_catalog.authoring import (
+    ProcessAuthoringDefinitionBuilder,
+)
 from processforge_core.process_catalog.evolution import (
     EVOLVE_MODES,
     EVOLVE_TIMINGS,
@@ -268,7 +301,10 @@ from processforge_core.process_catalog.validation import (
 _runtime_driver_selection_service = RuntimeDriverSelectionService(ROOT)
 _platform_contract_policy = PlatformContractPolicy(_platform_contract_reader)
 _process_authoring_validation_service = ProcessAuthoringValidationService()
-from processforge_core.resources.project_packages import ProjectPackageCatalogReader, PackageRootResolution
+from processforge_core.resources.project_packages import (
+    ProjectPackageCatalogReader,
+    PackageRootResolution,
+)
 from processforge_core.project.platform_resolution import PlatformContractResolver
 from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
 from processforge_core.presentation.process_parity import ProcessParityRenderer
@@ -284,7 +320,11 @@ from processforge_core.project.platform_selection import ProjectPlatformSelectio
 from processforge_core.project.classification import normalize_hint, hint_matches
 from processforge_core.common.values import registry_ids
 from processforge_core.maintenance.registries import UpdateRegistryReader
-from processforge_core.process_catalog.contracts import ProcessContractValidationService, ProcessRouteDocumentReader, HANDOFF_MODES
+from processforge_core.process_catalog.contracts import (
+    ProcessContractValidationService,
+    ProcessRouteDocumentReader,
+    HANDOFF_MODES,
+)
 from processforge_core.process_catalog.service import process_is_public_stable
 
 _project_platform_selection_service = ProjectPlatformSelectionService(ROOT)
@@ -319,7 +359,9 @@ _builtin_process_catalog_audit_service = BuiltinProcessCatalogAuditService(ROOT)
 _workplace_setup_proposal_builder = WorkplaceSetupProposalBuilder()
 from processforge_core.project.registry_write import WorkplaceRegistryWriter
 from processforge_core.project.templates import TemplateCatalogService
-from processforge_core.project.platform_validation import PlatformContractValidationService
+from processforge_core.project.platform_validation import (
+    PlatformContractValidationService,
+)
 from processforge_core.project.requirements import PlatformDependencyPreflightService
 from processforge_core.common.values import upsert_resource
 from processforge_core.common.policies import policy_entries, policy_id_matches
@@ -343,7 +385,11 @@ from processforge_core.authoring.plans import AuthoringPlanRenderer
 from processforge_core.authoring.inputs import AuthoringInputService
 from processforge_core.process_catalog.examples import ProcessAuthoringExampleBuilder
 from processforge_core.maintenance.candidate_read import UpdateCandidateReader
-from processforge_core.authoring.plans import AuthoringWrite, AuthoringEffect, AuthoringPlan
+from processforge_core.authoring.plans import (
+    AuthoringWrite,
+    AuthoringEffect,
+    AuthoringPlan,
+)
 from processforge_core.process_catalog.examples import process_yaml_content
 from processforge_core.common.status import aggregate_status
 
@@ -366,7 +412,9 @@ from processforge_core.authoring.journals import AuthoringJournalStore
 from processforge_core.configuration.parameter_sources import ParameterSourceService
 from processforge_core.project.report_read import ReportProjectionReader
 from processforge_core.project.initialization_inputs import ProjectInitializationInputs
-from processforge_core.project.initialization_inputs import PROCESSFORGE_CORE_PROJECT_TYPES
+from processforge_core.project.initialization_inputs import (
+    PROCESSFORGE_CORE_PROJECT_TYPES,
+)
 from processforge_core.project.initialization_inputs import META_PROJECT_TYPES
 
 _authoring_journal_store = AuthoringJournalStore()
@@ -391,7 +439,11 @@ from processforge_core.process_catalog import (
     require_official_process_active as catalog_require_official_process_active,
     resolve_process_definition as catalog_resolve_process_definition,
 )
-from processforge_core.process_execution import ProcessExecutionService, project_process_selection, project_specialization_selection
+from processforge_core.process_execution import (
+    ProcessExecutionService,
+    project_process_selection,
+    project_specialization_selection,
+)
 from processforge_core.project import initialization as project_initialization
 from processforge_core import build_configuration_provider, diagnostics
 from pf_cli.application import CliApplication, command_output
@@ -479,8 +531,15 @@ from pf_cli.parsers.update import UpdateCommandParser
 from pf_cli.parsers.work import WorkCommandParser
 from pf_cli.parsers.workplace import WorkplaceCommandParser
 from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.documents.answers import AnswersDocumentReader as _AnswersDocumentReader
-from processforge_subprocess import diagnostic_text, format_command as format_subprocess_command, retain_command_output, run_command as run_subprocess_command
+from processforge_core.documents.answers import (
+    AnswersDocumentReader as _AnswersDocumentReader,
+)
+from processforge_subprocess import (
+    diagnostic_text,
+    format_command as format_subprocess_command,
+    retain_command_output,
+    run_command as run_subprocess_command,
+)
 
 from processforge_core.agents.registry import AgentWorkplaceRegistry
 from processforge_core.chat.export import ChatExportService
@@ -571,7 +630,6 @@ PROJECT_FLOW_DIRS = [
     "runtime/supervisor",
     "runtime/registries",
 ]
-
 
 
 GLOBAL_AGENT_SECTION_START = "<!-- PROCESSFORGE:START -->"
@@ -767,12 +825,6 @@ REQUIRED_PROCESSFORGE_EVENT_TYPES = [
 ]
 
 
-
-
-
-
-
-
 @dataclass
 class WriteResult:
     path: Path
@@ -780,37 +832,15 @@ class WriteResult:
     target: Path
 
 
-
-
-
-
-
-
 AUTHORING_FAILURE_INJECTOR: Any = None
 
 
-def authoring_failure_point(phase: str, plan: AuthoringPlan, write: AuthoringWrite | None = None) -> None:
+def authoring_failure_point(
+    phase: str, plan: AuthoringPlan, write: AuthoringWrite | None = None
+) -> None:
     callback = AUTHORING_FAILURE_INJECTOR
     if callback is not None:
         callback(phase, plan, write)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def preflight_authoring_plan(plan: AuthoringPlan) -> None:
@@ -828,16 +858,20 @@ def preflight_authoring_plan(plan: AuthoringPlan) -> None:
         _authoring_input_service.parent_types(write.destination)
         if write.operation == "delete":
             if not write.destination.is_file():
-                raise SystemExit(f"FAIL: authoring delete source missing: {write.destination}")
+                raise SystemExit(
+                    f"FAIL: authoring delete source missing: {write.destination}"
+                )
             continue
         if write.content is None:
-            raise SystemExit(f"FAIL: authoring write has no content: {write.destination}")
+            raise SystemExit(
+                f"FAIL: authoring write has no content: {write.destination}"
+            )
         if write.destination.exists() and not write.allow_replace:
-            raise SystemExit(f"FAIL: authoring destination already exists: {write.destination}")
+            raise SystemExit(
+                f"FAIL: authoring destination already exists: {write.destination}"
+            )
     for callback in plan.validation_callbacks:
         callback(plan, None)
-
-
 
 
 def render_authoring_dry_run(plan: AuthoringPlan, root: Path) -> None:
@@ -845,7 +879,9 @@ def render_authoring_dry_run(plan: AuthoringPlan, root: Path) -> None:
     _authoring_plan_renderer.render(plan, root)
 
 
-def stage_authoring_plan(plan: AuthoringPlan) -> tuple[dict[str, Any], dict[Path, Path]]:
+def stage_authoring_plan(
+    plan: AuthoringPlan,
+) -> tuple[dict[str, Any], dict[Path, Path]]:
     transaction_root = _authoring_input_service.transaction_root(plan)
     staged_root = transaction_root / "staged"
     backup_root = transaction_root / "backups"
@@ -861,7 +897,9 @@ def stage_authoring_plan(plan: AuthoringPlan) -> tuple[dict[str, Any], dict[Path
         "post_commit_effects": [],
     }
     for index, effect in enumerate(plan.post_commit_effects):
-        effect_id = f"{plan.transaction_id}:{index + 1:04d}:{safe_id(effect.kind, 'effect')}"
+        effect_id = (
+            f"{plan.transaction_id}:{index + 1:04d}:{safe_id(effect.kind, 'effect')}"
+        )
         journal["post_commit_effects"].append(
             {
                 "effect_id": effect_id,
@@ -896,8 +934,12 @@ def stage_authoring_plan(plan: AuthoringPlan) -> tuple[dict[str, Any], dict[Path
                 "operation": write.operation,
                 "pre_exists": write.destination.is_file(),
                 "pre_sha256": _file_digests.sha256_optional_file(write.destination),
-                "staged_sha256": _file_digests.sha256_bytes(write.content) if write.content is not None else None,
-                "staged_path": str(staged_path) if write.operation != "delete" else None,
+                "staged_sha256": _file_digests.sha256_bytes(write.content)
+                if write.content is not None
+                else None,
+                "staged_path": str(staged_path)
+                if write.operation != "delete"
+                else None,
                 "backup_path": str(backup_path),
                 "published": False,
             }
@@ -916,14 +958,14 @@ def validate_staged_authoring_plan(
         if write.operation == "delete":
             continue
         staged_path = staged[write.destination]
-        if _file_digests.sha256_optional_file(staged_path) != _file_digests.sha256_bytes(write.content or b""):
+        if _file_digests.sha256_optional_file(
+            staged_path
+        ) != _file_digests.sha256_bytes(write.content or b""):
             raise RuntimeError(f"staged authoring hash mismatch: {write.destination}")
     for callback in plan.validation_callbacks:
         callback(plan, staged)
     journal["state"] = "prepared"
     _authoring_journal_store.write(plan, journal)
-
-
 
 
 def publish_authoring_write(
@@ -983,19 +1025,33 @@ def authoring_restore_record(record: dict[str, Any], transaction_id: str) -> lis
 
 def verify_authoring_rollback(journal: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    for record in journal.get("writes", []) if isinstance(journal.get("writes"), list) else []:
+    for record in (
+        journal.get("writes", []) if isinstance(journal.get("writes"), list) else []
+    ):
         if not isinstance(record, dict) or not record.get("published"):
             continue
         destination = Path(str(record.get("destination") or ""))
         if record.get("pre_exists"):
             expected = record.get("pre_sha256")
             if not destination.is_file():
-                errors.append(f"pre-existing destination missing after rollback: {destination}")
-            elif expected and _file_digests.sha256_optional_file(destination) != expected:
-                errors.append(f"pre-existing destination hash mismatch after rollback: {destination}")
+                errors.append(
+                    f"pre-existing destination missing after rollback: {destination}"
+                )
+            elif (
+                expected and _file_digests.sha256_optional_file(destination) != expected
+            ):
+                errors.append(
+                    f"pre-existing destination hash mismatch after rollback: {destination}"
+                )
         elif destination.exists():
-            errors.append(f"pre-missing destination still exists after rollback: {destination}")
-    for raw in journal.get("created_directories", []) if isinstance(journal.get("created_directories"), list) else []:
+            errors.append(
+                f"pre-missing destination still exists after rollback: {destination}"
+            )
+    for raw in (
+        journal.get("created_directories", [])
+        if isinstance(journal.get("created_directories"), list)
+        else []
+    ):
         directory = Path(str(raw))
         if directory.exists():
             errors.append(f"created directory still exists after rollback: {directory}")
@@ -1004,7 +1060,11 @@ def verify_authoring_rollback(journal: dict[str, Any]) -> list[str]:
 
 def remove_authoring_created_directories(journal: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    for raw in reversed(journal.get("created_directories", []) if isinstance(journal.get("created_directories"), list) else []):
+    for raw in reversed(
+        journal.get("created_directories", [])
+        if isinstance(journal.get("created_directories"), list)
+        else []
+    ):
         directory = Path(str(raw))
         try:
             if directory.is_dir() and not any(directory.iterdir()):
@@ -1055,15 +1115,23 @@ def commit_authoring_plan(
         for index, write in enumerate(registry_writes):
             journal["next_operation"] = str(write.destination)
             _authoring_journal_store.write(plan, journal)
-            publish_authoring_write(plan, write, records[offset + index], staged, journal)
+            publish_authoring_write(
+                plan, write, records[offset + index], staged, journal
+            )
             authoring_failure_point(f"after_registry_publish:{index + 1}", plan, write)
         authoring_failure_point("before_commit_verification", plan)
         for write in [*entity_writes, *registry_writes]:
             if write.operation == "delete":
                 if write.destination.exists():
-                    raise RuntimeError(f"deleted authoring path still exists: {write.destination}")
-            elif _file_digests.sha256_optional_file(write.destination) != _file_digests.sha256_bytes(write.content or b""):
-                raise RuntimeError(f"committed authoring hash mismatch: {write.destination}")
+                    raise RuntimeError(
+                        f"deleted authoring path still exists: {write.destination}"
+                    )
+            elif _file_digests.sha256_optional_file(
+                write.destination
+            ) != _file_digests.sha256_bytes(write.content or b""):
+                raise RuntimeError(
+                    f"committed authoring hash mismatch: {write.destination}"
+                )
         journal["state"] = "committed"
         journal["committed_at"] = _core_common_clock.now_utc()
         journal.pop("next_operation", None)
@@ -1073,9 +1141,13 @@ def commit_authoring_plan(
         raise
 
 
-def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None = None) -> None:
+def execute_authoring_effect(
+    record: dict[str, Any], plan: AuthoringPlan | None = None
+) -> None:
     kind = str(record.get("kind") or "")
-    payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
+    payload = record.get("payload")
+    if not isinstance(payload, dict):
+        payload = {}
     effect_id = str(record.get("effect_id") or "")
     if kind == "callback" and plan is not None:
         for effect in plan.post_commit_effects:
@@ -1090,7 +1162,9 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
             str(payload["event_type"]),
             process_id=str(payload["process_id"]),
             subject=str(payload["process_id"]),
-            payload=payload.get("payload") if isinstance(payload.get("payload"), dict) else {},
+            payload=payload.get("payload")
+            if isinstance(payload.get("payload"), dict)
+            else {},
             correlation_id=str(payload["correlation_id"]),
             event_id=f"evt_{safe_id(effect_id, 'effect')}",
         )
@@ -1100,7 +1174,12 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
 
         history = History(Path(payload["project_root"]), "project")
         for index, note in enumerate(payload["notes"]):
-            history.append("authoring", payload["process_id"], {"text": f"- {payload['timestamp']}: {note}\n"}, item_id=f"{effect_id}/{index}")
+            history.append(
+                "authoring",
+                payload["process_id"],
+                {"text": f"- {payload['timestamp']}: {note}\n"},
+                item_id=f"{effect_id}/{index}",
+            )
         return
     if kind == "knowledge_audit":
         workplace_root = Path(str(payload["workplace_root"])).expanduser().resolve()
@@ -1109,10 +1188,14 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
             workplace_root,
             str(payload["command"]),
             str(payload["resource_id"]),
-            payload.get("proposal_payload") if isinstance(payload.get("proposal_payload"), dict) else {},
+            payload.get("proposal_payload")
+            if isinstance(payload.get("proposal_payload"), dict)
+            else {},
             slug=slug,
         )
-        for event in payload.get("events", []) if isinstance(payload.get("events"), list) else []:
+        for event in (
+            payload.get("events", []) if isinstance(payload.get("events"), list) else []
+        ):
             if not isinstance(event, dict):
                 continue
             _workplace_resource_events.append_workplace_resource_event(
@@ -1121,7 +1204,9 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
                     scope="workplace",
                     command=str(payload["command"]),
                     event_type=str(event["event_type"]),
-                    target=event.get("target") if isinstance(event.get("target"), dict) else {},
+                    target=event.get("target")
+                    if isinstance(event.get("target"), dict)
+                    else {},
                     status=str(event["status"]),
                     message=str(event["message"]),
                     event_id=f"evt_{safe_id(effect_id + '-' + str(event['event_type']), 'event')}",
@@ -1131,7 +1216,11 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
             workplace_root,
             slug,
             str(payload.get("report_title") or "Knowledge Resource Add Report"),
-            [str(item) for item in payload.get("report_lines", []) if isinstance(item, str)],
+            [
+                str(item)
+                for item in payload.get("report_lines", [])
+                if isinstance(item, str)
+            ],
         )
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         print(f"REPORT: {rel(report, workplace_root)}")
@@ -1143,10 +1232,14 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
             workplace_root,
             str(payload["command"]),
             str(payload["contract_id"]),
-            payload.get("proposal_payload") if isinstance(payload.get("proposal_payload"), dict) else {},
+            payload.get("proposal_payload")
+            if isinstance(payload.get("proposal_payload"), dict)
+            else {},
             slug=slug,
         )
-        for event in payload.get("events", []) if isinstance(payload.get("events"), list) else []:
+        for event in (
+            payload.get("events", []) if isinstance(payload.get("events"), list) else []
+        ):
             if not isinstance(event, dict):
                 continue
             _workplace_resource_events.append_workplace_resource_event(
@@ -1155,7 +1248,9 @@ def execute_authoring_effect(record: dict[str, Any], plan: AuthoringPlan | None 
                     scope="workplace",
                     command=str(payload["command"]),
                     event_type=str(event["event_type"]),
-                    target=event.get("target") if isinstance(event.get("target"), dict) else {},
+                    target=event.get("target")
+                    if isinstance(event.get("target"), dict)
+                    else {},
                     status=str(event["status"]),
                     message=str(event["message"]),
                     event_id=f"evt_{safe_id(effect_id + '-' + str(event['event_type']), 'event')}",
@@ -1171,7 +1266,11 @@ def run_post_commit_effect_records(
     journal_path: Path,
     plan: AuthoringPlan | None = None,
 ) -> None:
-    for record in journal.get("post_commit_effects", []) if isinstance(journal.get("post_commit_effects"), list) else []:
+    for record in (
+        journal.get("post_commit_effects", [])
+        if isinstance(journal.get("post_commit_effects"), list)
+        else []
+    ):
         if not isinstance(record, dict) or not record.get("executable"):
             continue
         if record.get("state") == "succeeded":
@@ -1195,14 +1294,18 @@ def run_post_commit_effect_records(
     journal["post_commit_completed"] = [
         str(record.get("label") or record.get("effect_id"))
         for record in journal.get("post_commit_effects", [])
-        if isinstance(record, dict) and record.get("executable") and record.get("state") == "succeeded"
+        if isinstance(record, dict)
+        and record.get("executable")
+        and record.get("state") == "succeeded"
     ]
     _authoring_journal_store.write_data(journal_path, journal)
 
 
 def run_post_commit_effects(plan: AuthoringPlan, journal: dict[str, Any]) -> None:
     authoring_failure_point("after_commit_before_audit", plan)
-    run_post_commit_effect_records(journal, _authoring_input_service.journal_path(plan), plan)
+    run_post_commit_effect_records(
+        journal, _authoring_input_service.journal_path(plan), plan
+    )
 
 
 def execute_authoring_plan(plan: AuthoringPlan) -> dict[str, Any]:
@@ -1219,10 +1322,14 @@ def execute_authoring_plan(plan: AuthoringPlan) -> dict[str, Any]:
     return journal
 
 
-def validate_authoring_recovery_journal(journal_path: Path, data: dict[str, Any]) -> list[str]:
+def validate_authoring_recovery_journal(
+    journal_path: Path, data: dict[str, Any]
+) -> list[str]:
     errors: list[str] = []
     transaction_root = journal_path.parent.resolve()
-    if not isinstance(data.get("transaction_id"), str) or not data.get("transaction_id"):
+    if not isinstance(data.get("transaction_id"), str) or not data.get(
+        "transaction_id"
+    ):
         errors.append("journal transaction_id missing")
     writes = data.get("writes")
     if not isinstance(writes, list):
@@ -1263,7 +1370,9 @@ def recover_authoring_transaction(journal_path: Path, *, apply: bool = True) -> 
         return str(data["state"])
     errors: list[str] = []
     transaction_id = str(data.get("transaction_id") or journal_path.parent.name)
-    for record in reversed(data.get("writes", []) if isinstance(data.get("writes"), list) else []):
+    for record in reversed(
+        data.get("writes", []) if isinstance(data.get("writes"), list) else []
+    ):
         if not isinstance(record, dict) or not record.get("published"):
             continue
         errors.extend(authoring_restore_record(record, transaction_id))
@@ -1279,10 +1388,16 @@ def recover_authoring_transaction(journal_path: Path, *, apply: bool = True) -> 
 
 def command_authoring_transaction_recover(args: argparse.Namespace) -> int:
     runtime_root = Path(args.runtime_root).expanduser().resolve()
-    transaction_id = _resource_identity_policy.validate_resource_id(str(args.transaction), "authoring transaction")
-    journal_path = runtime_root / "authoring-transactions" / transaction_id / "journal.yaml"
+    transaction_id = _resource_identity_policy.validate_resource_id(
+        str(args.transaction), "authoring transaction"
+    )
+    journal_path = (
+        runtime_root / "authoring-transactions" / transaction_id / "journal.yaml"
+    )
     if not _authoring_journal_store.read(journal_path):
-        raise SystemExit(f"FAIL: authoring transaction journal not found: {transaction_id}")
+        raise SystemExit(
+            f"FAIL: authoring transaction journal not found: {transaction_id}"
+        )
     mode = _authoring_input_service.mode(args)
     state = recover_authoring_transaction(journal_path, apply=mode == "apply")
     print(f"TRANSACTION: {transaction_id}")
@@ -1302,9 +1417,13 @@ def planned_registry_upsert(
         data = load_yaml_document(path)
         error = yaml_error(data)
         if error:
-            raise SystemExit(f"FAIL: registry YAML invalid; original preserved: {path}: {error}")
+            raise SystemExit(
+                f"FAIL: registry YAML invalid; original preserved: {path}: {error}"
+            )
         if not isinstance(data, dict) or not data:
-            raise SystemExit(f"FAIL: registry must be a non-empty YAML object; original preserved: {path}")
+            raise SystemExit(
+                f"FAIL: registry must be a non-empty YAML object; original preserved: {path}"
+            )
         entries = data.get(collection_key)
         if entries is None:
             entries = []
@@ -1321,31 +1440,11 @@ def planned_registry_upsert(
     return ensure_trailing_newline(dump_yaml(data)).encode("utf-8"), result, data
 
 
-
-
-
-
 def rel(path: Path, root: Path) -> str:
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
         return path.as_posix()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def path_string_is_absolute(value: str) -> bool:
@@ -1356,14 +1455,16 @@ def normalize_path_string(value: str) -> str:
     return value.replace("\\", "/")
 
 
-
-
-
-
-def resolve_path_with_constants(raw_path: str | None, base_dir: Path, constants: dict[str, str] | None = None) -> dict[str, Any]:
+def resolve_path_with_constants(
+    raw_path: str | None, base_dir: Path, constants: dict[str, str] | None = None
+) -> dict[str, Any]:
     original = "" if raw_path is None else str(raw_path)
-    constants = constants or _workplace_registry_reader.load_workplace_path_constants(None, base_dir)
-    expanded, used_constants, errors = _workplace_registry_reader.expand_path_constants(original, constants)
+    constants = constants or _workplace_registry_reader.load_workplace_path_constants(
+        None, base_dir
+    )
+    expanded, used_constants, errors = _workplace_registry_reader.expand_path_constants(
+        original, constants
+    )
     expanded = normalize_path_string(expanded)
     status = "resolved"
     if errors:
@@ -1392,26 +1493,37 @@ def resolve_path_with_constants(raw_path: str | None, base_dir: Path, constants:
     }
 
 
-def workplace_path_resolution(workplace_root: Path, raw_path: str | None) -> dict[str, Any]:
+def workplace_path_resolution(
+    workplace_root: Path, raw_path: str | None
+) -> dict[str, Any]:
     manifest = workplace_root / "workplace.yaml"
-    return resolve_path_with_constants(raw_path, workplace_root, _workplace_registry_reader.load_workplace_path_constants(manifest, workplace_root))
+    return resolve_path_with_constants(
+        raw_path,
+        workplace_root,
+        _workplace_registry_reader.load_workplace_path_constants(
+            manifest, workplace_root
+        ),
+    )
 
 
 def path_resolution_to_path(resolution: dict[str, Any]) -> Path:
-    return Path(str(resolution.get("resolved") or resolution.get("expanded") or resolution.get("original") or ""))
+    return Path(
+        str(
+            resolution.get("resolved")
+            or resolution.get("expanded")
+            or resolution.get("original")
+            or ""
+        )
+    )
 
 
 def locate_flow_root(project_root: Path, *, prefer_pf: bool = True) -> Path:
     return _context_contract_inputs.locate_flow_root(project_root, prefer_pf=prefer_pf)
 
 
-
-
 def flow_layout(project_root: Path) -> str:
     flow_root = locate_flow_root(project_root)
     return "pf" if (flow_root / "process-forge.yaml").is_file() else "missing"
-
-
 
 
 def flow_path(project_root: Path, *parts: str) -> Path:
@@ -1421,10 +1533,6 @@ def flow_path(project_root: Path, *parts: str) -> Path:
 def iter_flow_roots(project_root: Path) -> list[Path]:
     pf_root = project_root / PROJECT_FLOW_ROOT
     return [pf_root] if pf_root.is_dir() else []
-
-
-
-
 
 
 def parse_scalar(value: str) -> Any:
@@ -1437,7 +1545,9 @@ def parse_scalar(value: str) -> Any:
         return False
     if value in {"null", "Null", "NULL", "~"}:
         return None
-    if (value.startswith('"') and value.endswith('"')) or (value.startswith("'") and value.endswith("'")):
+    if (value.startswith('"') and value.endswith('"')) or (
+        value.startswith("'") and value.endswith("'")
+    ):
         return value[1:-1]
     if re.fullmatch(r"-?\d+", value):
         try:
@@ -1475,12 +1585,6 @@ def parse_simple_yaml(text: str) -> dict[str, Any]:
     return root
 
 
-
-
-
-
-
-
 def write_file(path: Path, content: str, *, force: bool = False) -> WriteResult:
     content = ensure_trailing_newline(content)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1496,8 +1600,12 @@ def write_file(path: Path, content: str, *, force: bool = False) -> WriteResult:
     return WriteResult(path, "written", path)
 
 
-def append_gitignore_entries(path: Path, entries: list[str], *, force: bool = False) -> WriteResult:
-    existing = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+def append_gitignore_entries(
+    path: Path, entries: list[str], *, force: bool = False
+) -> WriteResult:
+    existing = (
+        path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+    )
     lines = existing.splitlines()
     changed = False
     for entry in entries:
@@ -1523,7 +1631,9 @@ def _codex_integration_module() -> Any:
     module_path = ROOT / "tools" / "pf_runtime" / "codex_integration.py"
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     if spec is None or spec.loader is None:
-        raise SystemExit(f"FAIL: could not load Codex integration module: {module_path}")
+        raise SystemExit(
+            f"FAIL: could not load Codex integration module: {module_path}"
+        )
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
@@ -1541,7 +1651,9 @@ def _repo_relative(path: Path, root: Path) -> str:
         return path.name
 
 
-def _codex_registered_events(config: dict[str, Any], adapter: Path, integration: Any) -> list[str]:
+def _codex_registered_events(
+    config: dict[str, Any], adapter: Path, integration: Any
+) -> list[str]:
     installed: list[str] = []
     hooks = config.get("hooks") if isinstance(config.get("hooks"), dict) else {}
     for event, groups in hooks.items():
@@ -1549,7 +1661,9 @@ def _codex_registered_events(config: dict[str, Any], adapter: Path, integration:
             continue
         for group in groups:
             handlers = group.get("hooks") if isinstance(group, dict) else None
-            if isinstance(handlers, list) and any(integration.is_managed(item, adapter) for item in handlers):
+            if isinstance(handlers, list) and any(
+                integration.is_managed(item, adapter) for item in handlers
+            ):
                 installed.append(str(event))
                 break
     return sorted(set(installed))
@@ -1566,12 +1680,21 @@ def project_codex_integration_status(project_root: Path) -> dict[str, Any]:
         "event_types": [],
         "registered_events": [],
         "missing_events": [],
-        "global_hooks": {"exists": (Path.home() / ".codex" / "hooks.json").is_file(), "managed": False},
+        "global_hooks": {
+            "exists": (Path.home() / ".codex" / "hooks.json").is_file(),
+            "managed": False,
+        },
         "restart_required": True,
         "scope": "project-local",
     }
     if not adapter.is_file():
-        payload.update({"status": "unavailable", "error": "adapter_missing", "restart_required": False})
+        payload.update(
+            {
+                "status": "unavailable",
+                "error": "adapter_missing",
+                "restart_required": False,
+            }
+        )
         return payload
     integration = _codex_integration_module()
     events = sorted(str(item) for item in integration.EVENTS)
@@ -1579,7 +1702,9 @@ def project_codex_integration_status(project_root: Path) -> dict[str, Any]:
     try:
         current = integration.load_config(target)
     except SystemExit as exc:
-        payload.update({"status": "invalid", "error": str(exc), "missing_events": events})
+        payload.update(
+            {"status": "invalid", "error": str(exc), "missing_events": events}
+        )
         return payload
     registered = _codex_registered_events(current, adapter, integration)
     missing = [event for event in events if event not in registered]
@@ -1635,14 +1760,18 @@ def execute_project_codex_integration_repair(project_root: Path) -> dict[str, An
         "status": "complete",
         "repair_action": "install_codex_hooks",
         "codex_integration": result,
-        "next_action": "restart_codex_session" if result.get("restart_required") else "continue",
+        "next_action": "restart_codex_session"
+        if result.get("restart_required")
+        else "continue",
     }
 
 
 def upsert_bounded_section(existing: str, section: str) -> str:
     section = ensure_trailing_newline(section).rstrip()
     pattern = re.compile(
-        re.escape(GLOBAL_AGENT_SECTION_START) + r".*?" + re.escape(GLOBAL_AGENT_SECTION_END),
+        re.escape(GLOBAL_AGENT_SECTION_START)
+        + r".*?"
+        + re.escape(GLOBAL_AGENT_SECTION_END),
         re.DOTALL,
     )
     if pattern.search(existing):
@@ -1652,8 +1781,12 @@ def upsert_bounded_section(existing: str, section: str) -> str:
     return ensure_trailing_newline(section)
 
 
-def write_global_agent_section(path: Path, *, dry_run: bool = False, force: bool = False) -> WriteResult:
-    existing = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+def write_global_agent_section(
+    path: Path, *, dry_run: bool = False, force: bool = False
+) -> WriteResult:
+    existing = (
+        path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    )
     updated = upsert_bounded_section(existing, GLOBAL_AGENT_SECTION)
     if existing == updated:
         return WriteResult(path, "unchanged", path)
@@ -1671,18 +1804,6 @@ def print_plan(title: str, planned: list[Path], root: Path) -> None:
     print(f"PLAN: {title}")
     for path in planned:
         print(f"  - {rel(path, root)}")
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def finalize_workplace_doctor_artifacts(root: Path, status: int, output: str) -> None:
@@ -1754,26 +1875,44 @@ Run `project-onboard` for a concrete project.
     write_file(root / "handoffs" / "workplace-ready-handoff.md", handoff, force=True)
 
 
-
-
-
-
 def command_init_workplace(args: argparse.Namespace) -> int:
     root = Path(args.root).expanduser().resolve()
-    answers = _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve() if args.answers else None)
+    answers = _AnswersDocumentReader().read(
+        Path(args.answers).expanduser().resolve() if args.answers else None
+    )
     profile = str(getattr(args, "profile", "") or "").strip()
     if profile:
         answers = dict(answers)
         answers["profile"] = profile
     files = _workplace_file_builder.build_workplace_files(root, answers)
-    planned_dirs = [root / "cache", root / "runtime", root / "runtime" / "events", root / "logs", root / "artifacts", root / "reviews", root / "handoffs", root / "packages", root / "knowledge", root / "reusable-templates", root / "platform-contracts", root / "specializations", root / "runtime-drivers", root / "tools", root / "mcp"]
+    planned_dirs = [
+        root / "cache",
+        root / "runtime",
+        root / "runtime" / "events",
+        root / "logs",
+        root / "artifacts",
+        root / "reviews",
+        root / "handoffs",
+        root / "packages",
+        root / "knowledge",
+        root / "reusable-templates",
+        root / "platform-contracts",
+        root / "specializations",
+        root / "runtime-drivers",
+        root / "tools",
+        root / "mcp",
+    ]
     if not args.apply:
         print_plan("workplace init dry run", list(files) + planned_dirs, root)
         return 0
     from processforge_core.runtime.host_registry import HostRegistry
 
     HostRegistry(root).initialize_new_workplace()
-    _workplace_resource_events.append_workplace_event(root, "workplace.initialization.started", payload={"command": getattr(args, "command", "init-workplace")})
+    _workplace_resource_events.append_workplace_event(
+        root,
+        "workplace.initialization.started",
+        payload={"command": getattr(args, "command", "init-workplace")},
+    )
     for directory in planned_dirs:
         directory.mkdir(parents=True, exist_ok=True)
     results: list[WriteResult] = []
@@ -1782,13 +1921,25 @@ def command_init_workplace(args: argparse.Namespace) -> int:
             results.append(write_global_agent_section(path, force=args.force))
         else:
             results.append(write_file(path, content, force=args.force))
-    workplace_coordination = _project_coordination_reader.workplace(root / "workplace.yaml")
+    workplace_coordination = _project_coordination_reader.workplace(
+        root / "workplace.yaml"
+    )
     if workplace_coordination.get("director_office_enabled"):
         initialize_director_office(root, workplace_coordination)
-    _workplace_resource_events.append_workplace_event(root, "workplace.structure.created", payload={"directories": [rel(path, root) for path in planned_dirs]})
-    _workplace_resource_events.append_workplace_event(root, "workplace.path_constants.created", payload={"manifest": "workplace.yaml"})
-    _workplace_resource_events.append_workplace_event(root, "workplace.registry.created", payload={"registries": "registries/"})
-    doctor_status, doctor_output = run_command_capture(command_doctor_workplace, argparse.Namespace(root=str(root)))
+    _workplace_resource_events.append_workplace_event(
+        root,
+        "workplace.structure.created",
+        payload={"directories": [rel(path, root) for path in planned_dirs]},
+    )
+    _workplace_resource_events.append_workplace_event(
+        root, "workplace.path_constants.created", payload={"manifest": "workplace.yaml"}
+    )
+    _workplace_resource_events.append_workplace_event(
+        root, "workplace.registry.created", payload={"registries": "registries/"}
+    )
+    doctor_status, doctor_output = run_command_capture(
+        command_doctor_workplace, argparse.Namespace(root=str(root))
+    )
     print(doctor_output, end="")
     finalize_workplace_doctor_artifacts(root, doctor_status, doctor_output)
     _workplace_resource_events.append_workplace_event(
@@ -1797,7 +1948,14 @@ def command_init_workplace(args: argparse.Namespace) -> int:
         payload={"status": "pass" if doctor_status == 0 else "fail"},
     )
     maintenance = defer_search_index_maintenance(root, reason="workplace-init")
-    _workplace_resource_events.append_workplace_event(root, "workplace.initialization.completed", payload={"files": [rel(result.target, root) for result in results], "doctor_status": doctor_status})
+    _workplace_resource_events.append_workplace_event(
+        root,
+        "workplace.initialization.completed",
+        payload={
+            "files": [rel(result.target, root) for result in results],
+            "doctor_status": doctor_status,
+        },
+    )
     print_search_index_maintenance_summary(maintenance)
     for result in results:
         print(f"{result.status.upper()}: {rel(result.target, root)}")
@@ -1813,16 +1971,6 @@ def command_global_agents_section(args: argparse.Namespace) -> int:
 
 def workplace_setup_session_dir(workplace: Path, session_id: str) -> Path:
     return workplace / "setup-sessions" / safe_id(session_id, "setup-session")
-
-
-
-
-
-
-
-
-
-
 
 
 def workplace_setup_agent_snippet(processforge_root: str, workplace_path: str) -> str:
@@ -1846,8 +1994,18 @@ def command_workplace_setup_start(args: argparse.Namespace) -> int:
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
-    answers = _workplace_setup_answers.load_guided_workplace_answers(session_dir, Path(args.answers).expanduser().resolve() if args.answers else None, workplace=workplace, session_id=session_id)
-    planned = [session_dir / "answers.yaml", session_dir / "proposal.yaml", session_dir / "proposal.md", session_dir / "next-steps.md"]
+    answers = _workplace_setup_answers.load_guided_workplace_answers(
+        session_dir,
+        Path(args.answers).expanduser().resolve() if args.answers else None,
+        workplace=workplace,
+        session_id=session_id,
+    )
+    planned = [
+        session_dir / "answers.yaml",
+        session_dir / "proposal.yaml",
+        session_dir / "proposal.md",
+        session_dir / "next-steps.md",
+    ]
     if not args.apply or args.dry_run:
         print_plan("workplace-setup start dry run", planned, workplace)
         return 0
@@ -1855,12 +2013,16 @@ def command_workplace_setup_start(args: argparse.Namespace) -> int:
     _core_common_yaml_io.write_yaml_file(session_dir / "answers.yaml", answers)
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
     _core_common_yaml_io.write_yaml_file(session_dir / "proposal.yaml", proposal)
-    (session_dir / "proposal.md").write_text(ensure_trailing_newline(proposal_md), encoding="utf-8")
+    (session_dir / "proposal.md").write_text(
+        ensure_trailing_newline(proposal_md), encoding="utf-8"
+    )
     (session_dir / "next-steps.md").write_text(
         "# Next Steps\n\nReview `proposal.md`, adjust `answers.yaml`, then run `workplace-setup apply` with `--apply`.\n",
         encoding="utf-8",
     )
-    _workplace_resource_events.append_workplace_event(workplace, "workplace.setup.started", payload={"session_id": session_id})
+    _workplace_resource_events.append_workplace_event(
+        workplace, "workplace.setup.started", payload={"session_id": session_id}
+    )
     print(f"WROTE: {rel(session_dir / 'answers.yaml', workplace)}")
     print(f"WROTE: {rel(session_dir / 'proposal.md', workplace)}")
     return 0
@@ -1870,7 +2032,12 @@ def command_workplace_setup_review(args: argparse.Namespace) -> int:
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
-    answers = _workplace_setup_answers.load_guided_workplace_answers(session_dir, Path(args.answers).expanduser().resolve() if args.answers else None, workplace=workplace, session_id=session_id)
+    answers = _workplace_setup_answers.load_guided_workplace_answers(
+        session_dir,
+        Path(args.answers).expanduser().resolve() if args.answers else None,
+        workplace=workplace,
+        session_id=session_id,
+    )
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
     review = f"""# Guided Workplace Setup Review
 
@@ -1889,16 +2056,27 @@ pass_with_conditions
 
 - User should inspect `proposal.md` before running apply on a real machine.
 """
-    planned = [session_dir / "answers.yaml", session_dir / "proposal.yaml", session_dir / "proposal.md", session_dir / "review.md"]
+    planned = [
+        session_dir / "answers.yaml",
+        session_dir / "proposal.yaml",
+        session_dir / "proposal.md",
+        session_dir / "review.md",
+    ]
     if args.dry_run:
         print_plan("workplace-setup review dry run", planned, workplace)
         return 0
     session_dir.mkdir(parents=True, exist_ok=True)
     _core_common_yaml_io.write_yaml_file(session_dir / "answers.yaml", answers)
     _core_common_yaml_io.write_yaml_file(session_dir / "proposal.yaml", proposal)
-    (session_dir / "proposal.md").write_text(ensure_trailing_newline(proposal_md), encoding="utf-8")
-    (session_dir / "review.md").write_text(ensure_trailing_newline(review), encoding="utf-8")
-    _workplace_resource_events.append_workplace_event(workplace, "workplace.setup.reviewed", payload={"session_id": session_id})
+    (session_dir / "proposal.md").write_text(
+        ensure_trailing_newline(proposal_md), encoding="utf-8"
+    )
+    (session_dir / "review.md").write_text(
+        ensure_trailing_newline(review), encoding="utf-8"
+    )
+    _workplace_resource_events.append_workplace_event(
+        workplace, "workplace.setup.reviewed", payload={"session_id": session_id}
+    )
     print(f"WROTE: {rel(session_dir / 'review.md', workplace)}")
     return 0
 
@@ -1907,7 +2085,12 @@ def command_workplace_setup_apply(args: argparse.Namespace) -> int:
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
-    answers = _workplace_setup_answers.load_guided_workplace_answers(session_dir, Path(args.answers).expanduser().resolve() if args.answers else None, workplace=workplace, session_id=session_id)
+    answers = _workplace_setup_answers.load_guided_workplace_answers(
+        session_dir,
+        Path(args.answers).expanduser().resolve() if args.answers else None,
+        workplace=workplace,
+        session_id=session_id,
+    )
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
     planned = [
         workplace / "workplace.yaml",
@@ -1923,17 +2106,35 @@ def command_workplace_setup_apply(args: argparse.Namespace) -> int:
     session_dir.mkdir(parents=True, exist_ok=True)
     _core_common_yaml_io.write_yaml_file(session_dir / "answers.yaml", answers)
     _core_common_yaml_io.write_yaml_file(session_dir / "proposal.yaml", proposal)
-    (session_dir / "proposal.md").write_text(ensure_trailing_newline(proposal_md), encoding="utf-8")
-    init_answers = _workplace_setup_answers.guided_answers_to_workplace_init_answers(workplace, answers)
+    (session_dir / "proposal.md").write_text(
+        ensure_trailing_newline(proposal_md), encoding="utf-8"
+    )
+    init_answers = _workplace_setup_answers.guided_answers_to_workplace_init_answers(
+        workplace, answers
+    )
     init_answers_path = session_dir / "workplace-init.answers.yaml"
     _core_common_yaml_io.write_yaml_file(init_answers_path, init_answers)
     status, output = run_command_capture(
         command_init_workplace,
-        argparse.Namespace(root=str(workplace), answers=str(init_answers_path), apply=True, dry_run=False, force=True, command="workplace-setup apply"),
+        argparse.Namespace(
+            root=str(workplace),
+            answers=str(init_answers_path),
+            apply=True,
+            dry_run=False,
+            force=True,
+            command="workplace-setup apply",
+        ),
     )
-    machine = answers.get("machine_layout") if isinstance(answers.get("machine_layout"), dict) else {}
-    snippet = workplace_setup_agent_snippet(str(machine.get("processforge_root") or "${PROCESSFORGE_ROOT}"), str(machine.get("workplace_path") or workplace))
-    (session_dir / "agent-instructions.md").write_text(ensure_trailing_newline(snippet), encoding="utf-8")
+    machine = answers.get("machine_layout")
+    if not isinstance(machine, dict):
+        machine = {}
+    snippet = workplace_setup_agent_snippet(
+        str(machine.get("processforge_root") or "${PROCESSFORGE_ROOT}"),
+        str(machine.get("workplace_path") or workplace),
+    )
+    (session_dir / "agent-instructions.md").write_text(
+        ensure_trailing_newline(snippet), encoding="utf-8"
+    )
     report = f"""# Guided Workplace Setup Apply Report
 
 ## Result
@@ -1962,9 +2163,17 @@ python {machine.get("processforge_root") or "<processforge-root>"}/bin/pf.py pro
 
 Inside an onboarded project, read root `AGENTS.md` (explicit `.pf/AGENTS.md` fallback in an unmigrated project), verify `pf.context`, and use `pf.work.start`, `pf.work.state`, and `pf.work.transition` with returned identities. The existing local CLI is `python .pf/runtime/bin/pf.py`.
 """
-    (session_dir / "apply-report.md").write_text(ensure_trailing_newline(report), encoding="utf-8")
-    (session_dir / "next-steps.md").write_text(ensure_trailing_newline(next_steps), encoding="utf-8")
-    _workplace_resource_events.append_workplace_event(workplace, "workplace.setup.applied", payload={"session_id": session_id, "doctor_status": status})
+    (session_dir / "apply-report.md").write_text(
+        ensure_trailing_newline(report), encoding="utf-8"
+    )
+    (session_dir / "next-steps.md").write_text(
+        ensure_trailing_newline(next_steps), encoding="utf-8"
+    )
+    _workplace_resource_events.append_workplace_event(
+        workplace,
+        "workplace.setup.applied",
+        payload={"session_id": session_id, "doctor_status": status},
+    )
     print(output, end="")
     print(f"WROTE: {rel(session_dir / 'apply-report.md', workplace)}")
     print(f"WROTE: {rel(session_dir / 'agent-instructions.md', workplace)}")
@@ -1977,11 +2186,19 @@ def command_workplace_setup_status(args: argparse.Namespace) -> int:
     session_dir = workplace_setup_session_dir(workplace, session_id)
     print(f"SESSION: {session_id}")
     print(f"WORKPLACE: {workplace}")
-    for name in ["answers.yaml", "proposal.yaml", "proposal.md", "review.md", "apply-report.md", "agent-instructions.md", "next-steps.md"]:
-        print(f"{'PRESENT' if (session_dir / name).is_file() else 'MISSING'}: {rel(session_dir / name, workplace)}")
+    for name in [
+        "answers.yaml",
+        "proposal.yaml",
+        "proposal.md",
+        "review.md",
+        "apply-report.md",
+        "agent-instructions.md",
+        "next-steps.md",
+    ]:
+        print(
+            f"{'PRESENT' if (session_dir / name).is_file() else 'MISSING'}: {rel(session_dir / name, workplace)}"
+        )
     return 0
-
-
 
 
 def print_checks(checks: list[Check]) -> int:
@@ -1990,8 +2207,6 @@ def print_checks(checks: list[Check]) -> int:
         print(f"{item.level}: {item.message}")
         failed = failed or item.level == "FAIL"
     return 1 if failed else 0
-
-
 
 
 def run_command_capture(func: Any, args: argparse.Namespace) -> tuple[int, str]:
@@ -2028,25 +2243,39 @@ def path_constant_checks(workplace_root: Path, workplace_manifest: Path) -> list
     checks: list[Check] = []
     data = load_yaml_document(workplace_manifest)
     constants_data = data.get("path_constants") if isinstance(data, dict) else None
-    checks.append(check("PASS" if isinstance(constants_data, dict) else "WARN", "path_constants configured" if isinstance(constants_data, dict) else "path_constants missing; defaults will be used"))
-    constants = _workplace_registry_reader.load_workplace_path_constants(workplace_manifest, workplace_root)
+    checks.append(
+        check(
+            "PASS" if isinstance(constants_data, dict) else "WARN",
+            "path_constants configured"
+            if isinstance(constants_data, dict)
+            else "path_constants missing; defaults will be used",
+        )
+    )
+    constants = _workplace_registry_reader.load_workplace_path_constants(
+        workplace_manifest, workplace_root
+    )
     for name, value in constants.items():
         if name.startswith("_"):
             continue
         if not isinstance(value, str) or value == "":
             checks.append(check("FAIL", f"path constant {name} has empty value"))
             continue
-        resolution = resolve_path_with_constants("${" + name + "}", workplace_root, constants)
+        resolution = resolve_path_with_constants(
+            "${" + name + "}", workplace_root, constants
+        )
         errors = resolution.get("errors", [])
         if errors:
-            checks.append(check("FAIL", f"path constant {name} failed: {', '.join(errors)}"))
+            checks.append(
+                check("FAIL", f"path constant {name} failed: {', '.join(errors)}")
+            )
         else:
-            checks.append(check("PASS", f"path constant {name} resolves ({resolution.get('path_status')})"))
+            checks.append(
+                check(
+                    "PASS",
+                    f"path constant {name} resolves ({resolution.get('path_status')})",
+                )
+            )
     return checks
-
-
-
-
 
 
 def command_doctor_workplace(args: argparse.Namespace) -> int:
@@ -2056,8 +2285,17 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
     root = Path(args.root).expanduser().resolve()
     checks: list[Check] = []
     try:
-        configuration = ConfigService(YamlConfigStore(root / "configuration.yaml")).read()
-        checks.append(check("PASS", "configuration.yaml valid" if configuration.exists else "configuration.yaml absent; defaults apply"))
+        configuration = ConfigService(
+            YamlConfigStore(root / "configuration.yaml")
+        ).read()
+        checks.append(
+            check(
+                "PASS",
+                "configuration.yaml valid"
+                if configuration.exists
+                else "configuration.yaml absent; defaults apply",
+            )
+        )
     except ConfigurationError as exc:
         checks.append(check("FAIL", exc.code))
     manifest = root / "workplace.yaml"
@@ -2065,15 +2303,35 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
         checks.append(check("PASS", "workplace.yaml found"))
         text = manifest.read_text(encoding="utf-8", errors="replace")
         if contains_secret_value(text):
-            checks.append(check("FAIL", "workplace.yaml appears to contain a secret value"))
+            checks.append(
+                check("FAIL", "workplace.yaml appears to contain a secret value")
+            )
         else:
-            checks.append(check("PASS", "workplace.yaml contains no obvious secret values"))
-        _update_document_reader.doctor_yaml(manifest, "workplace.schema.json", "workplace manifest", checks)
+            checks.append(
+                check("PASS", "workplace.yaml contains no obvious secret values")
+            )
+        _update_document_reader.doctor_yaml(
+            manifest, "workplace.schema.json", "workplace manifest", checks
+        )
         cfg = _project_coordination_reader.workplace(manifest)
-        checks.append(check("PASS", f"default_project_mode is {cfg['default_project_mode']}"))
-        checks.append(check("PASS", f"director_enabled is {str(bool(cfg.get('director_enabled'))).lower()}"))
+        checks.append(
+            check("PASS", f"default_project_mode is {cfg['default_project_mode']}")
+        )
+        checks.append(
+            check(
+                "PASS",
+                f"director_enabled is {str(bool(cfg.get('director_enabled'))).lower()}",
+            )
+        )
         if cfg.get("director_office_enabled"):
-            checks.append(check("PASS" if _project_coordination_state.director_office_exists(root, cfg) else "WARN", "Director Office exists"))
+            checks.append(
+                check(
+                    "PASS"
+                    if _project_coordination_state.director_office_exists(root, cfg)
+                    else "WARN",
+                    "Director Office exists",
+                )
+            )
         checks.extend(path_constant_checks(root, manifest))
         checks.extend(_workplace_registry_validation_service.paths(root, manifest))
         checks.extend(_workplace_registry_validation_service.packages(root))
@@ -2108,8 +2366,12 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
                 "python bin/pf.py workplace-init --workplace <workplace-root> --apply",
             )
         )
-        if path.is_file() and contains_secret_value(path.read_text(encoding="utf-8", errors="replace")):
-            checks.append(check("FAIL", f"{rel_path} appears to contain a secret value"))
+        if path.is_file() and contains_secret_value(
+            path.read_text(encoding="utf-8", errors="replace")
+        ):
+            checks.append(
+                check("FAIL", f"{rel_path} appears to contain a secret value")
+            )
         registry_schema = {
             "registries/distributions.yaml": "distributions-registry.schema.json",
             "registries/platforms.yaml": "platform-registry.schema.json",
@@ -2129,16 +2391,40 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
             elif not isinstance(process_pack_registry.get("process_packs"), list):
                 checks.append(check("FAIL", f"{rel_path} process_packs must be a list"))
             else:
-                checks.append(check("PASS", f"{rel_path} has a valid process_packs collection"))
+                checks.append(
+                    check("PASS", f"{rel_path} has a valid process_packs collection")
+                )
 
     for rel_dir in ["cache", "runtime", "logs"]:
         path = root / rel_dir
-        checks.append(check("PASS" if path.is_dir() else "WARN", f"{rel_dir}/ {'found' if path.is_dir() else 'missing'}"))
+        checks.append(
+            check(
+                "PASS" if path.is_dir() else "WARN",
+                f"{rel_dir}/ {'found' if path.is_dir() else 'missing'}",
+            )
+        )
 
     if manifest.is_file():
-        knowledge_roots = _workplace_registry_reader.load_workplace_registry(manifest, "knowledge_roots", "knowledge-roots.yaml")
-        knowledge_entries = knowledge_roots.get("knowledge_roots") if isinstance(knowledge_roots, dict) else []
-        local_docs = next((item for item in knowledge_entries if isinstance(item, dict) and str(item.get("id")) == "local-docs"), None) if isinstance(knowledge_entries, list) else None
+        knowledge_roots = _workplace_registry_reader.load_workplace_registry(
+            manifest, "knowledge_roots", "knowledge-roots.yaml"
+        )
+        knowledge_entries = (
+            knowledge_roots.get("knowledge_roots")
+            if isinstance(knowledge_roots, dict)
+            else []
+        )
+        local_docs = (
+            next(
+                (
+                    item
+                    for item in knowledge_entries
+                    if isinstance(item, dict) and str(item.get("id")) == "local-docs"
+                ),
+                None,
+            )
+            if isinstance(knowledge_entries, list)
+            else None
+        )
         if not local_docs:
             checks.append(
                 check_with_hint(
@@ -2149,7 +2435,9 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
                 )
             )
         else:
-            local_docs_path = _workplace_registry_reader.resolve_registry_relative_path(root, str(local_docs.get("path", "")), manifest)
+            local_docs_path = _workplace_registry_reader.resolve_registry_relative_path(
+                root, str(local_docs.get("path", "")), manifest
+            )
             checks.append(
                 check("PASS", "knowledge_roots.local-docs configured")
                 if local_docs_path.is_dir()
@@ -2161,23 +2449,44 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
                 )
             )
 
-        platforms_registry = _workplace_registry_reader.load_workplace_registry(manifest, "platforms", "platforms.yaml")
-        platform_entries = platforms_registry.get("platforms") if isinstance(platforms_registry, dict) else []
-        platform_ids = [
-            str(item.get("id") or item.get("package_id"))
-            for item in platform_entries
-            if isinstance(item, dict) and (item.get("id") or item.get("package_id")) and str(item.get("status", "available")) not in {"missing", "disabled"}
-        ] if isinstance(platform_entries, list) else []
+        platforms_registry = _workplace_registry_reader.load_workplace_registry(
+            manifest, "platforms", "platforms.yaml"
+        )
+        platform_entries = (
+            platforms_registry.get("platforms")
+            if isinstance(platforms_registry, dict)
+            else []
+        )
+        platform_ids = (
+            [
+                str(item.get("id") or item.get("package_id"))
+                for item in platform_entries
+                if isinstance(item, dict)
+                and (item.get("id") or item.get("package_id"))
+                and str(item.get("status", "available")) not in {"missing", "disabled"}
+            ]
+            if isinstance(platform_entries, list)
+            else []
+        )
         if platform_ids:
-            workplace_resolution = _platform_contract_resolver.resolve(manifest, platform_ids)
-            checks.append(check("PASS" if not workplace_resolution["missing_required_contracts"] else "FAIL", "platform inheritance parent platforms resolve"))
+            workplace_resolution = _platform_contract_resolver.resolve(
+                manifest, platform_ids
+            )
+            checks.append(
+                check(
+                    "PASS"
+                    if not workplace_resolution["missing_required_contracts"]
+                    else "FAIL",
+                    "platform inheritance parent platforms resolve",
+                )
+            )
             for missing in workplace_resolution["missing_required_contracts"]:
                 checks.append(
                     check_with_hint(
                         "FAIL",
                         f"required platform available: {missing}",
                         "A workplace platform extends or requires a platform that is not registered.",
-                        f"python bin/pf.py platform-create --workplace <workplace-root> --id {missing} --title \"{missing}\" --apply",
+                        f'python bin/pf.py platform-create --workplace <workplace-root> --id {missing} --title "{missing}" --apply',
                     )
                 )
             for cycle in workplace_resolution["circular_platforms"]:
@@ -2191,26 +2500,46 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
                 )
         public_manifest_paths: list[Path] = []
         if platform_ids:
-            public_manifest_paths.extend(path for pid in platform_ids for path in [platform_contract_path(root, pid)] if path)
-        public_manifest_paths.extend(_project_package_catalog_reader.candidates(root, None, manifest))
-        for public_path in sorted(set(public_manifest_paths), key=lambda item: item.as_posix()):
+            public_manifest_paths.extend(
+                path
+                for pid in platform_ids
+                for path in [platform_contract_path(root, pid)]
+                if path
+            )
+        public_manifest_paths.extend(
+            _project_package_catalog_reader.candidates(root, None, manifest)
+        )
+        for public_path in sorted(
+            set(public_manifest_paths), key=lambda item: item.as_posix()
+        ):
             text = public_path.read_text(encoding="utf-8", errors="replace")
-            checks.append(check("PASS" if is_public_path_safe(text) else "FAIL", f"{rel(public_path, root)} contains no private absolute paths"))
+            checks.append(
+                check(
+                    "PASS" if is_public_path_safe(text) else "FAIL",
+                    f"{rel(public_path, root)} contains no private absolute paths",
+                )
+            )
 
     mcp_registry = root / "registries" / "mcp.yaml"
     if mcp_registry.is_file():
         mcp_text = mcp_registry.read_text(encoding="utf-8", errors="replace")
-        has_mcp_entry = re.search(r"(?m)^\s*-\s*$", mcp_text) or re.search(r"(?m)^\s*-\s+id:", mcp_text)
+        has_mcp_entry = re.search(r"(?m)^\s*-\s*$", mcp_text) or re.search(
+            r"(?m)^\s*-\s+id:", mcp_text
+        )
         if "mcp_servers:" in mcp_text and not has_mcp_entry:
             checks.append(check("WARN", "optional MCP providers are not configured"))
     return print_checks(checks)
 
 
 def command_workplace_mode_status(args: argparse.Namespace) -> int:
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+    workplace_root = _project_coordination_state.normalize_workplace_path(
+        Path(args.workplace)
+    )
     manifest = workplace_root / "workplace.yaml"
     cfg = _project_coordination_reader.workplace(manifest)
-    office_exists = _project_coordination_state.director_office_exists(workplace_root, cfg)
+    office_exists = _project_coordination_state.director_office_exists(
+        workplace_root, cfg
+    )
     payload = {
         "workplace_root": normalize_path_string(str(workplace_root)),
         "director_enabled": bool(cfg.get("director_enabled")),
@@ -2224,40 +2553,62 @@ def command_workplace_mode_status(args: argparse.Namespace) -> int:
     else:
         print(f"WORKPLACE: {payload['workplace_root']}")
         print(f"DIRECTOR_ENABLED: {str(payload['director_enabled']).lower()}")
-        print(f"DIRECTOR_OFFICE_ENABLED: {str(payload['director_office_enabled']).lower()}")
-        print(f"DIRECTOR_OFFICE_EXISTS: {str(payload['director_office_exists']).lower()}")
+        print(
+            f"DIRECTOR_OFFICE_ENABLED: {str(payload['director_office_enabled']).lower()}"
+        )
+        print(
+            f"DIRECTOR_OFFICE_EXISTS: {str(payload['director_office_exists']).lower()}"
+        )
         print(f"DEFAULT_PROJECT_MODE: {payload['default_project_mode']}")
     return 0
 
 
-
-
-
-
 def command_workplace_mode_set(args: argparse.Namespace) -> int:
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+    workplace_root = _project_coordination_state.normalize_workplace_path(
+        Path(args.workplace)
+    )
     if args.director_enabled is None and args.director_office_enabled is None:
-        raise SystemExit("FAIL: workplace-mode set requires --director-enabled and/or --director-office-enabled")
-    if args.director_enabled is not None and not parse_cli_bool(args.director_enabled, name="--director-enabled") and not args.force:
-        active = _project_coordination_state.active_organized_project_sessions(workplace_root)
+        raise SystemExit(
+            "FAIL: workplace-mode set requires --director-enabled and/or --director-office-enabled"
+        )
+    if (
+        args.director_enabled is not None
+        and not parse_cli_bool(args.director_enabled, name="--director-enabled")
+        and not args.force
+    ):
+        active = _project_coordination_state.active_organized_project_sessions(
+            workplace_root
+        )
         if active:
-            raise SystemExit("FAIL: cannot disable workplace Director while organized project sessions are active; use --force after migration")
+            raise SystemExit(
+                "FAIL: cannot disable workplace Director while organized project sessions are active; use --force after migration"
+            )
 
     def updater(cfg: dict[str, Any]) -> None:
         if args.director_enabled is not None:
-            cfg["director_enabled"] = parse_cli_bool(args.director_enabled, name="--director-enabled")
+            cfg["director_enabled"] = parse_cli_bool(
+                args.director_enabled, name="--director-enabled"
+            )
         if args.director_office_enabled is not None:
-            cfg["director_office_enabled"] = parse_cli_bool(args.director_office_enabled, name="--director-office-enabled")
+            cfg["director_office_enabled"] = parse_cli_bool(
+                args.director_office_enabled, name="--director-office-enabled"
+            )
 
-    cfg = _project_coordination_state.update_workplace_coordination(workplace_root, updater)
+    cfg = _project_coordination_state.update_workplace_coordination(
+        workplace_root, updater
+    )
     if cfg.get("director_office_enabled"):
         initialize_director_office(workplace_root, cfg)
     print(f"UPDATED: {rel(workplace_root / 'workplace.yaml', workplace_root)}")
-    return command_workplace_mode_status(argparse.Namespace(workplace=str(workplace_root), json=args.json))
+    return command_workplace_mode_status(
+        argparse.Namespace(workplace=str(workplace_root), json=args.json)
+    )
 
 
 def command_workplace_mode_set_default_project_mode(args: argparse.Namespace) -> int:
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+    workplace_root = _project_coordination_state.normalize_workplace_path(
+        Path(args.workplace)
+    )
     mode = _project_coordination_reader.workplace_mode(args.mode)
 
     def updater(cfg: dict[str, Any]) -> None:
@@ -2265,33 +2616,59 @@ def command_workplace_mode_set_default_project_mode(args: argparse.Namespace) ->
 
     _project_coordination_state.update_workplace_coordination(workplace_root, updater)
     print(f"UPDATED: {rel(workplace_root / 'workplace.yaml', workplace_root)}")
-    return command_workplace_mode_status(argparse.Namespace(workplace=str(workplace_root), json=args.json))
+    return command_workplace_mode_status(
+        argparse.Namespace(workplace=str(workplace_root), json=args.json)
+    )
 
 
 def command_workplace_mode_doctor(args: argparse.Namespace) -> int:
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+    workplace_root = _project_coordination_state.normalize_workplace_path(
+        Path(args.workplace)
+    )
     checks = []
     manifest = workplace_root / "workplace.yaml"
-    checks.append(check("PASS" if manifest.is_file() else "FAIL", "workplace.yaml found"))
+    checks.append(
+        check("PASS" if manifest.is_file() else "FAIL", "workplace.yaml found")
+    )
     if manifest.is_file():
         cfg = _project_coordination_reader.workplace(manifest)
-        checks.append(check("PASS", f"default_project_mode is {cfg['default_project_mode']}"))
-        checks.append(check("PASS", f"director_enabled is {str(bool(cfg.get('director_enabled'))).lower()}"))
+        checks.append(
+            check("PASS", f"default_project_mode is {cfg['default_project_mode']}")
+        )
+        checks.append(
+            check(
+                "PASS",
+                f"director_enabled is {str(bool(cfg.get('director_enabled'))).lower()}",
+            )
+        )
         if cfg.get("director_office_enabled") or cfg.get("director_enabled"):
-            checks.append(check("PASS" if _project_coordination_state.director_office_exists(workplace_root, cfg) else "WARN", "Director Office exists"))
+            checks.append(
+                check(
+                    "PASS"
+                    if _project_coordination_state.director_office_exists(
+                        workplace_root, cfg
+                    )
+                    else "WARN",
+                    "Director Office exists",
+                )
+            )
     return print_checks(checks)
 
 
 def command_project_mode_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    payload = _project_coordination_state.effective_project_coordination(project_root, getattr(args, "workplace", None))
+    payload = _project_coordination_state.effective_project_coordination(
+        project_root, getattr(args, "workplace", None)
+    )
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(f"PROJECT: {payload['project_id']}")
         print(f"PROJECT_MODE: {payload['project_mode']}")
-        print(f"WORKPLACE_DEFAULT_PROJECT_MODE: {payload['workplace_default_project_mode']}")
+        print(
+            f"WORKPLACE_DEFAULT_PROJECT_MODE: {payload['workplace_default_project_mode']}"
+        )
         print(f"EFFECTIVE_MODE: {payload['effective_mode']}")
         print(f"DIRECTOR_AVAILABLE: {str(bool(payload['director_available'])).lower()}")
         print(f"DIRECTOR_REQUIRED: {str(bool(payload['director_required'])).lower()}")
@@ -2307,14 +2684,26 @@ def command_project_mode_set(args: argparse.Namespace) -> int:
     flow_root = _run_task_inputs.require_flow_root(project_root)
     mode = _project_coordination_reader.project_mode(args.mode)
     if mode == "organized":
-        status = _project_coordination_state.effective_project_coordination(project_root, getattr(args, "workplace", None))
+        status = _project_coordination_state.effective_project_coordination(
+            project_root, getattr(args, "workplace", None)
+        )
         if not status["workplace_director_enabled"]:
-            raise SystemExit("FAIL: organized project mode requires workplace director_enabled=true")
-        workplace_root = Path(str(status["workplace_root"])) if status.get("workplace_root") else None
-        if workplace_root and (args.init_office or status.get("workplace_director_office_enabled")):
+            raise SystemExit(
+                "FAIL: organized project mode requires workplace director_enabled=true"
+            )
+        workplace_root = (
+            Path(str(status["workplace_root"]))
+            if status.get("workplace_root")
+            else None
+        )
+        if workplace_root and (
+            args.init_office or status.get("workplace_director_office_enabled")
+        ):
             initialize_director_office(workplace_root)
         elif not status.get("director_office_exists"):
-            raise SystemExit("FAIL: organized project mode requires an initialized Director Office; rerun with --init-office or enable workplace Director Office")
+            raise SystemExit(
+                "FAIL: organized project mode requires an initialized Director Office; rerun with --init-office or enable workplace Director Office"
+            )
     manifest = flow_root / "process-forge.yaml"
     with project_event_binding_writer_guard(project_root):
         data = read_yaml_file(manifest)
@@ -2332,7 +2721,13 @@ def command_project_mode_set(args: argparse.Namespace) -> int:
         _core_common_yaml_io.write_yaml_file(manifest, data)
     write_project_context_snapshot_outputs(project_root)
     print(f"UPDATED: {rel(manifest, project_root)}")
-    return command_project_mode_status(argparse.Namespace(project_root=str(project_root), workplace=getattr(args, "workplace", None), json=args.json))
+    return command_project_mode_status(
+        argparse.Namespace(
+            project_root=str(project_root),
+            workplace=getattr(args, "workplace", None),
+            json=args.json,
+        )
+    )
 
 
 def command_project_mode_doctor(args: argparse.Namespace) -> int:
@@ -2342,16 +2737,30 @@ def command_project_mode_doctor(args: argparse.Namespace) -> int:
     return print_checks(checks)
 
 
-
-
 def command_director_inbox_submit(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if args.project_root else None
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace)) if args.workplace else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve() if args.project_root else None
+    )
+    workplace_root = (
+        _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+        if args.workplace
+        else None
+    )
     if project_root:
         _run_task_inputs.require_flow_root(project_root)
-        status = _project_coordination_state.effective_project_coordination(project_root, str(workplace_root) if workplace_root else None)
-        workplace_root = Path(str(status["workplace_root"])) if status.get("workplace_root") else workplace_root
-        if status["effective_mode"] == "simple" and not args.allow_simple_submit and args.message_type != "operator_note":
+        status = _project_coordination_state.effective_project_coordination(
+            project_root, str(workplace_root) if workplace_root else None
+        )
+        workplace_root = (
+            Path(str(status["workplace_root"]))
+            if status.get("workplace_root")
+            else workplace_root
+        )
+        if (
+            status["effective_mode"] == "simple"
+            and not args.allow_simple_submit
+            and args.message_type != "operator_note"
+        ):
             message = "\n".join(
                 [
                     "FAIL: project is in simple coordination mode.",
@@ -2362,47 +2771,99 @@ def command_director_inbox_submit(args: argparse.Namespace) -> int:
                 ]
             )
             if args.json:
-                print(json.dumps({"status": "fail", "error": message, "effective_mode": "simple"}, indent=2, sort_keys=True))
+                print(
+                    json.dumps(
+                        {
+                            "status": "fail",
+                            "error": message,
+                            "effective_mode": "simple",
+                        },
+                        indent=2,
+                        sort_keys=True,
+                    )
+                )
                 return 1
             raise SystemExit(message)
-        if status["effective_mode"] == "organized" and not status["workplace_director_enabled"]:
+        if (
+            status["effective_mode"] == "organized"
+            and not status["workplace_director_enabled"]
+        ):
             raise SystemExit("FAIL: workplace Director is not enabled")
         coordination = status
     else:
         if not workplace_root:
-            raise SystemExit("FAIL: director-inbox-submit requires --project-root or --workplace")
+            raise SystemExit(
+                "FAIL: director-inbox-submit requires --project-root or --workplace"
+            )
         cfg = _project_coordination_reader.workplace(workplace_root / "workplace.yaml")
         if not cfg.get("director_enabled"):
             raise SystemExit("FAIL: workplace Director is not enabled")
-        coordination = {"effective_mode": "workspace", "workplace_root": normalize_path_string(str(workplace_root))}
+        coordination = {
+            "effective_mode": "workspace",
+            "workplace_root": normalize_path_string(str(workplace_root)),
+        }
     if not workplace_root:
         raise SystemExit("FAIL: workplace root could not be resolved")
     paths = initialize_director_office(workplace_root)
-    payload = _project_coordination_state.director_message_payload(workplace_root, project_root, args.message_type, args.content or "", coordination)
+    payload = _project_coordination_state.director_message_payload(
+        workplace_root,
+        project_root,
+        args.message_type,
+        args.content or "",
+        coordination,
+    )
     message_path = paths["inbox_path"] / f"{payload['id']}.yaml"
     _core_common_yaml_io.write_yaml_file(message_path, payload)
     if args.json:
-        print(json.dumps({"status": "pass", "message": rel(message_path, workplace_root), "payload": payload}, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {
+                    "status": "pass",
+                    "message": rel(message_path, workplace_root),
+                    "payload": payload,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+        )
     else:
         print(f"WROTE: {rel(message_path, workplace_root)}")
     return 0
 
 
-
-
 def command_director_case_refresh(args: argparse.Namespace) -> int:
-    workplace_root = _project_coordination_state.normalize_workplace_path(Path(args.workplace))
+    workplace_root = _project_coordination_state.normalize_workplace_path(
+        Path(args.workplace)
+    )
     paths = initialize_director_office(workplace_root)
     include_simple = bool(args.include_simple)
-    inbox_project_ids = _project_coordination_state.director_inbox_project_ids(workplace_root)
+    inbox_project_ids = _project_coordination_state.director_inbox_project_ids(
+        workplace_root
+    )
     refreshed: list[str] = []
-    for snapshot_path in sorted(workplace_root.glob("projects/*/.pf/runtime/cache/workplace-context.snapshot.yaml")):
+    for snapshot_path in sorted(
+        workplace_root.glob(
+            "projects/*/.pf/runtime/cache/workplace-context.snapshot.yaml"
+        )
+    ):
         snapshot = load_yaml_document(snapshot_path)
         project_data = snapshot.get("project") if isinstance(snapshot, dict) else {}
-        project_id_value = str(project_data.get("id") or snapshot_path.parents[3].name) if isinstance(project_data, dict) else snapshot_path.parents[3].name
-        coordination = snapshot.get("workplace_coordination") if isinstance(snapshot.get("workplace_coordination"), dict) else {}
+        project_id_value = (
+            str(project_data.get("id") or snapshot_path.parents[3].name)
+            if isinstance(project_data, dict)
+            else snapshot_path.parents[3].name
+        )
+        coordination = (
+            snapshot.get("workplace_coordination")
+            if isinstance(snapshot.get("workplace_coordination"), dict)
+            else {}
+        )
         effective_mode = str(coordination.get("effective_mode") or "simple")
-        if effective_mode != "organized" and project_id_value not in inbox_project_ids and not include_simple:
+        if (
+            effective_mode != "organized"
+            and project_id_value not in inbox_project_ids
+            and not include_simple
+        ):
             continue
         case_path = paths["cases_path"] / f"{safe_id(project_id_value, 'project')}.yaml"
         _core_common_yaml_io.write_yaml_file(
@@ -2414,12 +2875,16 @@ def command_director_case_refresh(args: argparse.Namespace) -> int:
                 "effective_mode": effective_mode,
                 "refreshed_at": _core_common_clock.now_utc(),
                 "source": normalize_path_string(str(snapshot_path)),
-                "reason": "organized" if effective_mode == "organized" else "open_inbox_or_include_simple",
+                "reason": "organized"
+                if effective_mode == "organized"
+                else "open_inbox_or_include_simple",
             },
         )
         refreshed.append(rel(case_path, workplace_root))
     if args.json:
-        print(json.dumps({"status": "pass", "cases": refreshed}, indent=2, sort_keys=True))
+        print(
+            json.dumps({"status": "pass", "cases": refreshed}, indent=2, sort_keys=True)
+        )
     else:
         for item in refreshed:
             print(f"WROTE: {item}")
@@ -2433,11 +2898,17 @@ def command_error_route(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     mode = str(args.mode or "none")
     if mode not in ERROR_WORKFLOW_MODES:
-        raise SystemExit("FAIL: error workflow mode must be none, director_inbox, route_to_process, or needs_operator")
+        raise SystemExit(
+            "FAIL: error workflow mode must be none, director_inbox, route_to_process, or needs_operator"
+        )
     fallback = str(args.fallback_if_no_director or "fail_validation")
     if fallback not in ERROR_WORKFLOW_FALLBACKS:
-        raise SystemExit("FAIL: fallback_if_no_director must be needs_operator or fail_validation")
-    coordination = _project_coordination_state.effective_project_coordination(project_root, getattr(args, "workplace", None))
+        raise SystemExit(
+            "FAIL: fallback_if_no_director must be needs_operator or fail_validation"
+        )
+    coordination = _project_coordination_state.effective_project_coordination(
+        project_root, getattr(args, "workplace", None)
+    )
     result: dict[str, Any] = {
         "schema_version": 1,
         "created_at": _core_common_clock.now_utc(),
@@ -2464,7 +2935,9 @@ def command_error_route(args: argparse.Namespace) -> int:
         result["result_mode"] = "director_inbox"
     elif mode == "director_inbox":
         if fallback == "fail_validation":
-            raise SystemExit("FAIL: director_inbox error workflow requires effective organized project mode")
+            raise SystemExit(
+                "FAIL: director_inbox error workflow requires effective organized project mode"
+            )
         result["result_mode"] = "needs_operator"
         result["status"] = "needs_operator"
     elif mode == "route_to_process":
@@ -2474,168 +2947,35 @@ def command_error_route(args: argparse.Namespace) -> int:
         result["route"] = rel(routes, project_root)
     elif mode == "needs_operator":
         result["status"] = "needs_operator"
-    output = locate_flow_root(project_root) / "artifacts" / "error-workflow" / f"error-{uuid.uuid4().hex[:12]}.yaml"
+    output = (
+        locate_flow_root(project_root)
+        / "artifacts"
+        / "error-workflow"
+        / f"error-{uuid.uuid4().hex[:12]}.yaml"
+    )
     _core_common_yaml_io.write_yaml_file(output, result)
     if args.json:
-        print(json.dumps({"status": "pass", "path": rel(output, project_root), "result": result}, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"status": "pass", "path": rel(output, project_root), "result": result},
+                indent=2,
+                sort_keys=True,
+            )
+        )
     else:
         print(f"WROTE: {rel(output, project_root)}")
         print(f"RESULT_MODE: {result['result_mode']}")
     return 0
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def load_specialization(workplace_manifest: Path | None, specialization_id: str, project_root: Path | None = None) -> dict[str, Any] | None:
-    return _specialization_catalog_reader.manifest_index(workplace_manifest, project_root).get(_specialization_catalog_reader.resource_id(specialization_id))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def load_specialization(
+    workplace_manifest: Path | None,
+    specialization_id: str,
+    project_root: Path | None = None,
+) -> dict[str, Any] | None:
+    return _specialization_catalog_reader.manifest_index(
+        workplace_manifest, project_root
+    ).get(_specialization_catalog_reader.resource_id(specialization_id))
 
 
 def resolve_specialization_context(
@@ -2647,16 +2987,25 @@ def resolve_specialization_context(
     specialization_ids: list[str] | None = None,
     platform_resolution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    selected_ids = [_specialization_catalog_reader.resource_id(item) for item in (specialization_ids or [])]
-    platform_resolution = platform_resolution or _platform_contract_resolver.resolve(workplace_manifest, platform_ids, project_root=project_root)
+    selected_ids = [
+        _specialization_catalog_reader.resource_id(item)
+        for item in (specialization_ids or [])
+    ]
+    platform_resolution = platform_resolution or _platform_contract_resolver.resolve(
+        workplace_manifest, platform_ids, project_root=project_root
+    )
     required = {
-        "knowledge_packages": set(platform_resolution.get("required_knowledge_packages", [])),
+        "knowledge_packages": set(
+            platform_resolution.get("required_knowledge_packages", [])
+        ),
         "tools": set(platform_resolution.get("required_tools", [])),
         "mcp": set(platform_resolution.get("required_mcp", [])),
         "templates": set(platform_resolution.get("required_templates", [])),
     }
     recommended = {
-        "knowledge_packages": set(platform_resolution.get("recommended_knowledge_packages", [])),
+        "knowledge_packages": set(
+            platform_resolution.get("recommended_knowledge_packages", [])
+        ),
         "tools": set(platform_resolution.get("recommended_tools", [])),
         "mcp": set(platform_resolution.get("recommended_mcp", [])),
         "templates": set(platform_resolution.get("recommended_templates", [])),
@@ -2668,9 +3017,15 @@ def resolve_specialization_context(
     selected_specializations: list[dict[str, Any]] = []
     provided_capabilities: set[str] = set()
     capability_providers: dict[str, list[dict[str, Any]]] = {}
-    for _manifest_path, pack_manifest in active_official_pack_records(workplace_manifest):
+    for _manifest_path, pack_manifest in active_official_pack_records(
+        workplace_manifest
+    ):
         pack_id = str(pack_manifest.get("id") or "")
-        provided = pack_manifest.get("provides") if isinstance(pack_manifest.get("provides"), dict) else {}
+        provided = (
+            pack_manifest.get("provides")
+            if isinstance(pack_manifest.get("provides"), dict)
+            else {}
+        )
         knowledge_packages = {
             str(item)
             for item in as_list(provided.get("knowledge_packages"))
@@ -2684,39 +3039,98 @@ def resolve_specialization_context(
                     "reason": "active official process pack knowledge packages merged",
                 }
             )
-    index = _specialization_catalog_reader.manifest_index(workplace_manifest, project_root)
+    index = _specialization_catalog_reader.manifest_index(
+        workplace_manifest, project_root
+    )
     for specialization_id in selected_ids:
         spec = index.get(specialization_id)
         if not spec:
-            conflicts.append({"id": specialization_id, "kind": "specialization", "reason": "specialization not found"})
+            conflicts.append(
+                {
+                    "id": specialization_id,
+                    "kind": "specialization",
+                    "reason": "specialization not found",
+                }
+            )
             continue
-        specialization_overrides = _project_override_reader.project_specialization_override_entries(project_root, specialization_id)
+        specialization_overrides = (
+            _project_override_reader.project_specialization_override_entries(
+                project_root, specialization_id
+            )
+        )
         for override_entry in specialization_overrides:
             mode = str(override_entry.get("mode") or "extension")
             if mode not in _project_override_modes:
-                conflicts.append({"id": specialization_id, "kind": "specialization", "reason": f"unsupported project override mode: {mode}"})
+                conflicts.append(
+                    {
+                        "id": specialization_id,
+                        "kind": "specialization",
+                        "reason": f"unsupported project override mode: {mode}",
+                    }
+                )
                 continue
-            overlay = _project_override_reader.load_project_override_document(project_root, override_entry)
+            overlay = _project_override_reader.load_project_override_document(
+                project_root, override_entry
+            )
             if overlay:
-                spec, overlay_notes = _project_override_reader.apply_specialization_overlay(spec, overlay, mode)
+                spec, overlay_notes = (
+                    _project_override_reader.apply_specialization_overlay(
+                        spec, overlay, mode
+                    )
+                )
                 for note in overlay_notes:
-                    reasons.append({"source": "project_override", "target": specialization_id, "reason": note})
+                    reasons.append(
+                        {
+                            "source": "project_override",
+                            "target": specialization_id,
+                            "reason": note,
+                        }
+                    )
         resources = _core_resources_buckets.default_resource_buckets()
-        _core_resources_buckets.merge_resource_buckets(resources, spec.get("resources") if isinstance(spec.get("resources"), dict) else {})
-        spec_capabilities = set(str(item) for item in as_list(spec.get("provides_capabilities")) if str(item))
+        _core_resources_buckets.merge_resource_buckets(
+            resources,
+            spec.get("resources") if isinstance(spec.get("resources"), dict) else {},
+        )
+        spec_capabilities = set(
+            str(item)
+            for item in as_list(spec.get("provides_capabilities"))
+            if str(item)
+        )
         matched_bindings: list[dict[str, Any]] = []
-        for binding in spec.get("platform_bindings", []) if isinstance(spec.get("platform_bindings"), list) else []:
-            if isinstance(binding, dict) and _project_platform_selection_service.binding_matches(binding, platform_ids, platform_resolution.get("platform_stack", []), process_id):
+        for binding in (
+            spec.get("platform_bindings", [])
+            if isinstance(spec.get("platform_bindings"), list)
+            else []
+        ):
+            if isinstance(
+                binding, dict
+            ) and _project_platform_selection_service.binding_matches(
+                binding,
+                platform_ids,
+                platform_resolution.get("platform_stack", []),
+                process_id,
+            ):
                 matched_bindings.append(binding)
-                _core_resources_buckets.merge_resource_buckets(resources, binding.get("resources") if isinstance(binding.get("resources"), dict) else {})
-                spec_capabilities.update(str(item) for item in as_list(binding.get("provides_capabilities")) if str(item))
+                _core_resources_buckets.merge_resource_buckets(
+                    resources,
+                    binding.get("resources")
+                    if isinstance(binding.get("resources"), dict)
+                    else {},
+                )
+                spec_capabilities.update(
+                    str(item)
+                    for item in as_list(binding.get("provides_capabilities"))
+                    if str(item)
+                )
         for key in _core_resources_buckets.RESOURCE_GROUP_KEYS:
             required[key].update(resources["requires"][key])
             recommended[key].update(resources["recommends"][key])
             optional[key].update(resources["optional"][key])
             excluded[key].update(resources["excludes"][key])
         provided_capabilities.update(spec_capabilities)
-        provider = _project_capability_resolution.resource_profile_capability_provider(specialization_id, resources)
+        provider = _project_capability_resolution.resource_profile_capability_provider(
+            specialization_id, resources
+        )
         for capability in spec_capabilities:
             capability_providers.setdefault(capability, []).append(dict(provider))
         selected_specializations.append(
@@ -2728,75 +3142,173 @@ def resolve_specialization_context(
                 # public project-context snapshot; Runtime resolves it again
                 # through the authorized workplace registry when needed.
                 "path": rel(spec.get("__manifest_path"), project_root)
-                if isinstance(spec.get("__manifest_path"), Path) and path_is_relative_to(spec["__manifest_path"], project_root)
+                if isinstance(spec.get("__manifest_path"), Path)
+                and path_is_relative_to(spec["__manifest_path"], project_root)
                 else "<private-specialization-ref>",
                 "matched_bindings": [
                     {
                         "platforms": list_value(binding.get("platforms")),
-                        "platform_stack_includes": list_value(binding.get("platform_stack_includes")),
+                        "platform_stack_includes": list_value(
+                            binding.get("platform_stack_includes")
+                        ),
                     }
                     for binding in matched_bindings
                 ],
-                "provides_capabilities": _core_resources_buckets.dedupe_sorted(list(spec_capabilities)),
-                "sha256": _project_override_reader.sha256_optional_file(spec.get("__manifest_path") if isinstance(spec.get("__manifest_path"), Path) else None),
+                "provides_capabilities": _core_resources_buckets.dedupe_sorted(
+                    list(spec_capabilities)
+                ),
+                "sha256": _project_override_reader.sha256_optional_file(
+                    spec.get("__manifest_path")
+                    if isinstance(spec.get("__manifest_path"), Path)
+                    else None
+                ),
             }
         )
-        reasons.append({"source": specialization_id, "reason": "selected specialization resources merged"})
+        reasons.append(
+            {
+                "source": specialization_id,
+                "reason": "selected specialization resources merged",
+            }
+        )
     applied_overrides: list[dict[str, Any]] = []
     for entry in _project_override_reader.project_override_entries(project_root):
         kind = str(entry.get("kind") or "")
         target = str(entry.get("target") or "")
         mode = str(entry.get("mode") or "extension")
         if mode not in _project_override_modes:
-            conflicts.append({"id": target, "kind": kind, "reason": f"unsupported project override mode: {mode}"})
+            conflicts.append(
+                {
+                    "id": target,
+                    "kind": kind,
+                    "reason": f"unsupported project override mode: {mode}",
+                }
+            )
             continue
         base_path = None
         if kind == "specializations":
             spec = index.get(_specialization_catalog_reader.resource_id(target))
-            base_path = spec.get("__manifest_path") if isinstance(spec, dict) and isinstance(spec.get("__manifest_path"), Path) else None
-        applied = _project_override_reader.resolved_override_record(project_root, entry, base_path)
+            base_path = (
+                spec.get("__manifest_path")
+                if isinstance(spec, dict)
+                and isinstance(spec.get("__manifest_path"), Path)
+                else None
+            )
+        applied = _project_override_reader.resolved_override_record(
+            project_root, entry, base_path
+        )
         applied_overrides.append(applied)
         if kind in _core_resources_buckets.RESOURCE_GROUP_KEYS:
             if mode == "disable":
                 excluded[kind].add(target)
-                reasons.append({"source": "project_override", "target": target, "reason": f"{kind} disabled"})
+                reasons.append(
+                    {
+                        "source": "project_override",
+                        "target": target,
+                        "reason": f"{kind} disabled",
+                    }
+                )
             elif mode in {"extension", "parameterize", "overlay", "replace", "fork"}:
                 bucket = "required" if entry.get("required") is True else "recommended"
-                (required if bucket == "required" else recommended)[kind].add(str(entry.get("project_package") or target))
-                reasons.append({"source": "project_override", "target": target, "reason": f"{kind} {mode} applied"})
+                (required if bucket == "required" else recommended)[kind].add(
+                    str(entry.get("project_package") or target)
+                )
+                reasons.append(
+                    {
+                        "source": "project_override",
+                        "target": target,
+                        "reason": f"{kind} {mode} applied",
+                    }
+                )
         elif kind == "specializations":
-            reasons.append({"source": "project_override", "target": target, "reason": f"specialization {mode} recorded"})
+            reasons.append(
+                {
+                    "source": "project_override",
+                    "target": target,
+                    "reason": f"specialization {mode} recorded",
+                }
+            )
     activated = {}
     for key in _core_resources_buckets.RESOURCE_GROUP_KEYS:
         recommended[key] -= required[key]
         activated_set = required[key].union(recommended[key]).union(optional[key])
-        activated[key] = _project_override_reader.apply_resource_excludes(required[key], activated_set, excluded[key], conflicts, "project/specialization", key)
-    registry_capabilities, registry_providers = _project_capability_resolution.active_registry_capability_providers(workplace_manifest, activated)
+        activated[key] = _project_override_reader.apply_resource_excludes(
+            required[key],
+            activated_set,
+            excluded[key],
+            conflicts,
+            "project/specialization",
+            key,
+        )
+    registry_capabilities, registry_providers = (
+        _project_capability_resolution.active_registry_capability_providers(
+            workplace_manifest, activated
+        )
+    )
     provided_capabilities.update(registry_capabilities)
     for capability, providers in registry_providers.items():
         capability_providers.setdefault(capability, []).extend(providers)
-    effective_fingerprints = {f"{item['kind']}:{item['target']}": item["effective_fingerprint"] for item in applied_overrides}
-    execution_route, route_conflicts = _project_capability_resolution.build_execution_route(project_root, process_id)
+    effective_fingerprints = {
+        f"{item['kind']}:{item['target']}": item["effective_fingerprint"]
+        for item in applied_overrides
+    }
+    execution_route, route_conflicts = (
+        _project_capability_resolution.build_execution_route(project_root, process_id)
+    )
     conflicts.extend(route_conflicts)
-    capability_resolution = _project_capability_resolution.build_capability_resolution(execution_route, provided_capabilities, capability_providers, activated)
+    capability_resolution = _project_capability_resolution.build_capability_resolution(
+        execution_route, provided_capabilities, capability_providers, activated
+    )
     for item in capability_resolution["unsatisfied"]:
-        conflicts.append({"id": item["capability"], "kind": "capability", "source": item["required_by"], "reason": item["reason"]})
+        conflicts.append(
+            {
+                "id": item["capability"],
+                "kind": "capability",
+                "source": item["required_by"],
+                "reason": item["reason"],
+            }
+        )
     active_resource_profile = {
-        "selected_platform": [_platform_contract_reader.contract_id(item) for item in platform_ids],
+        "selected_platform": [
+            _platform_contract_reader.contract_id(item) for item in platform_ids
+        ],
         "platform_stack": platform_resolution.get("platform_stack", []),
         "selected_specializations": selected_specializations,
-        "available_knowledge_packages": _core_resources_buckets.dedupe_sorted(list(required["knowledge_packages"].union(recommended["knowledge_packages"]).union(optional["knowledge_packages"]))),
-        "activated_knowledge_packages": _core_resources_buckets.dedupe_sorted(list(activated["knowledge_packages"])),
-        "excluded_knowledge_packages": _core_resources_buckets.dedupe_sorted(list(excluded["knowledge_packages"])),
-        "available_tools": _core_resources_buckets.dedupe_sorted(list(required["tools"].union(recommended["tools"]).union(optional["tools"]))),
-        "activated_tools": _core_resources_buckets.dedupe_sorted(list(activated["tools"])),
-        "excluded_tools": _core_resources_buckets.dedupe_sorted(list(excluded["tools"])),
-        "available_mcp": _core_resources_buckets.dedupe_sorted(list(required["mcp"].union(recommended["mcp"]).union(optional["mcp"]))),
+        "available_knowledge_packages": _core_resources_buckets.dedupe_sorted(
+            list(
+                required["knowledge_packages"]
+                .union(recommended["knowledge_packages"])
+                .union(optional["knowledge_packages"])
+            )
+        ),
+        "activated_knowledge_packages": _core_resources_buckets.dedupe_sorted(
+            list(activated["knowledge_packages"])
+        ),
+        "excluded_knowledge_packages": _core_resources_buckets.dedupe_sorted(
+            list(excluded["knowledge_packages"])
+        ),
+        "available_tools": _core_resources_buckets.dedupe_sorted(
+            list(required["tools"].union(recommended["tools"]).union(optional["tools"]))
+        ),
+        "activated_tools": _core_resources_buckets.dedupe_sorted(
+            list(activated["tools"])
+        ),
+        "excluded_tools": _core_resources_buckets.dedupe_sorted(
+            list(excluded["tools"])
+        ),
+        "available_mcp": _core_resources_buckets.dedupe_sorted(
+            list(required["mcp"].union(recommended["mcp"]).union(optional["mcp"]))
+        ),
         "activated_mcp": _core_resources_buckets.dedupe_sorted(list(activated["mcp"])),
         "excluded_mcp": _core_resources_buckets.dedupe_sorted(list(excluded["mcp"])),
-        "activated_templates": _core_resources_buckets.dedupe_sorted(list(activated["templates"])),
-        "excluded_templates": _core_resources_buckets.dedupe_sorted(list(excluded["templates"])),
-        "provided_capabilities": _core_resources_buckets.dedupe_sorted(list(provided_capabilities)),
+        "activated_templates": _core_resources_buckets.dedupe_sorted(
+            list(activated["templates"])
+        ),
+        "excluded_templates": _core_resources_buckets.dedupe_sorted(
+            list(excluded["templates"])
+        ),
+        "provided_capabilities": _core_resources_buckets.dedupe_sorted(
+            list(provided_capabilities)
+        ),
         "applied_project_overrides": applied_overrides,
         "effective_resources": [
             {"kind": key, "id": item, "status": "activated"}
@@ -2807,7 +3319,11 @@ def resolve_specialization_context(
         "resolution_reasons": reasons,
         "conflicts": conflicts,
     }
-    resolution_status = "needs_resources" if capability_resolution["unsatisfied"] else ("conflict" if conflicts else "resolved")
+    resolution_status = (
+        "needs_resources"
+        if capability_resolution["unsatisfied"]
+        else ("conflict" if conflicts else "resolved")
+    )
     return {
         **active_resource_profile,
         "status": resolution_status,
@@ -2819,18 +3335,20 @@ def resolve_specialization_context(
     }
 
 
-
-
-
-
-
-
-def finalize_project_onboarding_doctor_artifacts(project_root: Path, status: int, output: str) -> None:
+def finalize_project_onboarding_doctor_artifacts(
+    project_root: Path, status: int, output: str
+) -> None:
     flow_root = project_root / PROJECT_FLOW_ROOT
     result = "pass" if status == 0 else "fail"
     report = flow_root / "artifacts" / "project-onboarding-report.md"
-    existing = report.read_text(encoding="utf-8", errors="replace") if report.is_file() else "# Project Onboarding Report\n"
-    content = existing.rstrip() + f"""
+    existing = (
+        report.read_text(encoding="utf-8", errors="replace")
+        if report.is_file()
+        else "# Project Onboarding Report\n"
+    )
+    content = (
+        existing.rstrip()
+        + f"""
 
 ## Doctor Status
 
@@ -2846,6 +3364,7 @@ diagnostic output.
 
 {"- None required." if status == 0 else "- Rerun `pf doctor-project --project-root .`, resolve its FAIL lines, then rerun deterministic repair."}
 """
+    )
     write_file(report, content, force=True)
 
 
@@ -2853,7 +3372,9 @@ def _project_bootstrap_binding(
     request: dict[str, Any], files: dict[Path, str]
 ) -> ProjectBootstrapBinding:
     """Check only the binding files and receipt, without touching storage."""
-    from processforge_core.project.bootstrap_binding import ProjectBootstrapBindingReader
+    from processforge_core.project.bootstrap_binding import (
+        ProjectBootstrapBindingReader,
+    )
 
     return ProjectBootstrapBindingReader().read(
         request["project_root"],
@@ -2950,12 +3471,9 @@ def _project_bootstrap_preflight(
         _uuid(binding["store_id"])
         if binding_path.exists():
             existing = _read(binding_path)
-            if (
-                existing != binding
-                or any(
-                    type(existing.get(key)) is not type(value)
-                    for key, value in binding.items()
-                )
+            if existing != binding or any(
+                type(existing.get(key)) is not type(value)
+                for key, value in binding.items()
             ):
                 raise MaintenanceError("execution_storage_not_ready")
         elif document["state"] != "pending" or initializer["state"] != "pending":
@@ -2993,16 +3511,20 @@ def _project_bootstrap_preflight(
                 state = session.fetch_one(
                     SqlStatement("SELECT * FROM execution_state WHERE singleton=1")
                 )
-                if state is None and session.fetch_one(
-                    SqlStatement("SELECT 1 FROM execution_attempts LIMIT 1")
-                ) is not None:
+                if (
+                    state is None
+                    and session.fetch_one(
+                        SqlStatement("SELECT 1 FROM execution_attempts LIMIT 1")
+                    )
+                    is not None
+                ):
                     raise MaintenanceError("execution_storage_not_ready")
             if state is not None and (
                 (state["authority"], state["readiness"], state["active_coverage"])
                 != ("sql", "ready", "complete")
-                or not SQLiteExecutionRepository(
-                    database, proposed_owner
-                ).readiness().ready
+                or not SQLiteExecutionRepository(database, proposed_owner)
+                .readiness()
+                .ready
             ):
                 raise MaintenanceError("execution_storage_not_ready")
     if document["state"] == "ready" or (
@@ -3111,23 +3633,81 @@ def _execute_project_initialization(
             snapshot.config, errors=snapshot.errors
         ),
     )
-    _process_event_recorder.emit_process_event(project_root, "project.onboarding.started", process_id="project-onboarding", process_version="1.0.0", payload={"command": request.get("command", "project-onboard")})
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "project.onboarding.started",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={"command": request.get("command", "project-onboard")},
+    )
     results = [
         bootstrap[path] if path in bootstrap else write_file(path, content, force=force)
         for path, content in files.items()
         if path not in protected
     ]
-    results.append(append_gitignore_entries(project_root / ".gitignore", PROJECT_PRIVATE_GITIGNORE, force=force))
-    from processforge_core.project.host_integration import optional_host_integration_status
-    codex_integration = optional_host_integration_status(project_root, sys.modules[__name__])
-    _process_event_recorder.emit_process_event(project_root, "project.flow_root.created", process_id="project-onboarding", process_version="1.0.0", payload={"flow_root": PROJECT_FLOW_ROOT})
-    _process_event_recorder.emit_process_event(project_root, "project.platform.detected", process_id="project-onboarding", process_version="1.0.0", payload={"project_type": project_type or "auto"})
-    snapshot_status, snapshot_paths, _snapshot, _old_reasons = write_project_context_snapshot_outputs(project_root)
-    _process_event_recorder.emit_process_event(project_root, "project.snapshot.refreshed", process_id="project-onboarding", process_version="1.0.0", payload={"status": snapshot_status, "paths": {key: rel(value, project_root) for key, value in snapshot_paths.items()}})
-    _process_event_recorder.emit_process_event(project_root, "launcher.project_runtime.created", process_id="project-onboarding", process_version="1.0.0", payload={"path": ".pf/runtime/bin/pf.py"})
-    _process_event_recorder.emit_process_event(project_root, "assignment.created", process_id="project-onboarding", process_version="1.0.0", assignment_id_value="first-assignment", assignment_path=".pf/assignments/first-assignment.yaml", payload={"path": ".pf/assignments/first-assignment.yaml"})
-    doctor_status, doctor_output = run_command_capture(command_doctor_project, argparse.Namespace(project_root=str(project_root)))
-    finalize_project_onboarding_doctor_artifacts(project_root, doctor_status, doctor_output)
+    results.append(
+        append_gitignore_entries(
+            project_root / ".gitignore", PROJECT_PRIVATE_GITIGNORE, force=force
+        )
+    )
+    from processforge_core.project.host_integration import (
+        optional_host_integration_status,
+    )
+
+    codex_integration = optional_host_integration_status(
+        project_root, sys.modules[__name__]
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "project.flow_root.created",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={"flow_root": PROJECT_FLOW_ROOT},
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "project.platform.detected",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={"project_type": project_type or "auto"},
+    )
+    snapshot_status, snapshot_paths, _snapshot, _old_reasons = (
+        write_project_context_snapshot_outputs(project_root)
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "project.snapshot.refreshed",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={
+            "status": snapshot_status,
+            "paths": {
+                key: rel(value, project_root) for key, value in snapshot_paths.items()
+            },
+        },
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "launcher.project_runtime.created",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={"path": ".pf/runtime/bin/pf.py"},
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "assignment.created",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        assignment_id_value="first-assignment",
+        assignment_path=".pf/assignments/first-assignment.yaml",
+        payload={"path": ".pf/assignments/first-assignment.yaml"},
+    )
+    doctor_status, doctor_output = run_command_capture(
+        command_doctor_project, argparse.Namespace(project_root=str(project_root))
+    )
+    finalize_project_onboarding_doctor_artifacts(
+        project_root, doctor_status, doctor_output
+    )
     _process_event_recorder.emit_process_event(
         project_root,
         "project.doctor.passed" if doctor_status == 0 else "project.doctor.failed",
@@ -3136,36 +3716,81 @@ def _execute_project_initialization(
         payload={"status": "pass" if doctor_status == 0 else "fail"},
     )
     search_index: dict[str, Any] | None = None
-    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root, request.get("workplace"))
+    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(
+        project_root, request.get("workplace")
+    )
     if workplace_manifest:
         search_index = observe_search_index_for_project(
             workplace_manifest.parent,
             reason="project-onboarding",
             project_root=project_root,
         )
-    _process_event_recorder.emit_process_event(project_root, "project.onboarding.completed", process_id="project-onboarding", process_version="1.0.0", payload={"files": [rel(result.target, project_root) for result in results], "doctor_status": doctor_status})
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "project.onboarding.completed",
+        process_id="project-onboarding",
+        process_version="1.0.0",
+        payload={
+            "files": [rel(result.target, project_root) for result in results],
+            "doctor_status": doctor_status,
+        },
+    )
     return {
         "status": "complete" if doctor_status == 0 else "blocked",
         "agent_entry": entry_result["agent_entry"],
         "project": {"id": project_id(project_root)},
-        "created_or_reused": [{"path": rel(result.target, project_root), "status": result.status} for result in results]
-        + [{"path": row["path"], "status": "reused" if row["action"] == "unchanged" else "written"} for row in entry_plan["files"]],
+        "created_or_reused": [
+            {"path": rel(result.target, project_root), "status": result.status}
+            for result in results
+        ]
+        + [
+            {
+                "path": row["path"],
+                "status": "reused" if row["action"] == "unchanged" else "written",
+            }
+            for row in entry_plan["files"]
+        ],
         "codex_integration": codex_integration,
-        "snapshot": {"status": snapshot_status, "id": _snapshot.get("snapshot", {}).get("id") if isinstance(_snapshot.get("snapshot"), dict) else None},
+        "snapshot": {
+            "status": snapshot_status,
+            "id": _snapshot.get("snapshot", {}).get("id")
+            if isinstance(_snapshot.get("snapshot"), dict)
+            else None,
+        },
         "search_index": search_index,
         "doctor": {"status": "pass" if doctor_status == 0 else "fail"},
         "next_action": "continue" if doctor_status == 0 else "resolve_doctor_failures",
     }
 
 
-def execute_project_repair(project_root: Path, *, workplace: str | None, reason: str) -> dict[str, Any]:
+def execute_project_repair(
+    project_root: Path, *, workplace: str | None, reason: str
+) -> dict[str, Any]:
     """Deterministic refresh-only repair adapter; semantic artifacts are untouched."""
-    status, paths, snapshot, _old_reasons = write_project_context_snapshot_outputs(project_root, explicit_workplace=workplace)
-    doctor_status, doctor_output = run_command_capture(command_doctor_project, argparse.Namespace(project_root=str(project_root)))
-    finalize_project_onboarding_doctor_artifacts(project_root, doctor_status, doctor_output)
-    _process_event_recorder.emit_process_event(project_root, "context.snapshot.refreshed", process_id="project-initialization", process_version="1.0.0", payload={"status": status, "reason": reason, "paths": {key: rel(path, project_root) for key, path in paths.items()}})
+    status, paths, snapshot, _old_reasons = write_project_context_snapshot_outputs(
+        project_root, explicit_workplace=workplace
+    )
+    doctor_status, doctor_output = run_command_capture(
+        command_doctor_project, argparse.Namespace(project_root=str(project_root))
+    )
+    finalize_project_onboarding_doctor_artifacts(
+        project_root, doctor_status, doctor_output
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "context.snapshot.refreshed",
+        process_id="project-initialization",
+        process_version="1.0.0",
+        payload={
+            "status": status,
+            "reason": reason,
+            "paths": {key: rel(path, project_root) for key, path in paths.items()},
+        },
+    )
     search_index: dict[str, Any] | None = None
-    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root, workplace)
+    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(
+        project_root, workplace
+    )
     if workplace_manifest:
         search_index = observe_search_index_for_project(
             workplace_manifest.parent,
@@ -3175,14 +3800,21 @@ def execute_project_repair(project_root: Path, *, workplace: str | None, reason:
     return {
         "status": "complete" if doctor_status == 0 else "blocked",
         "repair_action": "refresh_context",
-        "snapshot": {"status": status, "id": snapshot.get("snapshot", {}).get("id") if isinstance(snapshot.get("snapshot"), dict) else None},
+        "snapshot": {
+            "status": status,
+            "id": snapshot.get("snapshot", {}).get("id")
+            if isinstance(snapshot.get("snapshot"), dict)
+            else None,
+        },
         "search_index": search_index,
         "doctor": {"status": "pass" if doctor_status == 0 else "fail"},
         "next_action": "continue" if doctor_status == 0 else "resolve_doctor_failures",
     }
 
 
-def _project_initialization_error(exc: project_initialization.ProjectInitializationError) -> SystemExit:
+def _project_initialization_error(
+    exc: project_initialization.ProjectInitializationError,
+) -> SystemExit:
     hints = {
         "apply_required": "Rerun with --apply (or MCP apply: true).",
         "workplace_manifest_required": "Initialize the workplace first, or explicitly allow a missing workplace where that is safe.",
@@ -3190,7 +3822,9 @@ def _project_initialization_error(exc: project_initialization.ProjectInitializat
         "project_not_initialized": "Use project-onboard for a new project; repair only accepts an existing .pf project.",
         "codex_integration_unsupported": "Use a ProcessForge distribution that includes the Codex hook integration service.",
     }
-    return SystemExit(f"FAIL: {exc.code}. {hints.get(exc.code, 'Check the initialization request.')}")
+    return SystemExit(
+        f"FAIL: {exc.code}. {hints.get(exc.code, 'Check the initialization request.')}"
+    )
 
 
 def project_entry_budget_input(args: argparse.Namespace) -> Any:
@@ -3204,7 +3838,8 @@ def project_entry_budget_input(args: argparse.Namespace) -> Any:
             return decode_json(stream.read(65537), 65536)
     except (EntryError, OSError) as exc:
         raise project_initialization.ProjectInitializationError(
-            exc.reason if isinstance(exc, EntryError) else "budget_file_unreadable") from exc
+            exc.reason if isinstance(exc, EntryError) else "budget_file_unreadable"
+        ) from exc
 
 
 def command_init_project(args: argparse.Namespace) -> int:
@@ -3224,7 +3859,11 @@ def command_init_project(args: argparse.Namespace) -> int:
     }
     try:
         request["entry_budget_policy"] = project_entry_budget_input(args)
-        result = project_initialization.initialize_project(request, sys.modules[__name__], build_project_files=_project_file_templates.build_project_files)
+        result = project_initialization.initialize_project(
+            request,
+            sys.modules[__name__],
+            build_project_files=_project_file_templates.build_project_files,
+        )
     except project_initialization.ProjectInitializationError as exc:
         raise _project_initialization_error(exc) from exc
     if result.get("applied") is not True:
@@ -3237,16 +3876,32 @@ def command_init_project(args: argparse.Namespace) -> int:
 
 def command_project_init_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().absolute()
-    payload = project_initialization.status(project_root, sys.modules[__name__], workplace=getattr(args, "workplace", None))
-    print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) if getattr(args, "json", False) else dump_yaml(payload))
+    payload = project_initialization.status(
+        project_root, sys.modules[__name__], workplace=getattr(args, "workplace", None)
+    )
+    print(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+        if getattr(args, "json", False)
+        else dump_yaml(payload)
+    )
     return 0
 
 
 def command_project_init_repair(args: argparse.Namespace) -> int:
-    request = {"project_root": args.project_root, "workplace": getattr(args, "workplace", None), "repair_action": args.repair_action, "reason": args.reason, "apply": args.apply is True}
+    request = {
+        "project_root": args.project_root,
+        "workplace": getattr(args, "workplace", None),
+        "repair_action": args.repair_action,
+        "reason": args.reason,
+        "apply": args.apply is True,
+    }
     try:
         request["entry_budget_policy"] = project_entry_budget_input(args)
-        result = project_initialization.repair_project(request, sys.modules[__name__], build_project_files=_project_file_templates.build_project_files)
+        result = project_initialization.repair_project(
+            request,
+            sys.modules[__name__],
+            build_project_files=_project_file_templates.build_project_files,
+        )
     except project_initialization.ProjectInitializationError as exc:
         raise _project_initialization_error(exc) from exc
     print(dump_yaml(result), end="")
@@ -3281,23 +3936,27 @@ def gitignore_effectively_protects(project_root: Path, entry: str) -> bool | Non
 
 def default_start_agent_here(project_root: Path) -> str:
     from processforge_core.agent_entry.start_prompt import render_start_prompt
+
     return render_start_prompt()
 
 
 def start_agent_run_block(project_root: Path) -> str:
     """Compatibility helper: no discovery or selection of diagnostic Runs."""
     from processforge_core.agent_entry.start_prompt import WORK_GUIDANCE
+
     return WORK_GUIDANCE
 
 
 def refresh_start_agent_run_block(project_root: Path, text: str) -> str:
     """Pure recognized-content refresh; customized text is never spliced away."""
-    from processforge_core.agent_entry.start_prompt import load_start_source, project_start_content
+    from processforge_core.agent_entry.start_prompt import (
+        load_start_source,
+        project_start_content,
+    )
+
     generated, _source_digest, legacy = load_start_source()
     raw, _action = project_start_content(text.encode("utf-8"), generated, legacy)
     return raw.decode("utf-8")
-
-
 
 
 def command_first_run(args: argparse.Namespace) -> int:
@@ -3365,26 +4024,6 @@ RELEASE_GENERATED_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_
 RELEASE_GENERATED_SUFFIXES = {".pyc", ".pyo"}
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def release_required_path_exists(root: Path, archive_path: str) -> bool:
     return (root / archive_path).exists()
 
@@ -3396,19 +4035,31 @@ def release_agent_entry_checks(root: Path) -> list[Check]:
     try:
         contract = load_contract(root)
     except EntryError as exc:
-        return [check_with_hint(
-            "FAIL", f"release agent entry source invalid: {exc.reason}",
-            "The versioned contract source, metadata and derived template must agree.",
-            "restore the reviewed contract source and derived template before packaging",
-        )]
-    return [check("PASS", f"release project entry templates current: {contract.version} sha256:{contract.sha256}")]
+        return [
+            check_with_hint(
+                "FAIL",
+                f"release agent entry source invalid: {exc.reason}",
+                "The versioned contract source, metadata and derived template must agree.",
+                "restore the reviewed contract source and derived template before packaging",
+            )
+        ]
+    return [
+        check(
+            "PASS",
+            f"release project entry templates current: {contract.version} sha256:{contract.sha256}",
+        )
+    ]
 
 
 def release_checks(root: Path) -> list[Check]:
     checks: list[Check] = []
     patterns = _release_source_policy.release_ignore_patterns(root)
-    public_support_policy = _context_contract_inputs.documents.policy("public-support-policy.yaml", root, distribution_root=ROOT)
-    public_support_policy_loaded = bool(policy_entries(public_support_policy, "blocked_public_surface_patterns"))
+    public_support_policy = _context_contract_inputs.documents.policy(
+        "public-support-policy.yaml", root, distribution_root=ROOT
+    )
+    public_support_policy_loaded = bool(
+        policy_entries(public_support_policy, "blocked_public_surface_patterns")
+    )
     public_support_policy_failed = False
     if not patterns:
         checks.append(
@@ -3447,10 +4098,10 @@ def release_checks(root: Path) -> list[Check]:
                     "move the rule to a seed manifest or policy YAML and keep tools/processforge.py generic",
                 )
             )
-    elif _context_contract_inputs.documents.policy("core-hardcode-policy.yaml", root, distribution_root=ROOT):
-        checks.append(
-            check("PASS", "core platform hardcode policy passed")
-        )
+    elif _context_contract_inputs.documents.policy(
+        "core-hardcode-policy.yaml", root, distribution_root=ROOT
+    ):
+        checks.append(check("PASS", "core platform hardcode policy passed"))
 
     for archive_path, path in _release_source_policy.release_source_files(root):
         if _release_source_policy.release_ignore_match(archive_path, patterns):
@@ -3470,8 +4121,29 @@ def release_checks(root: Path) -> list[Check]:
             text = path.read_text(encoding="utf-8", errors="replace")
             lower = text.lower()
             release_text_group = archive_path.split("/", 1)[0]
-            user_facing_text = release_text_group in {"README.md", "QUICKSTART.md", "CHANGELOG.md", "VERSION", "AGENTS.md", "docs", "prompts", "examples", "processes", "packages", "packs", "templates", "policies", "seeds"}
-            if release_text_group in {"README.md", "QUICKSTART.md", "docs", "prompts", "examples"} and _release_source_policy.forbidden_powershell_reference(text):
+            user_facing_text = release_text_group in {
+                "README.md",
+                "QUICKSTART.md",
+                "CHANGELOG.md",
+                "VERSION",
+                "AGENTS.md",
+                "docs",
+                "prompts",
+                "examples",
+                "processes",
+                "packages",
+                "packs",
+                "templates",
+                "policies",
+                "seeds",
+            }
+            if release_text_group in {
+                "README.md",
+                "QUICKSTART.md",
+                "docs",
+                "prompts",
+                "examples",
+            } and _release_source_policy.forbidden_powershell_reference(text):
                 checks.append(
                     check_with_hint(
                         "FAIL",
@@ -3480,7 +4152,14 @@ def release_checks(root: Path) -> list[Check]:
                         "replace the command with python bin/pf.py or python .pf/runtime/bin/pf.py",
                     )
                 )
-            if release_text_group in {"docs", "prompts", "examples", "templates", "packages", "processes"} and _project_platform_selection_service.forbidden_base_reference(text):
+            if release_text_group in {
+                "docs",
+                "prompts",
+                "examples",
+                "templates",
+                "packages",
+                "processes",
+            } and _project_platform_selection_service.forbidden_base_reference(text):
                 checks.append(
                     check_with_hint(
                         "FAIL",
@@ -3489,7 +4168,9 @@ def release_checks(root: Path) -> list[Check]:
                         "replace base-technology platform examples with docs.* knowledge package examples",
                     )
                 )
-            for violation in _public_source_policy.public_support_policy_violations(archive_path, text, public_support_policy):
+            for violation in _public_source_policy.public_support_policy_violations(
+                archive_path, text, public_support_policy
+            ):
                 public_support_policy_failed = True
                 checks.append(
                     check_with_hint(
@@ -3520,21 +4201,24 @@ def release_checks(root: Path) -> list[Check]:
     if public_support_policy_loaded and not public_support_policy_failed:
         checks.append(check("PASS", "public support surface policy passed"))
     if not any(item.level == "FAIL" for item in checks):
-        checks.append(check("PASS", "release surface excludes runtime/private/cache/script/archive artifacts"))
+        checks.append(
+            check(
+                "PASS",
+                "release surface excludes runtime/private/cache/script/archive artifacts",
+            )
+        )
     return checks
-
-
-
-
-
-
 
 
 def public_release_checks(root: Path) -> list[Check]:
     checks: list[Check] = []
     dist = root / "dist"
     stale: list[str] = []
-    current_version = (root / "VERSION").read_text(encoding="utf-8").strip() if (root / "VERSION").is_file() else ""
+    current_version = (
+        (root / "VERSION").read_text(encoding="utf-8").strip()
+        if (root / "VERSION").is_file()
+        else ""
+    )
     generated_current = {
         "processforge.zip",
         "processforge.manifest.json",
@@ -3548,9 +4232,14 @@ def public_release_checks(root: Path) -> list[Check]:
             if path.suffix.lower() == ".zip" or path.name.endswith(".manifest.json"):
                 stale.append(rel(path, root))
     if stale:
-        checks.extend(check("FAIL", f"stale public distribution artifact: {item}") for item in stale)
+        checks.extend(
+            check("FAIL", f"stale public distribution artifact: {item}")
+            for item in stale
+        )
     else:
-        checks.append(check("PASS", "dist contains no stale ProcessForge release artifacts"))
+        checks.append(
+            check("PASS", "dist contains no stale ProcessForge release artifacts")
+        )
 
     tagged_warns: list[str] = []
     parity_root = locate_flow_root(root) / "reviews" / "parity"
@@ -3560,9 +4249,14 @@ def public_release_checks(root: Path) -> list[Check]:
             if "WARN To Fix Before Public Release" in text:
                 tagged_warns.append(rel(path, root))
     if tagged_warns:
-        checks.extend(check("FAIL", f"parity WARN tagged before public release: {item}") for item in tagged_warns)
+        checks.extend(
+            check("FAIL", f"parity WARN tagged before public release: {item}")
+            for item in tagged_warns
+        )
     else:
-        checks.append(check("PASS", "no parity WARN remains tagged before public release"))
+        checks.append(
+            check("PASS", "no parity WARN remains tagged before public release")
+        )
 
     checks.extend(_public_source_policy.russian_mojibake_checks(root))
     return checks
@@ -3612,7 +4306,9 @@ def safe_remove_generated_path(path: Path, root: Path) -> bool:
 def command_clean(args: argparse.Namespace) -> int:
     root = Path(args.root).expanduser().resolve()
     if not args.release:
-        print("WARN: nothing selected; use --release to remove safe generated release artifacts")
+        print(
+            "WARN: nothing selected; use --release to remove safe generated release artifacts"
+        )
         return 0
     removed: list[str] = []
     for path in sorted(root.rglob("*"), key=lambda item: len(item.parts), reverse=True):
@@ -3633,13 +4329,25 @@ def command_examples_check(args: argparse.Namespace) -> int:
     checks.append(check("PASS" if examples.is_dir() else "FAIL", "examples/ found"))
     for required in ["first-run", "resource-authoring", "process-authoring"]:
         base = examples / required
-        checks.append(check("PASS" if base.is_dir() else "FAIL", f"examples/{required}/ found"))
+        checks.append(
+            check("PASS" if base.is_dir() else "FAIL", f"examples/{required}/ found")
+        )
         readmes = list(base.rglob("README.md")) if base.is_dir() else []
-        checks.append(check("PASS" if readmes else "FAIL", f"examples/{required}/ has README files"))
+        checks.append(
+            check(
+                "PASS" if readmes else "FAIL", f"examples/{required}/ has README files"
+            )
+        )
     if examples.is_dir():
         for path in sorted(examples.rglob("*")):
             rel_path = rel(path, root)
-            if path.is_dir() and path.name in {"runtime", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}:
+            if path.is_dir() and path.name in {
+                "runtime",
+                "__pycache__",
+                ".pytest_cache",
+                ".mypy_cache",
+                ".ruff_cache",
+            }:
                 checks.append(
                     check_with_hint(
                         "FAIL",
@@ -3651,15 +4359,43 @@ def command_examples_check(args: argparse.Namespace) -> int:
             if not path.is_file():
                 continue
             if path.suffix.lower() == ".ps1":
-                checks.append(check_with_hint("FAIL", f"{rel_path}: unsupported .ps1 file", "The release is Python-first.", "replace with python bin/pf.py examples"))
+                checks.append(
+                    check_with_hint(
+                        "FAIL",
+                        f"{rel_path}: unsupported .ps1 file",
+                        "The release is Python-first.",
+                        "replace with python bin/pf.py examples",
+                    )
+                )
             if path.suffix.lower() in {".md", ".yaml", ".yml", ".json", ".txt"}:
                 text = path.read_text(encoding="utf-8", errors="replace")
                 if _release_source_policy.forbidden_powershell_reference(text):
-                    checks.append(check_with_hint("FAIL", f"{rel_path}: mentions PowerShell/.ps1", "Public examples should not mention removed wrappers.", "use python bin/pf.py or python .pf/runtime/bin/pf.py"))
+                    checks.append(
+                        check_with_hint(
+                            "FAIL",
+                            f"{rel_path}: mentions PowerShell/.ps1",
+                            "Public examples should not mention removed wrappers.",
+                            "use python bin/pf.py or python .pf/runtime/bin/pf.py",
+                        )
+                    )
                 if _project_platform_selection_service.forbidden_base_reference(text):
-                    checks.append(check_with_hint("FAIL", f"{rel_path}: introduces a base-technology platform", "Domain classifications belong to explicit process packs, not core platform contracts.", "move the data into an official or custom process pack and keep it inactive by default"))
+                    checks.append(
+                        check_with_hint(
+                            "FAIL",
+                            f"{rel_path}: introduces a base-technology platform",
+                            "Domain classifications belong to explicit process packs, not core platform contracts.",
+                            "move the data into an official or custom process pack and keep it inactive by default",
+                        )
+                    )
                 if not is_public_path_safe(text):
-                    checks.append(check_with_hint("FAIL", f"{rel_path}: contains private absolute path", "Examples must be portable.", "replace local paths with relative paths or placeholders"))
+                    checks.append(
+                        check_with_hint(
+                            "FAIL",
+                            f"{rel_path}: contains private absolute path",
+                            "Examples must be portable.",
+                            "replace local paths with relative paths or placeholders",
+                        )
+                    )
                 if "python tools/processforge.py doctor-project --project-root" in text:
                     checks.append(
                         check_with_hint(
@@ -3670,8 +4406,6 @@ def command_examples_check(args: argparse.Namespace) -> int:
                         )
                     )
     return print_checks(checks)
-
-
 
 
 @dataclass
@@ -3800,9 +4534,17 @@ def print_release_command_output(result: ReleaseCommandResult) -> None:
             print(f"  {line}")
 
 
-
-
-def write_release_test_report(root: Path, results: list[ReleaseCommandResult], public_checks: list[Check], *, public: bool, started_at: str, finished_at: str, elapsed_seconds: float, trace_smokes: bool = False) -> None:
+def write_release_test_report(
+    root: Path,
+    results: list[ReleaseCommandResult],
+    public_checks: list[Check],
+    *,
+    public: bool,
+    started_at: str,
+    finished_at: str,
+    elapsed_seconds: float,
+    trace_smokes: bool = False,
+) -> None:
     report_dir = root / ".pf" / "runtime" / "release-test"
     report_dir.mkdir(parents=True, exist_ok=True)
     data = {
@@ -3811,7 +4553,10 @@ def write_release_test_report(root: Path, results: list[ReleaseCommandResult], p
         "started_at": started_at,
         "finished_at": finished_at,
         "elapsed_seconds": round(elapsed_seconds, 3),
-        "result": "FAIL" if any(item.status == "FAIL" for item in results) or any(item.level == "FAIL" for item in public_checks) else "PASS",
+        "result": "FAIL"
+        if any(item.status == "FAIL" for item in results)
+        or any(item.level == "FAIL" for item in public_checks)
+        else "PASS",
         "checks": [
             {
                 "label": item.label,
@@ -3828,9 +4573,14 @@ def write_release_test_report(root: Path, results: list[ReleaseCommandResult], p
             }
             for item in results
         ],
-        "public_checks": [{"level": item.level, "message": item.message} for item in public_checks],
+        "public_checks": [
+            {"level": item.level, "message": item.message} for item in public_checks
+        ],
     }
-    (report_dir / "latest-report.json").write_text(ensure_trailing_newline(json.dumps(data, indent=2, sort_keys=True)), encoding="utf-8")
+    (report_dir / "latest-report.json").write_text(
+        ensure_trailing_newline(json.dumps(data, indent=2, sort_keys=True)),
+        encoding="utf-8",
+    )
     lines = [
         "# Release Test Report",
         "",
@@ -3846,11 +4596,15 @@ def write_release_test_report(root: Path, results: list[ReleaseCommandResult], p
         "|---|---|---:|---:|---:|---:|---:|",
     ]
     for item in results:
-        lines.append(f"| `{item.label}` | `{item.layer}` | {str(item.public_gate).lower()} | {item.status} | {item.code} | {item.elapsed_seconds:.2f}s | {item.timeout_seconds}s |")
+        lines.append(
+            f"| `{item.label}` | `{item.layer}` | {str(item.public_gate).lower()} | {item.status} | {item.code} | {item.elapsed_seconds:.2f}s | {item.timeout_seconds}s |"
+        )
     if public_checks:
         lines.extend(["", "## Public Checks", ""])
         lines.extend(f"- {item.level}: {item.message}" for item in public_checks)
-    (report_dir / "latest-report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (report_dir / "latest-report.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8"
+    )
     if trace_smokes:
         trace_lines = []
         for item in results:
@@ -3867,7 +4621,9 @@ def write_release_test_report(root: Path, results: list[ReleaseCommandResult], p
                     sort_keys=True,
                 )
             )
-        (report_dir / "latest-trace.ndjson").write_text(ensure_trailing_newline("\n".join(trace_lines)), encoding="utf-8")
+        (report_dir / "latest-trace.ndjson").write_text(
+            ensure_trailing_newline("\n".join(trace_lines)), encoding="utf-8"
+        )
 
 
 def positive_timeout_scale(args: argparse.Namespace) -> float | None:
@@ -3888,7 +4644,9 @@ def command_release_test(args: argparse.Namespace) -> int:
     if getattr(args, "clean_first", False):
         clean_first = True
     public_requested = bool(getattr(args, "public", False))
-    commands = _release_command_plan.release_test_commands(root, clean_first=clean_first, public=public_requested)
+    commands = _release_command_plan.release_test_commands(
+        root, clean_first=clean_first, public=public_requested
+    )
     only = set(getattr(args, "only", []) or [])
     skip = set(getattr(args, "skip", []) or [])
     if public_requested and not only and {"source-python-qa", "public-gate"} & skip:
@@ -3897,7 +4655,9 @@ def command_release_test(args: argparse.Namespace) -> int:
             return 1
     if getattr(args, "list", False):
         for item in commands:
-            print(f"{item.label}\tlayer={item.layer}\tpublic_gate={str(item.public_gate).lower()}")
+            print(
+                f"{item.label}\tlayer={item.layer}\tpublic_gate={str(item.public_gate).lower()}"
+            )
         print("public-gate")
         print("git diff --check")
         return 0
@@ -3943,7 +4703,15 @@ def command_release_test(args: argparse.Namespace) -> int:
     results: list[ReleaseCommandResult] = []
     for item in commands:
         scaled_timeout = max(1, int(item.timeout * timeout_scale))
-        result = run_release_command(item.label, item.command, root, timeout=scaled_timeout, allow_warn=item.allow_warn, layer=item.layer, public_gate=item.public_gate)
+        result = run_release_command(
+            item.label,
+            item.command,
+            root,
+            timeout=scaled_timeout,
+            allow_warn=item.allow_warn,
+            layer=item.layer,
+            public_gate=item.public_gate,
+        )
         print_release_command_output(result)
         results.append(result)
         failed = failed or result.status == "FAIL"
@@ -3952,8 +4720,17 @@ def command_release_test(args: argparse.Namespace) -> int:
             break
     if not failed or not getattr(args, "fail_fast", False):
         git_dir = root / ".git"
-        if git_dir.exists() and (not only or "git diff --check" in only) and "git diff --check" not in skip:
-            result = run_release_command("git diff --check", ["git", "diff", "--check"], root, timeout=max(1, int(60 * timeout_scale)))
+        if (
+            git_dir.exists()
+            and (not only or "git diff --check" in only)
+            and "git diff --check" not in skip
+        ):
+            result = run_release_command(
+                "git diff --check",
+                ["git", "diff", "--check"],
+                root,
+                timeout=max(1, int(60 * timeout_scale)),
+            )
             print_release_command_output(result)
             results.append(result)
             failed = failed or result.status == "FAIL"
@@ -3970,11 +4747,26 @@ def command_release_test(args: argparse.Namespace) -> int:
         failed = failed or public_status != 0
     finished_at = _core_common_clock.now_utc()
     elapsed = time.perf_counter() - started
-    write_release_test_report(root, results, public_checks, public=public_requested, started_at=started_at, finished_at=finished_at, elapsed_seconds=elapsed, trace_smokes=bool(getattr(args, "trace_smokes", False)))
-    print(f"REPORT: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-report.json', root)}")
-    print(f"REPORT: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-report.md', root)}")
+    write_release_test_report(
+        root,
+        results,
+        public_checks,
+        public=public_requested,
+        started_at=started_at,
+        finished_at=finished_at,
+        elapsed_seconds=elapsed,
+        trace_smokes=bool(getattr(args, "trace_smokes", False)),
+    )
+    print(
+        f"REPORT: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-report.json', root)}"
+    )
+    print(
+        f"REPORT: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-report.md', root)}"
+    )
     if getattr(args, "trace_smokes", False):
-        print(f"TRACE: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-trace.ndjson', root)}")
+        print(
+            f"TRACE: {rel(root / '.pf' / 'runtime' / 'release-test' / 'latest-trace.ndjson', root)}"
+        )
     print(f"ELAPSED: {elapsed:.2f}s")
     if failed:
         print("RESULT: FAIL")
@@ -4002,7 +4794,9 @@ def command_dev_test(args: argparse.Namespace) -> int:
     if timeout_scale is None:
         return 1
     command.extend(["--timeout-scale", str(timeout_scale)])
-    result = run_subprocess_command(command, cwd=root, timeout=max(1, int(1200 * timeout_scale)))
+    result = run_subprocess_command(
+        command, cwd=root, timeout=max(1, int(1200 * timeout_scale))
+    )
     output = "\n".join(part for part in [result.stdout, result.stderr] if part)
     if output:
         print(output, end="" if output.endswith("\n") else "\n")
@@ -4018,12 +4812,6 @@ def command_version(args: argparse.Namespace) -> int:
     print(f"Spec: {CORE_PROPERTIES.spec_version}")
     print(f"Schema bundle: {CORE_PROPERTIES.schema_bundle_version}")
     return 0
-
-
-
-
-
-
 
 
 def official_release_pack_entries(root: Path) -> list[dict[str, Any]]:
@@ -4048,7 +4836,14 @@ def official_release_pack_entries(root: Path) -> list[dict[str, Any]]:
 
 def release_zip_datetime(source_epoch: int) -> tuple[int, int, int, int, int, int]:
     moment = datetime.fromtimestamp(source_epoch, timezone.utc)
-    return (moment.year, moment.month, moment.day, moment.hour, moment.minute, moment.second)
+    return (
+        moment.year,
+        moment.month,
+        moment.day,
+        moment.hour,
+        moment.minute,
+        moment.second,
+    )
 
 
 def release_file_content(source_path: Path) -> bytes:
@@ -4094,34 +4889,73 @@ def _sealed_release_payload(
     return dict(built.payload), native.parse_manifest(built.manifest)
 
 
-
-def release_core_manifest(files: list[tuple[str, Path]], *, version: str, source: dict[str, Any] | None, generated_at: str | None = None) -> dict[str, Any]:
-    from processforge_core.maintenance.update import CORE_MANIFEST_NAME, make_core_manifest
+def release_core_manifest(
+    files: list[tuple[str, Path]],
+    *,
+    version: str,
+    source: dict[str, Any] | None,
+    generated_at: str | None = None,
+) -> dict[str, Any]:
+    from processforge_core.maintenance.update import (
+        CORE_MANIFEST_NAME,
+        make_core_manifest,
+    )
 
     entries = []
     for archive_path, source_path in files:
         if archive_path == CORE_MANIFEST_NAME:
             continue
         content = release_file_content(source_path)
-        entries.append({"relative_path": archive_path, "size": len(content), "sha256": hashlib.sha256(content).hexdigest()})
-    return make_core_manifest(version=version, source=source, files=entries, generated_at=generated_at)
+        entries.append(
+            {
+                "relative_path": archive_path,
+                "size": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }
+        )
+    return make_core_manifest(
+        version=version, source=source, files=entries, generated_at=generated_at
+    )
 
 
-def write_release_zip(output: Path, files: list[tuple[str, Path]], source_epoch: int, extra_entries: list[tuple[str, bytes]] | None = None) -> list[dict[str, Any]]:
+def write_release_zip(
+    output: Path,
+    files: list[tuple[str, Path]],
+    source_epoch: int,
+    extra_entries: list[tuple[str, bytes]] | None = None,
+) -> list[dict[str, Any]]:
     manifest_files: list[dict[str, Any]] = []
     zip_datetime = release_zip_datetime(source_epoch)
-    entries: list[tuple[str, Path | None, bytes | None]] = [(archive_path, source_path, None) for archive_path, source_path in files]
-    entries.extend((archive_path, None, content) for archive_path, content in extra_entries or [])
-    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for archive_path, source_path, generated_content in sorted(entries, key=lambda item: item[0]):
-            content = release_file_content(source_path) if source_path is not None else generated_content
+    entries: list[tuple[str, Path | None, bytes | None]] = [
+        (archive_path, source_path, None) for archive_path, source_path in files
+    ]
+    entries.extend(
+        (archive_path, None, content) for archive_path, content in extra_entries or []
+    )
+    with zipfile.ZipFile(
+        output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as archive:
+        for archive_path, source_path, generated_content in sorted(
+            entries, key=lambda item: item[0]
+        ):
+            content = (
+                release_file_content(source_path)
+                if source_path is not None
+                else generated_content
+            )
             if content is None:
-                raise SystemExit(f"FAIL: release-pack entry has no content: {archive_path}")
+                raise SystemExit(
+                    f"FAIL: release-pack entry has no content: {archive_path}"
+                )
             info = zipfile.ZipInfo(archive_path, date_time=zip_datetime)
-            info.create_system = 3  # Store the Unix file mode consistently on every build host.
+            info.create_system = (
+                3  # Store the Unix file mode consistently on every build host.
+            )
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+            archive.writestr(
+                info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9
+            )
             manifest_files.append(
                 {
                     "path": archive_path,
@@ -4303,39 +5137,77 @@ def archive_manifest_path(archive_path: Path) -> Path:
     return archive_path.with_suffix(".manifest.json")
 
 
-
-
-
-
-def inspect_release_archive(archive_path: Path, manifest_path: Path | None = None) -> list[Check]:
+def inspect_release_archive(
+    archive_path: Path, manifest_path: Path | None = None
+) -> list[Check]:
     checks: list[Check] = []
-    checks.append(check("PASS" if archive_path.is_file() else "FAIL", f"archive exists: {archive_path}"))
+    checks.append(
+        check(
+            "PASS" if archive_path.is_file() else "FAIL",
+            f"archive exists: {archive_path}",
+        )
+    )
     if not archive_path.is_file():
         return checks
     manifest = manifest_path or archive_manifest_path(archive_path)
-    checks.append(check("PASS" if manifest.is_file() else "FAIL", f"manifest exists: {manifest}"))
+    checks.append(
+        check("PASS" if manifest.is_file() else "FAIL", f"manifest exists: {manifest}")
+    )
     with zipfile.ZipFile(archive_path) as archive:
         infos = [info for info in archive.infolist() if not info.filename.endswith("/")]
         names = sorted(info.filename for info in infos)
-        forbidden = [name for name in names if _release_source_policy.release_path_is_forbidden(name) or name.startswith(".serena/") or name.startswith(".idea/") or name.startswith(".vscode/")]
-        checks.append(check("PASS" if not forbidden else "FAIL", f"archive forbidden entries: {len(forbidden)}"))
+        forbidden = [
+            name
+            for name in names
+            if _release_source_policy.release_path_is_forbidden(name)
+            or name.startswith(".serena/")
+            or name.startswith(".idea/")
+            or name.startswith(".vscode/")
+        ]
+        checks.append(
+            check(
+                "PASS" if not forbidden else "FAIL",
+                f"archive forbidden entries: {len(forbidden)}",
+            )
+        )
         for name in forbidden[:20]:
             checks.append(check("FAIL", f"forbidden archive entry: {name}"))
         if manifest.is_file():
             data = json.loads(manifest.read_text(encoding="utf-8"))
-            checks.extend(_release_manifest_policy.validate_release_manifest_contract(data, archive_path, infos))
+            checks.extend(
+                _release_manifest_policy.validate_release_manifest_contract(
+                    data, archive_path, infos
+                )
+            )
             manifest_files = data.get("files") if isinstance(data, dict) else None
-            manifest_names = sorted(str(item.get("path")) for item in manifest_files if isinstance(item, dict) and item.get("path")) if isinstance(manifest_files, list) else []
-            checks.append(check("PASS" if manifest_names == names else "FAIL", "manifest file list matches zip entries"))
+            manifest_names = (
+                sorted(
+                    str(item.get("path"))
+                    for item in manifest_files
+                    if isinstance(item, dict) and item.get("path")
+                )
+                if isinstance(manifest_files, list)
+                else []
+            )
+            checks.append(
+                check(
+                    "PASS" if manifest_names == names else "FAIL",
+                    "manifest file list matches zip entries",
+                )
+            )
             if manifest_names == names:
                 checks.append(check("PASS", f"manifest files: {len(manifest_names)}"))
             else:
                 missing = sorted(set(names) - set(manifest_names))
                 extra = sorted(set(manifest_names) - set(names))
                 for name in missing[:10]:
-                    checks.append(check("FAIL", f"zip entry missing from manifest: {name}"))
+                    checks.append(
+                        check("FAIL", f"zip entry missing from manifest: {name}")
+                    )
                 for name in extra[:10]:
-                    checks.append(check("FAIL", f"manifest entry missing from zip: {name}"))
+                    checks.append(
+                        check("FAIL", f"manifest entry missing from zip: {name}")
+                    )
     return checks
 
 
@@ -4383,7 +5255,9 @@ def expected_release_manifest_from_root(
     return expected
 
 
-def archive_manifest_freshness_checks(root: Path, archive_path: Path, manifest_path: Path) -> list[Check]:
+def archive_manifest_freshness_checks(
+    root: Path, archive_path: Path, manifest_path: Path
+) -> list[Check]:
     checks: list[Check] = []
     manifest_data: dict[str, Any] | None = None
     if manifest_path.is_file():
@@ -4391,19 +5265,42 @@ def archive_manifest_freshness_checks(root: Path, archive_path: Path, manifest_p
         manifest_data = loaded_manifest if isinstance(loaded_manifest, dict) else None
     expected = expected_release_manifest_from_root(root, manifest_data)
     if not archive_path.is_file():
-        return [check("FAIL", f"archive exists for root freshness check: {archive_path}")]
+        return [
+            check("FAIL", f"archive exists for root freshness check: {archive_path}")
+        ]
     with zipfile.ZipFile(archive_path) as archive:
-        archive_names = sorted(name for name in archive.namelist() if not name.endswith("/"))
-        archive_hashes = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive_names}
+        archive_names = sorted(
+            name for name in archive.namelist() if not name.endswith("/")
+        )
+        archive_hashes = {
+            name: hashlib.sha256(archive.read(name)).hexdigest()
+            for name in archive_names
+        }
     if sorted(expected) != archive_names:
-        checks.append(check("FAIL", "archive entries match current root release file set"))
+        checks.append(
+            check("FAIL", "archive entries match current root release file set")
+        )
         for name in sorted(set(expected) - set(archive_names))[:20]:
-            checks.append(check("FAIL", f"current root file missing from archive: {name}"))
+            checks.append(
+                check("FAIL", f"current root file missing from archive: {name}")
+            )
         for name in sorted(set(archive_names) - set(expected))[:20]:
-            checks.append(check("FAIL", f"archive entry not present in current root release set: {name}"))
+            checks.append(
+                check(
+                    "FAIL",
+                    f"archive entry not present in current root release set: {name}",
+                )
+            )
     else:
-        checks.append(check("PASS", f"archive entries match current root release file set: {len(expected)}"))
-    stale_hashes = [name for name, sha in expected.items() if archive_hashes.get(name) != sha]
+        checks.append(
+            check(
+                "PASS",
+                f"archive entries match current root release file set: {len(expected)}",
+            )
+        )
+    stale_hashes = [
+        name for name, sha in expected.items() if archive_hashes.get(name) != sha
+    ]
     if stale_hashes:
         checks.append(check("FAIL", "archive file hashes match current root"))
         for name in stale_hashes[:20]:
@@ -4412,8 +5309,21 @@ def archive_manifest_freshness_checks(root: Path, archive_path: Path, manifest_p
         checks.append(check("PASS", "archive file hashes match current root"))
     if manifest_data:
         manifest_files = manifest_data.get("files")
-        manifest_hashes = {str(item.get("path")): str(item.get("sha256")) for item in manifest_files if isinstance(item, dict) and item.get("path")} if isinstance(manifest_files, list) else {}
-        checks.append(check("PASS" if manifest_hashes == expected else "FAIL", "manifest hashes match current root release file set"))
+        manifest_hashes = (
+            {
+                str(item.get("path")): str(item.get("sha256"))
+                for item in manifest_files
+                if isinstance(item, dict) and item.get("path")
+            }
+            if isinstance(manifest_files, list)
+            else {}
+        )
+        checks.append(
+            check(
+                "PASS" if manifest_hashes == expected else "FAIL",
+                "manifest hashes match current root release file set",
+            )
+        )
     return checks
 
 
@@ -4600,25 +5510,31 @@ def find_local_workplace_manifest(local_text: str) -> Path | None:
     return _local_workplace_manifest_reference(local_text)
 
 
-
-
-
-
 def distribution_registry_entries(workplace_manifest: Path) -> list[dict[str, Any]]:
-    registry = _workplace_registry_reader.resolve_registry_path(workplace_manifest, "distributions", "distributions.yaml")
+    registry = _workplace_registry_reader.resolve_registry_path(
+        workplace_manifest, "distributions", "distributions.yaml"
+    )
     data = load_yaml_document(registry)
     entries = data.get("distributions") if isinstance(data, dict) else None
-    return [item for item in entries if isinstance(item, dict)] if isinstance(entries, list) else []
+    return (
+        [item for item in entries if isinstance(item, dict)]
+        if isinstance(entries, list)
+        else []
+    )
 
 
-def resolve_distribution_path(workplace_manifest: Path, distribution_id: str = "processforge") -> Path | None:
+def resolve_distribution_path(
+    workplace_manifest: Path, distribution_id: str = "processforge"
+) -> Path | None:
     for entry in distribution_registry_entries(workplace_manifest):
         if str(entry.get("id")) != distribution_id:
             continue
         raw_path = entry.get("path")
         if not raw_path:
             return None
-        return _workplace_registry_reader.resolve_registry_relative_path(workplace_manifest.parent, str(raw_path), workplace_manifest)
+        return _workplace_registry_reader.resolve_registry_relative_path(
+            workplace_manifest.parent, str(raw_path), workplace_manifest
+        )
     return None
 
 
@@ -4626,17 +5542,21 @@ def distribution_checks(distribution_root: Path | None) -> list[Check]:
     checks: list[Check] = []
     if not distribution_root:
         return [check("FAIL", "processforge distribution path is not configured")]
-    checks.append(check("PASS" if distribution_root.is_dir() else "FAIL", "processforge distribution exists"))
+    checks.append(
+        check(
+            "PASS" if distribution_root.is_dir() else "FAIL",
+            "processforge distribution exists",
+        )
+    )
     for dirname in ["tools", "schemas", "processes", "packages", "templates"]:
         path = distribution_root / dirname
-        checks.append(check("PASS" if path.is_dir() else "FAIL", f"processforge distribution has {dirname}/"))
+        checks.append(
+            check(
+                "PASS" if path.is_dir() else "FAIL",
+                f"processforge distribution has {dirname}/",
+            )
+        )
     return checks
-
-
-
-
-
-
 
 
 def active_capability_waivers(project_root: Path) -> dict[str, list[dict[str, Any]]]:
@@ -4670,10 +5590,10 @@ def active_capability_waivers(project_root: Path) -> dict[str, list[dict[str, An
             expires_at = parse_snapshot_timestamp(record.get("expires_at"))
             if expires_at is not None and expires_at < now:
                 continue
-            active.setdefault(capability, []).append({**record, "path": rel(path, project_root)})
+            active.setdefault(capability, []).append(
+                {**record, "path": rel(path, project_root)}
+            )
     return active
-
-
 
 
 def public_snapshot_path_checks(project_root: Path) -> list[Check]:
@@ -4693,8 +5613,6 @@ def public_snapshot_path_checks(project_root: Path) -> list[Check]:
     return checks
 
 
-
-
 def sha256_file(path: Path) -> str:
     return _file_digests.sha256_file(path)
 
@@ -4707,18 +5625,16 @@ def manifest_path_refs(project_root: Path, key: str) -> list[Path]:
     return _ProjectMetadataReader(project_root).manifest_path_refs(key)
 
 
-
-
-
-
-
-
 def resolve_capabilities(texts: dict[str, str], project_root: Path) -> dict[str, Any]:
     required: list[str] = []
     optional: list[str] = []
     for text in texts.values():
-        required.extend(_ProjectContextRules().list_values(text, "required_capabilities"))
-        optional.extend(_ProjectContextRules().list_values(text, "optional_capabilities"))
+        required.extend(
+            _ProjectContextRules().list_values(text, "required_capabilities")
+        )
+        optional.extend(
+            _ProjectContextRules().list_values(text, "optional_capabilities")
+        )
     required = sorted(set(item for item in required if item))
     optional = sorted(set(item for item in optional if item))
     registry_providers = _CapabilityRegistryReader(project_root).read()
@@ -4747,52 +5663,33 @@ def yaml_error(data: Any) -> str | None:
     return None
 
 
-
-
-
-
-
-
-def fingerprint_record(path: Path, project_root: Path, source_id: str, kind: str, *, private: bool = False, display_path: str | None = None) -> dict[str, Any]:
-    return _ProjectSnapshotSourcesReader(project_root).fingerprint(path, source_id, kind, private=private, display_path=display_path)
+def fingerprint_record(
+    path: Path,
+    project_root: Path,
+    source_id: str,
+    kind: str,
+    *,
+    private: bool = False,
+    display_path: str | None = None,
+) -> dict[str, Any]:
+    return _ProjectSnapshotSourcesReader(project_root).fingerprint(
+        path, source_id, kind, private=private, display_path=display_path
+    )
 
 
 def collect_project_snapshot_sources(project_root: Path) -> list[dict[str, Any]]:
     return _ProjectSnapshotSourcesReader(project_root, distribution_root=ROOT).read()
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def resource_record_from_package(package_id: str, resource: dict[str, Any], requirement: str, package_root_id: str | None = None) -> dict[str, Any]:
-    from processforge_core.resources.catalog_read import resource_record_from_package as project_resource
+def resource_record_from_package(
+    package_id: str,
+    resource: dict[str, Any],
+    requirement: str,
+    package_root_id: str | None = None,
+) -> dict[str, Any]:
+    from processforge_core.resources.catalog_read import (
+        resource_record_from_package as project_resource,
+    )
 
     return project_resource(package_id, resource, requirement, package_root_id)
 
@@ -4804,9 +5701,13 @@ def resolve_package_resources(
     package_ids: list[str],
     required_package_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
-    from processforge_core.resources.catalog_read import resource_record_from_package as project_resource
+    from processforge_core.resources.catalog_read import (
+        resource_record_from_package as project_resource,
+    )
 
-    package_index = _project_package_catalog_reader.index(project_root, distribution_root, workplace_manifest)
+    package_index = _project_package_catalog_reader.index(
+        project_root, distribution_root, workplace_manifest
+    )
     resources: list[dict[str, Any]] = []
     required_set = set(required_package_ids or [])
     for package_id in package_ids:
@@ -4819,61 +5720,18 @@ def resolve_package_resources(
             continue
         for resource in package_resources:
             if isinstance(resource, dict):
-                resources.append(project_resource(package_id, resource, requirement, manifest.get("__package_root_id")))
+                resources.append(
+                    project_resource(
+                        package_id,
+                        resource,
+                        requirement,
+                        manifest.get("__package_root_id"),
+                    )
+                )
     return resources
 
 
 SNAPSHOT_FRESHNESS_STATUSES = {"fresh", "fresh_with_updates", "stale", "broken"}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def resource_management_root(workplace_root: Path) -> Path:
@@ -4881,41 +5739,29 @@ def resource_management_root(workplace_root: Path) -> Path:
 
 
 def resource_management_slug(command: str, object_id: str) -> str:
-    stamp = _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    stamp = (
+        _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    )
     return f"{stamp}-{safe_id(command, 'command')}-{safe_id(object_id, 'resource')}"
 
 
-def write_resource_management_artifact(workplace_root: Path, kind: str, slug: str, content: str) -> Path:
+def write_resource_management_artifact(
+    workplace_root: Path, kind: str, slug: str, content: str
+) -> Path:
     target = resource_management_root(workplace_root) / kind / f"{slug}.yaml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ensure_trailing_newline(content), encoding="utf-8")
     return target
 
 
-def write_resource_management_report(workplace_root: Path, slug: str, title: str, lines: list[str]) -> Path:
+def write_resource_management_report(
+    workplace_root: Path, slug: str, title: str, lines: list[str]
+) -> Path:
     target = resource_management_root(workplace_root) / "reports" / f"{slug}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     body = ["# " + title, "", *lines, ""]
     target.write_text("\n".join(body), encoding="utf-8")
     return target
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 def resource_id_from_url(url: str, fallback: str = "resource") -> str:
@@ -4924,56 +5770,57 @@ def resource_id_from_url(url: str, fallback: str = "resource") -> str:
     return safe_id("-".join(piece for piece in pieces if piece), fallback)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def resolve_workspace_path_ref(project_root: Path, path_ref: dict[str, Any], *, workplace_manifest: Path | None = None) -> dict[str, Any]:
+def resolve_workspace_path_ref(
+    project_root: Path,
+    path_ref: dict[str, Any],
+    *,
+    workplace_manifest: Path | None = None,
+) -> dict[str, Any]:
     from processforge_core.resources.snapshot import WorkspacePathReferenceReader
 
-    manifest = _workplace_registry_reader.normalize_workplace_manifest(workplace_manifest or _ProjectMetadataReader(project_root).workplace_manifest())
+    manifest = _workplace_registry_reader.normalize_workplace_manifest(
+        workplace_manifest or _ProjectMetadataReader(project_root).workplace_manifest()
+    )
     return WorkspacePathReferenceReader(
-        project_root, manifest.parent if manifest else None, workplace_manifest=manifest,
+        project_root,
+        manifest.parent if manifest else None,
+        workplace_manifest=manifest,
     ).resolve(path_ref)
 
 
-
-
-def workspace_access_runtime_document(project_root: Path, task: dict[str, Any]) -> dict[str, Any]:
+def workspace_access_runtime_document(
+    project_root: Path, task: dict[str, Any]
+) -> dict[str, Any]:
     from processforge_core.prepared.resources import authorize_resources
     from processforge_core.work.context import validate_execution_contract
+
     task_id = safe_id(str(task.get("id") or "task"), "task")
     capsule = load_yaml_document(assignment_capsule_path(project_root, task_id))
-    validation = validate_execution_contract(project_root, _work_paths.assignment_document(project_root, task_id), task,
-                                             capsule, sys.modules[__name__], require_ready=True)
+    validation = validate_execution_contract(
+        project_root,
+        _work_paths.assignment_document(project_root, task_id),
+        task,
+        capsule,
+        sys.modules[__name__],
+        require_ready=True,
+    )
     if validation["status"] != "valid":
-        raise SystemExit("FAIL: " + str(validation.get("reason") or "execution_contract_invalid"))
+        raise SystemExit(
+            "FAIL: " + str(validation.get("reason") or "execution_contract_invalid")
+        )
     try:
         return authorize_resources(project_root, task, capsule, sys.modules[__name__])
     except (OSError, ValueError, RuntimeError) as exc:
-        raise SystemExit("FAIL: worker resource preparation blocked: " + str(exc)) from exc
+        raise SystemExit(
+            "FAIL: worker resource preparation blocked: " + str(exc)
+        ) from exc
 
 
-def write_workspace_access_runtime_file(project_root: Path, task: dict[str, Any]) -> Path:
+def write_workspace_access_runtime_file(
+    project_root: Path, task: dict[str, Any]
+) -> Path:
     from processforge_core.prepared.input import private_file
+
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     task_id = safe_id(str(task.get("id") or "task"), "task")
     paths = _work_paths.worker_run(project_root, run_id, task_id)
@@ -4981,10 +5828,6 @@ def write_workspace_access_runtime_file(project_root: Path, task: dict[str, Any]
     document = workspace_access_runtime_document(project_root, task)
     _core_common_json_io.json_write(paths["workspace_access"], document)
     return paths["workspace_access"]
-
-
-
-
 
 
 def project_context_snapshot_paths(project_root: Path) -> tuple[Path, Path]:
@@ -5000,13 +5843,11 @@ def project_context_stale_marker_path(project_root: Path) -> Path:
 
 
 def project_context_report_path(project_root: Path) -> Path:
-    return locate_flow_root(project_root) / "artifacts" / "project-context-refresh-report.md"
-
-
-
-
-
-
+    return (
+        locate_flow_root(project_root)
+        / "artifacts"
+        / "project-context-refresh-report.md"
+    )
 
 
 def project_context_check_result(
@@ -5045,7 +5886,9 @@ def _project_context_check_result(
     )
 
 
-def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7, explicit_workplace: str | None = None) -> dict[str, Any]:
+def build_project_context_snapshot(
+    project_root: Path, *, max_age_days: int = 7, explicit_workplace: str | None = None
+) -> dict[str, Any]:
     from typing import cast
 
     from processforge_core.prepared.registry_resources import tool_snapshot_record
@@ -5054,45 +5897,85 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
     flow_root = locate_flow_root(project_root)
     manifest = flow_root / "process-forge.yaml"
     if not manifest.is_file():
-        raise SystemExit(f"FAIL: process-forge manifest not found: {rel(manifest, project_root)}")
+        raise SystemExit(
+            f"FAIL: process-forge manifest not found: {rel(manifest, project_root)}"
+        )
     manifest_data = load_yaml_document(manifest)
     manifest_text = manifest.read_text(encoding="utf-8", errors="replace")
     sources = _ProjectSnapshotSourcesReader(project_root, distribution_root=ROOT).read()
     required = sorted(
-        set(_ProjectContextRules().list_values(manifest_text, "required_capabilities")).union(
+        set(
+            _ProjectContextRules().list_values(manifest_text, "required_capabilities")
+        ).union(
             str(item)
             for item in as_list(manifest_data.get("required_capabilities"))
             if str(item)
         )
     )
     optional = sorted(
-        set(_ProjectContextRules().list_values(manifest_text, "optional_capabilities")).union(
+        set(
+            _ProjectContextRules().list_values(manifest_text, "optional_capabilities")
+        ).union(
             str(item)
             for item in as_list(manifest_data.get("optional_capabilities"))
             if str(item)
         )
     )
     generated_at = _core_common_clock.now_utc()
-    valid_until = (datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=max_age_days)).isoformat().replace("+00:00", "Z")
-    project = manifest_data.get("project", {}) if isinstance(manifest_data.get("project"), dict) else {}
-    process_forge_data = manifest_data.get("process_forge", {}) if isinstance(manifest_data.get("process_forge"), dict) else {}
-    manifest_data.get("detected", {}) if isinstance(manifest_data.get("detected"), dict) else {}
+    valid_until = (
+        (
+            datetime.now(timezone.utc).replace(microsecond=0)
+            + timedelta(days=max_age_days)
+        )
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    project = (
+        manifest_data.get("project", {})
+        if isinstance(manifest_data.get("project"), dict)
+        else {}
+    )
+    process_forge_data = (
+        manifest_data.get("process_forge", {})
+        if isinstance(manifest_data.get("process_forge"), dict)
+        else {}
+    )
+    manifest_data.get("detected", {}) if isinstance(
+        manifest_data.get("detected"), dict
+    ) else {}
     workplace_manifest_path: Path | None = None
     distribution_root: Path | None = None
     local_config = flow_root / "process-forge.local.yaml"
     if explicit_workplace:
-        workplace_manifest_path = _project_coordination_state.workplace_manifest_path_from_root(Path(explicit_workplace).expanduser())
+        workplace_manifest_path = (
+            _project_coordination_state.workplace_manifest_path_from_root(
+                Path(explicit_workplace).expanduser()
+            )
+        )
         if workplace_manifest_path.is_file():
-            distribution_root = resolve_distribution_path(workplace_manifest_path, "processforge")
+            distribution_root = resolve_distribution_path(
+                workplace_manifest_path, "processforge"
+            )
     elif local_config.is_file():
-        workplace_manifest_path = _project_coordination_state.resolve_workplace_manifest(local_config)
+        workplace_manifest_path = (
+            _project_coordination_state.resolve_workplace_manifest(local_config)
+        )
         if workplace_manifest_path and workplace_manifest_path.is_file():
-            distribution_root = resolve_distribution_path(workplace_manifest_path, "processforge")
-    elif isinstance(manifest_data.get("workplace"), dict) and manifest_data["workplace"].get("reference") == "auto":
+            distribution_root = resolve_distribution_path(
+                workplace_manifest_path, "processforge"
+            )
+    elif (
+        isinstance(manifest_data.get("workplace"), dict)
+        and manifest_data["workplace"].get("reference") == "auto"
+    ):
         distribution_root = project_root
     providers = _CapabilityRegistryReader(project_root).read(workplace_manifest_path)
-    required_records, optional_records = _ProjectContextReadinessPolicy().capabilities(required, optional, providers)
-    classification = _project_discovery_reader.classify_project(project_root, workplace_manifest_path)
+    required_records, optional_records = _ProjectContextReadinessPolicy().capabilities(
+        required, optional, providers
+    )
+    classification = _project_discovery_reader.classify_project(
+        project_root, workplace_manifest_path
+    )
     manifest_platform_contracts = (
         cast(list[Any], manifest_data.get("platform_contracts"))
         if isinstance(manifest_data.get("platform_contracts"), list)
@@ -5103,22 +5986,45 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         for item in manifest_platform_contracts
         if isinstance(item, dict) and (item.get("platform") or item.get("id"))
     ]
-    meta_project_without_selection = _project_initialization_inputs.is_meta_workspace(manifest_data) and not manifest_platform_ids
+    meta_project_without_selection = (
+        _project_initialization_inputs.is_meta_workspace(manifest_data)
+        and not manifest_platform_ids
+    )
     if not manifest_platform_ids and not meta_project_without_selection:
         manifest_platform_ids = classification["platforms"]
-    platform_resolution = _platform_contract_resolver.resolve(workplace_manifest_path, manifest_platform_ids, project_root=project_root)
-    available_platform_contracts = _project_platform_selection_service.available_records(workplace_manifest_path, project_root)
+    platform_resolution = _platform_contract_resolver.resolve(
+        workplace_manifest_path, manifest_platform_ids, project_root=project_root
+    )
+    available_platform_contracts = (
+        _project_platform_selection_service.available_records(
+            workplace_manifest_path, project_root
+        )
+    )
     if meta_project_without_selection:
         platform_selection = {
             "status": "not_applicable",
             "reason": f"Project type {_project_initialization_inputs.types_from_manifest(manifest_data)[0]} does not select one platform stack by default.",
         }
     elif manifest_platform_ids:
-        platform_selection = {"status": "selected", "reason": "Project manifest or detection selected platform contracts."}
+        platform_selection = {
+            "status": "selected",
+            "reason": "Project manifest or detection selected platform contracts.",
+        }
     else:
-        platform_selection = {"status": "not_selected", "reason": "No platform contracts were selected for this project."}
-    package_index_ids = set(_project_package_catalog_reader.index(project_root, distribution_root, workplace_manifest_path))
-    required_resource_missing, recommended_resource_missing = _project_platform_selection_service.resource_findings(workplace_manifest_path, platform_resolution, package_index_ids)
+        platform_selection = {
+            "status": "not_selected",
+            "reason": "No platform contracts were selected for this project.",
+        }
+    package_index_ids = set(
+        _project_package_catalog_reader.index(
+            project_root, distribution_root, workplace_manifest_path
+        )
+    )
+    required_resource_missing, recommended_resource_missing = (
+        _project_platform_selection_service.resource_findings(
+            workplace_manifest_path, platform_resolution, package_index_ids
+        )
+    )
     process_refs = (
         cast(list[Any], manifest_data.get("processes"))
         if isinstance(manifest_data.get("processes"), list)
@@ -5135,10 +6041,16 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
     # until a project explicitly declares a process or multi-process mapping.
     process_id_for_resolution = str(
         manifest_data.get("process")
-        or (process_selection.get("default") if isinstance(manifest_data.get("processes"), dict) else "")
+        or (
+            process_selection.get("default")
+            if isinstance(manifest_data.get("processes"), dict)
+            else ""
+        )
         or ""
     )
-    manifest_specializations = project_specialization_selection(manifest_data, {})["active"]
+    manifest_specializations = project_specialization_selection(manifest_data, {})[
+        "active"
+    ]
     specialization_context = resolve_specialization_context(
         project_root,
         workplace_manifest_path,
@@ -5164,7 +6076,11 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         if isinstance(item, dict)
     ]
     package_ids.extend(item["id"] for item in selected_packages)
-    required_package_ids = sorted(set(platform_resolution["required_knowledge_packages"]).intersection(set(specialization_context["activated_knowledge_packages"])))
+    required_package_ids = sorted(
+        set(platform_resolution["required_knowledge_packages"]).intersection(
+            set(specialization_context["activated_knowledge_packages"])
+        )
+    )
     package_resources = resolve_package_resources(
         project_root,
         distribution_root,
@@ -5180,18 +6096,30 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
             for contract in platform_resolution.get("contracts", [])
             if isinstance(contract, dict)
             for package_id in [
-                *(contract.get("required", {}).get("knowledge_packages", []) if isinstance(contract.get("required"), dict) else []),
-                *(contract.get("recommended", {}).get("knowledge_packages", []) if isinstance(contract.get("recommended"), dict) else []),
+                *(
+                    contract.get("required", {}).get("knowledge_packages", [])
+                    if isinstance(contract.get("required"), dict)
+                    else []
+                ),
+                *(
+                    contract.get("recommended", {}).get("knowledge_packages", [])
+                    if isinstance(contract.get("recommended"), dict)
+                    else []
+                ),
             ]
             if str(package_id)
         }
     )
-    resolved_knowledge_resources, resource_selection = _KnowledgeResourceSelector().select(
-        package_resources,
-        context_requirements,
-        direct_package_ids=direct_platform_package_ids,
+    resolved_knowledge_resources, resource_selection = (
+        _KnowledgeResourceSelector().select(
+            package_resources,
+            context_requirements,
+            direct_package_ids=direct_platform_package_ids,
+        )
     )
-    available_knowledge_resources = [_ResourceSnapshotRules().instance(resource) for resource in package_resources]
+    available_knowledge_resources = [
+        _ResourceSnapshotRules().instance(resource) for resource in package_resources
+    ]
     local_search_resources = [
         {
             "id": str(item.get("id") or ""),
@@ -5201,8 +6129,12 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
             "title": str(item.get("title") or item.get("id") or ""),
             "description": str(item.get("description") or ""),
             "version": str(item.get("version") or item.get("generation") or ""),
-            "fingerprint": item.get("fingerprint") if isinstance(item.get("fingerprint"), dict) else {},
-            "path_ref": item.get("path_ref") if isinstance(item.get("path_ref"), dict) else {},
+            "fingerprint": item.get("fingerprint")
+            if isinstance(item.get("fingerprint"), dict)
+            else {},
+            "path_ref": item.get("path_ref")
+            if isinstance(item.get("path_ref"), dict)
+            else {},
             "status": str(item.get("status") or "available"),
             "load_policy": "snapshot_authorized",
             "indexing": _ResourceSnapshotRules().indexing(item, resource_selection),
@@ -5214,15 +6146,24 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         tool_snapshot_record(workplace_manifest_path, tool_id, REVOKED_STATUSES)
         for tool_id in specialization_context["activated_tools"]
     ]
-    template_ids = {str(item) for item in specialization_context.get("activated_templates", []) if str(item)}
+    template_ids = {
+        str(item)
+        for item in specialization_context.get("activated_templates", [])
+        if str(item)
+    }
     template_ids.update(
         str(item.get("id") or "")
         for item in context_requirements.get("templates", [])
         if isinstance(item, dict) and str(item.get("id") or "")
     )
     for template_id in sorted(template_ids):
-        entry = _workplace_catalog_reader.workplace_registry_entry(workplace_manifest_path, "templates", template_id)
-        if entry and str(entry.get("status") or "available") not in {"missing", "disabled"}:
+        entry = _workplace_catalog_reader.workplace_registry_entry(
+            workplace_manifest_path, "templates", template_id
+        )
+        if entry and str(entry.get("status") or "available") not in {
+            "missing",
+            "disabled",
+        }:
             local_search_resources.append(
                 {
                     "id": template_id,
@@ -5235,18 +6176,27 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
                     "path_ref": {"registry": "templates", "id": template_id},
                     "status": str(entry.get("status") or "available"),
                     "load_policy": "snapshot_authorized",
-                    "indexing": entry.get("indexing") if isinstance(entry.get("indexing"), dict) else {
+                    "indexing": entry.get("indexing")
+                    if isinstance(entry.get("indexing"), dict)
+                    else {
                         "enabled": True,
                         "mode": "metadata",
                         "fields": ["title", "description", "version", "path"],
                         "sources": [
-                            {"path": "README.md", "mode": "fulltext", "include": ["README.md"], "role": "description"},
+                            {
+                                "path": "README.md",
+                                "mode": "fulltext",
+                                "include": ["README.md"],
+                                "role": "description",
+                            },
                             {"path": ".", "mode": "metadata", "role": "template_root"},
                         ],
                     },
                 }
             )
-    reproducibility = _ResourceSnapshotRules().reproducibility(resolved_knowledge_resources)
+    reproducibility = _ResourceSnapshotRules().reproducibility(
+        resolved_knowledge_resources
+    )
     parameter_resolution = _project_parameter_resolver.resolve(
         project_root,
         workplace_manifest_path,
@@ -5257,15 +6207,35 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         process_id_for_resolution,
         manifest_path_refs(project_root, "processes"),
     )
-    coordination_status = _project_coordination_state.effective_project_coordination(project_root, explicit_workplace)
-    coordination_blocked = coordination_status["effective_mode"] == "organized" and (
-        not coordination_status["workplace_director_enabled"] or not coordination_status["director_office_exists"]
+    coordination_status = _project_coordination_state.effective_project_coordination(
+        project_root, explicit_workplace
     )
-    health_status = "blocked" if any(item["severity"] == "fail" for item in required_records) or platform_resolution["missing_required_contracts"] or platform_resolution["circular_platforms"] or required_resource_missing or specialization_context["conflicts"] or parameter_resolution["conflicts"] or coordination_blocked else ("warn" if any(item["severity"] == "warn" for item in optional_records) or recommended_resource_missing else "pass")
+    coordination_blocked = coordination_status["effective_mode"] == "organized" and (
+        not coordination_status["workplace_director_enabled"]
+        or not coordination_status["director_office_exists"]
+    )
+    health_status = (
+        "blocked"
+        if any(item["severity"] == "fail" for item in required_records)
+        or platform_resolution["missing_required_contracts"]
+        or platform_resolution["circular_platforms"]
+        or required_resource_missing
+        or specialization_context["conflicts"]
+        or parameter_resolution["conflicts"]
+        or coordination_blocked
+        else (
+            "warn"
+            if any(item["severity"] == "warn" for item in optional_records)
+            or recommended_resource_missing
+            else "pass"
+        )
+    )
     readiness_policy = _ProjectContextReadinessPolicy()
     execution_readiness = readiness_policy.execution(
         required_records,
-        specialization_context.get("capability_resolution") if isinstance(specialization_context.get("capability_resolution"), dict) else {},
+        specialization_context.get("capability_resolution")
+        if isinstance(specialization_context.get("capability_resolution"), dict)
+        else {},
         coordination_blocked=coordination_blocked,
     )
     resource_readiness = readiness_policy.resources(
@@ -5275,15 +6245,62 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         parameter_conflicts=parameter_resolution["conflicts"],
     )
     snapshot_id = f"ctx-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
-    requirements = _parameter_source_service.requirements_fingerprints(flow_root, project_root)
+    requirements = _parameter_source_service.requirements_fingerprints(
+        flow_root, project_root
+    )
     source_fingerprints = {
-        "workplace_manifest": next((item.get("checksum") for item in sources if item.get("id") == "workplace_manifest"), "missing"),
-        "package_roots_registry": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "package-roots.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "package-roots.yaml").is_file() else "missing",
-        "knowledge_roots_registry": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "knowledge-roots.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "knowledge-roots.yaml").is_file() else "missing",
-        "template_registry": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "templates.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "templates.yaml").is_file() else "missing",
-        "tool_registry": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "tools.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "tools.yaml").is_file() else "missing",
-        "parameters_registry": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "parameters.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "parameters.yaml").is_file() else "missing",
-        "installed_subjects": "sha256:" + sha256_file(workplace_manifest_path.parent / "registries" / "installed-subjects.yaml") if workplace_manifest_path and (workplace_manifest_path.parent / "registries" / "installed-subjects.yaml").is_file() else "missing",
+        "workplace_manifest": next(
+            (
+                item.get("checksum")
+                for item in sources
+                if item.get("id") == "workplace_manifest"
+            ),
+            "missing",
+        ),
+        "package_roots_registry": "sha256:"
+        + sha256_file(
+            workplace_manifest_path.parent / "registries" / "package-roots.yaml"
+        )
+        if workplace_manifest_path
+        and (
+            workplace_manifest_path.parent / "registries" / "package-roots.yaml"
+        ).is_file()
+        else "missing",
+        "knowledge_roots_registry": "sha256:"
+        + sha256_file(
+            workplace_manifest_path.parent / "registries" / "knowledge-roots.yaml"
+        )
+        if workplace_manifest_path
+        and (
+            workplace_manifest_path.parent / "registries" / "knowledge-roots.yaml"
+        ).is_file()
+        else "missing",
+        "template_registry": "sha256:"
+        + sha256_file(workplace_manifest_path.parent / "registries" / "templates.yaml")
+        if workplace_manifest_path
+        and (workplace_manifest_path.parent / "registries" / "templates.yaml").is_file()
+        else "missing",
+        "tool_registry": "sha256:"
+        + sha256_file(workplace_manifest_path.parent / "registries" / "tools.yaml")
+        if workplace_manifest_path
+        and (workplace_manifest_path.parent / "registries" / "tools.yaml").is_file()
+        else "missing",
+        "parameters_registry": "sha256:"
+        + sha256_file(workplace_manifest_path.parent / "registries" / "parameters.yaml")
+        if workplace_manifest_path
+        and (
+            workplace_manifest_path.parent / "registries" / "parameters.yaml"
+        ).is_file()
+        else "missing",
+        "installed_subjects": "sha256:"
+        + sha256_file(
+            workplace_manifest_path.parent / "registries" / "installed-subjects.yaml"
+        )
+        if workplace_manifest_path
+        and (
+            workplace_manifest_path.parent / "registries" / "installed-subjects.yaml"
+        ).is_file()
+        else "missing",
     }
     return {
         "schema_version": 1,
@@ -5308,7 +6325,11 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
             "type": (
                 project.get("type")
                 if str(project.get("type") or "") not in {"", "auto", "unknown"}
-                else (classification["project_types"][0] if classification["project_types"] else "unknown")
+                else (
+                    classification["project_types"][0]
+                    if classification["project_types"]
+                    else "unknown"
+                )
             ),
         },
         "project_classification": classification,
@@ -5320,13 +6341,19 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         },
         "process_forge": {
             "version": str(process_forge_data.get("version", "1.0.0")),
-            "version_constraint": str(process_forge_data.get("version_constraint", "^1.0")),
+            "version_constraint": str(
+                process_forge_data.get("version_constraint", "^1.0")
+            ),
             "install_mode": str(process_forge_data.get("install_mode", "linked")),
             "distribution": {
                 "id": "processforge",
                 "source": "workplace" if workplace_manifest_path else "project",
-                "path": "<private-distribution-ref>" if distribution_root else "missing",
-                "status": "available" if distribution_root and distribution_root.is_dir() else "missing",
+                "path": "<private-distribution-ref>"
+                if distribution_root
+                else "missing",
+                "status": "available"
+                if distribution_root and distribution_root.is_dir()
+                else "missing",
             },
         },
         "platform_contracts": {
@@ -5358,19 +6385,34 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         "execution_route": specialization_context["execution_route"],
         "capability_resolution": specialization_context["capability_resolution"],
         "selected_specializations": specialization_context["selected_specializations"],
-        "applied_project_overrides": specialization_context["applied_project_overrides"],
+        "applied_project_overrides": specialization_context[
+            "applied_project_overrides"
+        ],
         "effective_fingerprints": specialization_context["effective_fingerprints"],
         "resolution_reasons": specialization_context["resolution_reasons"],
-        "conflicts": specialization_context["conflicts"] + parameter_resolution["conflicts"],
+        "conflicts": specialization_context["conflicts"]
+        + parameter_resolution["conflicts"],
         "resolved": {
-            "knowledge_packages": [{"id": item, "constraint": "declared"} for item in sorted(set(package_ids))],
+            "knowledge_packages": [
+                {"id": item, "constraint": "declared"}
+                for item in sorted(set(package_ids))
+            ],
             "knowledge_resources": resolved_knowledge_resources,
             "available_knowledge_resources": available_knowledge_resources,
             "template_packages": context_requirements.get("template_packages", []),
-            "templates": [{"id": item, "status": "activated"} for item in specialization_context["activated_templates"]],
-            "excluded_templates": [{"id": item, "reason": "excluded by specialization or project override"} for item in specialization_context["excluded_templates"]],
+            "templates": [
+                {"id": item, "status": "activated"}
+                for item in specialization_context["activated_templates"]
+            ],
+            "excluded_templates": [
+                {"id": item, "reason": "excluded by specialization or project override"}
+                for item in specialization_context["excluded_templates"]
+            ],
             "tools": resolved_tools,
-            "excluded_tools": [{"id": item, "reason": "excluded by specialization or project override"} for item in specialization_context["excluded_tools"]],
+            "excluded_tools": [
+                {"id": item, "reason": "excluded by specialization or project override"}
+                for item in specialization_context["excluded_tools"]
+            ],
             "platform_contracts": context_requirements.get("platform_contracts", []),
             "process_packages": selected_packages,
         },
@@ -5392,14 +6434,25 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         "execution_readiness": execution_readiness,
         "reproducibility": reproducibility,
         "source_fingerprints": source_fingerprints,
-        "knowledge_stack": manifest_data.get("knowledge_stack", [{"id": "processforge.core", "version": "1.0.0", "source": "distribution"}]),
+        "knowledge_stack": manifest_data.get(
+            "knowledge_stack",
+            [{"id": "processforge.core", "version": "1.0.0", "source": "distribution"}],
+        ),
         "resolved_policies": {
             "hard": [
                 {"id": "public.no_local_absolute_paths", "value": True, "locked": True},
                 {"id": "files.one_writer_per_scope", "value": True, "locked": True},
-                {"id": "secrets.public_exports_sanitized", "value": True, "locked": True},
+                {
+                    "id": "secrets.public_exports_sanitized",
+                    "value": True,
+                    "locked": True,
+                },
                 {"id": "runtime.private", "value": True, "locked": True},
-                {"id": "markdown.not_machine_merge_source", "value": True, "locked": True},
+                {
+                    "id": "markdown.not_machine_merge_source",
+                    "value": True,
+                    "locked": True,
+                },
             ],
             "preferences": [
                 {"id": "templates.project_overrides_global", "value": True},
@@ -5410,15 +6463,37 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         "knowledge_resources": {
             "selected": resolved_knowledge_resources,
             "available": available_knowledge_resources,
-            "required": [item for item in resolved_knowledge_resources if item.get("requirement") == "required"],
-            "recommended": [item for item in resolved_knowledge_resources if item.get("requirement") == "recommended"],
+            "required": [
+                item
+                for item in resolved_knowledge_resources
+                if item.get("requirement") == "required"
+            ],
+            "recommended": [
+                item
+                for item in resolved_knowledge_resources
+                if item.get("requirement") == "recommended"
+            ],
             "missing_required": required_resource_missing,
             "missing_recommended": recommended_resource_missing,
         },
-        "tools": {"required": platform_resolution["required_tools"], "recommended": platform_resolution["recommended_tools"], "activated": specialization_context["activated_tools"], "excluded": specialization_context["excluded_tools"], "source": "workplace-registry"},
-        "mcp": {"required": platform_resolution["required_mcp"], "recommended": platform_resolution["recommended_mcp"], "activated": specialization_context["activated_mcp"], "excluded": specialization_context["excluded_mcp"], "source": "workplace-registry"},
+        "tools": {
+            "required": platform_resolution["required_tools"],
+            "recommended": platform_resolution["recommended_tools"],
+            "activated": specialization_context["activated_tools"],
+            "excluded": specialization_context["excluded_tools"],
+            "source": "workplace-registry",
+        },
+        "mcp": {
+            "required": platform_resolution["required_mcp"],
+            "recommended": platform_resolution["recommended_mcp"],
+            "activated": specialization_context["activated_mcp"],
+            "excluded": specialization_context["excluded_mcp"],
+            "source": "workplace-registry",
+        },
         "templates": {
-            "project": [str(item["path"]) for item in sources if item.get("kind") == "template"],
+            "project": [
+                str(item["path"]) for item in sources if item.get("kind") == "template"
+            ],
             "required": platform_resolution["required_templates"],
             "recommended": platform_resolution["recommended_templates"],
             "activated": specialization_context["activated_templates"],
@@ -5429,18 +6504,33 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
         "packages": {"selected": selected_packages},
         "workplace_coordination": {
             "project_mode": coordination_status["project_mode"],
-            "workplace_default_project_mode": coordination_status["workplace_default_project_mode"],
+            "workplace_default_project_mode": coordination_status[
+                "workplace_default_project_mode"
+            ],
             "effective_mode": coordination_status["effective_mode"],
-            "director_enabled": bool(coordination_status["workplace_director_enabled"] and coordination_status["effective_mode"] == "organized"),
-            "director_available_at_workplace": bool(coordination_status["workplace_director_enabled"]),
-            "director_office_exists": bool(coordination_status["director_office_exists"]),
+            "director_enabled": bool(
+                coordination_status["workplace_director_enabled"]
+                and coordination_status["effective_mode"] == "organized"
+            ),
+            "director_available_at_workplace": bool(
+                coordination_status["workplace_director_enabled"]
+            ),
+            "director_office_exists": bool(
+                coordination_status["director_office_exists"]
+            ),
             "director_required": bool(coordination_status["director_required"]),
-            "director_process": coordination_status["director_process"] if coordination_status["effective_mode"] == "organized" else None,
-            "director_inbox": coordination_status["director_inbox"] if coordination_status["effective_mode"] == "organized" else {"enabled": False},
+            "director_process": coordination_status["director_process"]
+            if coordination_status["effective_mode"] == "organized"
+            else None,
+            "director_inbox": coordination_status["director_inbox"]
+            if coordination_status["effective_mode"] == "organized"
+            else {"enabled": False},
         },
         "session": {
             "startup_read_order": [
-                "AGENTS.md" if (project_root / "AGENTS.md").is_file() else rel(flow_root / "AGENTS.md", project_root),
+                "AGENTS.md"
+                if (project_root / "AGENTS.md").is_file()
+                else rel(flow_root / "AGENTS.md", project_root),
                 rel(flow_root / "process-forge.yaml", project_root),
                 "pf.context; verify current snapshot freshness and readiness with the existing CLI when MCP is unavailable",
                 "pf.work.start / pf.work.state: returned assignment and immutable capsule, identity, scope and obligations",
@@ -5448,31 +6538,49 @@ def build_project_context_snapshot(project_root: Path, *, max_age_days: int = 7,
                 "extended .pf/AGENTS.md and relevant artifacts/logs/reviews/handoffs on demand",
             ],
             "telemetry_root": rel(flow_root / "runtime" / "telemetry", project_root),
-            "events_log": rel(flow_root / "runtime" / "events" / "events.sqlite3", project_root),
+            "events_log": rel(
+                flow_root / "runtime" / "events" / "events.sqlite3", project_root
+            ),
         },
     }
-
-
 
 
 def parse_snapshot_timestamp(value: Any) -> datetime | None:
     return _parse_snapshot_timestamp(value)
 
 
-def project_context_freshness(project_root: Path, *, explicit_workplace: str | None = None) -> tuple[str, list[str], dict[str, Any]]:
+def project_context_freshness(
+    project_root: Path, *, explicit_workplace: str | None = None
+) -> tuple[str, list[str], dict[str, Any]]:
     snapshot_yaml, _snapshot_md = project_context_snapshot_paths(project_root)
     if not snapshot_yaml.is_file():
         return "missing", [], {}
     snapshot = load_yaml_document(snapshot_yaml)
-    result = project_context_check_result(project_root, explicit_workplace=explicit_workplace)
-    reasons = [str(item.get("reason") or item) for item in result.get("stale_resources", []) if isinstance(item, dict)]
-    reasons.extend(str(item.get("reason") or item) for item in result.get("broken_refs", []) if isinstance(item, dict))
+    result = project_context_check_result(
+        project_root, explicit_workplace=explicit_workplace
+    )
+    reasons = [
+        str(item.get("reason") or item)
+        for item in result.get("stale_resources", [])
+        if isinstance(item, dict)
+    ]
+    reasons.extend(
+        str(item.get("reason") or item)
+        for item in result.get("broken_refs", [])
+        if isinstance(item, dict)
+    )
     return str(result.get("status") or "stale"), reasons, snapshot
 
 
-def write_project_context_snapshot_outputs(project_root: Path, *, explicit_workplace: str | None = None) -> tuple[str, dict[str, Path], dict[str, Any], list[str]]:
-    snapshot = build_project_context_snapshot(project_root, explicit_workplace=explicit_workplace)
-    status, reasons, _previous = project_context_freshness(project_root, explicit_workplace=explicit_workplace)
+def write_project_context_snapshot_outputs(
+    project_root: Path, *, explicit_workplace: str | None = None
+) -> tuple[str, dict[str, Path], dict[str, Any], list[str]]:
+    snapshot = build_project_context_snapshot(
+        project_root, explicit_workplace=explicit_workplace
+    )
+    status, reasons, _previous = project_context_freshness(
+        project_root, explicit_workplace=explicit_workplace
+    )
     if status == "missing":
         reasons = []
     snapshot_yaml, snapshot_md = project_context_snapshot_paths(project_root)
@@ -5480,13 +6588,22 @@ def write_project_context_snapshot_outputs(project_root: Path, *, explicit_workp
     generations = project_context_snapshot_generations_dir(project_root)
     generations.mkdir(parents=True, exist_ok=True)
     generation_path = generations / f"{snapshot['snapshot']['id']}.yaml"
-    generation_path.write_text(ensure_trailing_newline(dump_yaml(snapshot)), encoding="utf-8")
-    snapshot_yaml.write_text(ensure_trailing_newline(dump_yaml(snapshot)), encoding="utf-8")
-    snapshot_md.write_text(_ProjectContextSnapshotRenderer().render(snapshot, "fresh", []), encoding="utf-8")
+    generation_path.write_text(
+        ensure_trailing_newline(dump_yaml(snapshot)), encoding="utf-8"
+    )
+    snapshot_yaml.write_text(
+        ensure_trailing_newline(dump_yaml(snapshot)), encoding="utf-8"
+    )
+    snapshot_md.write_text(
+        _ProjectContextSnapshotRenderer().render(snapshot, "fresh", []),
+        encoding="utf-8",
+    )
     marker = project_context_stale_marker_path(project_root)
     if marker.is_file():
         marker.unlink()
-    workplace_snapshot = _session_metadata_writer.write_workplace_context_snapshot(project_root, snapshot)
+    workplace_snapshot = _session_metadata_writer.write_workplace_context_snapshot(
+        project_root, snapshot
+    )
     report = project_context_report_path(project_root)
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(
@@ -5506,17 +6623,18 @@ def write_project_context_snapshot_outputs(project_root: Path, *, explicit_workp
         ),
         encoding="utf-8",
     )
-    return "fresh", {"snapshot_yaml": snapshot_yaml, "snapshot_md": snapshot_md, "snapshot_generation": generation_path, "refresh_report": report, "workplace_snapshot": workplace_snapshot}, snapshot, reasons
-
-
-
-
-
-
-
-
-
-
+    return (
+        "fresh",
+        {
+            "snapshot_yaml": snapshot_yaml,
+            "snapshot_md": snapshot_md,
+            "snapshot_generation": generation_path,
+            "refresh_report": report,
+            "workplace_snapshot": workplace_snapshot,
+        },
+        snapshot,
+        reasons,
+    )
 
 
 def iter_process_events(path: Path):
@@ -5527,53 +6645,15 @@ def process_event_exists(path: Path, event_id: str) -> bool:
     return _process_event_journal.contains(path, event_id)
 
 
-
-
-
-
-
-
-
-
 def project_id(project_root: Path) -> str:
     return _context_contract_inputs.project_id(project_root)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def flush_pending_event_dispatches(project_root: Path, *, limit: int = 100) -> None:
     path = _run_task_inputs.event_runtime_paths(project_root)[0]
-    _process_event_recorder.flush_pending_dispatches(project_root, _process_event_journal, path, limit=limit)
-
-
-
-
-
-
-
-
+    _process_event_recorder.flush_pending_dispatches(
+        project_root, _process_event_journal, path, limit=limit
+    )
 
 
 def iter_ndjson(path: Path) -> list[tuple[int, Any, str | None]]:
@@ -5592,25 +6672,13 @@ def sha256_text(value: str) -> str:
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
-
-
-
-
-
-
 def load_chat_messages(project_root: Path, session_id: str) -> list[dict[str, Any]]:
     return ChatTranscriptReader(project_root).messages(session_id)
 
 
-
-
-
-
-
-
-
-
-def build_context_payload(project_root: Path, assignment: Path | None = None) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+def build_context_payload(
+    project_root: Path, assignment: Path | None = None
+) -> tuple[dict[str, Any], dict[str, Any], str, str]:
     flow_root = locate_flow_root(project_root)
     source_reader = ProjectContextSourcesReader(project_root)
     sources = source_reader.read(assignment)
@@ -5622,30 +6690,78 @@ def build_context_payload(project_root: Path, assignment: Path | None = None) ->
     conflicts: list[dict[str, str]] = []
     for item in sources:
         if item.get("required") and not item.get("exists"):
-            conflicts.append({"status": "blocked", "message": f"required source missing: {item['path']}", "source": str(item["path"])})
+            conflicts.append(
+                {
+                    "status": "blocked",
+                    "message": f"required source missing: {item['path']}",
+                    "source": str(item["path"]),
+                }
+            )
     manifest_rel = rel(flow_root / "process-forge.yaml", project_root)
     manifest_text = texts.get(manifest_rel, "")
     if manifest_text:
         if not is_public_path_safe(manifest_text):
-            conflicts.append({"status": "blocked", "message": "public manifest contains a local absolute path", "source": manifest_rel})
+            conflicts.append(
+                {
+                    "status": "blocked",
+                    "message": "public manifest contains a local absolute path",
+                    "source": manifest_rel,
+                }
+            )
         if contains_secret_value(manifest_text):
-            conflicts.append({"status": "blocked", "message": "public manifest contains a secret-like value", "source": manifest_rel})
+            conflicts.append(
+                {
+                    "status": "blocked",
+                    "message": "public manifest contains a secret-like value",
+                    "source": manifest_rel,
+                }
+            )
     for capability in capabilities["missing_required"]:
-        conflicts.append({"status": "blocked", "message": f"required capability is unresolved: {capability}", "source": "capabilities"})
+        conflicts.append(
+            {
+                "status": "blocked",
+                "message": f"required capability is unresolved: {capability}",
+                "source": "capabilities",
+            }
+        )
     for capability in capabilities["missing_optional"]:
-        conflicts.append({"status": "warn", "message": f"optional capability is unresolved: {capability}", "source": "capabilities"})
+        conflicts.append(
+            {
+                "status": "warn",
+                "message": f"optional capability is unresolved: {capability}",
+                "source": "capabilities",
+            }
+        )
 
     overlap = sorted(set(allowed_actions).intersection(forbidden_actions))
     for action in overlap:
-        conflicts.append({"status": "blocked", "message": f"action is both allowed and forbidden: {action}", "source": "resolved-rules"})
+        conflicts.append(
+            {
+                "status": "blocked",
+                "message": f"action is both allowed and forbidden: {action}",
+                "source": "resolved-rules",
+            }
+        )
 
     gitignore = project_root / ".gitignore"
     if gitignore.is_file():
         ignore_text = gitignore.read_text(encoding="utf-8", errors="replace")
         if ".pf/runtime/" not in ignore_text:
-            conflicts.append({"status": "warn", "message": "runtime cache path is not ignored", "source": ".gitignore"})
+            conflicts.append(
+                {
+                    "status": "warn",
+                    "message": "runtime cache path is not ignored",
+                    "source": ".gitignore",
+                }
+            )
     if assignment is None:
-        conflicts.append({"status": "warn", "message": "broad project context includes available sources that workers should not load by default", "source": "context-index"})
+        conflicts.append(
+            {
+                "status": "warn",
+                "message": "broad project context includes available sources that workers should not load by default",
+                "source": "context-index",
+            }
+        )
 
     if any(item["status"] == "blocked" for item in conflicts):
         status = "blocked"
@@ -5656,15 +6772,29 @@ def build_context_payload(project_root: Path, assignment: Path | None = None) ->
     else:
         status = "resolved"
 
-    selected_processes = [Path(str(item["path"])).stem for item in sources if item["kind"] == "process" and item["exists"]]
-    selected_packages = [Path(str(item["path"])).stem for item in sources if item["kind"] == "package" and item["exists"]]
-    selected_templates = [Path(str(item["path"])).name for item in sources if item["kind"] == "template" and item["exists"]]
+    selected_processes = [
+        Path(str(item["path"])).stem
+        for item in sources
+        if item["kind"] == "process" and item["exists"]
+    ]
+    selected_packages = [
+        Path(str(item["path"])).stem
+        for item in sources
+        if item["kind"] == "package" and item["exists"]
+    ]
+    selected_templates = [
+        Path(str(item["path"])).name
+        for item in sources
+        if item["kind"] == "template" and item["exists"]
+    ]
     template_records = [
         {
             "id": safe_id(Path(str(item["path"])).stem, "template"),
             "path": str(item["path"]),
             "source": "project",
-            "status": "selected" if item.get("load_policy") != "available" else "available",
+            "status": "selected"
+            if item.get("load_policy") != "available"
+            else "available",
         }
         for item in sources
         if item["kind"] == "template" and item["exists"]
@@ -5691,11 +6821,24 @@ def build_context_payload(project_root: Path, assignment: Path | None = None) ->
         "rules": {
             "hard": [
                 {"id": "public-files-no-local-paths", "source": "process-forge.yaml"},
-                {"id": "no-secret-values-in-generated-files", "source": "process-forge.yaml"},
+                {
+                    "id": "no-secret-values-in-generated-files",
+                    "source": "process-forge.yaml",
+                },
             ],
-            "locked": [{"id": "locked-hard-policies-cannot-be-weakened", "source": "process-forge.yaml"}],
+            "locked": [
+                {
+                    "id": "locked-hard-policies-cannot-be-weakened",
+                    "source": "process-forge.yaml",
+                }
+            ],
             "preferences": [],
-            "gates": [{"id": "blocked-conflicts-stop-context-compile", "source": "context-resolution"}],
+            "gates": [
+                {
+                    "id": "blocked-conflicts-stop-context-compile",
+                    "source": "context-resolution",
+                }
+            ],
             "tools": [{"id": "processforge-cli", "source": "tools/processforge.py"}],
             "templates": template_records,
         },
@@ -5724,7 +6867,9 @@ def build_context_payload(project_root: Path, assignment: Path | None = None) ->
     return index, resolved, report, status
 
 
-def write_context_outputs(project_root: Path, assignment: Path | None = None) -> tuple[str, dict[str, Path]]:
+def write_context_outputs(
+    project_root: Path, assignment: Path | None = None
+) -> tuple[str, dict[str, Path]]:
     index, resolved, report, status = build_context_payload(project_root, assignment)
     flow_root = locate_flow_root(project_root)
     contexts = flow_root / "contexts"
@@ -5737,22 +6882,28 @@ def write_context_outputs(project_root: Path, assignment: Path | None = None) ->
         "conflict_report": contexts / "context-conflict-report.md",
         "context_cache": cache / "context-cache.yaml",
     }
-    paths["context_index"].write_text(ensure_trailing_newline(dump_yaml(index)), encoding="utf-8")
-    paths["resolved_rules"].write_text(ensure_trailing_newline(dump_yaml(resolved)), encoding="utf-8")
+    paths["context_index"].write_text(
+        ensure_trailing_newline(dump_yaml(index)), encoding="utf-8"
+    )
+    paths["resolved_rules"].write_text(
+        ensure_trailing_newline(dump_yaml(resolved)), encoding="utf-8"
+    )
     paths["conflict_report"].write_text(report, encoding="utf-8")
     cache_payload = {
         "schema_version": 1,
-        "cache": {"id": "context-cache", "generated_at": _core_common_clock.now_utc(), "status": "fresh" if status != "blocked" else "stale"},
+        "cache": {
+            "id": "context-cache",
+            "generated_at": _core_common_clock.now_utc(),
+            "status": "fresh" if status != "blocked" else "stale",
+        },
         "fingerprints": index["fingerprints"],
         "sources": index["sources"],
         "health": {"conflict_status": status},
     }
-    paths["context_cache"].write_text(ensure_trailing_newline(dump_yaml(cache_payload)), encoding="utf-8")
+    paths["context_cache"].write_text(
+        ensure_trailing_newline(dump_yaml(cache_payload)), encoding="utf-8"
+    )
     return status, paths
-
-
-
-
 
 
 def assignment_id(path: Path) -> str:
@@ -5769,14 +6920,18 @@ def normalized_context_status(status: str) -> str:
 
 
 def unique_context_path(contexts: Path, assn_id: str, suffix: str) -> Path:
-    stamp = _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    stamp = (
+        _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    )
     return contexts / f"{assn_id}.{stamp}.{suffix}"
 
 
 def ecp_checksum(payload: dict[str, Any]) -> str:
     stable = dict(payload)
     stable["checksum"] = "pending"
-    return hashlib.sha256(ensure_trailing_newline(dump_yaml(stable)).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        ensure_trailing_newline(dump_yaml(stable)).encode("utf-8")
+    ).hexdigest()
 
 
 def compile_execution_context(
@@ -5799,9 +6954,13 @@ def compile_execution_context(
     assignment_conflict_report.write_text(report, encoding="utf-8")
 
     if status == "blocked":
-        raise SystemExit(f"FAIL: assignment context has blocking conflicts: {rel(assignment_conflict_report, project_root)}")
+        raise SystemExit(
+            f"FAIL: assignment context has blocking conflicts: {rel(assignment_conflict_report, project_root)}"
+        )
     if status == "requires_approval" and not allow_requires_approval:
-        raise SystemExit(f"FAIL: assignment context requires approval: {rel(assignment_conflict_report, project_root)}")
+        raise SystemExit(
+            f"FAIL: assignment context requires approval: {rel(assignment_conflict_report, project_root)}"
+        )
 
     ecp_path = contexts / f"{assn_id}.ecp.yaml"
     supersedes: str | None = None
@@ -5810,10 +6969,14 @@ def compile_execution_context(
             raise SystemExit(f"FAIL: ECP already exists: {rel(ecp_path, project_root)}")
         supersedes = rel(ecp_path, project_root)
         ecp_path = unique_context_path(contexts, assn_id, "ecp.yaml")
-    capsule_path: Path | None = contexts / f"{assn_id}.capsule.yaml" if write_capsule else None
+    capsule_path: Path | None = (
+        contexts / f"{assn_id}.capsule.yaml" if write_capsule else None
+    )
     if capsule_path and capsule_path.exists():
         if not supersede:
-            raise SystemExit(f"FAIL: capsule already exists: {rel(capsule_path, project_root)}")
+            raise SystemExit(
+                f"FAIL: capsule already exists: {rel(capsule_path, project_root)}"
+            )
         capsule_path = unique_context_path(contexts, assn_id, "capsule.yaml")
 
     sources = [
@@ -5827,7 +6990,10 @@ def compile_execution_context(
         for item in index["sources"]
         if item.get("required") or item.get("load_policy") == "read_required"
     ]
-    source_fingerprints = [{"path": item["path"], "checksum": item.get("checksum", "missing")} for item in sources]
+    source_fingerprints = [
+        {"path": item["path"], "checksum": item.get("checksum", "missing")}
+        for item in sources
+    ]
     context_status = normalized_context_status(status)
     ecp = {
         "schema_version": 1,
@@ -5868,12 +7034,18 @@ def compile_execution_context(
         },
         "task_input": [rel(assignment, project_root)],
         "sources": sources,
-        "packages": [{"id": item, "status": "available"} for item in index.get("selected_packages", [])],
+        "packages": [
+            {"id": item, "status": "available"}
+            for item in index.get("selected_packages", [])
+        ],
         "templates": resolved["rules"].get("templates", []),
         "allowed_actions": resolved["allowed_actions"],
         "forbidden_actions": resolved["forbidden_actions"],
         "quality_gates": ["doctor-context"],
-        "checksums": {"assignment": sha256_file(assignment), "context_index": sha256_file(contexts / "context-index.yaml")},
+        "checksums": {
+            "assignment": sha256_file(assignment),
+            "context_index": sha256_file(contexts / "context-index.yaml"),
+        },
     }
     if supersedes:
         ecp["supersedes"] = supersedes
@@ -5891,7 +7063,9 @@ def compile_execution_context(
             },
             "assignment": {"id": assn_id, "path": rel(assignment, project_root)},
             "context": {
-                "freshness": _project_session_read_service.legacy_freshness(project_root)[0],
+                "freshness": _project_session_read_service.legacy_freshness(
+                    project_root
+                )[0],
                 "conflict_status": status,
                 "context_status": context_status,
                 "conflict_report": rel(assignment_conflict_report, project_root),
@@ -5902,29 +7076,51 @@ def compile_execution_context(
             "allowed_actions": resolved["allowed_actions"],
             "forbidden_actions": resolved["forbidden_actions"],
         }
-        capsule_path.write_text(ensure_trailing_newline(dump_yaml(capsule)), encoding="utf-8")
+        capsule_path.write_text(
+            ensure_trailing_newline(dump_yaml(capsule)), encoding="utf-8"
+        )
     return ecp_path, capsule_path, assignment_conflict_report
-
-
 
 
 def render_session_status(project_root: Path, mode: str) -> str:
     flow_root = locate_flow_root(project_root)
     manifest = flow_root / "process-forge.yaml"
-    manifest_text = manifest.read_text(encoding="utf-8", errors="replace") if manifest.is_file() else ""
+    manifest_text = (
+        manifest.read_text(encoding="utf-8", errors="replace")
+        if manifest.is_file()
+        else ""
+    )
     name_match = re.search(r"(?m)^\s*name" + COLON_WS + r"(.+?)\s*$", manifest_text)
-    version_match = re.search(r"(?m)^\s*version" + COLON_WS + r"(.+?)\s*$", manifest_text)
+    version_match = re.search(
+        r"(?m)^\s*version" + COLON_WS + r"(.+?)\s*$", manifest_text
+    )
     project_name = name_match.group(1).strip() if name_match else project_root.name
     flow_version = version_match.group(1).strip() if version_match else "unknown"
-    snapshot_freshness, snapshot_stale, _snapshot = project_context_freshness(project_root)
-    legacy_freshness, legacy_stale = _project_session_read_service.legacy_freshness(project_root)
-    freshness = snapshot_freshness if snapshot_freshness != "missing" else legacy_freshness
+    snapshot_freshness, snapshot_stale, _snapshot = project_context_freshness(
+        project_root
+    )
+    legacy_freshness, legacy_stale = _project_session_read_service.legacy_freshness(
+        project_root
+    )
+    freshness = (
+        snapshot_freshness if snapshot_freshness != "missing" else legacy_freshness
+    )
     stale = snapshot_stale if snapshot_freshness != "missing" else legacy_stale
-    conflict_status = _project_session_read_service.report_status(flow_root / "contexts" / "context-conflict-report.md")
-    assignments = _project_session_read_service.recent_files(flow_root, "assignments", rel_root=project_root)
-    artifacts = _project_session_read_service.recent_files(flow_root, "artifacts", rel_root=project_root)
-    reviews = _project_session_read_service.recent_files(flow_root, "reviews", rel_root=project_root)
-    adrs = _project_session_read_service.recent_files(flow_root, "adr", rel_root=project_root)
+    conflict_status = _project_session_read_service.report_status(
+        flow_root / "contexts" / "context-conflict-report.md"
+    )
+    assignments = _project_session_read_service.recent_files(
+        flow_root, "assignments", rel_root=project_root
+    )
+    artifacts = _project_session_read_service.recent_files(
+        flow_root, "artifacts", rel_root=project_root
+    )
+    reviews = _project_session_read_service.recent_files(
+        flow_root, "reviews", rel_root=project_root
+    )
+    adrs = _project_session_read_service.recent_files(
+        flow_root, "adr", rel_root=project_root
+    )
 
     def markdown_items(items: list[str]) -> str:
         return "\n".join(f"- {item}" for item in items) if items else "- None."
@@ -6000,29 +7196,54 @@ def command_session_start(args: argparse.Namespace) -> int:
     if getattr(args, "agent", None):
         return command_agent_checkin(args)
     if not getattr(args, "mode", None):
-        raise SystemExit("FAIL: session-start requires --mode for telemetry bootstrap or --agent for agent session check-in")
+        raise SystemExit(
+            "FAIL: session-start requires --mode for telemetry bootstrap or --agent for agent session check-in"
+        )
     if not getattr(args, "project_root", None):
-        raise SystemExit("FAIL: --project-root is required for session-start telemetry bootstrap")
+        raise SystemExit(
+            "FAIL: --project-root is required for session-start telemetry bootstrap"
+        )
     project_root = Path(args.project_root).expanduser().resolve()
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
     session_id = _telemetry_event_service.telemetry_session_id()
-    session_path, telemetry_path = _session_metadata_writer.session_runtime_paths(project_root, session_id)
+    session_path, telemetry_path = _session_metadata_writer.session_runtime_paths(
+        project_root, session_id
+    )
     freshness, stale_reasons, snapshot = project_context_freshness(project_root)
     if args.rebuild_context_if_stale and freshness in {"missing", "stale"}:
-        status, paths, snapshot, _old_reasons = write_project_context_snapshot_outputs(project_root, explicit_workplace=getattr(args, "workplace", None))
+        status, paths, snapshot, _old_reasons = write_project_context_snapshot_outputs(
+            project_root, explicit_workplace=getattr(args, "workplace", None)
+        )
         freshness = status
         stale_reasons = []
         print(f"PROJECT_CONTEXT: {status}")
         for path in paths.values():
             print(f"WROTE: {rel(path, project_root)}")
-    check_result = project_context_check_result(project_root, explicit_workplace=getattr(args, "workplace", None)) if project_context_snapshot_paths(project_root)[0].is_file() else {"status": freshness, "policy_action": "project-context-refresh", "recommended_action": "project-context-refresh"}
-    print(f"PROJECT_CONTEXT_CHECK: {check_result.get('status')} policy_action={check_result.get('policy_action')}")
-    if check_result.get("status") == "broken" and check_result.get("policy_action") == "block":
+    check_result = (
+        project_context_check_result(
+            project_root, explicit_workplace=getattr(args, "workplace", None)
+        )
+        if project_context_snapshot_paths(project_root)[0].is_file()
+        else {
+            "status": freshness,
+            "policy_action": "project-context-refresh",
+            "recommended_action": "project-context-refresh",
+        }
+    )
+    print(
+        f"PROJECT_CONTEXT_CHECK: {check_result.get('status')} policy_action={check_result.get('policy_action')}"
+    )
+    if (
+        check_result.get("status") == "broken"
+        and check_result.get("policy_action") == "block"
+    ):
         print("PROJECT_CONTEXT_BLOCKED: broken snapshot")
         return 1
-    _session_metadata_writer.write_session_metadata(project_root, session_id, args.mode, freshness, telemetry_path)
+    _session_metadata_writer.write_session_metadata(
+        project_root, session_id, args.mode, freshness, telemetry_path
+    )
     _process_event_recorder.emit_process_event(
         project_root,
         "session.started",
@@ -6030,7 +7251,13 @@ def command_session_start(args: argparse.Namespace) -> int:
         payload={"mode": args.mode, "snapshot_status": freshness},
         correlation_id=session_id,
     )
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "session_start", mode=args.mode, actor="agent", session=session_id)
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path,
+        "session_start",
+        mode=args.mode,
+        actor="agent",
+        session=session_id,
+    )
     _telemetry_event_service.append_telemetry_event(
         telemetry_path,
         "snapshot_check",
@@ -6055,13 +7282,23 @@ def command_session_start(args: argparse.Namespace) -> int:
         flow_root / "contexts" / "project-context.snapshot.md",
     ]
     for source in read_order:
-        _telemetry_event_service.append_telemetry_event(telemetry_path, "source_read", path=rel(source, project_root), exists=source.is_file(), reason="session_start")
-    assignment_path = Path(args.assignment).expanduser().resolve() if args.assignment else None
+        _telemetry_event_service.append_telemetry_event(
+            telemetry_path,
+            "source_read",
+            path=rel(source, project_root),
+            exists=source.is_file(),
+            reason="session_start",
+        )
+    assignment_path = (
+        Path(args.assignment).expanduser().resolve() if args.assignment else None
+    )
     _telemetry_event_service.append_telemetry_event(
         telemetry_path,
         "assignment_loaded",
         path=rel(assignment_path, project_root) if assignment_path else None,
-        status="loaded" if assignment_path and assignment_path.is_file() else "not_provided",
+        status="loaded"
+        if assignment_path and assignment_path.is_file()
+        else "not_provided",
     )
     if assignment_path:
         _process_event_recorder.emit_process_event(
@@ -6069,49 +7306,157 @@ def command_session_start(args: argparse.Namespace) -> int:
             "assignment.started",
             session_id=session_id,
             assignment_id_value=assignment_id(assignment_path),
-            payload={"path": rel(assignment_path, project_root), "exists": assignment_path.is_file()},
+            payload={
+                "path": rel(assignment_path, project_root),
+                "exists": assignment_path.is_file(),
+            },
             correlation_id=session_id,
         )
-    capabilities = snapshot.get("capabilities", {}) if isinstance(snapshot, dict) else {}
-    for capability in capabilities.get("required", []) if isinstance(capabilities, dict) else []:
+    capabilities = (
+        snapshot.get("capabilities", {}) if isinstance(snapshot, dict) else {}
+    )
+    for capability in (
+        capabilities.get("required", []) if isinstance(capabilities, dict) else []
+    ):
         if isinstance(capability, dict):
-            _telemetry_event_service.append_telemetry_event(telemetry_path, "capability_check", required=True, **capability)
-    for capability in capabilities.get("optional", []) if isinstance(capabilities, dict) else []:
+            _telemetry_event_service.append_telemetry_event(
+                telemetry_path, "capability_check", required=True, **capability
+            )
+    for capability in (
+        capabilities.get("optional", []) if isinstance(capabilities, dict) else []
+    ):
         if isinstance(capability, dict):
-            _telemetry_event_service.append_telemetry_event(telemetry_path, "capability_check", required=False, **capability)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "tool_selected", tool="processforge-cli", reason="session_start")
-    selected_specializations = [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(getattr(args, "specialization", []))]
+            _telemetry_event_service.append_telemetry_event(
+                telemetry_path, "capability_check", required=False, **capability
+            )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "tool_selected", tool="processforge-cli", reason="session_start"
+    )
+    selected_specializations = [
+        _specialization_catalog_reader.resource_id(str(item))
+        for item in as_list(getattr(args, "specialization", []))
+    ]
     if selected_specializations:
-        _telemetry_event_service.append_telemetry_event(telemetry_path, "specialization_switch", selected_specializations=selected_specializations, reason="explicit_session_start")
-        _process_event_recorder.emit_process_event(project_root, "context.snapshot.refreshed", session_id=session_id, payload={"selected_specializations": selected_specializations, "reason": "garage_mode_specialization_switch"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "tool_invoked", tool="processforge-cli", command="session-start")
-    _process_event_recorder.emit_process_event(project_root, "tool.invoked", session_id=session_id, payload={"tool": "processforge-cli", "command": "session-start"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "tool_failed", tool=None, status="skipped")
-    _process_event_recorder.emit_process_event(project_root, "tool.failed", severity="warn", session_id=session_id, payload={"status": "skipped"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "mcp_check", status="skipped", reason="no required MCP declared")
-    _process_event_recorder.emit_process_event(project_root, "mcp.invoked", session_id=session_id, payload={"status": "skipped"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "fallback_used", status="skipped")
-    _process_event_recorder.emit_process_event(project_root, "tool.invoked", session_id=session_id, payload={"status": "fallback skipped"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "conflict_detected", status="none")
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "file_scope_checked", status="ok", flow_root=_telemetry_event_service.flow_label(project_root))
+        _telemetry_event_service.append_telemetry_event(
+            telemetry_path,
+            "specialization_switch",
+            selected_specializations=selected_specializations,
+            reason="explicit_session_start",
+        )
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "context.snapshot.refreshed",
+            session_id=session_id,
+            payload={
+                "selected_specializations": selected_specializations,
+                "reason": "garage_mode_specialization_switch",
+            },
+            correlation_id=session_id,
+        )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "tool_invoked", tool="processforge-cli", command="session-start"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "tool.invoked",
+        session_id=session_id,
+        payload={"tool": "processforge-cli", "command": "session-start"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "tool_failed", tool=None, status="skipped"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "tool.failed",
+        severity="warn",
+        session_id=session_id,
+        payload={"status": "skipped"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "mcp_check", status="skipped", reason="no required MCP declared"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "mcp.invoked",
+        session_id=session_id,
+        payload={"status": "skipped"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "fallback_used", status="skipped"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "tool.invoked",
+        session_id=session_id,
+        payload={"status": "fallback skipped"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "conflict_detected", status="none"
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path,
+        "file_scope_checked",
+        status="ok",
+        flow_root=_telemetry_event_service.flow_label(project_root),
+    )
     report = render_session_status(project_root, args.mode)
     print(report, end="")
     if args.allow_write and not args.report_only:
         target = flow_root / "artifacts" / "session-status-report.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(report, encoding="utf-8")
-        _telemetry_event_service.append_telemetry_event(telemetry_path, "artifact_written", path=rel(target, project_root))
-        _process_event_recorder.emit_process_event(project_root, "artifact.updated", session_id=session_id, payload={"path": rel(target, project_root)}, correlation_id=session_id)
+        _telemetry_event_service.append_telemetry_event(
+            telemetry_path, "artifact_written", path=rel(target, project_root)
+        )
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "artifact.updated",
+            session_id=session_id,
+            payload={"path": rel(target, project_root)},
+            correlation_id=session_id,
+        )
         print(f"WROTE: {rel(target, project_root)}")
     else:
-        _telemetry_event_service.append_telemetry_event(telemetry_path, "artifact_written", status="skipped", reason="report_only")
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "review_requested", status="skipped")
-    _process_event_recorder.emit_process_event(project_root, "review.requested", session_id=session_id, payload={"status": "skipped"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "handoff_created", status="skipped")
-    _process_event_recorder.emit_process_event(project_root, "artifact.updated", session_id=session_id, payload={"status": "handoff skipped"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "doctor_run", status="skipped")
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "session_end", status="completed")
-    _process_event_recorder.emit_process_event(project_root, "session.ended", session_id=session_id, payload={"mode": args.mode, "status": "completed"}, correlation_id=session_id)
+        _telemetry_event_service.append_telemetry_event(
+            telemetry_path, "artifact_written", status="skipped", reason="report_only"
+        )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "review_requested", status="skipped"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "review.requested",
+        session_id=session_id,
+        payload={"status": "skipped"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "handoff_created", status="skipped"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "artifact.updated",
+        session_id=session_id,
+        payload={"status": "handoff skipped"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "doctor_run", status="skipped"
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "session_end", status="completed"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "session.ended",
+        session_id=session_id,
+        payload={"mode": args.mode, "status": "completed"},
+        correlation_id=session_id,
+    )
     print(f"SESSION: {rel(session_path, project_root)}")
     print(f"TELEMETRY: {_telemetry_event_service.reference(session_id)}")
     return 0
@@ -6123,69 +7468,169 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
     if getattr(args, "dry_run", False):
-        snapshot = build_project_context_snapshot(project_root, explicit_workplace=getattr(args, "workplace", None))
-        current = project_context_check_result(project_root, explicit_workplace=getattr(args, "workplace", None))
+        snapshot = build_project_context_snapshot(
+            project_root, explicit_workplace=getattr(args, "workplace", None)
+        )
+        current = project_context_check_result(
+            project_root, explicit_workplace=getattr(args, "workplace", None)
+        )
         proposal = {
             "schema_version": 1,
             "created_at": _core_common_clock.now_utc(),
             "reason": getattr(args, "reason", None) or "manual",
-            "before": {"snapshot_id": current.get("snapshot_id"), "status": current.get("status")},
-            "after": {"snapshot_id": snapshot.get("snapshot", {}).get("id"), "status": "fresh"},
+            "before": {
+                "snapshot_id": current.get("snapshot_id"),
+                "status": current.get("status"),
+            },
+            "after": {
+                "snapshot_id": snapshot.get("snapshot", {}).get("id"),
+                "status": "fresh",
+            },
             "impact": {
                 "new_capsules": "use_new_snapshot_generation",
                 "existing_capsules": "remain_pinned",
             },
-            "resolved_resources": snapshot.get("resolved", {}).get("knowledge_resources", []),
+            "resolved_resources": snapshot.get("resolved", {}).get(
+                "knowledge_resources", []
+            ),
         }
         if getattr(args, "write_proposal", None):
             proposal_path = Path(args.write_proposal).expanduser()
             if not proposal_path.is_absolute():
                 proposal_path = project_root / proposal_path
             proposal_path.parent.mkdir(parents=True, exist_ok=True)
-            proposal_path.write_text(ensure_trailing_newline(dump_yaml(proposal)), encoding="utf-8")
+            proposal_path.write_text(
+                ensure_trailing_newline(dump_yaml(proposal)), encoding="utf-8"
+            )
             print(f"WROTE: {rel(proposal_path, project_root)}")
         else:
             print(dump_yaml(proposal), end="")
         return 0
-    session_id = _telemetry_event_service.telemetry_session_id("project-context-refresh")
-    _session_path, telemetry_path = _session_metadata_writer.session_runtime_paths(project_root, session_id)
-    _process_event_recorder.emit_process_event(project_root, "tool.invoked", session_id=session_id, payload={"command": "project-context-refresh", "reason": getattr(args, "reason", None)}, correlation_id=session_id)
-    status, paths, snapshot, old_reasons = write_project_context_snapshot_outputs(project_root, explicit_workplace=getattr(args, "workplace", None))
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "session_start", mode="project_context_refresh", actor="agent")
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "snapshot_check", status="previous_" + ("stale" if old_reasons else "fresh"), reasons=old_reasons)
+    session_id = _telemetry_event_service.telemetry_session_id(
+        "project-context-refresh"
+    )
+    _session_path, telemetry_path = _session_metadata_writer.session_runtime_paths(
+        project_root, session_id
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "tool.invoked",
+        session_id=session_id,
+        payload={
+            "command": "project-context-refresh",
+            "reason": getattr(args, "reason", None),
+        },
+        correlation_id=session_id,
+    )
+    status, paths, snapshot, old_reasons = write_project_context_snapshot_outputs(
+        project_root, explicit_workplace=getattr(args, "workplace", None)
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "session_start", mode="project_context_refresh", actor="agent"
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path,
+        "snapshot_check",
+        status="previous_" + ("stale" if old_reasons else "fresh"),
+        reasons=old_reasons,
+    )
     for source in snapshot.get("sources", {}).get("fingerprints", []):
         if isinstance(source, dict):
-            _telemetry_event_service.append_telemetry_event(telemetry_path, "source_read", path=source.get("path"), source_id=source.get("id"), reason="snapshot_fingerprint")
+            _telemetry_event_service.append_telemetry_event(
+                telemetry_path,
+                "source_read",
+                path=source.get("path"),
+                source_id=source.get("id"),
+                reason="snapshot_fingerprint",
+            )
     for group in ("required", "optional"):
         for capability in snapshot.get("capabilities", {}).get(group, []):
             if isinstance(capability, dict):
-                _telemetry_event_service.append_telemetry_event(telemetry_path, "capability_check", required=group == "required", **capability)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "tool_selected", tool="processforge-cli", reason="project_context_refresh")
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "tool_invoked", tool="processforge-cli", command="project-context-refresh")
-    _process_event_recorder.emit_process_event(project_root, "tool.invoked", session_id=session_id, payload={"tool": "processforge-cli", "command": "project-context-refresh"}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "mcp_check", status="skipped", reason="no required MCP declared")
-    _process_event_recorder.emit_process_event(project_root, "mcp.invoked", session_id=session_id, payload={"status": "skipped"}, correlation_id=session_id)
+                _telemetry_event_service.append_telemetry_event(
+                    telemetry_path,
+                    "capability_check",
+                    required=group == "required",
+                    **capability,
+                )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path,
+        "tool_selected",
+        tool="processforge-cli",
+        reason="project_context_refresh",
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path,
+        "tool_invoked",
+        tool="processforge-cli",
+        command="project-context-refresh",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "tool.invoked",
+        session_id=session_id,
+        payload={"tool": "processforge-cli", "command": "project-context-refresh"},
+        correlation_id=session_id,
+    )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "mcp_check", status="skipped", reason="no required MCP declared"
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "mcp.invoked",
+        session_id=session_id,
+        payload={"status": "skipped"},
+        correlation_id=session_id,
+    )
     for path in paths.values():
-        _telemetry_event_service.append_telemetry_event(telemetry_path, "artifact_written", path=rel(path, project_root))
-        _process_event_recorder.emit_process_event(project_root, "artifact.updated", session_id=session_id, payload={"path": rel(path, project_root)}, correlation_id=session_id)
+        _telemetry_event_service.append_telemetry_event(
+            telemetry_path, "artifact_written", path=rel(path, project_root)
+        )
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "artifact.updated",
+            session_id=session_id,
+            payload={"path": rel(path, project_root)},
+            correlation_id=session_id,
+        )
     for group, event_type, severity in [
         ("required", "capability.missing", "error"),
         ("optional", "capability.missing", "warn"),
     ]:
         for capability in snapshot.get("capabilities", {}).get(group, []):
             if isinstance(capability, dict) and capability.get("status") == "missing":
-                _process_event_recorder.emit_process_event(project_root, event_type, severity=severity, session_id=session_id, payload={"capability": capability.get("id")}, correlation_id=session_id)
-    _telemetry_event_service.append_telemetry_event(telemetry_path, "session_end", status="completed")
-    health = snapshot.get("snapshot", {}).get("health", {}).get("status") if isinstance(snapshot.get("snapshot"), dict) else "pass"
+                _process_event_recorder.emit_process_event(
+                    project_root,
+                    event_type,
+                    severity=severity,
+                    session_id=session_id,
+                    payload={"capability": capability.get("id")},
+                    correlation_id=session_id,
+                )
+    _telemetry_event_service.append_telemetry_event(
+        telemetry_path, "session_end", status="completed"
+    )
+    health = (
+        snapshot.get("snapshot", {}).get("health", {}).get("status")
+        if isinstance(snapshot.get("snapshot"), dict)
+        else "pass"
+    )
     _process_event_recorder.emit_process_event(
         project_root,
         "context.snapshot.refreshed",
-        severity="warn" if health == "warn" else ("error" if health == "blocked" else "info"),
+        severity="warn"
+        if health == "warn"
+        else ("error" if health == "blocked" else "info"),
         session_id=session_id,
-        payload={"status": status, "health": health, "paths": {key: rel(path, project_root) for key, path in paths.items()}},
+        payload={
+            "status": status,
+            "health": health,
+            "paths": {key: rel(path, project_root) for key, path in paths.items()},
+        },
         correlation_id=session_id,
     )
-    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root, getattr(args, "workplace", None))
+    workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(
+        project_root, getattr(args, "workplace", None)
+    )
     maintenance: dict[str, Any] | None = None
     if workplace_manifest:
         maintenance = observe_search_index_for_project(
@@ -6199,7 +7644,11 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
     if maintenance:
         print_search_index_maintenance_summary(maintenance)
     print(f"TELEMETRY: {rel(telemetry_path, project_root)}")
-    resource_readiness = snapshot.get("resource_readiness") if isinstance(snapshot.get("resource_readiness"), dict) else {}
+    resource_readiness = (
+        snapshot.get("resource_readiness")
+        if isinstance(snapshot.get("resource_readiness"), dict)
+        else {}
+    )
     return 1 if resource_readiness.get("status") == "blocked" else 0
 
 
@@ -6208,9 +7657,13 @@ def command_project_context_check(args: argparse.Namespace) -> int:
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
-    result = project_context_check_result(project_root, explicit_workplace=getattr(args, "workplace", None))
+    result = project_context_check_result(
+        project_root, explicit_workplace=getattr(args, "workplace", None)
+    )
     result["session_start"] = bool(getattr(args, "session_start", False))
-    result["check_update_candidates"] = getattr(args, "check_update_candidates", "if_due")
+    result["check_update_candidates"] = getattr(
+        args, "check_update_candidates", "if_due"
+    )
     if getattr(args, "write_report", None):
         report_path = Path(args.write_report).expanduser()
         if not report_path.is_absolute():
@@ -6258,22 +7711,40 @@ def command_project_context_check(args: argparse.Namespace) -> int:
         print(f"POLICY_ACTION: {result.get('policy_action')}")
         print(f"RECOMMENDED_ACTION: {result.get('recommended_action')}")
         temporary = result.get("temporary_files", {})
-        print(f"TEMPORARY_FILES: {temporary.get('status', 'unknown')} notification={temporary.get('notification', False)}")
+        print(
+            f"TEMPORARY_FILES: {temporary.get('status', 'unknown')} notification={temporary.get('notification', False)}"
+        )
         for item in result.get("updates_available", []):
-            print(f"UPDATE_AVAILABLE: {item.get('id')} {item.get('snapshot_version')} -> {item.get('available_version')}")
+            print(
+                f"UPDATE_AVAILABLE: {item.get('id')} {item.get('snapshot_version')} -> {item.get('available_version')}"
+            )
         for item in result.get("stale_resources", []):
             print(f"STALE: {item.get('id', 'project-context')}: {item.get('reason')}")
         for item in result.get("broken_refs", []):
             print(f"BROKEN: {item.get('id', 'project-context')}: {item.get('reason')}")
-        resource_readiness = result.get("resource_readiness") if isinstance(result.get("resource_readiness"), dict) else {}
-        execution_readiness = result.get("execution_readiness") if isinstance(result.get("execution_readiness"), dict) else {}
+        resource_readiness = (
+            result.get("resource_readiness")
+            if isinstance(result.get("resource_readiness"), dict)
+            else {}
+        )
+        execution_readiness = (
+            result.get("execution_readiness")
+            if isinstance(result.get("execution_readiness"), dict)
+            else {}
+        )
         if resource_readiness:
             print(f"RESOURCE_READINESS: {resource_readiness.get('status')}")
         if execution_readiness:
             print(f"EXECUTION_READINESS: {execution_readiness.get('status')}")
-            for item in execution_readiness.get("missing_capabilities", []) if isinstance(execution_readiness.get("missing_capabilities"), list) else []:
+            for item in (
+                execution_readiness.get("missing_capabilities", [])
+                if isinstance(execution_readiness.get("missing_capabilities"), list)
+                else []
+            ):
                 if isinstance(item, dict):
-                    print(f"CAPABILITY_MISSING: {item.get('capability')} required_by={item.get('required_by')}")
+                    print(
+                        f"CAPABILITY_MISSING: {item.get('capability')} required_by={item.get('required_by')}"
+                    )
     if result.get("status") == "broken":
         return 1
     if getattr(args, "strict", False) and result.get("status") != "fresh":
@@ -6281,7 +7752,9 @@ def command_project_context_check(args: argparse.Namespace) -> int:
     return 0
 
 
-def mark_project_context_stale(project_root: Path, *, subject: str, reason: str, source: str = "manual") -> Path:
+def mark_project_context_stale(
+    project_root: Path, *, subject: str, reason: str, source: str = "manual"
+) -> Path:
     marker_path = project_context_stale_marker_path(project_root)
     marker_path.parent.mkdir(parents=True, exist_ok=True)
     marker = {
@@ -6293,14 +7766,39 @@ def mark_project_context_stale(project_root: Path, *, subject: str, reason: str,
         "status": "stale",
         "recommended_action": "project-context-check",
     }
-    marker_path.write_text(json.dumps(marker, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    coordination = _project_coordination_state.effective_project_coordination(project_root)
+    marker_path.write_text(
+        json.dumps(marker, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    coordination = _project_coordination_state.effective_project_coordination(
+        project_root
+    )
     if coordination.get("effective_mode") == "organized":
         flow_root = locate_flow_root(project_root)
-        inbox_path = flow_root / "runtime" / "director" / "inbox" / f"context-stale-{safe_id(subject, 'subject')}.json"
+        inbox_path = (
+            flow_root
+            / "runtime"
+            / "director"
+            / "inbox"
+            / f"context-stale-{safe_id(subject, 'subject')}.json"
+        )
         inbox_path.parent.mkdir(parents=True, exist_ok=True)
-        inbox_path.write_text(json.dumps({"type": "context_snapshot_stale", **marker}, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "context.snapshot.stale", severity="warn", payload={"subject": subject, "reason": reason, "source": source})
+        inbox_path.write_text(
+            json.dumps(
+                {"type": "context_snapshot_stale", **marker},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "context.snapshot.stale",
+        severity="warn",
+        payload={"subject": subject, "reason": reason, "source": source},
+    )
     return marker_path
 
 
@@ -6309,7 +7807,12 @@ def command_project_context_mark_stale(args: argparse.Namespace) -> int:
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
-    marker = mark_project_context_stale(project_root, subject=args.subject, reason=args.reason, source="project-context-mark-stale")
+    marker = mark_project_context_stale(
+        project_root,
+        subject=args.subject,
+        reason=args.reason,
+        source="project-context-mark-stale",
+    )
     print(f"MARKED_STALE: {rel(marker, project_root)}")
     return 0
 
@@ -6333,7 +7836,17 @@ def extract_assignment_front_matter(path: Path) -> dict[str, Any]:
         return parse_simple_yaml(front_matter)
 
 
-ACTIVE_ASSIGNMENT_STATUSES = {"draft", "ready", "open", "pending", "in_progress", "blocked", "debugging", "review", "ready_for_review"}
+ACTIVE_ASSIGNMENT_STATUSES = {
+    "draft",
+    "ready",
+    "open",
+    "pending",
+    "in_progress",
+    "blocked",
+    "debugging",
+    "review",
+    "ready_for_review",
+}
 
 
 def as_list(value: Any) -> list[Any]:
@@ -6348,30 +7861,18 @@ def normalize_context_artifacts(value: Any) -> list[dict[str, Any]]:
     return _context_contract_inputs.normalize_context_artifacts(value)
 
 
-
-
-
-
-
-
-
-
-
-
 def normalize_execution_mode(value: Any) -> dict[str, Any]:
     return _context_contract_inputs.normalize_execution_mode(value)
 
 
-def normalize_ownership(metadata: dict[str, Any], allowed_files: list[str]) -> dict[str, Any]:
+def normalize_ownership(
+    metadata: dict[str, Any], allowed_files: list[str]
+) -> dict[str, Any]:
     return _context_contract_inputs.normalize_ownership(metadata, allowed_files)
 
 
 def normalize_non_overlap(value: Any, current_write_scope: list[str]) -> dict[str, Any]:
     return _context_contract_inputs.normalize_non_overlap(value, current_write_scope)
-
-
-
-
 
 
 def validate_assignment_scope_overlaps(
@@ -6380,11 +7881,22 @@ def validate_assignment_scope_overlaps(
     *,
     assignment_path: Path | None = None,
 ) -> dict[str, Any]:
-    current_id = safe_id(str(metadata.get("id") or (assignment_path.stem if assignment_path else "assignment")), "assignment")
+    current_id = safe_id(
+        str(
+            metadata.get("id")
+            or (assignment_path.stem if assignment_path else "assignment")
+        ),
+        "assignment",
+    )
     from processforge_core.process_execution import scope_handoff_predecessor
-    handed_off_predecessor = scope_handoff_predecessor(project_root, metadata, sys.modules[__name__])
+
+    handed_off_predecessor = scope_handoff_predecessor(
+        project_root, metadata, sys.modules[__name__]
+    )
     current_scope = _context_contract_inputs.assignment_write_scope(metadata)
-    forbidden_scope = _context_contract_inputs.assignment_scope_items(metadata.get("forbidden_files"))
+    forbidden_scope = _context_contract_inputs.assignment_scope_items(
+        metadata.get("forbidden_files")
+    )
     scope_conflicts = ScopeConflictService(project_root)
     conflicts = scope_conflicts.conflicts(
         current_id,
@@ -6414,7 +7926,9 @@ def validate_assignment_scope_overlaps(
         other_deps = _context_contract_inputs.assignment_dependency_set(other)
         if other_id in current_deps or current_id in other_deps:
             continue
-        conflicts.extend(scope_conflicts.conflicts(current_id, current_scope, other_id, other_scope))
+        conflicts.extend(
+            scope_conflicts.conflicts(current_id, current_scope, other_id, other_scope)
+        )
     return {"status": "fail" if conflicts else "pass", "conflicts": conflicts}
 
 
@@ -6428,25 +7942,18 @@ def overlap_allowed_check(overlap_check: dict[str, Any], source: str) -> dict[st
     return resolved
 
 
+def normalized_assignment_contract(
+    project_root: Path, assignment: Path, metadata: dict[str, Any]
+) -> dict[str, Any]:
+    from processforge_core.work.context import (
+        normalized_assignment_contract as normalize,
+    )
 
-
-
-
-def normalized_assignment_contract(project_root: Path, assignment: Path, metadata: dict[str, Any]) -> dict[str, Any]:
-    from processforge_core.work.context import normalized_assignment_contract as normalize
     return normalize(project_root, assignment, metadata, sys.modules[__name__])
-
-
-
-
 
 
 def workspace_access_public_path_issues(access: dict[str, list[Any]]) -> list[str]:
     return _context_contract_inputs.workspace_access_public_path_issues(access)
-
-
-
-
 
 
 def command_assignment_capsule(args: argparse.Namespace) -> int:
@@ -6455,51 +7962,133 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
     assignment = Path(args.assignment).expanduser().resolve()
     metadata = extract_assignment_front_matter(assignment)
     if not metadata:
-        raise SystemExit("FAIL: assignment has no YAML front matter; it is human-readable only and cannot produce an automated capsule")
+        raise SystemExit(
+            "FAIL: assignment has no YAML front matter; it is human-readable only and cannot produce an automated capsule"
+        )
     status, reasons, snapshot = project_context_freshness(project_root)
     if status not in {"fresh", "fresh_with_updates"}:
-        raise SystemExit("FAIL: project context snapshot is not fresh: " + (", ".join(reasons) if reasons else status))
+        raise SystemExit(
+            "FAIL: project context snapshot is not fresh: "
+            + (", ".join(reasons) if reasons else status)
+        )
     assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
-    capsule_path = locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{assn_id}.capsule.yaml"
+    capsule_path = (
+        locate_flow_root(project_root)
+        / "contexts"
+        / "assignment-capsules"
+        / f"{assn_id}.capsule.yaml"
+    )
     if capsule_path.exists():
-        raise SystemExit("FAIL: immutable_context_exists; create_successor_work; --force cannot replace a pinned capsule")
+        raise SystemExit(
+            "FAIL: immutable_context_exists; create_successor_work; --force cannot replace a pinned capsule"
+        )
     if (metadata.get("process_execution") or {}).get("assignment_capsule"):
-        raise SystemExit("FAIL: pinned_context_unavailable; create_successor_work or restore the exact recorded context")
-    required = [str(item) for item in metadata.get("required_capabilities", [])] if isinstance(metadata.get("required_capabilities"), list) else []
-    optional = [str(item) for item in metadata.get("optional_capabilities", [])] if isinstance(metadata.get("optional_capabilities"), list) else []
-    providers = _CapabilityRegistryReader(project_root).read(_project_coordination_state.resolve_project_workplace_manifest(project_root))
-    required_records, optional_records = _ProjectContextReadinessPolicy().capabilities(required, optional, providers)
-    missing_required = [item["id"] for item in required_records if item.get("status") == "missing"]
+        raise SystemExit(
+            "FAIL: pinned_context_unavailable; create_successor_work or restore the exact recorded context"
+        )
+    required = (
+        [str(item) for item in metadata.get("required_capabilities", [])]
+        if isinstance(metadata.get("required_capabilities"), list)
+        else []
+    )
+    optional = (
+        [str(item) for item in metadata.get("optional_capabilities", [])]
+        if isinstance(metadata.get("optional_capabilities"), list)
+        else []
+    )
+    providers = _CapabilityRegistryReader(project_root).read(
+        _project_coordination_state.resolve_project_workplace_manifest(project_root)
+    )
+    required_records, optional_records = _ProjectContextReadinessPolicy().capabilities(
+        required, optional, providers
+    )
+    missing_required = [
+        item["id"] for item in required_records if item.get("status") == "missing"
+    ]
     if missing_required:
         for capability in missing_required:
-            _process_event_recorder.emit_process_event(project_root, "capability.missing", severity="error", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"capability": capability})
-        raise SystemExit("FAIL: required capabilities missing: " + ", ".join(missing_required))
+            _process_event_recorder.emit_process_event(
+                project_root,
+                "capability.missing",
+                severity="error",
+                assignment_id_value=assn_id,
+                assignment_path=rel(assignment, project_root),
+                payload={"capability": capability},
+            )
+        raise SystemExit(
+            "FAIL: required capabilities missing: " + ", ".join(missing_required)
+        )
     flow_root = locate_flow_root(project_root)
     telemetry_rel = _telemetry_event_service.reference(assn_id)
     snapshot_yaml, _snapshot_md = project_context_snapshot_paths(project_root)
     snapshot_sha = "sha256:" + sha256_file(snapshot_yaml)
-    snapshot_meta = snapshot.get("snapshot", {}) if isinstance(snapshot.get("snapshot"), dict) else {}
-    from processforge_core.work.context import ContextContractError, build_context_fields
+    snapshot_meta = (
+        snapshot.get("snapshot", {})
+        if isinstance(snapshot.get("snapshot"), dict)
+        else {}
+    )
+    from processforge_core.work.context import (
+        ContextContractError,
+        build_context_fields,
+    )
+
     try:
-        fields = build_context_fields(project_root, assignment, metadata, snapshot, sys.modules[__name__],
-            workplace=(_project_coordination_state.resolve_project_workplace_manifest(project_root).parent if _project_coordination_state.resolve_project_workplace_manifest(project_root) else None))
+        fields = build_context_fields(
+            project_root,
+            assignment,
+            metadata,
+            snapshot,
+            sys.modules[__name__],
+            workplace=(
+                _project_coordination_state.resolve_project_workplace_manifest(
+                    project_root
+                ).parent
+                if _project_coordination_state.resolve_project_workplace_manifest(
+                    project_root
+                )
+                else None
+            ),
+        )
     except ContextContractError as exc:
-        prefix = "workspace access must use public refs: " if exc.code == "private_path_forbidden" else ""
+        prefix = (
+            "workspace access must use public refs: "
+            if exc.code == "private_path_forbidden"
+            else ""
+        )
         raise SystemExit("FAIL: " + prefix + exc.code) from exc
     contract = fields
-    workspace_access_issues = workspace_access_public_path_issues(contract["workspace_access"])
+    workspace_access_issues = workspace_access_public_path_issues(
+        contract["workspace_access"]
+    )
     if workspace_access_issues:
-        raise SystemExit("FAIL: workspace access must use public refs: " + "; ".join(workspace_access_issues))
-    missing_sources = _context_contract_inputs.validate_assignment_required_sources(project_root, contract)
+        raise SystemExit(
+            "FAIL: workspace access must use public refs: "
+            + "; ".join(workspace_access_issues)
+        )
+    missing_sources = _context_contract_inputs.validate_assignment_required_sources(
+        project_root, contract
+    )
     if missing_sources:
-        raise SystemExit("FAIL: assignment required sources missing: " + ", ".join(missing_sources))
-    overlap_check = validate_assignment_scope_overlaps(project_root, metadata, assignment_path=assignment)
+        raise SystemExit(
+            "FAIL: assignment required sources missing: " + ", ".join(missing_sources)
+        )
+    overlap_check = validate_assignment_scope_overlaps(
+        project_root, metadata, assignment_path=assignment
+    )
     if _context_contract_inputs.assignment_allows_write_scope_overlap(metadata):
-        overlap_check = overlap_allowed_check(overlap_check, "plan.allow_write_scope_overlap")
+        overlap_check = overlap_allowed_check(
+            overlap_check, "plan.allow_write_scope_overlap"
+        )
     if overlap_check["status"] == "fail" and not args.force:
-        raise SystemExit("FAIL: assignment write scope overlaps active assignments: " + dump_yaml(overlap_check))
+        raise SystemExit(
+            "FAIL: assignment write scope overlaps active assignments: "
+            + dump_yaml(overlap_check)
+        )
     contract["scope"]["non_overlap"]["overlap_check"] = overlap_check
-    assignment_parameter_resolution = {**fields["parameter_resolution_summary"], "resolved_parameters": fields["resolved_parameters"]}
+    assignment_parameter_resolution = {
+        **fields["parameter_resolution_summary"],
+        "resolved_parameters": fields["resolved_parameters"],
+    }
     capsule = {
         "schema_version": 1,
         "capsule": {
@@ -6520,7 +8109,11 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
             "freshness_at_creation": status,
         },
         "project_classification": snapshot.get("project_classification", {}),
-        "resolved_resources": snapshot.get("resolved", {}).get("knowledge_resources", []) if isinstance(snapshot.get("resolved"), dict) else [],
+        "resolved_resources": snapshot.get("resolved", {}).get(
+            "knowledge_resources", []
+        )
+        if isinstance(snapshot.get("resolved"), dict)
+        else [],
         "resolved_parameters": assignment_parameter_resolution["resolved_parameters"],
         "parameter_resolution_summary": {
             "status": assignment_parameter_resolution["status"],
@@ -6529,19 +8122,47 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         },
         "effective_specializations": snapshot.get("selected_specializations", []),
         "project_override_summary": snapshot.get("applied_project_overrides", []),
-        "active_resource_profile": (snapshot.get("resolved_context", {}) if isinstance(snapshot.get("resolved_context"), dict) else {}).get("active_resource_profile", {}),
-        "execution_route_summary": (snapshot.get("resolved_context", {}) if isinstance(snapshot.get("resolved_context"), dict) else {}).get("execution_route", {}),
-        "capability_resolution_summary": (snapshot.get("resolved_context", {}) if isinstance(snapshot.get("resolved_context"), dict) else {}).get("capability_resolution", {}),
-        "effective_resources": (snapshot.get("resolved_context", {}) if isinstance(snapshot.get("resolved_context"), dict) else {}).get("effective_resources", []),
+        "active_resource_profile": (
+            snapshot.get("resolved_context", {})
+            if isinstance(snapshot.get("resolved_context"), dict)
+            else {}
+        ).get("active_resource_profile", {}),
+        "execution_route_summary": (
+            snapshot.get("resolved_context", {})
+            if isinstance(snapshot.get("resolved_context"), dict)
+            else {}
+        ).get("execution_route", {}),
+        "capability_resolution_summary": (
+            snapshot.get("resolved_context", {})
+            if isinstance(snapshot.get("resolved_context"), dict)
+            else {}
+        ).get("capability_resolution", {}),
+        "effective_resources": (
+            snapshot.get("resolved_context", {})
+            if isinstance(snapshot.get("resolved_context"), dict)
+            else {}
+        ).get("effective_resources", []),
         "assignment": contract["assignment"],
         "context": {
             "snapshot_id": snapshot_meta.get("id", "project-context"),
             "freshness": status,
             "required_sources": contract["context"]["required_sources"],
             "context_artifacts": contract["context"]["context_artifacts"],
-            "selected_specializations": [str(item.get("id")) for item in snapshot.get("selected_specializations", []) if isinstance(item, dict)],
-            "applied_project_overrides": [str(item.get("target")) for item in snapshot.get("applied_project_overrides", []) if isinstance(item, dict)],
-            "parameter_sources": [str(item.get("id")) for item in assignment_parameter_resolution["sources"] if isinstance(item, dict)],
+            "selected_specializations": [
+                str(item.get("id"))
+                for item in snapshot.get("selected_specializations", [])
+                if isinstance(item, dict)
+            ],
+            "applied_project_overrides": [
+                str(item.get("target"))
+                for item in snapshot.get("applied_project_overrides", [])
+                if isinstance(item, dict)
+            ],
+            "parameter_sources": [
+                str(item.get("id"))
+                for item in assignment_parameter_resolution["sources"]
+                if isinstance(item, dict)
+            ],
         },
         "scope": contract["scope"],
         "outputs": contract["outputs"],
@@ -6549,9 +8170,14 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         "agent_model": contract["agent_model"],
         "agent_reasoning_effort": contract["agent_reasoning_effort"],
         "subagent_policy": contract["subagent_policy"],
-        "workplace_coordination": _context_contract_inputs.capsule_coordination_block(snapshot, metadata),
+        "workplace_coordination": _context_contract_inputs.capsule_coordination_block(
+            snapshot, metadata
+        ),
         "capabilities": {"required": required_records, "optional": optional_records},
-        "telemetry": {"events": telemetry_rel, "event_correlation_id": f"assignment-{assn_id}"},
+        "telemetry": {
+            "events": telemetry_rel,
+            "event_correlation_id": f"assignment-{assn_id}",
+        },
         "required_sources": contract["context"]["required_sources"],
         "allowed_files": contract["scope"]["allowed_files"],
         "forbidden_files": contract["scope"]["forbidden_files"],
@@ -6573,17 +8199,52 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         with capsule_path.open("x", encoding="utf-8") as stream:
             stream.write(ensure_trailing_newline(dump_yaml(capsule)))
     except FileExistsError as exc:
-        raise SystemExit("FAIL: immutable_context_exists; create_successor_work") from exc
-    _process_event_recorder.emit_process_event(project_root, "assignment.started", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"path": rel(assignment, project_root)}, correlation_id=f"assignment-{assn_id}")
-    _process_event_recorder.emit_process_event(project_root, "assignment.created", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"capsule": rel(capsule_path, project_root)}, correlation_id=f"assignment-{assn_id}")
-    _process_event_recorder.emit_process_event(project_root, "artifact.created", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"path": rel(capsule_path, project_root)}, correlation_id=f"assignment-{assn_id}")
+        raise SystemExit(
+            "FAIL: immutable_context_exists; create_successor_work"
+        ) from exc
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "assignment.started",
+        assignment_id_value=assn_id,
+        assignment_path=rel(assignment, project_root),
+        payload={"path": rel(assignment, project_root)},
+        correlation_id=f"assignment-{assn_id}",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "assignment.created",
+        assignment_id_value=assn_id,
+        assignment_path=rel(assignment, project_root),
+        payload={"capsule": rel(capsule_path, project_root)},
+        correlation_id=f"assignment-{assn_id}",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "artifact.created",
+        assignment_id_value=assn_id,
+        assignment_path=rel(assignment, project_root),
+        payload={"path": rel(capsule_path, project_root)},
+        correlation_id=f"assignment-{assn_id}",
+    )
     command_output(args).write(f"WROTE: {rel(capsule_path, project_root)}")
     if optional_records:
-        missing_optional = [item["id"] for item in optional_records if item.get("status") == "missing"]
+        missing_optional = [
+            item["id"] for item in optional_records if item.get("status") == "missing"
+        ]
         if missing_optional:
             for capability in missing_optional:
-                _process_event_recorder.emit_process_event(project_root, "capability.missing", severity="warn", assignment_id_value=assn_id, assignment_path=rel(assignment, project_root), payload={"capability": capability}, correlation_id=f"assignment-{assn_id}")
-            command_output(args).write("WARN: optional capabilities missing: " + ", ".join(missing_optional))
+                _process_event_recorder.emit_process_event(
+                    project_root,
+                    "capability.missing",
+                    severity="warn",
+                    assignment_id_value=assn_id,
+                    assignment_path=rel(assignment, project_root),
+                    payload={"capability": capability},
+                    correlation_id=f"assignment-{assn_id}",
+                )
+            command_output(args).write(
+                "WARN: optional capabilities missing: " + ", ".join(missing_optional)
+            )
     return 0
 
 
@@ -6596,49 +8257,113 @@ def command_capsule_doctor(args: argparse.Namespace) -> int:
     capsule = load_yaml_document(capsule_path)
     checks: list[Check] = []
     if not capsule:
-        return print_checks([check("FAIL", f"capsule missing or invalid: {capsule_path}")])
-    context_snapshot = capsule.get("context_snapshot") if isinstance(capsule.get("context_snapshot"), dict) else {}
+        return print_checks(
+            [check("FAIL", f"capsule missing or invalid: {capsule_path}")]
+        )
+    context_snapshot = (
+        capsule.get("context_snapshot")
+        if isinstance(capsule.get("context_snapshot"), dict)
+        else {}
+    )
     context = capsule.get("context") if isinstance(capsule.get("context"), dict) else {}
     snapshot_id = str(context_snapshot.get("id") or context.get("snapshot_id") or "")
     snapshot_sha = str(context_snapshot.get("sha256") or "")
-    snapshot_file = project_context_snapshot_generations_dir(project_root) / f"{snapshot_id}.yaml"
+    snapshot_file = (
+        project_context_snapshot_generations_dir(project_root) / f"{snapshot_id}.yaml"
+    )
     current_snapshot, _current_md = project_context_snapshot_paths(project_root)
     pinned_exists = snapshot_file.is_file() or current_snapshot.is_file()
-    checks.append(check("PASS" if snapshot_id else "FAIL", "capsule pins context snapshot id"))
-    checks.append(check("PASS" if snapshot_sha.startswith("sha256:") or capsule.get("capsule", {}).get("snapshot_checksum") else "FAIL", "capsule pins context snapshot checksum"))
-    checks.append(check("PASS" if pinned_exists else "FAIL", f"pinned snapshot exists: {snapshot_id or 'missing'}"))
+    checks.append(
+        check("PASS" if snapshot_id else "FAIL", "capsule pins context snapshot id")
+    )
+    checks.append(
+        check(
+            "PASS"
+            if snapshot_sha.startswith("sha256:")
+            or capsule.get("capsule", {}).get("snapshot_checksum")
+            else "FAIL",
+            "capsule pins context snapshot checksum",
+        )
+    )
+    checks.append(
+        check(
+            "PASS" if pinned_exists else "FAIL",
+            f"pinned snapshot exists: {snapshot_id or 'missing'}",
+        )
+    )
     if snapshot_file.is_file() and snapshot_sha.startswith("sha256:"):
-        checks.append(check("PASS" if "sha256:" + sha256_file(snapshot_file) == snapshot_sha else "WARN", "pinned snapshot generation checksum matches"))
-    resources = capsule.get("resolved_resources") if isinstance(capsule.get("resolved_resources"), list) else []
+        checks.append(
+            check(
+                "PASS"
+                if "sha256:" + sha256_file(snapshot_file) == snapshot_sha
+                else "WARN",
+                "pinned snapshot generation checksum matches",
+            )
+        )
+    resources = (
+        capsule.get("resolved_resources")
+        if isinstance(capsule.get("resolved_resources"), list)
+        else []
+    )
     for item in resources:
         if not isinstance(item, dict):
             continue
-        uses_latest = any(str(item.get(key) or "").lower() == "latest" for key in ["instance_id", "resolved_version", "resolved_generation"])
-        reproducibility = item.get("reproducibility") if isinstance(item.get("reproducibility"), dict) else {}
-        allowed_live = bool(item.get("non_reproducible_live_resource")) or reproducibility.get("level") == "non_reproducible"
-        checks.append(check("FAIL" if uses_latest and not allowed_live else "PASS", f"resource {item.get('id', 'resource')} avoids unpinned latest"))
+        uses_latest = any(
+            str(item.get(key) or "").lower() == "latest"
+            for key in ["instance_id", "resolved_version", "resolved_generation"]
+        )
+        reproducibility = (
+            item.get("reproducibility")
+            if isinstance(item.get("reproducibility"), dict)
+            else {}
+        )
+        allowed_live = (
+            bool(item.get("non_reproducible_live_resource"))
+            or reproducibility.get("level") == "non_reproducible"
+        )
+        checks.append(
+            check(
+                "FAIL" if uses_latest and not allowed_live else "PASS",
+                f"resource {item.get('id', 'resource')} avoids unpinned latest",
+            )
+        )
     if "execution_contract" in capsule:
         from processforge_core.work.context import validate_execution_contract
+
         assignment_ref = str(capsule.get("capsule", {}).get("assignment_path") or "")
         assignment_path = project_root / assignment_ref
-        metadata = extract_assignment_front_matter(assignment_path) if assignment_path.is_file() else {}
-        result = validate_execution_contract(project_root, assignment_path, metadata, capsule, sys.modules[__name__])
-        checks.append(check("PASS" if result["status"] == "valid" else "FAIL", "execution contract: " + str(result.get("reason") or result["status"])))
+        metadata = (
+            extract_assignment_front_matter(assignment_path)
+            if assignment_path.is_file()
+            else {}
+        )
+        result = validate_execution_contract(
+            project_root, assignment_path, metadata, capsule, sys.modules[__name__]
+        )
+        checks.append(
+            check(
+                "PASS" if result["status"] == "valid" else "FAIL",
+                "execution contract: " + str(result.get("reason") or result["status"]),
+            )
+        )
         if result.get("readiness", {}).get("status") == "blocked":
-            checks.append(check("WARN", "worker readiness: " + ", ".join(item["code"] for item in result["readiness"]["blockers"])))
+            checks.append(
+                check(
+                    "WARN",
+                    "worker readiness: "
+                    + ", ".join(
+                        item["code"] for item in result["readiness"]["blockers"]
+                    ),
+                )
+            )
     else:
-        checks.append(check("WARN", "legacy_contract_incomplete: create_successor_work for restricted execution"))
+        checks.append(
+            check(
+                "WARN",
+                "legacy_contract_incomplete: create_successor_work for restricted execution",
+            )
+        )
     return print_checks(checks)
-
-
-
-
-
-
-
-
-
-
 
 
 def read_yaml_file(path: Path) -> dict[str, Any]:
@@ -6647,8 +8372,6 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
     if error:
         raise SystemExit(f"FAIL: {path} is invalid YAML: {error}")
     return data
-
-
 
 
 def write_yaml_file_atomic(path: Path, data: dict[str, Any]) -> None:
@@ -6705,13 +8428,23 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
 
             kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
             from ctypes import wintypes
-            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+
+            kernel32.OpenProcess.argtypes = [
+                wintypes.DWORD,
+                wintypes.BOOL,
+                wintypes.DWORD,
+            ]
             kernel32.OpenProcess.restype = wintypes.HANDLE
-            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            kernel32.GetExitCodeProcess.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
             kernel32.GetExitCodeProcess.restype = wintypes.BOOL
             kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
             kernel32.CloseHandle.restype = wintypes.BOOL
-            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            handle = kernel32.OpenProcess(
+                0x1000, False, pid
+            )  # PROCESS_QUERY_LIMITED_INFORMATION
             if not handle:
                 # ERROR_INVALID_PARAMETER means that the PID is gone. Other
                 # failures (notably access denied) remain conservatively live.
@@ -6755,7 +8488,9 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
     return True
 
 
-def _registry_lock_stale(owner: dict[str, Any], lock_path: Path, stale_after_seconds: float) -> bool:
+def _registry_lock_stale(
+    owner: dict[str, Any], lock_path: Path, stale_after_seconds: float
+) -> bool:
     try:
         created_at = str(owner["created_at"])
         created = datetime.fromisoformat(created_at.replace("Z", "+00:00")).timestamp()
@@ -6802,8 +8537,12 @@ def parse_cli_bool(value: Any, *, name: str = "value") -> bool:
     raise SystemExit(f"FAIL: {name} must be true or false")
 
 
-def initialize_director_office(workplace_root: Path, coordination: dict[str, Any] | None = None) -> dict[str, Path]:
-    paths = _project_coordination_state.director_office_paths(workplace_root, coordination)
+def initialize_director_office(
+    workplace_root: Path, coordination: dict[str, Any] | None = None
+) -> dict[str, Path]:
+    paths = _project_coordination_state.director_office_paths(
+        workplace_root, coordination
+    )
     for path in paths.values():
         path.mkdir(parents=True, exist_ok=True)
     agents = paths["office_path"] / "AGENTS.md"
@@ -6830,32 +8569,63 @@ def initialize_director_office(workplace_root: Path, coordination: dict[str, Any
                     "runner_required": False,
                     "backend_required": False,
                 },
-                "project": {"id": "director-office", "name": "Director Office", "type": "workplace_process"},
+                "project": {
+                    "id": "director-office",
+                    "name": "Director Office",
+                    "type": "workplace_process",
+                },
                 "coordination": {"mode": "organized"},
-                "paths": {"inbox": "inbox", "outbox": "outbox", "cases": "cases", "history": "history", "runtime": "runtime"},
-                "policies": {"workspace_scope": True, "simple_projects_opt_in_only": True},
+                "paths": {
+                    "inbox": "inbox",
+                    "outbox": "outbox",
+                    "cases": "cases",
+                    "history": "history",
+                    "runtime": "runtime",
+                },
+                "policies": {
+                    "workspace_scope": True,
+                    "simple_projects_opt_in_only": True,
+                },
             },
         )
     return paths
 
 
-def coordination_doctor_checks(project_root: Path, explicit_workplace: str | None = None) -> list[Check]:
-    status = _project_coordination_state.effective_project_coordination(project_root, explicit_workplace)
+def coordination_doctor_checks(
+    project_root: Path, explicit_workplace: str | None = None
+) -> list[Check]:
+    status = _project_coordination_state.effective_project_coordination(
+        project_root, explicit_workplace
+    )
     checks = [
         check("PASS", f"project coordination mode is {status['project_mode']}"),
         check("PASS", f"effective coordination mode is {status['effective_mode']}"),
     ]
     if status["effective_mode"] == "organized":
-        checks.append(check("PASS" if status["workplace_director_enabled"] else "FAIL", "organized project has workplace director capability"))
-        checks.append(check("PASS" if status["director_office_exists"] else "FAIL", "organized project has Director Office available"))
+        checks.append(
+            check(
+                "PASS" if status["workplace_director_enabled"] else "FAIL",
+                "organized project has workplace director capability",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if status["director_office_exists"] else "FAIL",
+                "organized project has Director Office available",
+            )
+        )
     else:
         checks.append(check("PASS", "simple project does not require Director Office"))
     return checks
 
 
-def validate_process_against_project_mode(process_data: dict[str, Any], project_root: Path, *, force: bool = False) -> list[Check]:
+def validate_process_against_project_mode(
+    process_data: dict[str, Any], project_root: Path, *, force: bool = False
+) -> list[Check]:
     requirements = process_coordination_requirements(process_data)
-    coordination = _project_coordination_state.effective_project_coordination(project_root)
+    coordination = _project_coordination_state.effective_project_coordination(
+        project_root
+    )
     effective_mode = str(coordination.get("effective_mode"))
     mode = str(requirements.get("mode"))
     if mode == "organized_required" and effective_mode != "organized":
@@ -6866,37 +8636,66 @@ def validate_process_against_project_mode(process_data: dict[str, Any], project_
             )
         ]
     if mode == "simple_allowed":
-        inbox = requirements.get("director_inbox") if isinstance(requirements.get("director_inbox"), dict) else {}
+        inbox = (
+            requirements.get("director_inbox")
+            if isinstance(requirements.get("director_inbox"), dict)
+            else {}
+        )
         if bool(inbox.get("required")):
-            return [check("FAIL", "simple_allowed process must not require Director inbox")]
-    return [check("PASS", f"process coordination requirements match effective {effective_mode} mode")]
+            return [
+                check("FAIL", "simple_allowed process must not require Director inbox")
+            ]
+    return [
+        check(
+            "PASS",
+            f"process coordination requirements match effective {effective_mode} mode",
+        )
+    ]
 
 
 def process_catalog_role(process: dict[str, Any]) -> str:
     return catalog_process_catalog_role(process)
 
 
-def process_override_declared(process: dict[str, Any], overridden_process_id: str) -> bool:
-    override = process.get("process_override") if isinstance(process.get("process_override"), dict) else {}
-    return str(override.get("overrides") or "") == overridden_process_id and bool(str(override.get("reason") or "").strip())
+def process_override_declared(
+    process: dict[str, Any], overridden_process_id: str
+) -> bool:
+    override = process.get("process_override")
+    if not isinstance(override, dict):
+        override = {}
+    return str(override.get("overrides") or "") == overridden_process_id and bool(
+        str(override.get("reason") or "").strip()
+    )
 
 
-def official_pack_manifest_records(root: Path | None = None) -> list[tuple[Path, dict[str, Any]]]:
-    from processforge_core.process_catalog.service import official_pack_manifest_records as read_official_packs
+def official_pack_manifest_records(
+    root: Path | None = None,
+) -> list[tuple[Path, dict[str, Any]]]:
+    from processforge_core.process_catalog.service import (
+        official_pack_manifest_records as read_official_packs,
+    )
 
     return read_official_packs(root or ROOT)
 
 
 def workplace_process_pack_registry(workplace_manifest: Path | None) -> dict[str, Any]:
-    return _OfficialProcessPackReader(workplace_manifest, distribution_root=ROOT).registry()
+    return _OfficialProcessPackReader(
+        workplace_manifest, distribution_root=ROOT
+    ).registry()
 
 
 def active_process_pack_ids(workplace_manifest: Path | None) -> set[str]:
-    return _OfficialProcessPackReader(workplace_manifest, distribution_root=ROOT).active_ids()
+    return _OfficialProcessPackReader(
+        workplace_manifest, distribution_root=ROOT
+    ).active_ids()
 
 
-def active_official_pack_records(workplace_manifest: Path | None) -> list[tuple[Path, dict[str, Any]]]:
-    return _OfficialProcessPackReader(workplace_manifest, distribution_root=ROOT).active_records()
+def active_official_pack_records(
+    workplace_manifest: Path | None,
+) -> list[tuple[Path, dict[str, Any]]]:
+    return _OfficialProcessPackReader(
+        workplace_manifest, distribution_root=ROOT
+    ).active_records()
 
 
 def official_process_definition_refs(
@@ -6905,7 +8704,9 @@ def official_process_definition_refs(
     include_available: bool = False,
     workplace_manifest: Path | None = None,
 ) -> list[ProcessDefinitionRef]:
-    context = _run_task_consistency_service._process_catalog_context(project_root, workplace_manifest=workplace_manifest)
+    context = _run_task_consistency_service._process_catalog_context(
+        project_root, workplace_manifest=workplace_manifest
+    )
     return catalog_official_process_definition_refs(
         context,
         include_available=include_available,
@@ -6913,7 +8714,9 @@ def official_process_definition_refs(
 
 
 def process_root_candidates(project_root: Path) -> list[tuple[Path, str, bool]]:
-    return catalog_process_root_candidates(_run_task_consistency_service._process_catalog_context(project_root))
+    return catalog_process_root_candidates(
+        _run_task_consistency_service._process_catalog_context(project_root)
+    )
 
 
 def process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
@@ -6927,7 +8730,9 @@ def process_catalog_entries(
     include_available_official: bool = False,
     workplace_manifest: Path | None = None,
 ) -> list[ProcessDefinitionRef]:
-    context = _run_task_consistency_service._process_catalog_context(project_root, workplace_manifest=workplace_manifest)
+    context = _run_task_consistency_service._process_catalog_context(
+        project_root, workplace_manifest=workplace_manifest
+    )
     return catalog_process_catalog_entries(
         context,
         strict=strict,
@@ -6942,7 +8747,9 @@ def resolve_process_definition(
     include_available_official: bool = False,
     workplace_manifest: Path | None = None,
 ) -> ProcessDefinitionRef:
-    context = _run_task_consistency_service._process_catalog_context(project_root, workplace_manifest=workplace_manifest)
+    context = _run_task_consistency_service._process_catalog_context(
+        project_root, workplace_manifest=workplace_manifest
+    )
     return catalog_resolve_process_definition(
         context,
         process_or_path,
@@ -6951,7 +8758,9 @@ def resolve_process_definition(
 
 
 def require_official_process_active(project_root: Path, process_id: str) -> None:
-    catalog_require_official_process_active(_run_task_consistency_service._process_catalog_context(project_root), process_id)
+    catalog_require_official_process_active(
+        _run_task_consistency_service._process_catalog_context(project_root), process_id
+    )
 
 
 def render_run_handoff(project_root: Path, run: dict[str, Any]) -> str:
@@ -6960,20 +8769,34 @@ def render_run_handoff(project_root: Path, run: dict[str, Any]) -> str:
     return f"# Run Handoff: {run_id}\n\nStatus: `{run.get('status')}`\n\nSummary: `{rel(summary, project_root)}`\n"
 
 
-def write_run_artifact_bundle(project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False) -> None:
+def write_run_artifact_bundle(
+    project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False
+) -> None:
     """Persist one Run state and its derived documents while the caller holds its lock."""
     run_id = str(run.get("id", "run"))
     root = _work_paths.run_root(project_root, run_id)
     if include_summary_handoff:
-        write_text_file_atomic(_work_paths.summary(project_root, run_id), _work_summary_renderer.render_run_summary(project_root, run))
-        write_text_file_atomic(_work_paths.handoff(project_root, run_id), render_run_handoff(project_root, run))
-    write_text_file_atomic(root / "task-index.md", _work_summary_renderer.render_task_index(project_root, run))
+        write_text_file_atomic(
+            _work_paths.summary(project_root, run_id),
+            _work_summary_renderer.render_run_summary(project_root, run),
+        )
+        write_text_file_atomic(
+            _work_paths.handoff(project_root, run_id),
+            render_run_handoff(project_root, run),
+        )
+    write_text_file_atomic(
+        root / "task-index.md",
+        _work_summary_renderer.render_task_index(project_root, run),
+    )
     write_yaml_file_atomic(_work_paths.run_document(project_root, run_id), run)
 
 
 def write_task_index(project_root: Path, run: dict[str, Any]) -> None:
     run_id = str(run.get("id", "run"))
-    write_text_file_atomic(_work_paths.run_root(project_root, run_id) / "task-index.md", _work_summary_renderer.render_task_index(project_root, run))
+    write_text_file_atomic(
+        _work_paths.run_root(project_root, run_id) / "task-index.md",
+        _work_summary_renderer.render_task_index(project_root, run),
+    )
 
 
 def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
@@ -6989,23 +8812,33 @@ def save_run(project_root: Path, run: dict[str, Any]) -> None:
         save_run_locked(project_root, run)
 
 
-def save_run_locked(project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False) -> None:
+def save_run_locked(
+    project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False
+) -> None:
     run["updated_at"] = _core_common_clock.now_utc()
-    write_run_artifact_bundle(project_root, run, include_summary_handoff=include_summary_handoff)
+    write_run_artifact_bundle(
+        project_root, run, include_summary_handoff=include_summary_handoff
+    )
 
 
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
     task["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(_work_paths.assignment_document(project_root, str(task.get("id", "task"))), task)
+    _core_common_yaml_io.write_yaml_file(
+        _work_paths.assignment_document(project_root, str(task.get("id", "task"))), task
+    )
 
 
-def update_run_task_status(project_root: Path, run_id: str, task_id: str, status: str) -> None:
+def update_run_task_status(
+    project_root: Path, run_id: str, task_id: str, status: str
+) -> None:
     safe_run_id = safe_id(run_id, "run")
     with registry_file_lock(_work_paths.run_document(project_root, safe_run_id)):
         update_run_task_status_locked(project_root, safe_run_id, task_id, status)
 
 
-def update_run_task_status_locked(project_root: Path, run_id: str, task_id: str, status: str) -> None:
+def update_run_task_status_locked(
+    project_root: Path, run_id: str, task_id: str, status: str
+) -> None:
     run = load_run(project_root, run_id)
     changed = False
     for item in run.get("tasks", []) if isinstance(run.get("tasks"), list) else []:
@@ -7017,7 +8850,12 @@ def update_run_task_status_locked(project_root: Path, run_id: str, task_id: str,
 
 
 def process_authoring_root(project_root: Path, process_id: str) -> Path:
-    return locate_flow_root(project_root) / "authoring" / "processes" / safe_id(process_id, "process")
+    return (
+        locate_flow_root(project_root)
+        / "authoring"
+        / "processes"
+        / safe_id(process_id, "process")
+    )
 
 
 def process_authoring_paths(project_root: Path, process_id: str) -> dict[str, Path]:
@@ -7047,17 +8885,33 @@ def append_authoring_log(paths: dict[str, Path], message: str) -> None:
     from processforge_core.history.store import History
 
     root = paths["root"]
-    History(root.parents[3], "project").append("authoring", root.name, {"text": f"- {_core_common_clock.now_utc()}: {message}\n"})
+    History(root.parents[3], "project").append(
+        "authoring",
+        root.name,
+        {"text": f"- {_core_common_clock.now_utc()}: {message}\n"},
+    )
 
 
 def command_process_authoring_start(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    raw_answers = _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve()) if args.answers else {}
+    raw_answers = (
+        _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve())
+        if args.answers
+        else {}
+    )
     if args.answers and "evolve" not in raw_answers:
-        raise SystemExit("FAIL: process authoring answers must include explicit evolve enabled/disabled decision")
-    fallback_id = args.id or str((raw_answers.get("process") or {}).get("id") if isinstance(raw_answers.get("process"), dict) else raw_answers.get("id") or "new-process")
-    answers = _process_authoring_definition_builder.normalize(raw_answers, fallback_id, args.title or "")
+        raise SystemExit(
+            "FAIL: process authoring answers must include explicit evolve enabled/disabled decision"
+        )
+    fallback_id = args.id or str(
+        (raw_answers.get("process") or {}).get("id")
+        if isinstance(raw_answers.get("process"), dict)
+        else raw_answers.get("id") or "new-process"
+    )
+    answers = _process_authoring_definition_builder.normalize(
+        raw_answers, fallback_id, args.title or ""
+    )
     if args.description:
         answers["process"]["description"] = args.description
     if getattr(args, "scope", None):
@@ -7073,11 +8927,34 @@ def command_process_authoring_start(args: argparse.Namespace) -> int:
         return 0
     _core_common_yaml_io.write_yaml_file(paths["answers"], answers)
     _core_common_yaml_io.write_yaml_file(paths["draft"], draft)
-    paths["questions"].write_text(_process_authoring_renderer.questions(answers), encoding="utf-8")
+    paths["questions"].write_text(
+        _process_authoring_renderer.questions(answers), encoding="utf-8"
+    )
     append_authoring_log(paths, "authoring session started")
-    _process_event_recorder.emit_process_event(project_root, "process_authoring.started", process_id=process_id, subject=process_id, payload={"process_id": process_id, "session": rel(paths["root"], project_root)}, correlation_id=f"process-authoring-{process_id}")
-    _process_event_recorder.emit_process_event(project_root, "process_authoring.answers.created", process_id=process_id, subject=process_id, payload={"path": rel(paths["answers"], project_root)}, correlation_id=f"process-authoring-{process_id}")
-    _process_event_recorder.emit_process_event(project_root, "process_authoring.draft.created", process_id=process_id, subject=process_id, payload={"path": rel(paths["draft"], project_root)}, correlation_id=f"process-authoring-{process_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "process_authoring.started",
+        process_id=process_id,
+        subject=process_id,
+        payload={"process_id": process_id, "session": rel(paths["root"], project_root)},
+        correlation_id=f"process-authoring-{process_id}",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "process_authoring.answers.created",
+        process_id=process_id,
+        subject=process_id,
+        payload={"path": rel(paths["answers"], project_root)},
+        correlation_id=f"process-authoring-{process_id}",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "process_authoring.draft.created",
+        process_id=process_id,
+        subject=process_id,
+        payload={"path": rel(paths["draft"], project_root)},
+        correlation_id=f"process-authoring-{process_id}",
+    )
     print(f"WROTE: {rel(paths['answers'], project_root)}")
     print(f"WROTE: {rel(paths['draft'], project_root)}")
     return 0
@@ -7093,15 +8970,33 @@ def command_process_authoring_review(args: argparse.Namespace) -> int:
     answers = read_yaml_file(paths["answers"]) if paths["answers"].is_file() else {}
     draft = read_yaml_file(paths["draft"])
     checks = _process_authoring_validation_service.logic(draft, answers)
-    paths["logic_review"].write_text(_process_authoring_renderer.logic_review(draft, checks), encoding="utf-8")
+    paths["logic_review"].write_text(
+        _process_authoring_renderer.logic_review(draft, checks), encoding="utf-8"
+    )
     append_authoring_log(paths, "logic review created")
     result = print_checks(checks)
-    _process_event_recorder.emit_process_event(project_root, "process_authoring.logic_review.created", process_id=process_id, subject=process_id, severity="error" if result else "info", payload={"path": rel(paths["logic_review"], project_root), "result": "fail" if result else "pass"}, correlation_id=f"process-authoring-{process_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "process_authoring.logic_review.created",
+        process_id=process_id,
+        subject=process_id,
+        severity="error" if result else "info",
+        payload={
+            "path": rel(paths["logic_review"], project_root),
+            "result": "fail" if result else "pass",
+        },
+        correlation_id=f"process-authoring-{process_id}",
+    )
     print(f"WROTE: {rel(paths['logic_review'], project_root)}")
     return result
 
 
-def write_process_authoring_example(project_root: Path, process: dict[str, Any], answers: dict[str, Any], review_text: str) -> list[Path]:
+def write_process_authoring_example(
+    project_root: Path,
+    process: dict[str, Any],
+    answers: dict[str, Any],
+    review_text: str,
+) -> list[Path]:
     process_id = str(process.get("id", "process"))
     example_root = project_root / "examples" / "process-authoring" / process_id
     files = [
@@ -7130,9 +9025,12 @@ def write_process_authoring_example(project_root: Path, process: dict[str, Any],
     files[3].write_text(review_text, encoding="utf-8")
     dogfood_title = str(process.get("name") or title_from_id(process_id))
     dogfood = {
-        example_root / f"process-authoring-{process_id}-report.md": f"# {dogfood_title} Process Authoring Report\n\nStatus: authored and applied through ProcessForge process authoring.\n",
-        example_root / f"process-authoring-{process_id}-review.md": f"# {dogfood_title} Process Authoring Review\n\nResult: pass.\n",
-        example_root / f"process-authoring-{process_id}-handoff.md": f"# {dogfood_title} Process Authoring Handoff\n\nThe example process is ready for `process-doctor` and task-batch use.\n",
+        example_root
+        / f"process-authoring-{process_id}-report.md": f"# {dogfood_title} Process Authoring Report\n\nStatus: authored and applied through ProcessForge process authoring.\n",
+        example_root
+        / f"process-authoring-{process_id}-review.md": f"# {dogfood_title} Process Authoring Review\n\nResult: pass.\n",
+        example_root
+        / f"process-authoring-{process_id}-handoff.md": f"# {dogfood_title} Process Authoring Handoff\n\nThe example process is ready for `process-doctor` and task-batch use.\n",
     }
     for path, content in dogfood.items():
         path.write_text(content, encoding="utf-8")
@@ -7148,7 +9046,9 @@ def process_authoring_event_effect(
 ) -> AuthoringEffect:
     return AuthoringEffect(
         label=f"event:{event_type}",
-        destination=rel(_run_task_inputs.event_runtime_paths(project_root)[0], project_root),
+        destination=rel(
+            _run_task_inputs.event_runtime_paths(project_root)[0], project_root
+        ),
         role="audit",
         operation="append",
         condition="after_commit",
@@ -7182,7 +9082,9 @@ def build_process_create_plan(
     if output_root not in {"user", "custom", "core"}:
         raise SystemExit("FAIL: output process root must be user, custom, or core")
     if output_root == "core" and not allow_core:
-        raise SystemExit("FAIL: writing process-authoring output to processes/core requires --core")
+        raise SystemExit(
+            "FAIL: writing process-authoring output to processes/core requires --core"
+        )
 
     draft = _process_authoring_definition_builder.build(answers)
     draft.setdefault("catalog", {})
@@ -7215,7 +9117,9 @@ def build_process_create_plan(
         answers["output"]["process_root"] = output_root
         answers["output"]["path"] = rel(target_process, project_root)
 
-    example_documents = _process_authoring_example_builder.build(project_root, draft, answers, review_text)
+    example_documents = _process_authoring_example_builder.build(
+        project_root, draft, answers, review_text
+    )
     report_lines = [
         f"# Process Authoring Apply Report: {process_id}",
         "",
@@ -7227,20 +9131,28 @@ def build_process_create_plan(
         "## Example Files",
         "",
     ]
-    report_lines.extend(f"- `{rel(path, project_root)}`" for path, _content in example_documents)
+    report_lines.extend(
+        f"- `{rel(path, project_root)}`" for path, _content in example_documents
+    )
     timestamp = _core_common_clock.now_utc()
 
     session_documents = [
         (paths["answers"], process_yaml_content(answers)),
         (paths["draft"], process_yaml_content(draft)),
-        (paths["questions"], _process_authoring_renderer.questions(answers).encode("utf-8")),
+        (
+            paths["questions"],
+            _process_authoring_renderer.questions(answers).encode("utf-8"),
+        ),
         (paths["logic_review"], review_text.encode("utf-8")),
         # The authoring journal is published by a recoverable post-commit effect.
         (paths["apply_report"], ("\n".join(report_lines) + "\n").encode("utf-8")),
     ]
     public_documents = [
         (target_process, process_yaml_content(draft)),
-        (target_prompt, _process_authoring_renderer.agent_prompt(draft).encode("utf-8")),
+        (
+            target_prompt,
+            _process_authoring_renderer.agent_prompt(draft).encode("utf-8"),
+        ),
         (target_doc, _process_authoring_renderer.document(draft).encode("utf-8")),
         *example_documents,
     ]
@@ -7249,34 +9161,59 @@ def build_process_create_plan(
             destination=path,
             content=content,
             role="entity",
-            operation="replace" if existing_session and path in paths.values() else "create",
-            schema_name="process-definition.schema.json" if path == target_process else None,
+            operation="replace"
+            if existing_session and path in paths.values()
+            else "create",
+            schema_name="process-definition.schema.json"
+            if path == target_process
+            else None,
             allow_replace=existing_session and path in paths.values(),
         )
         for path, content in [*session_documents, *public_documents]
     ]
 
-    def validate_process_plan(_plan: AuthoringPlan, staged: dict[Path, Path] | None) -> None:
+    def validate_process_plan(
+        _plan: AuthoringPlan, staged: dict[Path, Path] | None
+    ) -> None:
         candidate_path = staged[target_process] if staged is not None else None
-        candidate = load_yaml_document(candidate_path) if candidate_path is not None else draft
+        candidate = (
+            load_yaml_document(candidate_path) if candidate_path is not None else draft
+        )
         _update_schema_checks.require(
             candidate,
             "process-definition.schema.json",
             f"process {process_id}",
         )
-        candidate_checks = _process_authoring_validation_service.logic(candidate, answers)
-        candidate_failures = [item.message for item in candidate_checks if item.level == "FAIL"]
+        candidate_checks = _process_authoring_validation_service.logic(
+            candidate, answers
+        )
+        candidate_failures = [
+            item.message for item in candidate_checks if item.level == "FAIL"
+        ]
         if candidate_failures:
-            raise SystemExit("FAIL: staged process validation failed: " + "; ".join(candidate_failures))
+            raise SystemExit(
+                "FAIL: staged process validation failed: "
+                + "; ".join(candidate_failures)
+            )
 
-    events = [
-        (
-            "process_authoring.started",
-            {"process_id": process_id, "session": rel(paths["root"], project_root)},
-        ),
-        ("process_authoring.answers.created", {"path": rel(paths["answers"], project_root)}),
-        ("process_authoring.draft.created", {"path": rel(paths["draft"], project_root)}),
-    ] if not existing_session else []
+    events = (
+        [
+            (
+                "process_authoring.started",
+                {"process_id": process_id, "session": rel(paths["root"], project_root)},
+            ),
+            (
+                "process_authoring.answers.created",
+                {"path": rel(paths["answers"], project_root)},
+            ),
+            (
+                "process_authoring.draft.created",
+                {"path": rel(paths["draft"], project_root)},
+            ),
+        ]
+        if not existing_session
+        else []
+    )
     events.extend(
         [
             ("process.created", {"path": rel(target_process, project_root)}),
@@ -7288,16 +9225,39 @@ def build_process_create_plan(
                     "docs": rel(target_doc, project_root),
                 },
             ),
-            ("process_authoring.completed", {"report": rel(paths["apply_report"], project_root)}),
+            (
+                "process_authoring.completed",
+                {"report": rel(paths["apply_report"], project_root)},
+            ),
         ]
     )
-    notes = ["authoring session applied"] if existing_session else ["authoring session created by process-create", "authoring session applied"]
+    notes = (
+        ["authoring session applied"]
+        if existing_session
+        else [
+            "authoring session created by process-create",
+            "authoring session applied",
+        ]
+    )
     effects: list[AuthoringEffect] = [
-        AuthoringEffect(label="authoring-history", destination="project database / authoring history", kind="authoring_history",
-                        payload={"project_root": str(project_root), "process_id": process_id, "timestamp": timestamp, "notes": notes})
+        AuthoringEffect(
+            label="authoring-history",
+            destination="project database / authoring history",
+            kind="authoring_history",
+            payload={
+                "project_root": str(project_root),
+                "process_id": process_id,
+                "timestamp": timestamp,
+                "notes": notes,
+            },
+        )
     ]
     for event_type, payload in events:
-        effects.append(process_authoring_event_effect(project_root, process_id, event_type, payload))
+        effects.append(
+            process_authoring_event_effect(
+                project_root, process_id, event_type, payload
+            )
+        )
         effects.append(
             AuthoringEffect(
                 label=f"hook-outbox:{event_type}",
@@ -7345,7 +9305,10 @@ def command_process_authoring_apply(args: argparse.Namespace) -> int:
         raise SystemExit(f"FAIL: draft not found: {rel(paths['draft'], project_root)}")
     answers = read_yaml_file(paths["answers"]) if paths["answers"].is_file() else {}
     output = answers.get("output") if isinstance(answers.get("output"), dict) else {}
-    output_root = safe_id(str(getattr(args, "output_root", "") or output.get("process_root") or "user"), "user")
+    output_root = safe_id(
+        str(getattr(args, "output_root", "") or output.get("process_root") or "user"),
+        "user",
+    )
     plan, destinations = build_process_create_plan(
         project_root,
         answers,
@@ -7368,14 +9331,29 @@ def command_process_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     mode = _authoring_input_service.mode(args)
-    raw_answers = _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve()) if args.answers else {}
+    raw_answers = (
+        _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve())
+        if args.answers
+        else {}
+    )
     if args.answers and "evolve" not in raw_answers:
-        raise SystemExit("FAIL: process authoring answers must include explicit evolve enabled/disabled decision")
-    fallback_id = args.id or str((raw_answers.get("process") or {}).get("id") if isinstance(raw_answers.get("process"), dict) else raw_answers.get("id") or "new-process")
-    answers = _process_authoring_definition_builder.normalize(raw_answers, fallback_id, args.title or "")
+        raise SystemExit(
+            "FAIL: process authoring answers must include explicit evolve enabled/disabled decision"
+        )
+    fallback_id = args.id or str(
+        (raw_answers.get("process") or {}).get("id")
+        if isinstance(raw_answers.get("process"), dict)
+        else raw_answers.get("id") or "new-process"
+    )
+    answers = _process_authoring_definition_builder.normalize(
+        raw_answers, fallback_id, args.title or ""
+    )
     process_id = safe_id(str(answers["process"]["id"]), "new-process")
     output = answers.get("output") if isinstance(answers.get("output"), dict) else {}
-    output_root = safe_id(str(getattr(args, "output_root", "") or output.get("process_root") or "user"), "user")
+    output_root = safe_id(
+        str(getattr(args, "output_root", "") or output.get("process_root") or "user"),
+        "user",
+    )
     answers.setdefault("output", {})
     if isinstance(answers["output"], dict):
         answers["output"]["process_root"] = output_root
@@ -7406,14 +9384,19 @@ def command_builtin_process_catalog_doctor(args: argparse.Namespace) -> int:
     root = Path(root_arg).expanduser().resolve()
     if root != _builtin_process_catalog_audit_service.distribution_root:
         _run_task_inputs.require_flow_root(root)
-    report = _builtin_process_catalog_audit_service.report(root, public=bool(getattr(args, "public", False)))
+    report = _builtin_process_catalog_audit_service.report(
+        root, public=bool(getattr(args, "public", False))
+    )
     failed = [item for item in report["checks"] if item["level"] == "FAIL"]
     if getattr(args, "write_report", None):
         target = Path(args.write_report).expanduser()
         if not target.is_absolute():
             target = root / target
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        target.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     if getattr(args, "json", False):
         print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
     else:
@@ -7443,7 +9426,11 @@ def command_process_doctor(args: argparse.Namespace) -> int:
         "process-definition.schema.json",
         f"process {args.process}",
     )
-    checks.extend(_process_authoring_validation_service.files(project_root, process, path, companion_root=companion_root))
+    checks.extend(
+        _process_authoring_validation_service.files(
+            project_root, process, path, companion_root=companion_root
+        )
+    )
     checks.extend(
         _process_contract_validation_service.validate(
             project_root,
@@ -7453,14 +9440,23 @@ def command_process_doctor(args: argparse.Namespace) -> int:
             companion_root=companion_root,
         )
     )
-    checks.extend(validate_process_against_project_mode(process, project_root, force=getattr(args, "force", False)))
+    checks.extend(
+        validate_process_against_project_mode(
+            process, project_root, force=getattr(args, "force", False)
+        )
+    )
     checks.extend(check("WARN", warning) for warning in resolved.warnings)
     result = print_checks(checks)
     return result
 
 
-def iter_process_definitions(project_root: Path) -> list[tuple[str, Path, dict[str, Any]]]:
-    return [(entry.process_id, entry.path, entry.process) for entry in process_catalog_entries(project_root)]
+def iter_process_definitions(
+    project_root: Path,
+) -> list[tuple[str, Path, dict[str, Any]]]:
+    return [
+        (entry.process_id, entry.path, entry.process)
+        for entry in process_catalog_entries(project_root)
+    ]
 
 
 def public_process_origin(origin: str) -> str:
@@ -7477,10 +9473,14 @@ def command_process_list(args: argparse.Namespace) -> int:
     # Catalog inspection also supports a distribution without a consumer .pf.
     workplace_manifest = None
     if getattr(args, "workplace", None):
-        workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(
-            Path(args.workplace).expanduser().resolve()
+        workplace_manifest = (
+            _project_coordination_state.workplace_manifest_path_from_root(
+                Path(args.workplace).expanduser().resolve()
+            )
         )
-    show_available = bool(getattr(args, "available", False) or getattr(args, "all", False))
+    show_available = bool(
+        getattr(args, "available", False) or getattr(args, "all", False)
+    )
     entries = process_catalog_entries(
         project_root,
         include_available_official=show_available,
@@ -7504,19 +9504,26 @@ def command_process_list(args: argparse.Namespace) -> int:
     if role_filter:
         entries = [entry for entry in entries if entry.catalog_role == role_filter]
     if status_filter:
-        entries = [entry for entry in entries if str(entry.process.get("status", "")) == status_filter]
+        entries = [
+            entry
+            for entry in entries
+            if str(entry.process.get("status", "")) == status_filter
+        ]
     if not show_all:
         entries = [
             entry
             for entry in entries
             if entry.origin != "legacy_flat"
             and entry.catalog_role not in {"internal", "helper", "legacy_alias"}
-            and str(entry.process.get("status", "")) not in {"internal", "archived", "deprecated"}
+            and str(entry.process.get("status", ""))
+            not in {"internal", "archived", "deprecated"}
         ]
     if not entries:
         print("No processes found.")
         return 0
-    print("id\tstatus\torigin\trole\tversion\tname\tpack_id\tactive\tavailable\tproduction_ready\troot\tpath")
+    print(
+        "id\tstatus\torigin\trole\tversion\tname\tpack_id\tactive\tavailable\tproduction_ready\troot\tpath"
+    )
     for entry in entries:
         data = entry.process
         print(
@@ -7535,8 +9542,10 @@ def command_process_describe(args: argparse.Namespace) -> int:
     # Use the same Core catalog resolution as process-list before onboarding.
     workplace_manifest = None
     if getattr(args, "workplace", None):
-        workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(
-            Path(args.workplace).expanduser().resolve()
+        workplace_manifest = (
+            _project_coordination_state.workplace_manifest_path_from_root(
+                Path(args.workplace).expanduser().resolve()
+            )
         )
     resolved = resolve_process_definition(
         project_root,
@@ -7580,12 +9589,16 @@ def command_process_describe(args: argparse.Namespace) -> int:
 def command_pack_list(args: argparse.Namespace) -> int:
     workplace_manifest: Path | None = None
     if getattr(args, "workplace", None):
-        workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(
-            Path(args.workplace).expanduser().resolve()
+        workplace_manifest = (
+            _project_coordination_state.workplace_manifest_path_from_root(
+                Path(args.workplace).expanduser().resolve()
+            )
         )
     elif getattr(args, "project_root", None):
         project_root = Path(args.project_root).expanduser().resolve()
-        workplace_manifest = _project_coordination_state.resolve_project_workplace_manifest(project_root)
+        workplace_manifest = (
+            _project_coordination_state.resolve_project_workplace_manifest(project_root)
+        )
     active_ids = active_process_pack_ids(workplace_manifest)
     records = official_pack_manifest_records()
     if bool(getattr(args, "active", False)):
@@ -7594,10 +9607,16 @@ def command_pack_list(args: argparse.Namespace) -> int:
             for path, manifest in records
             if str(manifest.get("id") or "") in active_ids
         ]
-    print("id\torigin\ttier\tstatus\tactive\tavailable\tproduction_ready\tversion\tpath")
+    print(
+        "id\torigin\ttier\tstatus\tactive\tavailable\tproduction_ready\tversion\tpath"
+    )
     for path, manifest in records:
         pack_id = str(manifest.get("id") or "")
-        activation = manifest.get("activation") if isinstance(manifest.get("activation"), dict) else {}
+        activation = (
+            manifest.get("activation")
+            if isinstance(manifest.get("activation"), dict)
+            else {}
+        )
         print(
             f"{pack_id}\t{manifest.get('origin', '')}\t{manifest.get('tier', '')}\t"
             f"{manifest.get('status', '')}\t{str(pack_id in active_ids).lower()}\t"
@@ -7610,7 +9629,9 @@ def command_pack_list(args: argparse.Namespace) -> int:
 
 def command_pack_activate(args: argparse.Namespace) -> int:
     workplace = Path(args.workplace).expanduser().resolve()
-    workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(workplace)
+    workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(
+        workplace
+    )
     if not workplace_manifest.is_file():
         raise SystemExit(f"FAIL: workplace manifest not found: {workplace_manifest}")
     pack_id = str(args.id)
@@ -7628,7 +9649,11 @@ def command_pack_activate(args: argparse.Namespace) -> int:
         registry = load_yaml_document(registry_path) if registry_path.is_file() else {}
         if not isinstance(registry, dict) or yaml_error(registry):
             registry = {}
-        entries = [entry for entry in as_list(registry.get("process_packs")) if isinstance(entry, dict)]
+        entries = [
+            entry
+            for entry in as_list(registry.get("process_packs"))
+            if isinstance(entry, dict)
+        ]
         entries = [entry for entry in entries if str(entry.get("id") or "") != pack_id]
         manifest = manifests[pack_id][1]
         entries.append(
@@ -7642,7 +9667,9 @@ def command_pack_activate(args: argparse.Namespace) -> int:
         document = {
             "schema_version": 1,
             "profile": str(registry.get("profile") or "custom"),
-            "process_packs": sorted(entries, key=lambda item: str(item.get("id") or "")),
+            "process_packs": sorted(
+                entries, key=lambda item: str(item.get("id") or "")
+            ),
         }
         write_yaml_file_atomic(registry_path, document)
     _workplace_resource_events.append_workplace_event(
@@ -7661,25 +9688,60 @@ def process_layout_checks(root: Path) -> list[Check]:
     core_root = process_root / "core"
     user_root = process_root / "user"
     custom_root = process_root / "custom"
-    checks.append(check("PASS" if core_root.is_dir() else "FAIL", "processes/core exists"))
-    checks.append(check("PASS" if user_root.is_dir() else "FAIL", "processes/user exists"))
-    checks.append(check("PASS" if custom_root.is_dir() else "FAIL", "processes/custom exists"))
-    flat_files = sorted([*process_root.glob("*.yaml"), *process_root.glob("*.yml")]) if process_root.is_dir() else []
-    checks.append(check("PASS" if not flat_files else "WARN", f"legacy flat process files: {len(flat_files)}"))
+    checks.append(
+        check("PASS" if core_root.is_dir() else "FAIL", "processes/core exists")
+    )
+    checks.append(
+        check("PASS" if user_root.is_dir() else "FAIL", "processes/user exists")
+    )
+    checks.append(
+        check("PASS" if custom_root.is_dir() else "FAIL", "processes/custom exists")
+    )
+    flat_files = (
+        sorted([*process_root.glob("*.yaml"), *process_root.glob("*.yml")])
+        if process_root.is_dir()
+        else []
+    )
+    checks.append(
+        check(
+            "PASS" if not flat_files else "WARN",
+            f"legacy flat process files: {len(flat_files)}",
+        )
+    )
     for path in flat_files[:20]:
-        checks.append(check("WARN", f"legacy flat process path detected: {rel(path, root)}"))
+        checks.append(
+            check("WARN", f"legacy flat process path detected: {rel(path, root)}")
+        )
     entries = process_catalog_entries(root, strict=True)
     core_entries = [entry for entry in entries if entry.origin == "core"]
-    checks.append(check("PASS" if core_entries else "FAIL", "core processes resolvable"))
+    checks.append(
+        check("PASS" if core_entries else "FAIL", "core processes resolvable")
+    )
     seen_paths = {entry.path.resolve() for entry in entries}
     for path in process_root_yaml_files(core_root, legacy_flat=False):
-        checks.append(check("PASS" if path.resolve() in seen_paths else "FAIL", f"core process resolves: {rel(path, root)}"))
+        checks.append(
+            check(
+                "PASS" if path.resolve() in seen_paths else "FAIL",
+                f"core process resolves: {rel(path, root)}",
+            )
+        )
     for entry in entries:
         for warning in entry.warnings:
             level = "FAIL" if warning.startswith("STRICT: duplicate") else "WARN"
             checks.append(check(level, warning.removeprefix("STRICT: ")))
-    private_user = [path for subdir in [user_root, custom_root] if subdir.is_dir() for path in subdir.rglob("*.y*ml") if path.is_file()]
-    checks.append(check("PASS" if not private_user else "WARN", f"user/custom process definitions in distribution root: {len(private_user)}"))
+    private_user = [
+        path
+        for subdir in [user_root, custom_root]
+        if subdir.is_dir()
+        for path in subdir.rglob("*.y*ml")
+        if path.is_file()
+    ]
+    checks.append(
+        check(
+            "PASS" if not private_user else "WARN",
+            f"user/custom process definitions in distribution root: {len(private_user)}",
+        )
+    )
     return checks
 
 
@@ -7694,16 +9756,24 @@ def command_process_layout_migrate(args: argparse.Namespace) -> int:
     root = Path(args.root).expanduser().resolve()
     _run_task_inputs.require_flow_root(root)
     process_root = root / "processes"
-    target_root = process_root / ("custom" if getattr(args, "custom", False) else "user")
+    target_root = process_root / (
+        "custom" if getattr(args, "custom", False) else "user"
+    )
     built_in_target = process_root / "core"
-    flat_files = sorted([*process_root.glob("*.yaml"), *process_root.glob("*.yml")]) if process_root.is_dir() else []
+    flat_files = (
+        sorted([*process_root.glob("*.yaml"), *process_root.glob("*.yml")])
+        if process_root.is_dir()
+        else []
+    )
     planned: list[tuple[Path, Path]] = []
     package_ids: set[str] = set()
     for package in _builtin_process_catalog_audit_service.package_index(root).values():
         package_ids.update(package["processes"])
     for path in flat_files:
         data = load_yaml_document(path)
-        process_id = str(data.get("id") or path.stem) if isinstance(data, dict) else path.stem
+        process_id = (
+            str(data.get("id") or path.stem) if isinstance(data, dict) else path.stem
+        )
         destination_root = built_in_target if process_id in package_ids else target_root
         planned.append((path, destination_root / path.name))
     if not planned:
@@ -7715,7 +9785,9 @@ def command_process_layout_migrate(args: argparse.Namespace) -> int:
             print(f"FAIL: target exists: {rel(target, root)}")
         return 1
     for source, target in planned:
-        print(f"{'MOVE' if getattr(args, 'apply', False) else 'DRY-RUN'}: {rel(source, root)} -> {rel(target, root)}")
+        print(
+            f"{'MOVE' if getattr(args, 'apply', False) else 'DRY-RUN'}: {rel(source, root)} -> {rel(target, root)}"
+        )
     if not getattr(args, "apply", False):
         return 0
     for source, target in planned:
@@ -7738,14 +9810,25 @@ def ensure_learning_layout(workplace: Path) -> Path:
         (root / subdir).mkdir(parents=True, exist_ok=True)
     index = root / "index.yaml"
     if not index.is_file():
-        _core_common_yaml_io.write_yaml_file(index, {"schema_version": 1, "kind": "processforge.learning_queue", "candidates": []})
+        _core_common_yaml_io.write_yaml_file(
+            index,
+            {
+                "schema_version": 1,
+                "kind": "processforge.learning_queue",
+                "candidates": [],
+            },
+        )
     return root
 
 
 def queue_candidate(workplace: Path, source: Path, *, status: str = "queued") -> Path:
     root = ensure_learning_layout(workplace)
     data = read_yaml_file(source)
-    failures = [item.message for item in _knowledge_candidate_validation_service.validate(data) if item.level == "FAIL"]
+    failures = [
+        item.message
+        for item in _knowledge_candidate_validation_service.validate(data)
+        if item.level == "FAIL"
+    ]
     if failures:
         raise SystemExit("FAIL: invalid knowledge candidate: " + "; ".join(failures))
     candidate_id = _knowledge_candidate_targeting_policy.id_from_data(data, source.stem)
@@ -7756,18 +9839,40 @@ def queue_candidate(workplace: Path, source: Path, *, status: str = "queued") ->
     target = root / "inbox" / f"{candidate_id}.yaml"
     _core_common_yaml_io.write_yaml_file(target, data)
     index_path = root / "index.yaml"
-    index = read_yaml_file(index_path) if index_path.is_file() else {"schema_version": 1, "kind": "processforge.learning_queue", "candidates": []}
-    candidates = [item for item in as_list(index.get("candidates")) if isinstance(item, dict) and item.get("id") != candidate_id]
+    index = (
+        read_yaml_file(index_path)
+        if index_path.is_file()
+        else {
+            "schema_version": 1,
+            "kind": "processforge.learning_queue",
+            "candidates": [],
+        }
+    )
+    candidates = [
+        item
+        for item in as_list(index.get("candidates"))
+        if isinstance(item, dict) and item.get("id") != candidate_id
+    ]
     candidates.append(
         {
             "id": candidate_id,
             "target": _knowledge_candidate_targeting_policy.target(data),
             "target_id": _knowledge_candidate_targeting_policy.target_id(data),
             "target_type": _knowledge_candidate_targeting_policy.target_type(data),
-            "routing": data.get("routing") if isinstance(data.get("routing"), dict) else {},
-            "applicability_scope": str((data.get("applicability") or {}).get("scope") or "") if isinstance(data.get("applicability"), dict) else "",
+            "routing": data.get("routing")
+            if isinstance(data.get("routing"), dict)
+            else {},
+            "applicability_scope": str(
+                (data.get("applicability") or {}).get("scope") or ""
+            )
+            if isinstance(data.get("applicability"), dict)
+            else "",
             "category": data.get("category", "generic"),
-            "sensitivity": (data.get("privacy") or {}).get("sensitivity", data.get("sensitivity", "internal")) if isinstance(data.get("privacy"), dict) else data.get("sensitivity", "internal"),
+            "sensitivity": (data.get("privacy") or {}).get(
+                "sensitivity", data.get("sensitivity", "internal")
+            )
+            if isinstance(data.get("privacy"), dict)
+            else data.get("sensitivity", "internal"),
             "status": status,
             "path": f"inbox/{candidate_id}.yaml",
             "queued_at": _core_common_clock.now_utc(),
@@ -7786,7 +9891,11 @@ def command_evolve_candidate_sanitize(args: argparse.Namespace) -> int:
     sanitized_data = _evolve_privacy_policy.value(data)
     if not isinstance(sanitized_data, dict):
         sanitized_data = data
-    privacy = sanitized_data.get("privacy") if isinstance(sanitized_data.get("privacy"), dict) else {}
+    privacy = (
+        sanitized_data.get("privacy")
+        if isinstance(sanitized_data.get("privacy"), dict)
+        else {}
+    )
     privacy["sanitized"] = True
     privacy["sanitized_at"] = _core_common_clock.now_utc()
     sanitized_data["privacy"] = privacy
@@ -7812,7 +9921,9 @@ def command_evolve_candidate_create(args: argparse.Namespace) -> int:
     if not source.is_absolute():
         source = Path(args.project_root).expanduser().resolve() / source
     target = queue_candidate(workplace, source)
-    print(f"QUEUED: {rel(target, _project_coordination_state.normalize_workplace_path(workplace))}")
+    print(
+        f"QUEUED: {rel(target, _project_coordination_state.normalize_workplace_path(workplace))}"
+    )
     return 0
 
 
@@ -7821,7 +9932,9 @@ def command_evolve_candidate_list(args: argparse.Namespace) -> int:
     index = read_yaml_file(root / "index.yaml")
     for item in as_list(index.get("candidates")):
         if isinstance(item, dict):
-            print(f"{item.get('id')}\\t{item.get('target')}\\t{item.get('category')}\\t{item.get('status')}")
+            print(
+                f"{item.get('id')}\\t{item.get('target')}\\t{item.get('category')}\\t{item.get('status')}"
+            )
     return 0
 
 
@@ -7832,11 +9945,18 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
     selected: list[tuple[Path, dict[str, Any]]] = []
     for path in sorted((root / "inbox").glob("*.yaml")):
         data = read_yaml_file(path)
-        if not _knowledge_candidate_targeting_policy.destination_matches(data, target_package):
+        if not _knowledge_candidate_targeting_policy.destination_matches(
+            data, target_package
+        ):
             continue
         findings = _evolve_privacy_policy.findings(dump_yaml(data))
         if findings:
-            raise SystemExit("FAIL: candidate export blocked by sanitizer findings in " + path.name + ": " + ", ".join(findings))
+            raise SystemExit(
+                "FAIL: candidate export blocked by sanitizer findings in "
+                + path.name
+                + ": "
+                + ", ".join(findings)
+            )
         selected.append((path, data))
     if not selected:
         raise SystemExit("FAIL: no exportable candidates for target " + target_package)
@@ -7844,7 +9964,9 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
     if not output.is_absolute():
         output = root / "bundles" / output
     output.parent.mkdir(parents=True, exist_ok=True)
-    bundle_id = safe_id(output.stem or f"learning-export-{int(time.time())}", "learning-export")
+    bundle_id = safe_id(
+        output.stem or f"learning-export-{int(time.time())}", "learning-export"
+    )
     manifest = {
         "schema_version": 1,
         "kind": "processforge.learning_export",
@@ -7852,25 +9974,41 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
         "target": target_package,
         "exported_at": _core_common_clock.now_utc(),
         "candidate_count": len(selected),
-        "candidates": [_knowledge_candidate_targeting_policy.id_from_data(data, path.stem) for path, data in selected],
+        "candidates": [
+            _knowledge_candidate_targeting_policy.id_from_data(data, path.stem)
+            for path, data in selected
+        ],
     }
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("manifest.yaml", ensure_trailing_newline(dump_yaml(manifest)))
-        archive.writestr("evidence/evidence-digest.md", "# Evidence Digest\n\n- Sanitized candidate summaries only.\n")
+        archive.writestr(
+            "evidence/evidence-digest.md",
+            "# Evidence Digest\n\n- Sanitized candidate summaries only.\n",
+        )
         for path, data in selected:
             data = dict(data)
             state = data.get("status") if isinstance(data.get("status"), dict) else {}
             state["local"] = "exported"
             state.setdefault("hub", None)
             data["status"] = state
-            archive.writestr(f"candidates/{_knowledge_candidate_targeting_policy.id_from_data(data, path.stem)}.yaml", ensure_trailing_newline(dump_yaml(data)))
+            archive.writestr(
+                f"candidates/{_knowledge_candidate_targeting_policy.id_from_data(data, path.stem)}.yaml",
+                ensure_trailing_newline(dump_yaml(data)),
+            )
     bundle_copy = root / "bundles" / output.name
     if output.resolve() != bundle_copy.resolve():
         shutil.copyfile(output, bundle_copy)
     from processforge_core.history.store import History
 
     History(root.parent, "workplace").append(
-        "learning", "", {"bundle": output.name, "target": target_package, "exported_at": manifest["exported_at"], "count": len(selected)}
+        "learning",
+        "",
+        {
+            "bundle": output.name,
+            "target": target_package,
+            "exported_at": manifest["exported_at"],
+            "count": len(selected),
+        },
     )
     print(f"EXPORTED: {output}")
     return 0
@@ -7885,7 +10023,9 @@ def command_evolve_run(args: argparse.Namespace) -> int:
     checks = _process_evolution_policy.validate_block(process_id, evolve, hard=True)
     failures = [item.message for item in checks if item.level == "FAIL"]
     if failures:
-        raise SystemExit("FAIL: process evolve declaration invalid: " + "; ".join(failures))
+        raise SystemExit(
+            "FAIL: process evolve declaration invalid: " + "; ".join(failures)
+        )
     root = evolve_artifact_root(project_root)
     (root / "knowledge-candidates").mkdir(parents=True, exist_ok=True)
     (root / "instruction-update-proposals").mkdir(parents=True, exist_ok=True)
@@ -7893,7 +10033,9 @@ def command_evolve_run(args: argparse.Namespace) -> int:
     report = {
         "schema_version": 1,
         "kind": "processforge.evolution_report",
-        "id": safe_id(f"evolution-{getattr(args, 'run', '') or 'run'}", "evolution-report"),
+        "id": safe_id(
+            f"evolution-{getattr(args, 'run', '') or 'run'}", "evolution-report"
+        ),
         "process_id": process_id,
         "run_id": str(getattr(args, "run", "") or ""),
         "generated_at": _core_common_clock.now_utc(),
@@ -7905,7 +10047,11 @@ def command_evolve_run(args: argparse.Namespace) -> int:
         source = Path(candidate).expanduser()
         if not source.is_absolute():
             source = project_root / source
-        report["candidates"].append(_knowledge_candidate_targeting_policy.id_from_data(read_yaml_file(source), source.stem))
+        report["candidates"].append(
+            _knowledge_candidate_targeting_policy.id_from_data(
+                read_yaml_file(source), source.stem
+            )
+        )
         if getattr(args, "workplace", None):
             queue_candidate(Path(args.workplace).expanduser().resolve(), source)
     _core_common_yaml_io.write_yaml_file(root / "evolution-report.yaml", report)
@@ -7932,16 +10078,34 @@ def ensure_hub_layout(hub: Path) -> Path:
     for subdir in ["inbox/imports", "candidates", "packages", "updates"]:
         (hub / subdir).mkdir(parents=True, exist_ok=True)
     if not (hub / "hub.yaml").is_file():
-        _core_common_yaml_io.write_yaml_file(hub / "hub.yaml", {"schema_version": 1, "kind": "processforge.knowledge_hub", "created_at": _core_common_clock.now_utc()})
+        _core_common_yaml_io.write_yaml_file(
+            hub / "hub.yaml",
+            {
+                "schema_version": 1,
+                "kind": "processforge.knowledge_hub",
+                "created_at": _core_common_clock.now_utc(),
+            },
+        )
     if not (hub / "candidates" / "index.yaml").is_file():
-        _core_common_yaml_io.write_yaml_file(hub / "candidates" / "index.yaml", {"schema_version": 1, "kind": "processforge.hub_candidate_index", "candidates": []})
+        _core_common_yaml_io.write_yaml_file(
+            hub / "candidates" / "index.yaml",
+            {
+                "schema_version": 1,
+                "kind": "processforge.hub_candidate_index",
+                "candidates": [],
+            },
+        )
     return hub
 
 
 def command_knowledge_hub_init(args: argparse.Namespace) -> int:
     hub = Path(args.hub).expanduser().resolve()
     if not getattr(args, "apply", False):
-        print_plan("knowledge-hub-init dry run", [hub / "hub.yaml", hub / "candidates" / "index.yaml"], hub.parent)
+        print_plan(
+            "knowledge-hub-init dry run",
+            [hub / "hub.yaml", hub / "candidates" / "index.yaml"],
+            hub.parent,
+        )
         return 0
     ensure_hub_layout(hub)
     print(f"WROTE: {hub / 'hub.yaml'}")
@@ -7968,10 +10132,16 @@ def command_knowledge_hub_import(args: argparse.Namespace) -> int:
     rows = [item for item in as_list(index.get("candidates")) if isinstance(item, dict)]
     for candidate in sorted((import_root / "candidates").glob("*.yaml")):
         data = read_yaml_file(candidate)
-        failures = [item.message for item in _knowledge_candidate_validation_service.validate(data) if item.level == "FAIL"]
+        failures = [
+            item.message
+            for item in _knowledge_candidate_validation_service.validate(data)
+            if item.level == "FAIL"
+        ]
         if failures:
             raise SystemExit("FAIL: imported candidate invalid: " + "; ".join(failures))
-        candidate_id = _knowledge_candidate_targeting_policy.id_from_data(data, candidate.stem)
+        candidate_id = _knowledge_candidate_targeting_policy.id_from_data(
+            data, candidate.stem
+        )
         shutil.copyfile(candidate, hub / "candidates" / f"{candidate_id}.yaml")
         rows = [item for item in rows if item.get("id") != candidate_id]
         rows.append(
@@ -7980,9 +10150,17 @@ def command_knowledge_hub_import(args: argparse.Namespace) -> int:
                 "target": _knowledge_candidate_targeting_policy.target(data),
                 "target_id": _knowledge_candidate_targeting_policy.target_id(data),
                 "target_type": _knowledge_candidate_targeting_policy.target_type(data),
-                "routing": data.get("routing") if isinstance(data.get("routing"), dict) else {},
-                "applicability_scope": str((data.get("applicability") or {}).get("scope") or "") if isinstance(data.get("applicability"), dict) else "",
-                "generalization": data.get("generalization") if isinstance(data.get("generalization"), dict) else {},
+                "routing": data.get("routing")
+                if isinstance(data.get("routing"), dict)
+                else {},
+                "applicability_scope": str(
+                    (data.get("applicability") or {}).get("scope") or ""
+                )
+                if isinstance(data.get("applicability"), dict)
+                else "",
+                "generalization": data.get("generalization")
+                if isinstance(data.get("generalization"), dict)
+                else {},
                 "category": data.get("category", "generic"),
                 "status": "imported",
                 "path": f"candidates/{candidate_id}.yaml",
@@ -7995,7 +10173,9 @@ def command_knowledge_hub_import(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_package_build_from_candidates(args: argparse.Namespace) -> int:
-    package_id = _resource_identity_policy.validate_resource_id(str(args.package), "knowledge package")
+    package_id = _resource_identity_policy.validate_resource_id(
+        str(args.package), "knowledge package"
+    )
     hub = ensure_hub_layout(Path(args.hub).expanduser().resolve())
     version = str(args.version)
     package_root = _resource_identity_policy.contained_resource_path(
@@ -8003,14 +10183,24 @@ def command_knowledge_package_build_from_candidates(args: argparse.Namespace) ->
         hub / "packages" / package_id,
         "knowledge package",
     )
-    candidates = [read_yaml_file(path) for path in sorted((hub / "candidates").glob("*.yaml"))]
-    candidates = [item for item in candidates if _knowledge_candidate_targeting_policy.destination_matches(item, package_id)]
+    candidates = [
+        read_yaml_file(path) for path in sorted((hub / "candidates").glob("*.yaml"))
+    ]
+    candidates = [
+        item
+        for item in candidates
+        if _knowledge_candidate_targeting_policy.destination_matches(item, package_id)
+    ]
     if not candidates:
         raise SystemExit("FAIL: no candidates available for package " + package_id)
     if not getattr(args, "apply", False):
         print_plan(
             "knowledge-package-build-from-candidates dry run",
-            [package_root / "resources" / "candidate-notes.md", package_root / "resources" / "incoming-learnings.md", package_root / "changelog.md"],
+            [
+                package_root / "resources" / "candidate-notes.md",
+                package_root / "resources" / "incoming-learnings.md",
+                package_root / "changelog.md",
+            ],
             hub,
         )
         return 0
@@ -8028,43 +10218,102 @@ def command_knowledge_package_build_from_candidates(args: argparse.Namespace) ->
         f"knowledge package {package_id}",
     )
     (package_root / "resources").mkdir(parents=True, exist_ok=True)
-    curated_candidates = [item for item in candidates if _knowledge_candidate_targeting_policy.ready_for_curated_package(item)]
-    incoming_candidates = [item for item in candidates if not _knowledge_candidate_targeting_policy.ready_for_curated_package(item)]
+    curated_candidates = [
+        item
+        for item in candidates
+        if _knowledge_candidate_targeting_policy.ready_for_curated_package(item)
+    ]
+    incoming_candidates = [
+        item
+        for item in candidates
+        if not _knowledge_candidate_targeting_policy.ready_for_curated_package(item)
+    ]
     grouped: dict[str, list[dict[str, Any]]] = {}
     for item in curated_candidates:
         grouped.setdefault(str(item.get("category") or "generic"), []).append(item)
-    notes = ["# Candidate Notes", "", "Reviewed candidates staged for package curation.", ""]
+    notes = [
+        "# Candidate Notes",
+        "",
+        "Reviewed candidates staged for package curation.",
+        "",
+    ]
     if grouped:
         for category in sorted(grouped):
             notes.extend([f"## {category}", ""])
             for item in grouped[category]:
-                notes.append(f"- `{_knowledge_candidate_targeting_policy.id_from_data(item)}`: {item.get('summary', '')}")
+                notes.append(
+                    f"- `{_knowledge_candidate_targeting_policy.id_from_data(item)}`: {item.get('summary', '')}"
+                )
             notes.append("")
     else:
-        notes.extend(["No curated candidates were approved for this package build.", ""])
-    resources = [{"id": "candidate-notes", "path": "resources/candidate-notes.md", "type": "markdown"}]
+        notes.extend(
+            ["No curated candidates were approved for this package build.", ""]
+        )
+    resources = [
+        {
+            "id": "candidate-notes",
+            "path": "resources/candidate-notes.md",
+            "type": "markdown",
+        }
+    ]
     if incoming_candidates:
-        incoming = ["# Incoming Learnings", "", "## Unreviewed parent-platform candidates", ""]
+        incoming = [
+            "# Incoming Learnings",
+            "",
+            "## Unreviewed parent-platform candidates",
+            "",
+        ]
         for item in incoming_candidates:
-            promotion = item.get("promotion") if isinstance(item.get("promotion"), dict) else {}
-            incoming.append(f"- `{_knowledge_candidate_targeting_policy.id_from_data(item)}`: {item.get('summary', '')} (promotion: {promotion.get('status', 'not_requested')})")
+            promotion = (
+                item.get("promotion") if isinstance(item.get("promotion"), dict) else {}
+            )
+            incoming.append(
+                f"- `{_knowledge_candidate_targeting_policy.id_from_data(item)}`: {item.get('summary', '')} (promotion: {promotion.get('status', 'not_requested')})"
+            )
         notes.append("")
-        (package_root / "resources" / "incoming-learnings.md").write_text("\n".join(incoming), encoding="utf-8")
-        resources.append({"id": "incoming-learnings", "path": "resources/incoming-learnings.md", "type": "markdown"})
-    (package_root / "resources" / "candidate-notes.md").write_text("\n".join(notes), encoding="utf-8")
-    _core_common_yaml_io.write_yaml_file(package_root / "resources" / "index.yaml", {"schema_version": 1, "resources": resources})
-    _core_common_yaml_io.write_yaml_file(package_root / "package.yaml", package_manifest)
-    changelog_items = ["- Added reviewed learning candidates to `resources/candidate-notes.md`."]
+        (package_root / "resources" / "incoming-learnings.md").write_text(
+            "\n".join(incoming), encoding="utf-8"
+        )
+        resources.append(
+            {
+                "id": "incoming-learnings",
+                "path": "resources/incoming-learnings.md",
+                "type": "markdown",
+            }
+        )
+    (package_root / "resources" / "candidate-notes.md").write_text(
+        "\n".join(notes), encoding="utf-8"
+    )
+    _core_common_yaml_io.write_yaml_file(
+        package_root / "resources" / "index.yaml",
+        {"schema_version": 1, "resources": resources},
+    )
+    _core_common_yaml_io.write_yaml_file(
+        package_root / "package.yaml", package_manifest
+    )
+    changelog_items = [
+        "- Added reviewed learning candidates to `resources/candidate-notes.md`."
+    ]
     if incoming_candidates:
-        changelog_items.append("- Staged unreviewed parent-platform candidates in `resources/incoming-learnings.md`.")
-    (package_root / "changelog.md").write_text(f"# Changelog\n\n## {version}\n\n" + "\n".join(changelog_items) + "\n", encoding="utf-8")
-    (package_root / f"release-plan-{version}.md").write_text(f"# Release Plan {version}\n\n- Build package from imported candidates.\n- Publish through local update manifest.\n", encoding="utf-8")
+        changelog_items.append(
+            "- Staged unreviewed parent-platform candidates in `resources/incoming-learnings.md`."
+        )
+    (package_root / "changelog.md").write_text(
+        f"# Changelog\n\n## {version}\n\n" + "\n".join(changelog_items) + "\n",
+        encoding="utf-8",
+    )
+    (package_root / f"release-plan-{version}.md").write_text(
+        f"# Release Plan {version}\n\n- Build package from imported candidates.\n- Publish through local update manifest.\n",
+        encoding="utf-8",
+    )
     print(f"BUILT: {package_root}")
     return 0
 
 
 def command_knowledge_package_release(args: argparse.Namespace) -> int:
-    package_id = _resource_identity_policy.validate_resource_id(str(args.package), "knowledge package")
+    package_id = _resource_identity_policy.validate_resource_id(
+        str(args.package), "knowledge package"
+    )
     hub = ensure_hub_layout(Path(args.hub).expanduser().resolve())
     version = str(args.version)
     package_root = _resource_identity_policy.contained_resource_path(
@@ -8076,7 +10325,9 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
         raise SystemExit("FAIL: package not built: " + package_id)
     package_manifest_path = package_root / "package.yaml"
     if not package_manifest_path.is_file():
-        raise SystemExit("FAIL: package manifest missing: " + str(package_manifest_path))
+        raise SystemExit(
+            "FAIL: package manifest missing: " + str(package_manifest_path)
+        )
     package = read_yaml_file(package_manifest_path)
     _update_schema_checks.require(
         package,
@@ -8093,7 +10344,10 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(package_root.rglob("*")):
-            if path.is_file() and "releases" not in path.relative_to(package_root).parts:
+            if (
+                path.is_file()
+                and "releases" not in path.relative_to(package_root).parts
+            ):
                 archive.write(path, path.relative_to(package_root).as_posix())
     digest = sha256_file(output)
     manifest = {
@@ -8109,7 +10363,8 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
                         "released_at": _core_common_clock.now_utc(),
                         "download_url": "file:///" + output.as_posix(),
                         "sha256": digest,
-                        "changelog_url": "file:///" + (package_root / "changelog.md").as_posix(),
+                        "changelog_url": "file:///"
+                        + (package_root / "changelog.md").as_posix(),
                         "breaking": False,
                         "migration_required": False,
                         "update_policy": {"install_path": f"packages/{package_id}"},
@@ -8119,10 +10374,23 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
         },
     }
     update_manifest = hub / "updates" / f"{package_id}.update.json"
-    update_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    update_manifest.write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     _core_common_yaml_io.write_yaml_file(
         hub / "updates" / "processforge-update-index.yaml",
-        {"schema_version": 1, "updates": [{"id": package_id, "manifest": rel(update_manifest, hub), "version": version, "artifact": rel(output, hub)}]},
+        {
+            "schema_version": 1,
+            "updates": [
+                {
+                    "id": package_id,
+                    "manifest": rel(update_manifest, hub),
+                    "version": version,
+                    "artifact": rel(output, hub),
+                }
+            ],
+        },
     )
     package["version"] = version
     package["update_sites"] = [
@@ -8133,8 +10401,18 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
             "changelog_url": "file:///" + (package_root / "changelog.md").as_posix(),
             "channel": "stable",
             "priority": 10,
-            "trust": {"require_https": False, "require_sha256": True, "allow_unsigned": True, "signature_required": False},
-            "policy": {"allow_stage": True, "allow_apply": True, "backup_before_apply": True, "install_path": f"packages/{package_id}"},
+            "trust": {
+                "require_https": False,
+                "require_sha256": True,
+                "allow_unsigned": True,
+                "signature_required": False,
+            },
+            "policy": {
+                "allow_stage": True,
+                "allow_apply": True,
+                "backup_before_apply": True,
+                "install_path": f"packages/{package_id}",
+            },
         }
     ]
     _update_schema_checks.require(
@@ -8149,7 +10427,13 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
 
 
 def process_backfill_root(project_root: Path, process_id: str) -> Path:
-    return locate_flow_root(project_root) / "authoring" / "backfill" / "processes" / safe_id(process_id, "process")
+    return (
+        locate_flow_root(project_root)
+        / "authoring"
+        / "backfill"
+        / "processes"
+        / safe_id(process_id, "process")
+    )
 
 
 def process_backfill_paths(project_root: Path, process_id: str) -> dict[str, Path]:
@@ -8170,7 +10454,9 @@ def command_process_authoring_import(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     if args.process_file:
         process_path = Path(args.process_file).expanduser()
-        process_path = process_path if process_path.is_absolute() else project_root / process_path
+        process_path = (
+            process_path if process_path.is_absolute() else project_root / process_path
+        )
         if not process_path.is_file():
             raise SystemExit(f"FAIL: process file not found: {process_path}")
     elif args.process:
@@ -8183,26 +10469,63 @@ def command_process_authoring_import(args: argparse.Namespace) -> int:
     draft = _process_authoring_definition_builder.build(answers)
     unsupported = _process_semantic_policy.unsupported_fields(process)
     paths = process_backfill_paths(project_root, process_id)
-    planned = [paths["answers"], paths["draft"], paths["source"], paths["semantic_map"], paths["unsupported"], paths["import_report"]]
+    planned = [
+        paths["answers"],
+        paths["draft"],
+        paths["source"],
+        paths["semantic_map"],
+        paths["unsupported"],
+        paths["import_report"],
+    ]
     if getattr(args, "dry_run", False):
         print_plan("process-authoring-import dry run", planned, project_root)
         return 0
     _core_common_yaml_io.write_yaml_file(paths["answers"], answers)
     _core_common_yaml_io.write_yaml_file(paths["draft"], draft)
     _core_common_yaml_io.write_yaml_file(paths["source"], process)
-    _core_common_yaml_io.write_yaml_file(paths["semantic_map"], _process_semantic_policy.map(process, process_path, project_root, unsupported))
-    _core_common_yaml_io.write_yaml_file(paths["unsupported"], {"schema_version": 1, "unsupported": unsupported})
-    paths["import_report"].write_text(_process_parity_renderer.import_report(process, process_path, paths, project_root, unsupported), encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "authoring_parity.started", process_id=process_id, subject=process_id, payload={"command": "process-authoring-import", "source": rel(process_path, project_root)}, correlation_id=f"authoring-parity-{process_id}")
+    _core_common_yaml_io.write_yaml_file(
+        paths["semantic_map"],
+        _process_semantic_policy.map(process, process_path, project_root, unsupported),
+    )
+    _core_common_yaml_io.write_yaml_file(
+        paths["unsupported"], {"schema_version": 1, "unsupported": unsupported}
+    )
+    paths["import_report"].write_text(
+        _process_parity_renderer.import_report(
+            process, process_path, paths, project_root, unsupported
+        ),
+        encoding="utf-8",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "authoring_parity.started",
+        process_id=process_id,
+        subject=process_id,
+        payload={
+            "command": "process-authoring-import",
+            "source": rel(process_path, project_root),
+        },
+        correlation_id=f"authoring-parity-{process_id}",
+    )
     if unsupported:
-        _process_event_recorder.emit_process_event(project_root, "authoring_parity.warning", process_id=process_id, subject=process_id, severity="warn", payload={"unsupported": unsupported}, correlation_id=f"authoring-parity-{process_id}")
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "authoring_parity.warning",
+            process_id=process_id,
+            subject=process_id,
+            severity="warn",
+            payload={"unsupported": unsupported},
+            correlation_id=f"authoring-parity-{process_id}",
+        )
     print(f"WROTE: {rel(paths['answers'], project_root)}")
     print(f"WROTE: {rel(paths['draft'], project_root)}")
     print(f"WROTE: {rel(paths['semantic_map'], project_root)}")
     return 0
 
 
-def run_process_parity_check(project_root: Path, process_path: Path, candidate_path: Path | None = None) -> tuple[str, Path, Path, list[dict[str, str]]]:
+def run_process_parity_check(
+    project_root: Path, process_path: Path, candidate_path: Path | None = None
+) -> tuple[str, Path, Path, list[dict[str, str]]]:
     source = read_yaml_file(process_path)
     process_id = safe_id(str(source.get("id") or process_path.stem), "process")
     paths = process_backfill_paths(project_root, process_id)
@@ -8212,48 +10535,137 @@ def run_process_parity_check(project_root: Path, process_path: Path, candidate_p
         or read_yaml_file(paths["source"]) != source
     )
     if candidate_path is None and stale_generated_candidate:
-        args = argparse.Namespace(project_root=str(project_root), process=process_id, process_file=str(process_path), dry_run=False)
+        args = argparse.Namespace(
+            project_root=str(project_root),
+            process=process_id,
+            process_file=str(process_path),
+            dry_run=False,
+        )
         command_process_authoring_import(args)
-    candidate = read_yaml_file(candidate_path) if candidate_path else read_yaml_file(paths["draft"])
+    candidate = (
+        read_yaml_file(candidate_path)
+        if candidate_path
+        else read_yaml_file(paths["draft"])
+    )
     unsupported = _process_semantic_policy.unsupported_fields(source)
     status, diffs = _process_semantic_policy.compare(source, candidate)
     answers = read_yaml_file(paths["answers"]) if paths["answers"].is_file() else {}
     logic_checks = _process_authoring_validation_service.logic(candidate, answers)
     source_logic_checks = _process_authoring_validation_service.logic(source, answers)
-    source_failures = {item.message for item in source_logic_checks if item.level == "FAIL"}
+    source_failures = {
+        item.message for item in source_logic_checks if item.level == "FAIL"
+    }
     candidate_failures = {item.message for item in logic_checks if item.level == "FAIL"}
     introduced_failures = sorted(candidate_failures - source_failures)
     inherited_failures = sorted(candidate_failures & source_failures)
     if introduced_failures:
         status = "FAIL"
-        diffs.append({"level": "FAIL", "area": "logic_review", "message": "candidate logic review failed: " + "; ".join(introduced_failures)})
+        diffs.append(
+            {
+                "level": "FAIL",
+                "area": "logic_review",
+                "message": "candidate logic review failed: "
+                + "; ".join(introduced_failures),
+            }
+        )
     elif inherited_failures and status == "PASS":
         status = "WARN"
-        diffs.append({"level": "WARN", "area": "logic_review", "message": "source definition already has logic review findings: " + "; ".join(inherited_failures)})
+        diffs.append(
+            {
+                "level": "WARN",
+                "area": "logic_review",
+                "message": "source definition already has logic review findings: "
+                + "; ".join(inherited_failures),
+            }
+        )
     if unsupported and status == "PASS":
         status = "WARN"
-    review = locate_flow_root(project_root) / "reviews" / "parity" / "processes" / f"{process_id}-parity.md"
-    diff_path = locate_flow_root(project_root) / "artifacts" / "parity" / "processes" / f"{process_id}-semantic-diff.yaml"
+    review = (
+        locate_flow_root(project_root)
+        / "reviews"
+        / "parity"
+        / "processes"
+        / f"{process_id}-parity.md"
+    )
+    diff_path = (
+        locate_flow_root(project_root)
+        / "artifacts"
+        / "parity"
+        / "processes"
+        / f"{process_id}-semantic-diff.yaml"
+    )
     review.parent.mkdir(parents=True, exist_ok=True)
     diff_path.parent.mkdir(parents=True, exist_ok=True)
-    review.write_text(_process_parity_renderer.parity_report(process_id, process_path, project_root, status, diffs, unsupported, logic_checks), encoding="utf-8")
-    _core_common_yaml_io.write_yaml_file(diff_path, {"schema_version": 1, "process_id": process_id, "result": status, "diffs": diffs, "unsupported": unsupported})
-    _process_event_recorder.emit_process_event(project_root, "authoring_parity.process.checked", process_id=process_id, subject=process_id, severity="error" if status == "FAIL" else ("warn" if status == "WARN" else "info"), payload={"result": status, "review": rel(review, project_root), "semantic_diff": rel(diff_path, project_root)}, correlation_id=f"authoring-parity-{process_id}")
+    review.write_text(
+        _process_parity_renderer.parity_report(
+            process_id,
+            process_path,
+            project_root,
+            status,
+            diffs,
+            unsupported,
+            logic_checks,
+        ),
+        encoding="utf-8",
+    )
+    _core_common_yaml_io.write_yaml_file(
+        diff_path,
+        {
+            "schema_version": 1,
+            "process_id": process_id,
+            "result": status,
+            "diffs": diffs,
+            "unsupported": unsupported,
+        },
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "authoring_parity.process.checked",
+        process_id=process_id,
+        subject=process_id,
+        severity="error"
+        if status == "FAIL"
+        else ("warn" if status == "WARN" else "info"),
+        payload={
+            "result": status,
+            "review": rel(review, project_root),
+            "semantic_diff": rel(diff_path, project_root),
+        },
+        correlation_id=f"authoring-parity-{process_id}",
+    )
     if status == "FAIL":
-        _process_event_recorder.emit_process_event(project_root, "authoring_parity.failed", process_id=process_id, subject=process_id, severity="error", payload={"diffs": diffs}, correlation_id=f"authoring-parity-{process_id}")
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "authoring_parity.failed",
+            process_id=process_id,
+            subject=process_id,
+            severity="error",
+            payload={"diffs": diffs},
+            correlation_id=f"authoring-parity-{process_id}",
+        )
     return status, review, diff_path, diffs
 
 
 def command_process_parity_check(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    process_path = Path(args.process_file).expanduser() if getattr(args, "process_file", None) else process_definition_path(project_root, args.process)
+    process_path = (
+        Path(args.process_file).expanduser()
+        if getattr(args, "process_file", None)
+        else process_definition_path(project_root, args.process)
+    )
     if not process_path.is_absolute():
         process_path = project_root / process_path
-    candidate_path = Path(args.candidate_file).expanduser() if getattr(args, "candidate_file", None) else None
+    candidate_path = (
+        Path(args.candidate_file).expanduser()
+        if getattr(args, "candidate_file", None)
+        else None
+    )
     if candidate_path and not candidate_path.is_absolute():
         candidate_path = project_root / candidate_path
-    status, review, diff_path, _diffs = run_process_parity_check(project_root, process_path, candidate_path)
+    status, review, diff_path, _diffs = run_process_parity_check(
+        project_root, process_path, candidate_path
+    )
     print(f"{status}: {rel(review, project_root)}")
     print(f"DIFF: {rel(diff_path, project_root)}")
     return 1 if status == "FAIL" else 0
@@ -8278,35 +10690,85 @@ def command_process_parity_check_all(args: argparse.Namespace) -> int:
     warned = False
     for process_id, path, _data in iter_process_definitions(project_root):
         status, review, diff_path, _diffs = run_process_parity_check(project_root, path)
-        rows.append({"process_id": process_id, "result": status, "source": rel(path, project_root), "review": rel(review, project_root), "semantic_diff": rel(diff_path, project_root)})
+        rows.append(
+            {
+                "process_id": process_id,
+                "result": status,
+                "source": rel(path, project_root),
+                "review": rel(review, project_root),
+                "semantic_diff": rel(diff_path, project_root),
+            }
+        )
         failed = failed or status == "FAIL"
         warned = warned or status == "WARN"
         print(f"{status}: {process_id}")
-    summary = locate_flow_root(project_root) / "artifacts" / "parity" / "processes" / "summary.yaml"
-    index = locate_flow_root(project_root) / "reviews" / "parity" / "processes" / "index.md"
+    summary = (
+        locate_flow_root(project_root)
+        / "artifacts"
+        / "parity"
+        / "processes"
+        / "summary.yaml"
+    )
+    index = (
+        locate_flow_root(project_root) / "reviews" / "parity" / "processes" / "index.md"
+    )
     result = "FAIL" if failed else ("WARN" if warned else "PASS")
-    counts = {status: sum(1 for item in rows if item.get("result") == status) for status in ["PASS", "WARN", "SKIP", "FAIL"]}
+    counts = {
+        status: sum(1 for item in rows if item.get("result") == status)
+        for status in ["PASS", "WARN", "SKIP", "FAIL"]
+    }
     _core_common_yaml_io.write_yaml_file(
         summary,
         {
             "schema_version": 1,
             "result": result,
             "counts": counts,
-            "checked": ["process semantic parity", "authoring backfill candidate", "process logic review"],
+            "checked": [
+                "process semantic parity",
+                "authoring backfill candidate",
+                "process logic review",
+            ],
             "skipped": ["byte-for-byte YAML formatting", "YAML key order"],
             "processes": rows,
         },
     )
     index.parent.mkdir(parents=True, exist_ok=True)
-    index.write_text(_process_parity_renderer.index(rows, "Process Authoring Parity"), encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "authoring_parity.completed" if not failed else "authoring_parity.failed", severity="error" if failed else ("warn" if warned else "info"), subject="process-parity-check-all", payload={"summary": rel(summary, project_root), "index": rel(index, project_root), "result": "FAIL" if failed else ("WARN" if warned else "PASS")}, correlation_id="authoring-parity-all")
+    index.write_text(
+        _process_parity_renderer.index(rows, "Process Authoring Parity"),
+        encoding="utf-8",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "authoring_parity.completed" if not failed else "authoring_parity.failed",
+        severity="error" if failed else ("warn" if warned else "info"),
+        subject="process-parity-check-all",
+        payload={
+            "summary": rel(summary, project_root),
+            "index": rel(index, project_root),
+            "result": "FAIL" if failed else ("WARN" if warned else "PASS"),
+        },
+        correlation_id="authoring-parity-all",
+    )
     print(f"SUMMARY: {rel(summary, project_root)}")
     print(f"INDEX: {rel(index, project_root)}")
     return 1 if failed else 0
 
 
-def resource_parity_report(project_root: Path, kind: str, resource_id: str, status: str, notes: list[str], source: str = "") -> Path:
-    report = locate_flow_root(project_root) / "reviews" / "parity" / "resources" / f"{safe_id(kind + '-' + resource_id, 'resource')}.md"
+def resource_parity_report(
+    project_root: Path,
+    kind: str,
+    resource_id: str,
+    status: str,
+    notes: list[str],
+    source: str = "",
+) -> Path:
+    report = (
+        locate_flow_root(project_root)
+        / "reviews"
+        / "parity"
+        / "resources"
+        / f"{safe_id(kind + '-' + resource_id, 'resource')}.md"
+    )
     report.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         f"# {title_from_id(kind)} Parity: {resource_id}",
@@ -8321,79 +10783,166 @@ def resource_parity_report(project_root: Path, kind: str, resource_id: str, stat
         "",
     ]
     if status in {"WARN", "SKIP"}:
-        lines.append("- Full authoring round-trip for this resource type is not implemented in this MVP.")
+        lines.append(
+            "- Full authoring round-trip for this resource type is not implemented in this MVP."
+        )
     else:
         lines.append("- None.")
     lines.extend(["", "## Notes", ""])
     lines.extend(f"- {item}" for item in notes)
     lines.extend(["", "## Deferred Parity Coverage", ""])
     if status == "WARN":
-        lines.append("- Replace shallow resource parity with a full authoring round-trip check.")
+        lines.append(
+            "- Replace shallow resource parity with a full authoring round-trip check."
+        )
     else:
         lines.append("- None.")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "authoring_parity.resource.checked", subject=f"{kind}/{resource_id}", severity="warn" if status in {"WARN", "SKIP"} else ("error" if status == "FAIL" else "info"), payload={"kind": kind, "id": resource_id, "result": status, "review": rel(report, project_root)}, correlation_id=f"authoring-parity-{safe_id(kind + '-' + resource_id, 'resource')}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "authoring_parity.resource.checked",
+        subject=f"{kind}/{resource_id}",
+        severity="warn"
+        if status in {"WARN", "SKIP"}
+        else ("error" if status == "FAIL" else "info"),
+        payload={
+            "kind": kind,
+            "id": resource_id,
+            "result": status,
+            "review": rel(report, project_root),
+        },
+        correlation_id=f"authoring-parity-{safe_id(kind + '-' + resource_id, 'resource')}",
+    )
     return report
 
 
 def command_template_parity_check(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else ROOT
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else ROOT
+    )
     if getattr(args, "project_root", None):
         _run_task_inputs.require_flow_root(project_root)
     template_id = safe_id(args.template, "template")
-    candidates = [project_root / "templates" / f"{template_id}.yaml", project_root / "templates" / f"{template_id}.md", project_root / "templates" / args.template]
+    candidates = [
+        project_root / "templates" / f"{template_id}.yaml",
+        project_root / "templates" / f"{template_id}.md",
+        project_root / "templates" / args.template,
+    ]
     found = next((path for path in candidates if path.is_file()), None)
     if not found:
-        report = resource_parity_report(project_root, "template", template_id, "SKIP", ["No template manifest discovery model is available for this id in the project root."], "")
+        report = resource_parity_report(
+            project_root,
+            "template",
+            template_id,
+            "SKIP",
+            [
+                "No template manifest discovery model is available for this id in the project root."
+            ],
+            "",
+        )
         print(f"SKIP: {rel(report, project_root)}")
         return 0
     text = found.read_text(encoding="utf-8", errors="replace")
-    status = "FAIL" if not is_public_path_safe(text) or contains_secret_value(text) else "WARN"
+    status = (
+        "FAIL"
+        if not is_public_path_safe(text) or contains_secret_value(text)
+        else "WARN"
+    )
     notes = ["Template file is discoverable."]
     if status == "WARN":
         notes.append("WARN: shallow parity check.")
-    report = resource_parity_report(project_root, "template", template_id, status, notes, rel(found, project_root))
+    report = resource_parity_report(
+        project_root, "template", template_id, status, notes, rel(found, project_root)
+    )
     print(f"{status}: {rel(report, project_root)}")
     return 1 if status == "FAIL" else 0
 
 
 def command_knowledge_package_parity_check(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else ROOT
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else ROOT
+    )
     if getattr(args, "project_root", None):
         _run_task_inputs.require_flow_root(project_root)
     package_id = safe_id(args.package, "package")
     path = project_root / "packages" / f"{package_id}.yaml"
     if not path.is_file():
-        report = resource_parity_report(project_root, "knowledge-package", package_id, "SKIP", ["Package manifest was not found in project packages/."], "")
+        report = resource_parity_report(
+            project_root,
+            "knowledge-package",
+            package_id,
+            "SKIP",
+            ["Package manifest was not found in project packages/."],
+            "",
+        )
         print(f"SKIP: {rel(report, project_root)}")
         return 0
     data = read_yaml_file(path)
-    notes = ["Package manifest is discoverable.", "Package root is not hardcoded by this parity check.", "Heavy resources are not copied."]
+    notes = [
+        "Package manifest is discoverable.",
+        "Package root is not hardcoded by this parity check.",
+        "Heavy resources are not copied.",
+    ]
     status = "FAIL" if public_yaml_has_private_path(data) else "WARN"
     if status == "WARN":
         notes.append("WARN: shallow parity check.")
-    report = resource_parity_report(project_root, "knowledge-package", package_id, status, notes, rel(path, project_root))
+    report = resource_parity_report(
+        project_root,
+        "knowledge-package",
+        package_id,
+        status,
+        notes,
+        rel(path, project_root),
+    )
     print(f"{status}: {rel(report, project_root)}")
     return 1 if status == "FAIL" else 0
 
 
 def command_platform_parity_check(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else ROOT
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else ROOT
+    )
     if getattr(args, "project_root", None):
         _run_task_inputs.require_flow_root(project_root)
     platform_id = safe_id(args.platform, "platform")
-    candidates = [project_root / "templates" / f"{platform_id}.yaml", project_root / "templates" / f"{platform_id.replace('platform-', 'platform-contract-')}.yaml"]
+    candidates = [
+        project_root / "templates" / f"{platform_id}.yaml",
+        project_root
+        / "templates"
+        / f"{platform_id.replace('platform-', 'platform-contract-')}.yaml",
+    ]
     path = next((item for item in candidates if item.is_file()), None)
     if not path:
-        report = resource_parity_report(project_root, "platform", platform_id, "SKIP", ["Platform contract was not found through the current project discovery model."], "")
+        report = resource_parity_report(
+            project_root,
+            "platform",
+            platform_id,
+            "SKIP",
+            [
+                "Platform contract was not found through the current project discovery model."
+            ],
+            "",
+        )
         print(f"SKIP: {rel(report, project_root)}")
         return 0
     data = read_yaml_file(path)
-    notes = ["Platform contract is discoverable.", "Required and recommended resource references remain in the contract file.", "Referenced packages/templates are not copied into the contract."]
+    notes = [
+        "Platform contract is discoverable.",
+        "Required and recommended resource references remain in the contract file.",
+        "Referenced packages/templates are not copied into the contract.",
+    ]
     status = "FAIL" if public_yaml_has_private_path(data) else "WARN"
     if status == "WARN":
         notes.append("WARN: shallow parity check.")
-    report = resource_parity_report(project_root, "platform", platform_id, status, notes, rel(path, project_root))
+    report = resource_parity_report(
+        project_root, "platform", platform_id, status, notes, rel(path, project_root)
+    )
     print(f"{status}: {rel(report, project_root)}")
     return 1 if status == "FAIL" else 0
 
@@ -8401,25 +10950,55 @@ def command_platform_parity_check(args: argparse.Namespace) -> int:
 def command_authoring_parity_check_all(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    process_result = command_process_parity_check_all(argparse.Namespace(project_root=str(project_root)))
-    process_summary = locate_flow_root(project_root) / "artifacts" / "parity" / "processes" / "summary.yaml"
+    process_result = command_process_parity_check_all(
+        argparse.Namespace(project_root=str(project_root))
+    )
+    process_summary = (
+        locate_flow_root(project_root)
+        / "artifacts"
+        / "parity"
+        / "processes"
+        / "summary.yaml"
+    )
     process_status = "FAIL" if process_result else "PASS"
     if process_summary.is_file():
-        process_status = str(read_yaml_file(process_summary).get("result") or process_status)
+        process_status = str(
+            read_yaml_file(process_summary).get("result") or process_status
+        )
     resource_rows: list[dict[str, Any]] = []
     for kind, resource_id, func in [
         ("template", "process-agent-prompt", command_template_parity_check),
-        ("knowledge-package", "process-forge-core", command_knowledge_package_parity_check),
+        (
+            "knowledge-package",
+            "process-forge-core",
+            command_knowledge_package_parity_check,
+        ),
         ("platform", "platform-contract-example-parent", command_platform_parity_check),
     ]:
-        code = func(argparse.Namespace(project_root=str(project_root), template=resource_id, package=resource_id, platform=resource_id))
-        status, review = _report_projection_reader.resource_status(project_root, kind, resource_id)
+        code = func(
+            argparse.Namespace(
+                project_root=str(project_root),
+                template=resource_id,
+                package=resource_id,
+                platform=resource_id,
+            )
+        )
+        status, review = _report_projection_reader.resource_status(
+            project_root, kind, resource_id
+        )
         if code:
             status = "FAIL"
-        resource_rows.append({"id": resource_id, "kind": kind, "result": status, "review": review})
+        resource_rows.append(
+            {"id": resource_id, "kind": kind, "result": status, "review": review}
+        )
     summary = locate_flow_root(project_root) / "artifacts" / "parity" / "summary.yaml"
-    result = aggregate_status([process_status, *[str(item.get("result", "")) for item in resource_rows]])
-    resource_counts = {status: sum(1 for item in resource_rows if item.get("result") == status) for status in ["PASS", "WARN", "SKIP", "FAIL"]}
+    result = aggregate_status(
+        [process_status, *[str(item.get("result", "")) for item in resource_rows]]
+    )
+    resource_counts = {
+        status: sum(1 for item in resource_rows if item.get("result") == status)
+        for status in ["PASS", "WARN", "SKIP", "FAIL"]
+    }
     _core_common_yaml_io.write_yaml_file(
         summary,
         {
@@ -8428,8 +11007,15 @@ def command_authoring_parity_check_all(args: argparse.Namespace) -> int:
             "process_result": process_result,
             "process_status": process_status,
             "resource_counts": resource_counts,
-            "checked": ["process parity aggregate", "template resource discovery", "knowledge package resource discovery", "platform contract resource discovery"],
-            "skipped": ["full resource authoring round-trip for templates, knowledge packages, and platform contracts"],
+            "checked": [
+                "process parity aggregate",
+                "template resource discovery",
+                "knowledge package resource discovery",
+                "platform contract resource discovery",
+            ],
+            "skipped": [
+                "full resource authoring round-trip for templates, knowledge packages, and platform contracts"
+            ],
             "resources": resource_rows,
         },
     )
@@ -8450,7 +11036,9 @@ HANDOFF_STATUSES = {
 LEASE_STATUSES = {"active", "released", "revoked", "expired", "stale"}
 
 
-def resolve_workplace_root(value: str | None, *, project_root: Path | None = None) -> Path:
+def resolve_workplace_root(
+    value: str | None, *, project_root: Path | None = None
+) -> Path:
     if value:
         path = Path(value).expanduser()
         if not path.is_absolute() and project_root is not None:
@@ -8476,7 +11064,12 @@ def project_current_session_path(project_root: Path) -> Path:
 
 
 def workplace_current_session_path(workplace_root: Path, project_id: str) -> Path:
-    return workplace_root / "runtime" / "current-sessions" / f"{safe_id(project_id, 'project')}.json"
+    return (
+        workplace_root
+        / "runtime"
+        / "current-sessions"
+        / f"{safe_id(project_id, 'project')}.json"
+    )
 
 
 def iter_agent_presence_paths(workplace_root: Path) -> list[Path]:
@@ -8491,7 +11084,9 @@ def read_current_project_session(project_root: Path) -> dict[str, Any]:
     return json_read(project_current_session_path(project_root))
 
 
-def write_current_session_refs(workplace_root: Path, project_root: Path | None, presence: dict[str, Any]) -> None:
+def write_current_session_refs(
+    workplace_root: Path, project_root: Path | None, presence: dict[str, Any]
+) -> None:
     if project_root is None:
         return
     current = {
@@ -8509,11 +11104,21 @@ def write_current_session_refs(workplace_root: Path, project_root: Path | None, 
     _core_common_json_io.json_write(project_current_session_path(project_root), current)
     project_id = str(presence.get("project_id") or "")
     if project_id:
-        _core_common_json_io.json_write(workplace_current_session_path(workplace_root, project_id), current)
+        _core_common_json_io.json_write(
+            workplace_current_session_path(workplace_root, project_id), current
+        )
 
 
-def find_agent_presence(workplace_root: Path, *, agent_id: str | None = None, session_id: str | None = None, project_id: str | None = None) -> dict[str, Any]:
-    return AgentPresenceReader(workplace_root).find(agent_id=agent_id, session_id=session_id, project_id=project_id)
+def find_agent_presence(
+    workplace_root: Path,
+    *,
+    agent_id: str | None = None,
+    session_id: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    return AgentPresenceReader(workplace_root).find(
+        agent_id=agent_id, session_id=session_id, project_id=project_id
+    )
 
 
 def read_agent_presence(workplace_root: Path, agent_id: str) -> dict[str, Any]:
@@ -8524,7 +11129,9 @@ def write_agent_presence(workplace_root: Path, payload: dict[str, Any]) -> None:
     _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
     agent_id = str(payload.get("agent_id") or "agent")
     session_id = str(payload.get("session_id") or agent_session_id(agent_id))
-    _core_common_json_io.json_write(agent_presence_path(workplace_root, agent_id, session_id), payload)
+    _core_common_json_io.json_write(
+        agent_presence_path(workplace_root, agent_id, session_id), payload
+    )
 
 
 def agent_session_id(agent_id: str) -> str:
@@ -8532,7 +11139,9 @@ def agent_session_id(agent_id: str) -> str:
 
 
 def ttl_expired(presence: dict[str, Any], *, now: datetime | None = None) -> bool:
-    timestamp = _worker_observation_inputs.parse_runtime_timestamp(presence.get("last_seen_at"))
+    timestamp = _worker_observation_inputs.parse_runtime_timestamp(
+        presence.get("last_seen_at")
+    )
     if timestamp is None:
         return True
     ttl = int(presence.get("heartbeat_ttl_seconds") or 300)
@@ -8575,7 +11184,9 @@ def update_stale_agent_presence(workplace_root: Path) -> None:
                 )
 
 
-def checked_in_agents(workplace_root: Path, *, role: str | None = None, project_id: str | None = None) -> list[dict[str, Any]]:
+def checked_in_agents(
+    workplace_root: Path, *, role: str | None = None, project_id: str | None = None
+) -> list[dict[str, Any]]:
     update_stale_agent_presence(workplace_root)
     rows: list[dict[str, Any]] = []
     for item in iter_agent_presence(workplace_root):
@@ -8603,9 +11214,19 @@ def command_agent_register(args: argparse.Namespace) -> int:
         "kind": args.kind,
         "roles": [str(item) for item in as_list(args.role)],
         "capabilities": [str(item) for item in as_list(args.capability)],
-        "supports_specializations": [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(getattr(args, "supports_specialization", []))],
+        "supports_specializations": [
+            _specialization_catalog_reader.resource_id(str(item))
+            for item in as_list(getattr(args, "supports_specialization", []))
+        ],
     }
-    existing = next((item for item in agents if isinstance(item, dict) and item.get("id") == agent_id), None)
+    existing = next(
+        (
+            item
+            for item in agents
+            if isinstance(item, dict) and item.get("id") == agent_id
+        ),
+        None,
+    )
     if existing:
         existing.update(record)
     else:
@@ -8623,21 +11244,46 @@ def command_agent_list(args: argparse.Namespace) -> int:
         print(json.dumps({"agents": agents}, ensure_ascii=False, indent=2))
         return 0
     for item in agents:
-        print(f"{item.get('id')}\t{','.join(str(role) for role in as_list(item.get('roles')))}\t{item.get('kind', '')}")
+        print(
+            f"{item.get('id')}\t{','.join(str(role) for role in as_list(item.get('roles')))}\t{item.get('kind', '')}"
+        )
     return 0
 
 
 def command_agent_checkin(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
     agent_id = safe_id(args.agent, "agent")
     session_id = args.session or agent_session_id(agent_id)
-    project_id = args.project_id or (safe_id(project_root.name, "project") if project_root else "")
+    project_id = args.project_id or (
+        safe_id(project_root.name, "project") if project_root else ""
+    )
     roles = [str(item) for item in as_list(args.role)]
     registry = _agent_workplace_registry.load_agent_registry(workplace_root)
-    profile = next((item for item in registry.get("agents", []) if isinstance(item, dict) and item.get("id") == agent_id), {})
-    capabilities = [str(item) for item in (as_list(getattr(args, "capability", [])) or as_list(profile.get("capabilities")))]
-    supported_specializations = [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(getattr(args, "supports_specialization", [])) or as_list(profile.get("supports_specializations"))]
+    profile = next(
+        (
+            item
+            for item in registry.get("agents", [])
+            if isinstance(item, dict) and item.get("id") == agent_id
+        ),
+        {},
+    )
+    capabilities = [
+        str(item)
+        for item in (
+            as_list(getattr(args, "capability", []))
+            or as_list(profile.get("capabilities"))
+        )
+    ]
+    supported_specializations = [
+        _specialization_catalog_reader.resource_id(str(item))
+        for item in as_list(getattr(args, "supports_specialization", []))
+        or as_list(profile.get("supports_specializations"))
+    ]
     now = _core_common_clock.now_utc()
     presence = {
         "schema_version": 1,
@@ -8685,17 +11331,27 @@ def command_agent_checkin(args: argparse.Namespace) -> int:
 
 
 def command_agent_heartbeat(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
     current = read_current_project_session(project_root) if project_root else {}
     raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
     raw_session = getattr(args, "session", None) or str(current.get("session_id") or "")
-    presence = find_agent_presence(workplace_root, agent_id=raw_agent or None, session_id=raw_session or None)
+    presence = find_agent_presence(
+        workplace_root, agent_id=raw_agent or None, session_id=raw_session or None
+    )
     if not presence:
-        command_output(args).write(f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}")
+        command_output(args).write(
+            f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}"
+        )
         return 1
     if raw_session and presence.get("session_id") != raw_session:
-        command_output(args).write(f"FAIL: session mismatch for {presence.get('agent_id')}")
+        command_output(args).write(
+            f"FAIL: session mismatch for {presence.get('agent_id')}"
+        )
         return 1
     presence["status"] = "online"
     presence["last_seen_at"] = _core_common_clock.now_utc()
@@ -8703,23 +11359,46 @@ def command_agent_heartbeat(args: argparse.Namespace) -> int:
         presence["task_id"] = args.task
     write_agent_presence(workplace_root, presence)
     write_current_session_refs(workplace_root, project_root, presence)
-    _agent_workplace_registry.append_agent_ledger_event(workplace_root, {"event": "agent.heartbeat", "agent_id": presence.get("agent_id"), "session_id": presence.get("session_id"), "project_id": presence.get("project_id"), "process_id": presence.get("process_id"), "run_id": presence.get("run_id"), "task_id": presence.get("task_id")})
-    command_output(args).write(f"HEARTBEAT: {presence.get('agent_id')} session={presence.get('session_id')}")
+    _agent_workplace_registry.append_agent_ledger_event(
+        workplace_root,
+        {
+            "event": "agent.heartbeat",
+            "agent_id": presence.get("agent_id"),
+            "session_id": presence.get("session_id"),
+            "project_id": presence.get("project_id"),
+            "process_id": presence.get("process_id"),
+            "run_id": presence.get("run_id"),
+            "task_id": presence.get("task_id"),
+        },
+    )
+    command_output(args).write(
+        f"HEARTBEAT: {presence.get('agent_id')} session={presence.get('session_id')}"
+    )
     return 0
 
 
 def command_agent_checkout(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
     current = read_current_project_session(project_root) if project_root else {}
     raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
     raw_session = getattr(args, "session", None) or str(current.get("session_id") or "")
-    presence = find_agent_presence(workplace_root, agent_id=raw_agent or None, session_id=raw_session or None)
+    presence = find_agent_presence(
+        workplace_root, agent_id=raw_agent or None, session_id=raw_session or None
+    )
     if not presence:
-        command_output(args).write(f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}")
+        command_output(args).write(
+            f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}"
+        )
         return 1
     if raw_session and presence.get("session_id") != raw_session:
-        command_output(args).write(f"FAIL: session mismatch for {presence.get('agent_id')}")
+        command_output(args).write(
+            f"FAIL: session mismatch for {presence.get('agent_id')}"
+        )
         return 1
     presence["status"] = "checked_out"
     presence["last_seen_at"] = _core_common_clock.now_utc()
@@ -8727,26 +11406,51 @@ def command_agent_checkout(args: argparse.Namespace) -> int:
     presence["finished_at"] = presence["updated_at"]
     write_agent_presence(workplace_root, presence)
     write_current_session_refs(workplace_root, project_root, presence)
-    _agent_workplace_registry.append_agent_ledger_event(workplace_root, {"event": "agent.checked_out", "agent_id": presence.get("agent_id"), "session_id": presence.get("session_id"), "project_id": presence.get("project_id"), "process_id": presence.get("process_id"), "run_id": presence.get("run_id"), "finished_at": _core_common_clock.now_utc()})
-    command_output(args).write(f"CHECKED_OUT: {presence.get('agent_id')} session={presence.get('session_id')}")
+    _agent_workplace_registry.append_agent_ledger_event(
+        workplace_root,
+        {
+            "event": "agent.checked_out",
+            "agent_id": presence.get("agent_id"),
+            "session_id": presence.get("session_id"),
+            "project_id": presence.get("project_id"),
+            "process_id": presence.get("process_id"),
+            "run_id": presence.get("run_id"),
+            "finished_at": _core_common_clock.now_utc(),
+        },
+    )
+    command_output(args).write(
+        f"CHECKED_OUT: {presence.get('agent_id')} session={presence.get('session_id')}"
+    )
     return 0
 
 
 def command_agent_status(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
     update_stale_agent_presence(workplace_root)
-    project_id = getattr(args, "project_id", None) or (safe_id(project_root.name, "project") if project_root else None)
+    project_id = getattr(args, "project_id", None) or (
+        safe_id(project_root.name, "project") if project_root else None
+    )
     rows = []
     for item in iter_agent_presence(workplace_root):
-        if getattr(args, "agent", None) and item.get("agent_id") != safe_id(args.agent, "agent"):
+        if getattr(args, "agent", None) and item.get("agent_id") != safe_id(
+            args.agent, "agent"
+        ):
             continue
-        if getattr(args, "session", None) and item.get("session_id") != str(args.session):
+        if getattr(args, "session", None) and item.get("session_id") != str(
+            args.session
+        ):
             continue
         if project_id and str(item.get("project_id") or "") != project_id:
             continue
         rows.append(item)
-    payload: Any = rows[0] if getattr(args, "session", None) and len(rows) == 1 else rows
+    payload: Any = (
+        rows[0] if getattr(args, "session", None) and len(rows) == 1 else rows
+    )
     if getattr(args, "json", False):
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
@@ -8755,21 +11459,37 @@ def command_agent_status(args: argparse.Namespace) -> int:
 
 
 def command_agent_availability(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
     role = args.role
-    project_id = getattr(args, "project_id", None) or (safe_id(project_root.name, "project") if project_root else None)
+    project_id = getattr(args, "project_id", None) or (
+        safe_id(project_root.name, "project") if project_root else None
+    )
     agents = checked_in_agents(workplace_root, role=role, project_id=project_id)
     payload = {
         "available": bool(agents),
         "role": role,
         "reason": "available" if agents else "no checked-in agent with required role",
-        "agents": [{"agent_id": item.get("agent_id"), "session_id": item.get("session_id"), "roles": item.get("roles", [])} for item in agents],
+        "agents": [
+            {
+                "agent_id": item.get("agent_id"),
+                "session_id": item.get("session_id"),
+                "roles": item.get("roles", []),
+            }
+            for item in agents
+        ],
     }
     if getattr(args, "json", False):
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(("AVAILABLE" if payload["available"] else "UNAVAILABLE") + f": {role} ({payload['reason']})")
+        print(
+            ("AVAILABLE" if payload["available"] else "UNAVAILABLE")
+            + f": {role} ({payload['reason']})"
+        )
     return 0
 
 
@@ -8780,16 +11500,26 @@ def command_agent_ledger_doctor(args: argparse.Namespace) -> int:
     registry = _agent_workplace_registry.workplace_agent_registry_path(workplace_root)
     from processforge_core.history.store import History
 
-    checks.append(check("PASS" if registry.is_file() else "FAIL", "agent registry exists"))
+    checks.append(
+        check("PASS" if registry.is_file() else "FAIL", "agent registry exists")
+    )
     history = History(workplace_root, "workplace")
     with history.connection() as con:
         if con is None:
             checks.append(check("FAIL", "agent session ledger requires migration"))
         else:
-            allowed = {"agent.checked_in", "agent.heartbeat", "agent.checked_out", "agent.session_expired", "agent.session_recovered"}
+            allowed = {
+                "agent.checked_in",
+                "agent.heartbeat",
+                "agent.checked_out",
+                "agent.session_expired",
+                "agent.session_recovered",
+            }
             count = 0
             invalid = 0
-            for position, raw in con.execute("SELECT position,record FROM history_records WHERE kind='ledger' ORDER BY position"):
+            for position, raw in con.execute(
+                "SELECT position,record FROM history_records WHERE kind='ledger' ORDER BY position"
+            ):
                 count += 1
                 try:
                     valid = json.loads(raw).get("event") in allowed
@@ -8799,12 +11529,20 @@ def command_agent_ledger_doctor(args: argparse.Namespace) -> int:
                     invalid += 1
                     if invalid <= 20:
                         checks.append(check("FAIL", f"ledger entry {position} invalid"))
-            checks.append(check("FAIL" if invalid else "PASS", f"agent session ledger validated: {count} entries, {invalid} invalid"))
+            checks.append(
+                check(
+                    "FAIL" if invalid else "PASS",
+                    f"agent session ledger validated: {count} entries, {invalid} invalid",
+                )
+            )
     return print_checks(checks)
 
 
 def lease_path(workplace_root: Path, lease_id: str) -> Path:
-    return _agent_workplace_registry.workplace_agent_leases_dir(workplace_root) / f"{safe_id(lease_id, 'lease')}.yaml"
+    return (
+        _agent_workplace_registry.workplace_agent_leases_dir(workplace_root)
+        / f"{safe_id(lease_id, 'lease')}.yaml"
+    )
 
 
 def load_lease(workplace_root: Path, lease_id: str) -> dict[str, Any]:
@@ -8813,8 +11551,13 @@ def load_lease(workplace_root: Path, lease_id: str) -> dict[str, Any]:
 
 def save_lease(workplace_root: Path, lease: dict[str, Any]) -> None:
     _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
-    with registry_file_lock(_agent_workplace_registry.workplace_agent_leases_dir(workplace_root) / "registry"):
-        _core_common_yaml_io.write_yaml_file(lease_path(workplace_root, str(lease.get("id") or "lease")), lease)
+    with registry_file_lock(
+        _agent_workplace_registry.workplace_agent_leases_dir(workplace_root)
+        / "registry"
+    ):
+        _core_common_yaml_io.write_yaml_file(
+            lease_path(workplace_root, str(lease.get("id") or "lease")), lease
+        )
 
 
 def command_agent_lease_grant(args: argparse.Namespace) -> int:
@@ -8890,26 +11633,60 @@ def command_agent_lease_revoke(args: argparse.Namespace) -> int:
 
 def command_agent_lease_list(args: argparse.Namespace) -> int:
     workplace_root = resolve_workplace_root(args.workplace)
-    rows = [load_yaml_document(path) for path in sorted(_agent_workplace_registry.workplace_agent_leases_dir(workplace_root).glob("*.yaml"))]
+    rows = [
+        load_yaml_document(path)
+        for path in sorted(
+            _agent_workplace_registry.workplace_agent_leases_dir(workplace_root).glob(
+                "*.yaml"
+            )
+        )
+    ]
     if getattr(args, "json", False):
         print(json.dumps({"leases": rows}, ensure_ascii=False, indent=2))
     else:
         for item in rows:
-            print(f"{item.get('id')}\t{item.get('status')}\t{item.get('agent_id')}\t{(item.get('scope') or {}).get('task_id', '')}")
+            print(
+                f"{item.get('id')}\t{item.get('status')}\t{item.get('agent_id')}\t{(item.get('scope') or {}).get('task_id', '')}"
+            )
     return 0
 
 
 def command_agent_lease_doctor(args: argparse.Namespace) -> int:
     workplace_root = resolve_workplace_root(args.workplace)
     checks: list[Check] = []
-    for path in sorted(_agent_workplace_registry.workplace_agent_leases_dir(workplace_root).glob("*.yaml")):
+    for path in sorted(
+        _agent_workplace_registry.workplace_agent_leases_dir(workplace_root).glob(
+            "*.yaml"
+        )
+    ):
         lease = load_yaml_document(path)
-        checks.append(check("PASS" if lease.get("id") else "FAIL", f"{path.name} id present"))
-        checks.append(check("PASS" if lease.get("agent_id") else "FAIL", f"{path.name} agent_id present"))
-        checks.append(check("PASS" if lease.get("status") in LEASE_STATUSES else "FAIL", f"{path.name} status valid"))
+        checks.append(
+            check("PASS" if lease.get("id") else "FAIL", f"{path.name} id present")
+        )
+        checks.append(
+            check(
+                "PASS" if lease.get("agent_id") else "FAIL",
+                f"{path.name} agent_id present",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if lease.get("status") in LEASE_STATUSES else "FAIL",
+                f"{path.name} status valid",
+            )
+        )
         if str(lease.get("status")) == "active":
-            expires = _worker_observation_inputs.parse_runtime_timestamp(lease.get("expires_at"))
-            checks.append(check("PASS" if expires and expires > datetime.now(timezone.utc) else "WARN", f"{path.name} active lease not expired"))
+            expires = _worker_observation_inputs.parse_runtime_timestamp(
+                lease.get("expires_at")
+            )
+            checks.append(
+                check(
+                    "PASS"
+                    if expires and expires > datetime.now(timezone.utc)
+                    else "WARN",
+                    f"{path.name} active lease not expired",
+                )
+            )
     if not checks:
         checks.append(check("PASS", "no leases present"))
     return print_checks(checks)
@@ -8957,12 +11734,18 @@ def mark_expired_agent_leases(
 def command_process_route_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    routes = [item for item in _process_route_document_reader.read(project_root).get("routes", []) if isinstance(item, dict)]
+    routes = [
+        item
+        for item in _process_route_document_reader.read(project_root).get("routes", [])
+        if isinstance(item, dict)
+    ]
     if getattr(args, "json", False):
         print(json.dumps({"routes": routes}, ensure_ascii=False, indent=2))
     else:
         for item in routes:
-            print(f"{item.get('id')}\t{item.get('from_process')}\t{item.get('to_process')}\t{item.get('mode')}")
+            print(
+                f"{item.get('id')}\t{item.get('from_process')}\t{item.get('to_process')}\t{item.get('mode')}"
+            )
     return 0
 
 
@@ -8978,7 +11761,12 @@ def command_process_route_doctor(args: argparse.Namespace) -> int:
 
 def save_handoff(project_root: Path, handoff: dict[str, Any]) -> None:
     handoff["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(_handoff_document_reader.path(project_root, str(handoff.get("id") or "handoff")), handoff)
+    _core_common_yaml_io.write_yaml_file(
+        _handoff_document_reader.path(
+            project_root, str(handoff.get("id") or "handoff")
+        ),
+        handoff,
+    )
 
 
 def command_handoff_create(args: argparse.Namespace) -> int:
@@ -8992,52 +11780,142 @@ def command_handoff_create(args: argparse.Namespace) -> int:
         "id": handoff_id,
         "status": "waiting_for_agent",
         "route_id": str(route.get("id")),
-        "from": {"process": str(route.get("from_process") or ""), "run_id": args.from_run, "stage": args.from_stage or ""},
+        "from": {
+            "process": str(route.get("from_process") or ""),
+            "run_id": args.from_run,
+            "stage": args.from_stage or "",
+        },
         "to": {
             "process": str(route.get("to_process") or ""),
             "mode": str(route.get("mode") or "wait_for_result"),
             "required_role": _process_route_service.required_role(route),
-            "required_capabilities": [str(item) for item in as_list(route.get("required_capabilities"))],
-            "required_specializations": [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(route.get("required_specializations"))],
-            "preferred_specializations": [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(route.get("preferred_specializations"))],
+            "required_capabilities": [
+                str(item) for item in as_list(route.get("required_capabilities"))
+            ],
+            "required_specializations": [
+                _specialization_catalog_reader.resource_id(str(item))
+                for item in as_list(route.get("required_specializations"))
+            ],
+            "preferred_specializations": [
+                _specialization_catalog_reader.resource_id(str(item))
+                for item in as_list(route.get("preferred_specializations"))
+            ],
         },
-        "input_artifacts": as_list((route.get("input_contract") if isinstance(route.get("input_contract"), dict) else {}).get("required_artifacts")),
-        "expected_results": as_list((route.get("output_contract") if isinstance(route.get("output_contract"), dict) else {}).get("expected_artifacts")),
-        "return_to": route.get("return") if isinstance(route.get("return"), dict) else {"process": str(route.get("from_process") or ""), "run_id": args.from_run},
+        "input_artifacts": as_list(
+            (
+                route.get("input_contract")
+                if isinstance(route.get("input_contract"), dict)
+                else {}
+            ).get("required_artifacts")
+        ),
+        "expected_results": as_list(
+            (
+                route.get("output_contract")
+                if isinstance(route.get("output_contract"), dict)
+                else {}
+            ).get("expected_artifacts")
+        ),
+        "return_to": route.get("return")
+        if isinstance(route.get("return"), dict)
+        else {"process": str(route.get("from_process") or ""), "run_id": args.from_run},
         "created_at": _core_common_clock.now_utc(),
     }
-    planned = [root / "handoff.yaml", root / "handoff.md", root / "input-manifest.yaml", root / "expected-output.yaml", root / "return-package.yaml"]
+    planned = [
+        root / "handoff.yaml",
+        root / "handoff.md",
+        root / "input-manifest.yaml",
+        root / "expected-output.yaml",
+        root / "return-package.yaml",
+    ]
     if not getattr(args, "apply", False):
         print_plan("handoff-create dry run", planned, project_root)
         return 0
     root.mkdir(parents=True, exist_ok=True)
     save_handoff(project_root, handoff)
-    _core_common_yaml_io.write_yaml_file(root / "input-manifest.yaml", {"schema_version": 1, "handoff_id": handoff_id, "artifacts": handoff["input_artifacts"]})
-    _core_common_yaml_io.write_yaml_file(root / "expected-output.yaml", {"schema_version": 1, "handoff_id": handoff_id, "expected_results": handoff["expected_results"]})
-    _core_common_yaml_io.write_yaml_file(root / "return-package.yaml", {"schema_version": 1, "handoff_id": handoff_id, "status": "pending", "artifacts": []})
-    (root / "handoff.md").write_text(f"# Handoff: {handoff_id}\n\nStatus: waiting_for_agent\n\nRoute: `{route.get('id')}`\n", encoding="utf-8")
+    _core_common_yaml_io.write_yaml_file(
+        root / "input-manifest.yaml",
+        {
+            "schema_version": 1,
+            "handoff_id": handoff_id,
+            "artifacts": handoff["input_artifacts"],
+        },
+    )
+    _core_common_yaml_io.write_yaml_file(
+        root / "expected-output.yaml",
+        {
+            "schema_version": 1,
+            "handoff_id": handoff_id,
+            "expected_results": handoff["expected_results"],
+        },
+    )
+    _core_common_yaml_io.write_yaml_file(
+        root / "return-package.yaml",
+        {
+            "schema_version": 1,
+            "handoff_id": handoff_id,
+            "status": "pending",
+            "artifacts": [],
+        },
+    )
+    (root / "handoff.md").write_text(
+        f"# Handoff: {handoff_id}\n\nStatus: waiting_for_agent\n\nRoute: `{route.get('id')}`\n",
+        encoding="utf-8",
+    )
     print(f"WROTE: {rel(root / 'handoff.yaml', project_root)}")
     return 0
 
 
-def handoff_available_agents(args: argparse.Namespace, handoff: dict[str, Any], project_root: Path) -> list[dict[str, Any]]:
+def handoff_available_agents(
+    args: argparse.Namespace, handoff: dict[str, Any], project_root: Path
+) -> list[dict[str, Any]]:
     workplace = getattr(args, "workplace", None)
     if not workplace:
         return []
-    role = str((handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_role") or "")
+    role = str(
+        (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+            "required_role"
+        )
+        or ""
+    )
     project_id = getattr(args, "project_id", None)
-    agents = checked_in_agents(resolve_workplace_root(workplace, project_root=project_root), role=role or None, project_id=project_id)
-    required_capabilities = set(str(item) for item in as_list((handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_capabilities")))
+    agents = checked_in_agents(
+        resolve_workplace_root(workplace, project_root=project_root),
+        role=role or None,
+        project_id=project_id,
+    )
+    required_capabilities = set(
+        str(item)
+        for item in as_list(
+            (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                "required_capabilities"
+            )
+        )
+    )
     if required_capabilities:
         agents = [
-            agent for agent in agents
-            if required_capabilities.issubset({str(item) for item in as_list(agent.get("capabilities"))})
+            agent
+            for agent in agents
+            if required_capabilities.issubset(
+                {str(item) for item in as_list(agent.get("capabilities"))}
+            )
         ]
-    required = set(as_list((handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_specializations")))
+    required = set(
+        as_list(
+            (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                "required_specializations"
+            )
+        )
+    )
     if required:
         agents = [
-            agent for agent in agents
-            if required.issubset({_specialization_catalog_reader.resource_id(str(item)) for item in as_list(agent.get("supports_specializations"))})
+            agent
+            for agent in agents
+            if required.issubset(
+                {
+                    _specialization_catalog_reader.resource_id(str(item))
+                    for item in as_list(agent.get("supports_specializations"))
+                }
+            )
         ]
     return agents
 
@@ -9050,9 +11928,16 @@ def command_handoff_status(args: argparse.Namespace) -> int:
     payload = {
         "handoff": handoff.get("id"),
         "status": handoff.get("status"),
-        "required_role": (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_role", ""),
-        "required_capabilities": (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_capabilities", []),
-        "available_agents": [{"agent_id": item.get("agent_id"), "session_id": item.get("session_id")} for item in agents],
+        "required_role": (
+            handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+        ).get("required_role", ""),
+        "required_capabilities": (
+            handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+        ).get("required_capabilities", []),
+        "available_agents": [
+            {"agent_id": item.get("agent_id"), "session_id": item.get("session_id")}
+            for item in agents
+        ],
     }
     if payload["status"] == "waiting_for_agent" and agents:
         payload["status"] = "ready"
@@ -9068,7 +11953,11 @@ def command_handoff_accept(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
     handoff["status"] = "accepted"
-    handoff["accepted_by"] = {"agent_id": safe_id(args.agent, "agent"), "session_id": args.session or "", "accepted_at": _core_common_clock.now_utc()}
+    handoff["accepted_by"] = {
+        "agent_id": safe_id(args.agent, "agent"),
+        "session_id": args.session or "",
+        "accepted_at": _core_common_clock.now_utc(),
+    }
     save_handoff(project_root, handoff)
     print(f"ACCEPTED: {handoff.get('id')}")
     return 0
@@ -9079,9 +11968,24 @@ def command_handoff_start_target_run(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
     run_id = safe_id(args.run or f"{handoff.get('id')}-target", "run")
-    process_id = str((handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("process") or "task-batch-execution")
+    process_id = str(
+        (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+            "process"
+        )
+        or "task-batch-execution"
+    )
     if not _work_paths.run_document(project_root, run_id).is_file():
-        status = command_run_create(argparse.Namespace(project_root=str(project_root), id=run_id, title=f"Target run for {handoff.get('id')}", process=process_id, objective=f"Handoff target for {handoff.get('id')}", status="in_progress", dry_run=False))
+        status = command_run_create(
+            argparse.Namespace(
+                project_root=str(project_root),
+                id=run_id,
+                title=f"Target run for {handoff.get('id')}",
+                process=process_id,
+                objective=f"Handoff target for {handoff.get('id')}",
+                status="in_progress",
+                dry_run=False,
+            )
+        )
         if status:
             return status
     handoff["status"] = "in_progress"
@@ -9095,7 +11999,10 @@ def command_handoff_return(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
-    artifacts = [_context_contract_inputs.normalize_assignment_path(item) for item in as_list(args.artifact)]
+    artifacts = [
+        _context_contract_inputs.normalize_assignment_path(item)
+        for item in as_list(args.artifact)
+    ]
     missing = [item for item in artifacts if not (project_root / item).is_file()]
     if missing:
         print("FAIL: return artifacts missing: " + ", ".join(missing))
@@ -9104,7 +12011,17 @@ def command_handoff_return(args: argparse.Namespace) -> int:
     handoff["returned_at"] = _core_common_clock.now_utc()
     handoff["return_artifacts"] = artifacts
     save_handoff(project_root, handoff)
-    _core_common_yaml_io.write_yaml_file(_handoff_document_reader.directory(project_root, str(handoff.get("id"))) / "return-package.yaml", {"schema_version": 1, "handoff_id": handoff.get("id"), "status": "returned", "artifacts": artifacts, "returned_at": handoff["returned_at"]})
+    _core_common_yaml_io.write_yaml_file(
+        _handoff_document_reader.directory(project_root, str(handoff.get("id")))
+        / "return-package.yaml",
+        {
+            "schema_version": 1,
+            "handoff_id": handoff.get("id"),
+            "status": "returned",
+            "artifacts": artifacts,
+            "returned_at": handoff["returned_at"],
+        },
+    )
     print(f"RETURNED: {handoff.get('id')}")
     return 0
 
@@ -9131,10 +12048,29 @@ def command_handoff_doctor(args: argparse.Namespace) -> int:
         if not root.is_dir() or root.name == "runs":
             continue
         handoff = load_yaml_document(root / "handoff.yaml")
-        checks.append(check("PASS" if handoff.get("id") else "FAIL", f"{root.name} handoff id present"))
-        checks.append(check("PASS" if handoff.get("status") in HANDOFF_STATUSES else "FAIL", f"{root.name} handoff status valid"))
-        for name in ["input-manifest.yaml", "expected-output.yaml", "return-package.yaml"]:
-            checks.append(check("PASS" if (root / name).is_file() else "FAIL", f"{root.name} {name} exists"))
+        checks.append(
+            check(
+                "PASS" if handoff.get("id") else "FAIL",
+                f"{root.name} handoff id present",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if handoff.get("status") in HANDOFF_STATUSES else "FAIL",
+                f"{root.name} handoff status valid",
+            )
+        )
+        for name in [
+            "input-manifest.yaml",
+            "expected-output.yaml",
+            "return-package.yaml",
+        ]:
+            checks.append(
+                check(
+                    "PASS" if (root / name).is_file() else "FAIL",
+                    f"{root.name} {name} exists",
+                )
+            )
     if not checks:
         checks.append(check("PASS", "no handoff packages present"))
     return print_checks(checks)
@@ -9339,9 +12275,19 @@ def command_agent_director_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     rows: list[dict[str, Any]] = []
-    for path in sorted((locate_flow_root(project_root) / "handoffs").glob("*/handoff.yaml")):
+    for path in sorted(
+        (locate_flow_root(project_root) / "handoffs").glob("*/handoff.yaml")
+    ):
         handoff = load_yaml_document(path)
-        rows.append({"id": handoff.get("id"), "status": handoff.get("status"), "required_role": (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get("required_role", "")})
+        rows.append(
+            {
+                "id": handoff.get("id"),
+                "status": handoff.get("status"),
+                "required_role": (
+                    handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+                ).get("required_role", ""),
+            }
+        )
     if getattr(args, "json", False):
         print(json.dumps({"handoffs": rows}, ensure_ascii=False, indent=2))
     else:
@@ -9350,25 +12296,48 @@ def command_agent_director_status(args: argparse.Namespace) -> int:
 
 
 def continuation_path(project_root: Path, continuation_id: str) -> Path:
-    return locate_flow_root(project_root) / "continuations" / f"{safe_id(continuation_id, 'continuation')}.yaml"
+    return (
+        locate_flow_root(project_root)
+        / "continuations"
+        / f"{safe_id(continuation_id, 'continuation')}.yaml"
+    )
 
 
 def command_continuation_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if getattr(args, "assignment", None) or getattr(args, "context_id", None):
-        return continuation_command(args, "create", continuation_id=args.id, run_id=args.run,
-                                    assignment_id=args.assignment, context_id=args.context_id,
-                                    expected_artifacts=args.expected_artifact, handoff_id=args.handoff or "",
-                                    instruction=args.instruction or "", apply=args.apply)
+        return continuation_command(
+            args,
+            "create",
+            continuation_id=args.id,
+            run_id=args.run,
+            assignment_id=args.assignment,
+            context_id=args.context_id,
+            expected_artifacts=args.expected_artifact,
+            handoff_id=args.handoff or "",
+            instruction=args.instruction or "",
+            apply=args.apply,
+        )
     continuation_id = safe_id(args.id, "continuation")
     payload = {
         "schema_version": 1,
         "id": continuation_id,
         "agent_id": args.agent or "",
         "previous_session_id": args.session or "",
-        "waiting_for": {"handoff_id": args.handoff or "", "expected_artifacts": [_context_contract_inputs.normalize_assignment_path(item) for item in as_list(args.expected_artifact)]},
-        "resume": {"process": args.process or "", "run_id": args.run or "", "stage": args.stage or "", "instruction": args.instruction or ""},
+        "waiting_for": {
+            "handoff_id": args.handoff or "",
+            "expected_artifacts": [
+                _context_contract_inputs.normalize_assignment_path(item)
+                for item in as_list(args.expected_artifact)
+            ],
+        },
+        "resume": {
+            "process": args.process or "",
+            "run_id": args.run or "",
+            "stage": args.stage or "",
+            "instruction": args.instruction or "",
+        },
         "status": "waiting",
         "created_at": _core_common_clock.now_utc(),
     }
@@ -9389,10 +12358,17 @@ def command_continuation_status(args: argparse.Namespace) -> int:
 
 
 def command_continuation_resume(args: argparse.Namespace) -> int:
-    return continuation_command(args, "resume", continuation_id=args.continuation, session_id=getattr(args, "session", None) or "")
+    return continuation_command(
+        args,
+        "resume",
+        continuation_id=args.continuation,
+        session_id=getattr(args, "session", None) or "",
+    )
 
 
-def continuation_command(args: argparse.Namespace, operation: str, **request: Any) -> int:
+def continuation_command(
+    args: argparse.Namespace, operation: str, **request: Any
+) -> int:
     from pf_cli.forge_work import ForgeWorkClient
 
     from processforge_core.work.continuation import ContinuationService
@@ -9413,25 +12389,51 @@ def continuation_command(args: argparse.Namespace, operation: str, **request: An
         ).request(operation, **request)
     else:
         result = remote.continuation(operation, **request)
-    print(json.dumps(result, ensure_ascii=False, indent=2) if getattr(args, "json", False) else dump_yaml(result))
+    print(
+        json.dumps(result, ensure_ascii=False, indent=2)
+        if getattr(args, "json", False)
+        else dump_yaml(result)
+    )
     return 1 if result.get("status") == "blocked" else 0
 
 
 def command_work_cancel(args: argparse.Namespace) -> int:
-    return continuation_command(args, "cancel_work", run_id=args.run, assignment_id=args.assignment,
-                                context_id=args.context_id, capsule_checksum=args.capsule_checksum,
-                                reason=args.reason, evidence=args.evidence, apply=args.apply)
+    return continuation_command(
+        args,
+        "cancel_work",
+        run_id=args.run,
+        assignment_id=args.assignment,
+        context_id=args.context_id,
+        capsule_checksum=args.capsule_checksum,
+        reason=args.reason,
+        evidence=args.evidence,
+        apply=args.apply,
+    )
 
 
 def command_continuation_doctor(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
-    for path in sorted((locate_flow_root(project_root) / "continuations").glob("*.yaml")):
+    for path in sorted(
+        (locate_flow_root(project_root) / "continuations").glob("*.yaml")
+    ):
         payload = load_yaml_document(path)
-        checks.append(check("PASS" if payload.get("id") else "FAIL", f"{path.name} id present"))
-        checks.append(check("PASS" if isinstance(payload.get("waiting_for"), dict) else "FAIL", f"{path.name} waiting_for present"))
-        checks.append(check("PASS" if isinstance(payload.get("resume"), dict) else "FAIL", f"{path.name} resume present"))
+        checks.append(
+            check("PASS" if payload.get("id") else "FAIL", f"{path.name} id present")
+        )
+        checks.append(
+            check(
+                "PASS" if isinstance(payload.get("waiting_for"), dict) else "FAIL",
+                f"{path.name} waiting_for present",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if isinstance(payload.get("resume"), dict) else "FAIL",
+                f"{path.name} resume present",
+            )
+        )
     if not checks:
         checks.append(check("PASS", "no continuation capsules present"))
     return print_checks(checks)
@@ -9466,10 +12468,22 @@ AGENT_RUN_START_SKIP_STATUSES = {
 
 
 def command_runtime_driver_list(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     if project_root:
         _run_task_inputs.require_flow_root(project_root)
-    workplace_manifest = _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace)) if getattr(args, "workplace", None) else (_ProjectMetadataReader(project_root).workplace_manifest() if project_root else None)
+    workplace_manifest = (
+        _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace))
+        if getattr(args, "workplace", None)
+        else (
+            _ProjectMetadataReader(project_root).workplace_manifest()
+            if project_root
+            else None
+        )
+    )
     output = command_output(args)
     rows = _runtime_driver_catalog_reader.ids(
         workplace_manifest=workplace_manifest, project_root=project_root
@@ -9483,12 +12497,30 @@ def command_runtime_driver_list(args: argparse.Namespace) -> int:
 
 
 def command_runtime_driver_validate(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     if project_root:
         _run_task_inputs.require_flow_root(project_root)
-    workplace_manifest = _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace)) if getattr(args, "workplace", None) else (_ProjectMetadataReader(project_root).workplace_manifest() if project_root else None)
-    driver = _runtime_driver_catalog_reader.resolve(args.driver, workplace_manifest=workplace_manifest, project_root=project_root)
-    return print_checks(_runtime_driver_definition_policy.validate(driver, getattr(args, "executable", None), include_start_readiness=True))
+    workplace_manifest = (
+        _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace))
+        if getattr(args, "workplace", None)
+        else (
+            _ProjectMetadataReader(project_root).workplace_manifest()
+            if project_root
+            else None
+        )
+    )
+    driver = _runtime_driver_catalog_reader.resolve(
+        args.driver, workplace_manifest=workplace_manifest, project_root=project_root
+    )
+    return print_checks(
+        _runtime_driver_definition_policy.validate(
+            driver, getattr(args, "executable", None), include_start_readiness=True
+        )
+    )
 
 
 @contextlib.contextmanager
@@ -9537,11 +12569,25 @@ def _launch_codex_catalog(
 
 
 def command_runtime_driver_describe(args: argparse.Namespace) -> int:
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     if project_root:
         _run_task_inputs.require_flow_root(project_root)
-    workplace_manifest = _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace)) if getattr(args, "workplace", None) else (_ProjectMetadataReader(project_root).workplace_manifest() if project_root else None)
-    driver = _runtime_driver_catalog_reader.resolve(args.driver, workplace_manifest=workplace_manifest, project_root=project_root)
+    workplace_manifest = (
+        _workplace_registry_reader.normalize_workplace_manifest(Path(args.workplace))
+        if getattr(args, "workplace", None)
+        else (
+            _ProjectMetadataReader(project_root).workplace_manifest()
+            if project_root
+            else None
+        )
+    )
+    driver = _runtime_driver_catalog_reader.resolve(
+        args.driver, workplace_manifest=workplace_manifest, project_root=project_root
+    )
     driver.pop("_source_path", None)
     if getattr(args, "catalog", False):
         from processforge_core.runtime.codex_catalog import describe_codex_driver
@@ -9565,12 +12611,9 @@ class _WorkerLifecycleLease:
     active: bool = True
 
 
-
-
 _WORKER_LIFECYCLE_GATES: ContextVar[tuple[_WorkerLifecycleLease, ...]] = ContextVar(
     "worker_lifecycle_gates", default=()
 )
-
 
 
 def _worker_lifecycle_key(
@@ -9678,10 +12721,13 @@ def _worker_phase_snapshot(
         SIDECARS,
     )
 
-    selected.extend(paths[key] for key in ("workspace_access", "stdout", "stderr", "heartbeat"))
+    selected.extend(
+        paths[key] for key in ("workspace_access", "stdout", "stderr", "heartbeat")
+    )
     selected.append(_work_paths.worker_prompt(project_root, run_id, task_id))
     saved_command = json_read(paths["command"])
     from processforge_core.prepared.input import local_file
+
     for name in ("stdout", "stderr", "heartbeat"):
         relative = saved_command.get("paths", {}).get(name)
         if isinstance(relative, str):
@@ -9716,10 +12762,20 @@ def _worker_phase_snapshot(
             directories = (directory,)
     for directory in directories:
         for name in (
-            INTENT, APPLIED, *SIDECARS.values(), "prepared-input.json", "configuration.snapshot.json",
-            "native-tree.json", "process.json", "exit.json", "scratch-resource.json", "scratch-release.json",
-            "scratch-cleanup.json", "scratch-preparation-failure.json",
-            "retry-publication-old-prompt.bin", "retry-publication-old-workspace-access.bin",
+            INTENT,
+            APPLIED,
+            *SIDECARS.values(),
+            "prepared-input.json",
+            "configuration.snapshot.json",
+            "native-tree.json",
+            "process.json",
+            "exit.json",
+            "scratch-resource.json",
+            "scratch-release.json",
+            "scratch-cleanup.json",
+            "scratch-preparation-failure.json",
+            "retry-publication-old-prompt.bin",
+            "retry-publication-old-workspace-access.bin",
             *("retry-previous-" + key + ".json" for key in OBSERVATIONS),
         ):
             path = private_file(project_root, rel(directory / name, project_root))
@@ -9855,7 +12911,13 @@ def existing_running_worker_run(
     return None
 
 
-def emit_worker_run_skip(project_root: Path, task: dict[str, Any], driver: dict[str, Any], state: dict[str, Any], event_type: str) -> None:
+def emit_worker_run_skip(
+    project_root: Path,
+    task: dict[str, Any],
+    driver: dict[str, Any],
+    state: dict[str, Any],
+    event_type: str,
+) -> None:
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
     pid = state.get("pid")
@@ -9865,8 +12927,16 @@ def emit_worker_run_skip(project_root: Path, task: dict[str, Any], driver: dict[
         process_id=_run_task_inputs.task_process_id(task),
         subject=task_id,
         assignment_id_value=task_id,
-        assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root),
-        payload={"run_id": run_id, "driver_id": driver.get("id"), "status": "running", "pid": pid if isinstance(pid, int) else None, "reason": "already running"},
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={
+            "run_id": run_id,
+            "driver_id": driver.get("id"),
+            "status": "running",
+            "pid": pid if isinstance(pid, int) else None,
+            "reason": "already running",
+        },
         correlation_id=f"run-{run_id}",
     )
 
@@ -9995,7 +13065,9 @@ def _execution_storage(
     )
 
 
-def load_agent_run_state(project_root: Path, run_id: str, task_id: str) -> dict[str, Any]:
+def load_agent_run_state(
+    project_root: Path, run_id: str, task_id: str
+) -> dict[str, Any]:
     from processforge_core.executions.projection import projected_payload
 
     route = _execution_storage(project_root)
@@ -10296,6 +13368,7 @@ def _observe_worker_run(
             project_root, run_id, task_id
         )
     )
+
     def owned_live() -> dict[str, Any]:
         facts = _legacy_tree_facts(project_root, run_id, task_id, state)
         return write_agent_run_state(
@@ -10717,7 +13790,12 @@ class _CodexWorkerSnapshot:
 
 
 def _codex_worker_snapshot(
-    project_root: Path, run_id: str, task_id: str, options: _WorkerLaunchOptions, *, start: bool
+    project_root: Path,
+    run_id: str,
+    task_id: str,
+    options: _WorkerLaunchOptions,
+    *,
+    start: bool,
 ) -> _CodexWorkerSnapshot | None:
     from processforge_core.executions.model import ExecutionError
     from processforge_core.executions.projection import projected_payload
@@ -10734,8 +13812,12 @@ def _codex_worker_snapshot(
     record = repository.load_latest(run_id, task_id) if repository is not None else None
     state = projected_payload(record) if record is not None else {}
     prepared = start and state.get("status") == "ready"
-    if start and record is not None and not (
-        prepared or record.phase == "absent" or state.get("status") == "cancelled"
+    if (
+        start
+        and record is not None
+        and not (
+            prepared or record.phase == "absent" or state.get("status") == "cancelled"
+        )
     ):
         return None
     try:
@@ -10761,12 +13843,19 @@ def _codex_worker_snapshot(
                 command, _ = _worker_command_builder.build(
                     project_root, launch_task, driver, options[1]
                 )
-                profile_inputs = str((driver.get("environment") or {}).get("variables", {}))
+                profile_inputs = str(
+                    (driver.get("environment") or {}).get("variables", {})
+                )
                 if any(
                     "{" + name + "}" in profile_inputs
                     for name in (
-                        "attempt", "prepared_input_path", "prepared_input_checksum",
-                        "stdout_path", "stderr_path", "heartbeat_path", "exit_path",
+                        "attempt",
+                        "prepared_input_path",
+                        "prepared_input_checksum",
+                        "stdout_path",
+                        "stderr_path",
+                        "heartbeat_path",
+                        "exit_path",
                     )
                 ):
                     raise CatalogError("codex_profile_unavailable")
@@ -10784,12 +13873,20 @@ def _codex_worker_snapshot(
         else ()
     )
     return _CodexWorkerSnapshot(
-        run_id, _worker_phase_snapshot(project_root, run_id, task_id), storage, driver, profile,
+        run_id,
+        _worker_phase_snapshot(project_root, run_id, task_id),
+        storage,
+        driver,
+        profile,
     )
 
 
 def _probe_codex_worker(
-    project_root: Path, task: dict[str, Any], options: _WorkerLaunchOptions, *, start: bool
+    project_root: Path,
+    task: dict[str, Any],
+    options: _WorkerLaunchOptions,
+    *,
+    start: bool,
 ) -> _CodexWorkerSnapshot | None:
     from processforge_core.executions.model import ExecutionError
     from processforge_core.runtime.codex_catalog import CatalogError
@@ -10807,12 +13904,21 @@ def _probe_codex_worker(
 
 
 def _check_codex_worker_snapshot(
-    project_root: Path, task_id: str, options: _WorkerLaunchOptions,
-    before: _CodexWorkerSnapshot, *, start: bool,
+    project_root: Path,
+    task_id: str,
+    options: _WorkerLaunchOptions,
+    before: _CodexWorkerSnapshot,
+    *,
+    start: bool,
 ) -> None:
     from processforge_core.executions.model import ExecutionError
 
-    if _codex_worker_snapshot(project_root, before.run_id, task_id, options, start=start) != before:
+    if (
+        _codex_worker_snapshot(
+            project_root, before.run_id, task_id, options, start=start
+        )
+        != before
+    ):
         raise ExecutionError("execution_identity_conflict")
     if any(
         not intent.with_suffix(".applied.json").is_file()
@@ -10978,7 +14084,9 @@ def _retry_validate_inputs(
     ):
         raise ExecutionError("execution_identity_conflict")
     driver = request["driver"]
-    launch_task = _worker_launch_task(task, request["model"], request["reasoning_effort"])
+    launch_task = _worker_launch_task(
+        task, request["model"], request["reasoning_effort"]
+    )
     command = strict_json(publication.new["command"])
     # This builder is deterministic and performs no publication/allocation. It
     # checks the pinned command contract; replay uses only the sidecar bytes.
@@ -11341,7 +14449,10 @@ def prepare_worker_run(
     output = output or CommandOutput(sys.stdout)
     task = _worker_assignment_service.load(project_root, task_id)
     from processforge_core.prepared.command import require_resolved_preparation
-    from processforge_core.runtime.codex_catalog import CodexLaunchProfile, is_codex_exec_driver
+    from processforge_core.runtime.codex_catalog import (
+        CodexLaunchProfile,
+        is_codex_exec_driver,
+    )
     from processforge_core.executions.model import ExecutionError
 
     if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -11351,7 +14462,8 @@ def prepare_worker_run(
     driver, request = _retry_request(project_root, task, *options)
     codex = is_codex_exec_driver(driver, ROOT)
     locked = any(
-        lease.active and lease.key == _worker_lifecycle_key(project_root, task["run_id"], task_id)
+        lease.active
+        and lease.key == _worker_lifecycle_key(project_root, task["run_id"], task_id)
         for lease in _WORKER_LIFECYCLE_GATES.get()
     )
     pending = _retry_pending(project_root, task["run_id"], task_id)
@@ -11362,7 +14474,10 @@ def prepare_worker_run(
             before = _probe_codex_worker(project_root, task, options, start=False)
             if before is None:
                 raise ExecutionError("execution_identity_conflict")
-            with _worker_planning_phase(project_root, task["run_id"], task_id) as publish:
+            with _worker_planning_phase(
+                project_root, task["run_id"], task_id
+            ) as publish:
+
                 @contextlib.contextmanager
                 def guarded_publish(expected):
                     with publish(expected):
@@ -11371,11 +14486,15 @@ def prepare_worker_run(
                         )
                         yield
 
-                return _retry_recover(project_root, task, pending, request, guarded_publish)
+                return _retry_recover(
+                    project_root, task, pending, request, guarded_publish
+                )
         if _publication is None:
             if locked:
                 raise ExecutionError("execution_activity_unknown")
-            with _worker_planning_phase(project_root, task["run_id"], task_id) as publish:
+            with _worker_planning_phase(
+                project_root, task["run_id"], task_id
+            ) as publish:
                 return _retry_recover(project_root, task, pending, request, publish)
         return _retry_recover(project_root, task, pending, request, _publication)
     if codex and _codex_admission is None:
@@ -11385,7 +14504,9 @@ def prepare_worker_run(
         if before is None:
             raise ExecutionError("execution_identity_conflict")
         with _worker_commit_locks(project_root, task["run_id"], task_id):
-            _check_codex_worker_snapshot(project_root, task_id, options, before, start=False)
+            _check_codex_worker_snapshot(
+                project_root, task_id, options, before, start=False
+            )
             return prepare_worker_run(
                 project_root, task_id, *options, output=output, _codex_admission=before
             )
@@ -11393,7 +14514,16 @@ def prepare_worker_run(
         raise ExecutionError("execution_identity_conflict")
     if _publication is None and not locked:
         with _worker_planning_phase(project_root, task["run_id"], task_id) as publish:
-            return prepare_worker_run(project_root, task_id, driver_arg, executable_override, model_arg, reasoning_effort_arg, output=output, _publication=publish)
+            return prepare_worker_run(
+                project_root,
+                task_id,
+                driver_arg,
+                executable_override,
+                model_arg,
+                reasoning_effort_arg,
+                output=output,
+                _publication=publish,
+            )
     require_resolved_preparation(project_root, task, sys.modules[__name__])
     agent_model = request["model"]
     agent_reasoning_effort = request["reasoning_effort"]
@@ -11401,7 +14531,8 @@ def prepare_worker_run(
         task["agent_model"] = agent_model
         save_task(project_root, task)
     if (
-        not codex and agent_reasoning_effort
+        not codex
+        and agent_reasoning_effort
         and task.get("agent_reasoning_effort") != agent_reasoning_effort
     ):
         task["agent_reasoning_effort"] = agent_reasoning_effort
@@ -11472,7 +14603,9 @@ def prepare_worker_run(
         from processforge_core.executions.projection import canonical_json
 
         readiness = repository.readiness()
-        template = _agent_run_payload(project_root, launch_task, driver, "planned", paths, 1)
+        template = _agent_run_payload(
+            project_root, launch_task, driver, "planned", paths, 1
+        )
         allocated = repository.allocate_attempt(
             run_id, task_id, canonical_json(template), generation=readiness.generation
         )
@@ -11575,7 +14708,8 @@ def prepare_worker_run(
         )
         if (
             _codex_admission is not None
-            and CodexLaunchProfile.from_command(project_root, command) != _codex_admission.profile
+            and CodexLaunchProfile.from_command(project_root, command)
+            != _codex_admission.profile
         ):
             raise ExecutionError("execution_identity_conflict")
         prepared_input.private_file(project_root, reference["path"])
@@ -11596,13 +14730,18 @@ def prepare_worker_run(
             read_raw,
             strict_json,
         )
+
         old_paths = _retry_paths(project_root, task)
         old_command_raw = read_raw(project_root, old_paths["command"])
-        old_command = strict_json(old_command_raw) if old_command_raw is not None else {}
+        old_command = (
+            strict_json(old_command_raw) if old_command_raw is not None else {}
+        )
         if old_command:
             old_paths = _retry_paths(project_root, task, old_command)
         old_bytes = {key: read_raw(project_root, old_paths[key]) for key in SLOTS}
-        old_state = strict_json(old_bytes["status"]) if old_bytes["status"] is not None else {}
+        old_state = (
+            strict_json(old_bytes["status"]) if old_bytes["status"] is not None else {}
+        )
         _retry_old_safety(project_root, task, old_state, old_command, old_bytes)
     publication = (
         _publication(publication_expected)
@@ -11621,8 +14760,23 @@ def prepare_worker_run(
             if repository is None:
                 _retry_priority(project_root, task)
                 _retry_refuse_pending(project_root, run_id, task_id)
-                _, request = _retry_request(project_root, task, driver_arg, executable_override, model_arg, reasoning_effort_arg)
-                _retry_publish(project_root, task, driver, document, command, prompt_content, request)
+                _, request = _retry_request(
+                    project_root,
+                    task,
+                    driver_arg,
+                    executable_override,
+                    model_arg,
+                    reasoning_effort_arg,
+                )
+                _retry_publish(
+                    project_root,
+                    task,
+                    driver,
+                    document,
+                    command,
+                    prompt_content,
+                    request,
+                )
             else:
                 assert allocated is not None
                 from processforge_core.executions.projection import canonical_json
@@ -12025,9 +15179,13 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         task, driver, paths = prepare_worker_run(
             project_root, task_id, *_worker_launch_options(args), output=output
         )
-        output.write(f"PREPARED: {task_id} driver={driver.get('id')} status={load_agent_run_state(project_root, run_id, task_id).get('status')}")
+        output.write(
+            f"PREPARED: {task_id} driver={driver.get('id')} status={load_agent_run_state(project_root, run_id, task_id).get('status')}"
+        )
         return 0
-    if not _finalize_worker_scratch(project_root, task, trigger="before_retry", output=output):
+    if not _finalize_worker_scratch(
+        project_root, task, trigger="before_retry", output=output
+    ):
         return 1
     running = existing_running_worker_run(
         project_root, task, getattr(args, "driver", None)
@@ -12036,9 +15194,13 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         from processforge_core.runtime.codex_catalog import is_codex_exec_driver
 
         options = _worker_launch_options(args)
-        selected = _runtime_driver_selection_service.for_task(project_root, task, options[0])
+        selected = _runtime_driver_selection_service.for_task(
+            project_root, task, options[0]
+        )
         if is_codex_exec_driver(selected, ROOT):
-            task, driver, _ = prepare_worker_run(project_root, task_id, *options, output=output)
+            task, driver, _ = prepare_worker_run(
+                project_root, task_id, *options, output=output
+            )
             output.write(
                 f"PREPARED: {task_id} driver={driver.get('id')} status={load_agent_run_state(project_root, run_id, task_id).get('status')}"
             )
@@ -12438,7 +15600,12 @@ def _observe_sql_locked(
                 generation=record.generation,
             )
     if record.phase == "absent":
-        archive_attempt(History(project_root, "project"), record.key.run_id, record.key.task_id, record.key.attempt)
+        archive_attempt(
+            History(project_root, "project"),
+            record.key.run_id,
+            record.key.task_id,
+            record.key.attempt,
+        )
         _publish_sql_locked(
             project_root, repository, record.key.run_id, record.key.task_id
         )
@@ -12544,7 +15711,12 @@ def _observe_sql_locked(
             exit_code=int(str(code)) if timed_out else None,
             tree_absent=True,
         )
-        archive_attempt(History(project_root, "project"), record.key.run_id, record.key.task_id, record.key.attempt)
+        archive_attempt(
+            History(project_root, "project"),
+            record.key.run_id,
+            record.key.task_id,
+            record.key.attempt,
+        )
         record = repository.apply_observation(
             observation, expected_revision=record.revision, generation=record.generation
         )
@@ -12660,7 +15832,9 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
             return 1
         _host, configuration = _storage_first_write(project_root)
         _retry_refuse_pending(project_root, run_id, task_id)
-        if not _finalize_worker_scratch(project_root, task, trigger="before_retry", output=output):
+        if not _finalize_worker_scratch(
+            project_root, task, trigger="before_retry", output=output
+        ):
             return 1
         repository = _execution_storage(
             project_root, configuration=configuration
@@ -12693,7 +15867,10 @@ def _sql_worker_run_start(
 
     from processforge_core.executions.projection import projected_payload
     from processforge_core.prepared import input as prepared_input
-    from processforge_core.runtime.codex_catalog import CodexLaunchProfile, is_codex_exec_driver
+    from processforge_core.runtime.codex_catalog import (
+        CodexLaunchProfile,
+        is_codex_exec_driver,
+    )
     from processforge_core.runtime.command import load_configuration_snapshot
 
     task_id = safe_id(args.task, "task")
@@ -12707,12 +15884,11 @@ def _sql_worker_run_start(
         from processforge_core.executions.model import ExecutionError
 
         if admission is not None:
-            _check_codex_worker_snapshot(project_root, task_id, options, admission, start=True)
+            _check_codex_worker_snapshot(
+                project_root, task_id, options, admission, start=True
+            )
         selected = _execution_storage(project_root).repository
-        if (
-            selected is None
-            or selected.database.target != repository.database.target
-        ):
+        if selected is None or selected.database.target != repository.database.target:
             raise ExecutionError("execution_identity_conflict")
 
         if any(
@@ -12723,9 +15899,7 @@ def _sql_worker_run_start(
         ):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
-            project_root, task
-        ):
+        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
             output.write("FAIL: work_is_terminal")
             return 1
         record = repository.load_latest(run_id, task_id)
@@ -12783,7 +15957,9 @@ def _sql_worker_run_start(
                 project_root, task, requested
             ).get("id")
         ) != command.get("driver_id"):
-            output.write("FAIL: prepared driver differs; use explicit worker-run prepare")
+            output.write(
+                "FAIL: prepared driver differs; use explicit worker-run prepare"
+            )
             return 1
         for option, field in (
             ("model", "agent_model"),
@@ -12804,7 +15980,10 @@ def _sql_worker_run_start(
         if is_codex_exec_driver(driver, ROOT):
             if admission is None:
                 raise _CodexStartNeedsProbe()
-            if CodexLaunchProfile.from_command(project_root, command) != admission.profile:
+            if (
+                CodexLaunchProfile.from_command(project_root, command)
+                != admission.profile
+            ):
                 raise ExecutionError("execution_identity_conflict")
         for key, relative in command.get("paths", {}).items():
             if key in paths and key != "root":
@@ -12842,8 +16021,7 @@ def _sql_worker_run_start(
         wrapper = Path(__file__).with_name("prepared_executor.py").resolve()
         codex_wrapper = Path(__file__).with_name("codex_exec_worker.py").resolve()
         if not any(
-            Path(str(item)).resolve() in {wrapper, codex_wrapper}
-            for item in argv[1:2]
+            Path(str(item)).resolve() in {wrapper, codex_wrapper} for item in argv[1:2]
         ):
             output.write("FAIL: execution_receipt_capability_required")
             return 1
@@ -12891,9 +16069,7 @@ def _sql_worker_run_start(
             )
         )
         for name in ("stdout", "stderr"):
-            prepared_input.private_file(
-                project_root, rel(paths[name], project_root)
-            )
+            prepared_input.private_file(project_root, rel(paths[name], project_root))
             paths[name].parent.mkdir(parents=True, exist_ok=True)
         with (
             paths["stdout"].open("wb") as stdout,
@@ -12958,13 +16134,13 @@ def _sql_worker_run_start(
         output.write("FAIL: execution_activity_unknown")
         return 1
     if payload["status"] != "completed":
-        _finalize_worker_scratch(project_root, task, trigger="failed_end_use", output=output)
+        _finalize_worker_scratch(
+            project_root, task, trigger="failed_end_use", output=output
+        )
     output.write(
         f"{str(payload['status']).upper()}: {task_id} exit_code={payload['exit_code']}"
     )
     return 0 if payload["status"] == "completed" else 1
-
-
 
 
 def _legacy_worker_run_start(args: argparse.Namespace) -> int:
@@ -12987,9 +16163,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
         ):
             print("FAIL: cancellation_recovery_pending")
             return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(
-            project_root, task
-        ):
+        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
             print("FAIL: work_is_terminal")
             return 1
         running = existing_running_worker_run(
@@ -13021,9 +16195,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
                     project_root, task, requested_driver
                 ).get("id")
             ) != saved.get("driver_id"):
-                print(
-                    "FAIL: prepared driver differs; use explicit worker-run prepare"
-                )
+                print("FAIL: prepared driver differs; use explicit worker-run prepare")
                 return 1
             for option, field in (
                 ("model", "agent_model"),
@@ -13077,9 +16249,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
             print("FAIL: prepared launch blocked: " + str(exc))
             return 1
         if str(driver.get("kind")) == "manual":
-            print(
-                f"MANUAL: {task_id} prepared at {rel(paths['status'], project_root)}"
-            )
+            print(f"MANUAL: {task_id} prepared at {rel(paths['status'], project_root)}")
             return 0
         argv = (
             command.get("command", {}).get("argv")
@@ -13100,14 +16270,10 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
             return 1
         limits = command.get("limits")
         timeout_seconds = (
-            int(limits.get("timeout_seconds") or 30)
-            if isinstance(limits, dict)
-            else 30
+            int(limits.get("timeout_seconds") or 30) if isinstance(limits, dict) else 30
         )
         selected_command = command.get("command")
-        command_spec = (
-            selected_command if isinstance(selected_command, dict) else {}
-        )
+        command_spec = selected_command if isinstance(selected_command, dict) else {}
         env = _worker_environment_policy.materialize(command_spec)
         for name in (
             "PF_CONFIGURATION_SNAPSHOT_PATH",
@@ -13150,9 +16316,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
                 from pf_native_control import spawn_owned
 
                 attempt_root = (
-                    (project_root / command["prepared_input"]["path"])
-                    .resolve()
-                    .parent
+                    (project_root / command["prepared_input"]["path"]).resolve().parent
                 )
                 attempt_root.relative_to(paths["root"].resolve())
                 native_receipt = attempt_root / "native-tree.json"
@@ -13240,9 +16404,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
             print("FAIL: execution_identity_conflict")
             return 1
         if (
-            _legacy_tree_probe(
-                project_root, run_id, task_id, current, stop=timed_out
-            )
+            _legacy_tree_probe(project_root, run_id, task_id, current, stop=timed_out)
             is not True
         ):
             _legacy_activity_unknown(project_root, task, driver, current, paths)
@@ -13446,7 +16608,9 @@ def command_worker_run_collect(args: argparse.Namespace) -> int:
     task = _worker_assignment_service.load(project_root, task_id)
     result = _collect_worker_run_locked(project_root, task, output=output)
     if result == 0:
-        if not _finalize_worker_scratch(project_root, task, trigger="final_collection", output=output):
+        if not _finalize_worker_scratch(
+            project_root, task, trigger="final_collection", output=output
+        ):
             return 1
     return result
 
@@ -13476,7 +16640,9 @@ def _collect_worker_run_locked(
 
             raise ExecutionError("execution_identity_conflict")
         expected = _worker_phase_snapshot(project_root, run_id, task_id)
-        return _collect_worker_run_plan(project_root, task, state, publish, expected, output)
+        return _collect_worker_run_plan(
+            project_root, task, state, publish, expected, output
+        )
 
 
 def _collect_worker_run_plan(
@@ -13520,7 +16686,9 @@ def _collect_worker_run_plan(
     ):
         if not bool(required_output.get("required", True)):
             continue
-        raw_path = required_output.get("path") if isinstance(required_output, dict) else ""
+        raw_path = (
+            required_output.get("path") if isinstance(required_output, dict) else ""
+        )
         out_path = _work_output_policy.task_path(project_root, required_output)
         if out_path is None or not out_path.is_file():
             missing.append(
@@ -13744,27 +16912,44 @@ def _collect_worker_run_plan(
         ):
             _sql_collection_locked(project_root, repository, captured, "collected")
         if governed:
-            output.write(f"COLLECTED: {task_id}; governed stage transition remains required")
+            output.write(
+                f"COLLECTED: {task_id}; governed stage transition remains required"
+            )
         return status
 
 
-def emit_worker_completion_event(project_root: Path, event_type: str, receipt_id: str, **kwargs: Any) -> dict[str, Any]:
-    event_id = "evt_" + hashlib.sha256((receipt_id + ":" + event_type).encode("utf-8")).hexdigest()
+def emit_worker_completion_event(
+    project_root: Path, event_type: str, receipt_id: str, **kwargs: Any
+) -> dict[str, Any]:
+    event_id = (
+        "evt_"
+        + hashlib.sha256((receipt_id + ":" + event_type).encode("utf-8")).hexdigest()
+    )
     path = _run_task_inputs.event_runtime_paths(project_root)[0]
     if _process_event_journal.contains(path, event_id):
-        event = _process_event_journal.get(path, event_id) or _telemetry_event_service.processforge_event(project_root, event_type, event_id=event_id, **kwargs)
+        event = _process_event_journal.get(
+            path, event_id
+        ) or _telemetry_event_service.processforge_event(
+            project_root, event_type, event_id=event_id, **kwargs
+        )
         _process_event_recorder.admit_process_event(project_root, event)
         return event
-    return _process_event_recorder.emit_process_event(project_root, event_type, event_id=event_id, **kwargs)
+    return _process_event_recorder.emit_process_event(
+        project_root, event_type, event_id=event_id, **kwargs
+    )
 
 
-def sync_failed_worker_lifecycle(project_root: Path, task: dict[str, Any], state: dict[str, Any]) -> None:
+def sync_failed_worker_lifecycle(
+    project_root: Path, task: dict[str, Any], state: dict[str, Any]
+) -> None:
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
     if str(task.get("status")) in {"done", "completed", "failed", "cancelled"}:
         return
     run_path = _work_paths.run_root(project_root, run_id) / "run.yaml"
-    if "process_execution" in task or (run_path.is_file() and "process_execution" in load_yaml_document(run_path)):
+    if "process_execution" in task or (
+        run_path.is_file() and "process_execution" in load_yaml_document(run_path)
+    ):
         return
     runtime_status = str(state.get("status") or "failed")
     failure_reason = str(state.get("failure_reason") or runtime_status)
@@ -13778,7 +16963,23 @@ def sync_failed_worker_lifecycle(project_root: Path, task: dict[str, Any], state
     }
     save_task(project_root, task)
     update_run_task_status(project_root, run_id, task_id, "failed")
-    _process_event_recorder.emit_process_event(project_root, "task.failed", process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": run_id, "task_id": task_id, "runtime_status": runtime_status, "failure_reason": failure_reason}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "task.failed",
+        process_id=_run_task_inputs.task_process_id(task),
+        subject=task_id,
+        assignment_id_value=task_id,
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={
+            "run_id": run_id,
+            "task_id": task_id,
+            "runtime_status": runtime_status,
+            "failure_reason": failure_reason,
+        },
+        correlation_id=f"run-{run_id}",
+    )
 
 
 def historical_worker_capture(
@@ -13796,29 +16997,45 @@ def historical_worker_capture(
             state = load_agent_run_state(project_root, run_id, task_id)
             if observations is not None:
                 return observations.captured(project_root, task, state, run_id=run_id)
-            return CapturedAttemptReader(project_root).read(task, state, run_id=run_id) is not None
+            return (
+                CapturedAttemptReader(project_root).read(task, state, run_id=run_id)
+                is not None
+            )
     except (OSError, ValueError, RuntimeError, SystemExit):
         # This optional observation cannot turn a failed/missing proof into a
         # collected result. The ordinary collect path retains its own failures.
         return False
 
 
-def worker_collection_recovery_required(project_root: Path, run_id: str, task_id: str) -> dict[str, str] | None:
+def worker_collection_recovery_required(
+    project_root: Path, run_id: str, task_id: str
+) -> dict[str, str] | None:
     from processforge_core.prepared.collection import CollectionRecoveryStore
 
     try:
         with worker_run_lifecycle_lock(project_root, run_id, task_id):
             task = _worker_assignment_service.load(project_root, task_id)
             state = load_agent_run_state(project_root, run_id, task_id)
-            observation = CollectionRecoveryStore(project_root).read(task, state, run_id=run_id)
-            return ({"task_id": task_id, "attempt": str(observation.attempt), "reason": observation.reason}
-                    if observation is not None else None)
+            observation = CollectionRecoveryStore(project_root).read(
+                task, state, run_id=run_id
+            )
+            return (
+                {
+                    "task_id": task_id,
+                    "attempt": str(observation.attempt),
+                    "reason": observation.reason,
+                }
+                if observation is not None
+                else None
+            )
     except (OSError, ValueError, RuntimeError, SystemExit):
         # Unavailable proof retains the ordinary collect path and its errors.
         return None
 
 
-def supervisor_pending_drain_task_ids(project_root: Path, run_ids: list[str]) -> list[str]:
+def supervisor_pending_drain_task_ids(
+    project_root: Path, run_ids: list[str]
+) -> list[str]:
     pending: list[str] = []
     for run_id in run_ids:
         run = load_run(project_root, run_id)
@@ -13829,13 +17046,18 @@ def supervisor_pending_drain_task_ids(project_root: Path, run_ids: list[str]) ->
             state = load_agent_run_state(project_root, run_id, task_id)
             status = str(state.get("status") or "")
             task_status = str(item.get("status") or "")
-            if status in {"starting", "running"} or (status == "completed" and task_status not in {"done", "completed"}
-                                       and not historical_worker_capture(project_root, run_id, task_id)):
+            if status in {"starting", "running"} or (
+                status == "completed"
+                and task_status not in {"done", "completed"}
+                and not historical_worker_capture(project_root, run_id, task_id)
+            ):
                 pending.append(task_id)
     return sorted(set(pending))
 
 
-def supervisor_final_drain_timeout(project_root: Path, run_ids: list[str], explicit_timeout: float | None = None) -> float:
+def supervisor_final_drain_timeout(
+    project_root: Path, run_ids: list[str], explicit_timeout: float | None = None
+) -> float:
     if explicit_timeout is not None:
         return max(0.0, float(explicit_timeout))
     worker_timeouts: list[int] = []
@@ -13863,7 +17085,9 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     output = command_output(args)
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    profile = _supervisor_input_service.load_supervisor_profile(project_root, getattr(args, "profile", None))
+    profile = _supervisor_input_service.load_supervisor_profile(
+        project_root, getattr(args, "profile", None)
+    )
     observations = getattr(args, "_inspector_observations", None)
     if getattr(args, "run", None):
         run_ids = [safe_id(args.run, "run")]
@@ -13873,7 +17097,9 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
         run_ids = _run_task_inputs.active_run_ids(project_root)
     historical_capture = historical_worker_capture
     if observations is not None:
-        historical_capture = partial(historical_worker_capture, observations=observations)
+        historical_capture = partial(
+            historical_worker_capture, observations=observations
+        )
     started: list[str] = []
     collected: list[str] = []
     skipped: list[str] = []
@@ -13883,21 +17109,39 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     historical_observed: list[str] = []
     recovery_required: list[dict[str, str]] = []
     blocked_overlap: list[str] = []
-    scheduling = profile.get("scheduling") if isinstance(profile.get("scheduling"), dict) else {}
-    defaults = profile.get("defaults") if isinstance(profile.get("defaults"), dict) else {}
-    max_parallel = int(scheduling.get("max_parallel_workers") or defaults.get("max_parallel_workers") or 1)
+    scheduling = profile.get("scheduling")
+    if not isinstance(scheduling, dict):
+        scheduling = {}
+    defaults = profile.get("defaults")
+    if not isinstance(defaults, dict):
+        defaults = {}
+    max_parallel = int(
+        scheduling.get("max_parallel_workers")
+        or defaults.get("max_parallel_workers")
+        or 1
+    )
     start_allowed = bool(getattr(args, "start_allowed", True))
     scope_conflicts = ScopeConflictService(project_root)
     running_scopes: dict[str, list[str]] = {}
     for run_id in run_ids:
         run = load_run(project_root, run_id)
         plan = _supervisor_state_inputs.load_run_plan_if_present(project_root, run_id)
-        runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
+        runtime = plan.get("runtime")
+        if not isinstance(runtime, dict):
+            runtime = {}
         workers = _worker_plan_policy.worker_map(plan)
         run_max_parallel = int(runtime.get("max_parallel_workers") or max_parallel)
         allow_write_scope_overlap = _worker_plan_policy.allows_write_scope_overlap(plan)
-        default_driver = getattr(args, "driver", None) or str(runtime.get("default_driver") or scheduling.get("default_driver") or defaults.get("runtime_driver") or "manual")
-        tasks = sorted([entry for entry in run.get("tasks", []) if isinstance(entry, dict)], key=lambda value: int(value.get("order", 0) or 0))
+        default_driver = getattr(args, "driver", None) or str(
+            runtime.get("default_driver")
+            or scheduling.get("default_driver")
+            or defaults.get("runtime_driver")
+            or "manual"
+        )
+        tasks = sorted(
+            [entry for entry in run.get("tasks", []) if isinstance(entry, dict)],
+            key=lambda value: int(value.get("order", 0) or 0),
+        )
         task_rows: list[tuple[str, dict[str, Any], dict[str, Any] | None, str]] = []
         for item in tasks:
             task_id = safe_id(str(item.get("id") or "task"), "task")
@@ -13908,54 +17152,82 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
             # state.  A supervisor must observe that driver, not fall back to
             # its run default (commonly `manual`), otherwise it can rewrite a
             # shell worker's timeout and lifecycle while the process is live.
-            driver_id = str(state.get("driver_id") or (worker or {}).get("runtime_driver") or task.get("runtime_driver") or default_driver)
+            driver_id = str(
+                state.get("driver_id")
+                or (worker or {}).get("runtime_driver")
+                or task.get("runtime_driver")
+                or default_driver
+            )
             task_rows.append((task_id, task, worker, driver_id))
             if state.get("status") in {"starting", "running"}:
-                observed_state = observe_worker_run(project_root, task, driver_id, state)
+                observed_state = observe_worker_run(
+                    project_root, task, driver_id, state
+                )
                 observed.append(task_id)
                 if observed_state.get("status") in {"starting", "running"}:
                     running.append(task_id)
-                    running_scopes[task_id] = _context_contract_inputs.assignment_write_scope(task)
-                elif observed_state.get("status") == "completed" and str(task.get("status")) not in {"done", "completed"}:
+                    running_scopes[task_id] = (
+                        _context_contract_inputs.assignment_write_scope(task)
+                    )
+                elif observed_state.get("status") == "completed" and str(
+                    task.get("status")
+                ) not in {"done", "completed"}:
                     if historical_capture(project_root, run_id, task_id):
                         historical_observed.append(task_id)
-                    elif recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                    elif recovery := worker_collection_recovery_required(
+                        project_root, run_id, task_id
+                    ):
                         recovery_required.append(recovery)
                         failed.append(task_id)
                     else:
                         status = command_worker_run_collect(
                             argparse.Namespace(
-                                project_root=str(project_root), task=task_id, _command_output=output
+                                project_root=str(project_root),
+                                task=task_id,
+                                _command_output=output,
                             ),
                         )
                         if status == 0:
                             collected.append(task_id)
                         else:
                             failed.append(task_id)
-                            if recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                            if recovery := worker_collection_recovery_required(
+                                project_root, run_id, task_id
+                            ):
                                 recovery_required.append(recovery)
-                elif observed_state.get("status") in AGENT_RUN_FAILURE_TERMINAL_STATUSES:
+                elif (
+                    observed_state.get("status") in AGENT_RUN_FAILURE_TERMINAL_STATUSES
+                ):
                     sync_failed_worker_lifecycle(project_root, task, observed_state)
                     failed.append(task_id)
-            elif state.get("status") == "completed" and str(task.get("status")) not in {"done", "completed"}:
+            elif state.get("status") == "completed" and str(task.get("status")) not in {
+                "done",
+                "completed",
+            }:
                 if historical_capture(project_root, run_id, task_id):
                     observed.append(task_id)
                     historical_observed.append(task_id)
-                elif recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                elif recovery := worker_collection_recovery_required(
+                    project_root, run_id, task_id
+                ):
                     observed.append(task_id)
                     recovery_required.append(recovery)
                     failed.append(task_id)
                 else:
                     status = command_worker_run_collect(
                         argparse.Namespace(
-                            project_root=str(project_root), task=task_id, _command_output=output
+                            project_root=str(project_root),
+                            task=task_id,
+                            _command_output=output,
                         ),
                     )
                     if status == 0:
                         collected.append(task_id)
                     else:
                         failed.append(task_id)
-                        if recovery := worker_collection_recovery_required(project_root, run_id, task_id):
+                        if recovery := worker_collection_recovery_required(
+                            project_root, run_id, task_id
+                        ):
                             recovery_required.append(recovery)
             elif state.get("status") in AGENT_RUN_FAILURE_TERMINAL_STATUSES:
                 sync_failed_worker_lifecycle(project_root, task, state)
@@ -13972,18 +17244,28 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
             if str(task.get("status")) not in {"open", "in_progress", "blocked"}:
                 skipped.append(task_id)
                 continue
-            if not _worker_plan_policy.task_dependencies_done(project_root, task, worker):
+            if not _worker_plan_policy.task_dependencies_done(
+                project_root, task, worker
+            ):
                 skipped.append(task_id)
                 continue
             if driver_id == "manual":
-                prepare_worker_run(project_root, task_id, driver_id, None, output=output)
+                prepare_worker_run(
+                    project_root, task_id, driver_id, None, output=output
+                )
                 skipped.append(task_id)
                 continue
             current_scope = _context_contract_inputs.assignment_write_scope(task)
             conflict = False
             if not allow_write_scope_overlap:
                 for other_id, other_scope in running_scopes.items():
-                    if scope_conflicts.conflicts(task_id, current_scope, other_id, other_scope, reason_prefix="supervisor_"):
+                    if scope_conflicts.conflicts(
+                        task_id,
+                        current_scope,
+                        other_id,
+                        other_scope,
+                        reason_prefix="supervisor_",
+                    ):
                         conflict = True
                         break
             if conflict:
@@ -13993,8 +17275,13 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
             try:
                 status = command_worker_run_start(
                     argparse.Namespace(
-                        project_root=str(project_root), task=task_id, driver=driver_id,
-                        executable=None, model=None, detach=True, wait=False,
+                        project_root=str(project_root),
+                        task=task_id,
+                        driver=driver_id,
+                        executable=None,
+                        model=None,
+                        detach=True,
+                        wait=False,
                         _command_output=output,
                     ),
                 )
@@ -14029,11 +17316,34 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
         + "\n",
         encoding="utf-8",
     )
-    result = {"runs": run_ids, "start_allowed": start_allowed, "started": started, "running": running, "observed": observed, "historical_observed": historical_observed, "recovery_required": recovery_required, "collected": collected, "skipped": skipped, "blocked_overlap": blocked_overlap, "failed": failed, "report": rel(report, project_root)}
-    _process_event_recorder.emit_process_event(project_root, "supervisor.tick.completed", process_id="process-supervisor", subject="supervisor", payload=result)
+    result = {
+        "runs": run_ids,
+        "start_allowed": start_allowed,
+        "started": started,
+        "running": running,
+        "observed": observed,
+        "historical_observed": historical_observed,
+        "recovery_required": recovery_required,
+        "collected": collected,
+        "skipped": skipped,
+        "blocked_overlap": blocked_overlap,
+        "failed": failed,
+        "report": rel(report, project_root),
+    }
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "supervisor.tick.completed",
+        process_id="process-supervisor",
+        subject="supervisor",
+        payload=result,
+    )
     for item in recovery_required:
-        output.write(f"RECOVERY-REQUIRED: {item['task_id']} attempt={item['attempt']} reason={item['reason']}; explicit collect or a new prepared attempt is required")
-    output.write(f"TICK: started={len(started)} running={len(running)} observed={len(observed)} collected={len(collected)} skipped={len(skipped)} failed={len(failed)}")
+        output.write(
+            f"RECOVERY-REQUIRED: {item['task_id']} attempt={item['attempt']} reason={item['reason']}; explicit collect or a new prepared attempt is required"
+        )
+    output.write(
+        f"TICK: started={len(started)} running={len(running)} observed={len(observed)} collected={len(collected)} skipped={len(skipped)} failed={len(failed)}"
+    )
     output.write(f"WROTE: {rel(report, project_root)}")
     return result
 
@@ -14041,24 +17351,59 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
 def command_supervisor_run(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    profile = _supervisor_input_service.load_supervisor_profile(project_root, getattr(args, "profile", None))
+    profile = _supervisor_input_service.load_supervisor_profile(
+        project_root, getattr(args, "profile", None)
+    )
     loop = profile.get("loop") if isinstance(profile.get("loop"), dict) else {}
     interval_arg = getattr(args, "interval", None)
     max_ticks_arg = getattr(args, "max_ticks", None)
-    interval = float(interval_arg if interval_arg is not None else (loop.get("interval_seconds") or 1))
-    max_ticks = int(max_ticks_arg if max_ticks_arg is not None else (loop.get("max_ticks") or 1))
-    run_ids = [safe_id(args.run, "run")] if getattr(args, "run", None) else _run_task_inputs.active_run_ids(project_root)
-    final_drain_timeout = supervisor_final_drain_timeout(project_root, run_ids, getattr(args, "final_drain_timeout", None))
+    interval = float(
+        interval_arg
+        if interval_arg is not None
+        else (loop.get("interval_seconds") or 1)
+    )
+    max_ticks = int(
+        max_ticks_arg if max_ticks_arg is not None else (loop.get("max_ticks") or 1)
+    )
+    run_ids = (
+        [safe_id(args.run, "run")]
+        if getattr(args, "run", None)
+        else _run_task_inputs.active_run_ids(project_root)
+    )
+    final_drain_timeout = supervisor_final_drain_timeout(
+        project_root, run_ids, getattr(args, "final_drain_timeout", None)
+    )
     drain_interval = min(max(interval if interval > 0 else 0.05, 0.05), 0.25)
     stop_file = project_root / ".pf" / "runtime" / "supervisor" / "stop.request"
-    state = {"schema_version": 1, "id": "default", "status": "running", "project_root": ".", "pid": os.getpid(), "started_at": _core_common_clock.now_utc(), "updated_at": _core_common_clock.now_utc(), "stopped_at": None, "tick_count": 0, "drain_tick_count": 0, "final_drain_timeout_seconds": final_drain_timeout, "last_tick_report": ".pf/runtime/supervisor/last-tick-report.md", "stop_requested": False}
+    state = {
+        "schema_version": 1,
+        "id": "default",
+        "status": "running",
+        "project_root": ".",
+        "pid": os.getpid(),
+        "started_at": _core_common_clock.now_utc(),
+        "updated_at": _core_common_clock.now_utc(),
+        "stopped_at": None,
+        "tick_count": 0,
+        "drain_tick_count": 0,
+        "final_drain_timeout_seconds": final_drain_timeout,
+        "last_tick_report": ".pf/runtime/supervisor/last-tick-report.md",
+        "stop_requested": False,
+    }
     _supervisor_state_inputs.write_supervisor_state(project_root, state)
     failed = False
     for index in range(max_ticks):
         if stop_file.is_file():
             state["stop_requested"] = True
             break
-        tick_status = command_supervisor_tick(argparse.Namespace(project_root=str(project_root), run=getattr(args, "run", None), profile=getattr(args, "profile", None), driver=getattr(args, "driver", None)))
+        tick_status = command_supervisor_tick(
+            argparse.Namespace(
+                project_root=str(project_root),
+                run=getattr(args, "run", None),
+                profile=getattr(args, "profile", None),
+                driver=getattr(args, "driver", None),
+            )
+        )
         failed = failed or tick_status != 0
         state["tick_count"] = index + 1
         _supervisor_state_inputs.write_supervisor_state(project_root, state)
@@ -14069,8 +17414,20 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
     drain_started_at = time.perf_counter()
     drain_ticks = 0
     pending = supervisor_pending_drain_task_ids(project_root, run_ids)
-    while pending and final_drain_timeout > 0 and time.perf_counter() - drain_started_at <= final_drain_timeout:
-        tick_status = command_supervisor_tick(argparse.Namespace(project_root=str(project_root), run=getattr(args, "run", None), profile=getattr(args, "profile", None), driver=getattr(args, "driver", None), start_allowed=False))
+    while (
+        pending
+        and final_drain_timeout > 0
+        and time.perf_counter() - drain_started_at <= final_drain_timeout
+    ):
+        tick_status = command_supervisor_tick(
+            argparse.Namespace(
+                project_root=str(project_root),
+                run=getattr(args, "run", None),
+                profile=getattr(args, "profile", None),
+                driver=getattr(args, "driver", None),
+                start_allowed=False,
+            )
+        )
         failed = failed or tick_status != 0
         drain_ticks += 1
         state["drain_tick_count"] = drain_ticks
@@ -14082,14 +17439,18 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
             time.sleep(drain_interval)
     pending = supervisor_pending_drain_task_ids(project_root, run_ids)
     if pending:
-        print(f"FINAL-DRAIN: pending={', '.join(pending)} timeout={final_drain_timeout:.2f}s")
+        print(
+            f"FINAL-DRAIN: pending={', '.join(pending)} timeout={final_drain_timeout:.2f}s"
+        )
     elif drain_ticks:
         print(f"FINAL-DRAIN: completed ticks={drain_ticks}")
     state["status"] = "stopped"
     state["stopped_at"] = _core_common_clock.now_utc()
     state["drain_tick_count"] = drain_ticks
     _supervisor_state_inputs.write_supervisor_state(project_root, state)
-    print(f"SUPERVISOR: stopped ticks={state['tick_count']} drain_ticks={state['drain_tick_count']}")
+    print(
+        f"SUPERVISOR: stopped ticks={state['tick_count']} drain_ticks={state['drain_tick_count']}"
+    )
     return 1 if failed else 0
 
 
@@ -14295,17 +17656,42 @@ def write_orchestration_summary(project_root: Path, plan: dict[str, Any]) -> Non
     run_id = safe_id(str(run.get("id") or "run"), "run")
     workers = plan.get("workers") if isinstance(plan.get("workers"), list) else []
     summary = _work_paths.run_root(project_root, run_id) / "orchestration-summary.md"
-    task_index = _work_paths.run_root(project_root, run_id) / "orchestration-task-index.md"
-    handoff = locate_flow_root(project_root) / "handoffs" / "runs" / f"{run_id}-orchestrator-handoff.md"
-    summary_lines = [f"# Orchestration Summary: {run.get('title', run_id)}", "", f"- run_id: `{run_id}`", "- process: `multi-agent-task-orchestration`", "", "## Workers", ""]
+    task_index = (
+        _work_paths.run_root(project_root, run_id) / "orchestration-task-index.md"
+    )
+    handoff = (
+        locate_flow_root(project_root)
+        / "handoffs"
+        / "runs"
+        / f"{run_id}-orchestrator-handoff.md"
+    )
+    summary_lines = [
+        f"# Orchestration Summary: {run.get('title', run_id)}",
+        "",
+        f"- run_id: `{run_id}`",
+        "- process: `multi-agent-task-orchestration`",
+        "",
+        "## Workers",
+        "",
+    ]
     index_lines = [f"# Orchestration Task Index: {run_id}", ""]
     for worker in workers:
         if not isinstance(worker, dict):
             continue
         task_id = safe_id(str(worker.get("id") or "worker"), "worker")
-        prompt_rel = rel(_work_paths.worker_prompt(project_root, run_id, task_id), project_root)
-        capsule_rel = rel(locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{task_id}.capsule.yaml", project_root)
-        summary_lines.append(f"- `{task_id}`: prompt `{prompt_rel}`, capsule `{capsule_rel}`")
+        prompt_rel = rel(
+            _work_paths.worker_prompt(project_root, run_id, task_id), project_root
+        )
+        capsule_rel = rel(
+            locate_flow_root(project_root)
+            / "contexts"
+            / "assignment-capsules"
+            / f"{task_id}.capsule.yaml",
+            project_root,
+        )
+        summary_lines.append(
+            f"- `{task_id}`: prompt `{prompt_rel}`, capsule `{capsule_rel}`"
+        )
         index_lines.append(f"- `{task_id}` -> `.pf/assignments/{task_id}.yaml`")
     handoff_text = f"""# Handoff: orchestrator -> integration/review
 
@@ -14346,7 +17732,9 @@ Launch workers with the generated prompts, then integrate their required outputs
 def materialize_plan_overlap_policy(project_root: Path, plan: dict[str, Any]) -> None:
     if not _worker_plan_policy.allows_write_scope_overlap(plan):
         return
-    for worker in plan.get("workers", []) if isinstance(plan.get("workers"), list) else []:
+    for worker in (
+        plan.get("workers", []) if isinstance(plan.get("workers"), list) else []
+    ):
         if not isinstance(worker, dict):
             continue
         task_id = safe_id(str(worker.get("id") or "worker"), "worker")
@@ -14354,14 +17742,23 @@ def materialize_plan_overlap_policy(project_root: Path, plan: dict[str, Any]) ->
         if not path.is_file():
             continue
         task = _worker_assignment_service.load(project_root, task_id)
-        overlap_check = overlap_allowed_check(validate_assignment_scope_overlaps(project_root, task, assignment_path=path), "plan.allow_write_scope_overlap")
-        non_overlap = task.get("non_overlap") if isinstance(task.get("non_overlap"), dict) else {}
+        overlap_check = overlap_allowed_check(
+            validate_assignment_scope_overlaps(
+                project_root, task, assignment_path=path
+            ),
+            "plan.allow_write_scope_overlap",
+        )
+        non_overlap = (
+            task.get("non_overlap") if isinstance(task.get("non_overlap"), dict) else {}
+        )
         non_overlap.update(
             {
                 "policy": "allow_write_scope_overlap",
                 "overlap_policy": "allow",
                 "overlap_policy_source": "plan.allow_write_scope_overlap",
-                "current_write_scope": _context_contract_inputs.assignment_write_scope(task),
+                "current_write_scope": _context_contract_inputs.assignment_write_scope(
+                    task
+                ),
                 "rule": "Write scope overlap is allowed for workers in this resolved plan.",
                 "overlap_check": overlap_check,
             }
@@ -14375,14 +17772,31 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     run_id = safe_id(args.run, "run")
     path = _orchestration_config_service.orchestrator_plan_path(project_root, run_id)
-    plan = _AnswersDocumentReader().read(Path(args.answers).expanduser().resolve() if args.answers else None) if args.answers else _worker_plan_policy.default_task_plan(run_id, args.title)
+    plan = (
+        _AnswersDocumentReader().read(
+            Path(args.answers).expanduser().resolve() if args.answers else None
+        )
+        if args.answers
+        else _worker_plan_policy.default_task_plan(run_id, args.title)
+    )
     if not plan.get("run"):
-        plan["run"] = {"id": run_id, "title": args.title, "process": "multi-agent-task-orchestration"}
+        plan["run"] = {
+            "id": run_id,
+            "title": args.title,
+            "process": "multi-agent-task-orchestration",
+        }
     if not args.apply or getattr(args, "dry_run", False):
         print_plan("orchestrator-plan create dry run", [path], project_root)
         return 0
     _core_common_yaml_io.write_yaml_file(path, plan)
-    _process_event_recorder.emit_process_event(project_root, "orchestrator.plan.created", process_id="multi-agent-task-orchestration", subject=run_id, payload={"plan": rel(path, project_root)}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "orchestrator.plan.created",
+        process_id="multi-agent-task-orchestration",
+        subject=run_id,
+        payload={"plan": rel(path, project_root)},
+        correlation_id=f"run-{run_id}",
+    )
     print(f"WROTE: {rel(path, project_root)}")
     return 0
 
@@ -14390,17 +17804,30 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
 def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    plan = _orchestration_config_service.load_orchestrator_plan(project_root, args.plan, getattr(args, "run", None))
+    plan = _orchestration_config_service.load_orchestrator_plan(
+        project_root, args.plan, getattr(args, "run", None)
+    )
     result = print_checks(_worker_plan_validation_service.validate(project_root, plan))
     if getattr(args, "write_normalized", None):
         output = Path(args.write_normalized).expanduser()
         if not output.is_absolute():
             output = (project_root / output).resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
-        _core_common_yaml_io.write_yaml_file(output, _orchestration_config_service.normalized_orchestrator_plan(project_root, plan))
+        _core_common_yaml_io.write_yaml_file(
+            output,
+            _orchestration_config_service.normalized_orchestrator_plan(
+                project_root, plan
+            ),
+        )
         print(f"WROTE: {rel(output, project_root)}")
     run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
-    _process_event_recorder.emit_process_event(project_root, "orchestrator.plan.reviewed", process_id="multi-agent-task-orchestration", subject=str(run.get("id") or "run"), payload={"result": "fail" if result else "pass"})
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "orchestrator.plan.reviewed",
+        process_id="multi-agent-task-orchestration",
+        subject=str(run.get("id") or "run"),
+        payload={"result": "fail" if result else "pass"},
+    )
     return result
 
 
@@ -14410,7 +17837,11 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = str(task.get("run_id") or "")
-    output = Path(args.output).expanduser() if getattr(args, "output", None) else _work_paths.worker_prompt(project_root, run_id, task_id)
+    output = (
+        Path(args.output).expanduser()
+        if getattr(args, "output", None)
+        else _work_paths.worker_prompt(project_root, run_id, task_id)
+    )
     if not output.is_absolute():
         output = (project_root / output).resolve()
     prompt = _worker_assignment_service.render_prompt(project_root, task_id)
@@ -14419,7 +17850,18 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
         return 0
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(prompt, encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "worker.launch_prompt.created", process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"prompt": rel(output, project_root)}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "worker.launch_prompt.created",
+        process_id=_run_task_inputs.task_process_id(task),
+        subject=task_id,
+        assignment_id_value=task_id,
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={"prompt": rel(output, project_root)},
+        correlation_id=f"run-{run_id}",
+    )
     print(f"WROTE: {rel(output, project_root)}")
     return 0
 
@@ -14427,8 +17869,12 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
 def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    plan = _orchestration_config_service.load_orchestrator_plan(project_root, args.plan, getattr(args, "run", None))
-    plan = _orchestration_config_service.apply_orchestrator_model_override(plan, getattr(args, "model", None))
+    plan = _orchestration_config_service.load_orchestrator_plan(
+        project_root, args.plan, getattr(args, "run", None)
+    )
+    plan = _orchestration_config_service.apply_orchestrator_model_override(
+        plan, getattr(args, "model", None)
+    )
     checks = _worker_plan_validation_service.validate(project_root, plan)
     if any(item.level == "FAIL" for item in checks):
         print_checks(checks)
@@ -14438,17 +17884,36 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     title = str(run.get("title") or run_id)
     runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
     default_driver = str(runtime.get("default_driver") or "manual")
-    default_model = _context_contract_inputs.normalize_agent_model(runtime.get("model") or "")
-    default_reasoning_effort = _context_contract_inputs.normalize_agent_reasoning_effort(runtime.get("reasoning_effort") or "")
+    default_model = _context_contract_inputs.normalize_agent_model(
+        runtime.get("model") or ""
+    )
+    default_reasoning_effort = (
+        _context_contract_inputs.normalize_agent_reasoning_effort(
+            runtime.get("reasoning_effort") or ""
+        )
+    )
     workers = plan.get("workers") if isinstance(plan.get("workers"), list) else []
-    planned = [_work_paths.run_document(project_root, run_id), _orchestration_config_service.orchestrator_plan_path(project_root, run_id), _work_paths.run_root(project_root, run_id) / "worker-prompts", _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml"]
+    planned = [
+        _work_paths.run_document(project_root, run_id),
+        _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
+        _work_paths.run_root(project_root, run_id) / "worker-prompts",
+        _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml",
+    ]
     if not args.apply or getattr(args, "dry_run", False):
         print_plan("orchestrator-plan apply dry run", planned, project_root)
         return 0
     if not _work_paths.run_document(project_root, run_id).is_file():
         status, output = run_command_capture(
             command_run_create,
-            argparse.Namespace(project_root=str(project_root), id=run_id, title=title, process="multi-agent-task-orchestration", objective=str(run.get("objective") or title), status="in_progress", dry_run=False),
+            argparse.Namespace(
+                project_root=str(project_root),
+                id=run_id,
+                title=title,
+                process="multi-agent-task-orchestration",
+                objective=str(run.get("objective") or title),
+                status="in_progress",
+                dry_run=False,
+            ),
         )
         if status:
             print(output, end="")
@@ -14458,13 +17923,19 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
             run_doc = load_run(project_root, run_id)
             run_doc["runtime"] = {
                 "default_driver": default_driver,
-                "supervisor_profile": str(runtime.get("supervisor_profile") or "default"),
+                "supervisor_profile": str(
+                    runtime.get("supervisor_profile") or "default"
+                ),
                 "start_policy": str(runtime.get("start_policy") or "manual"),
             }
             if "max_parallel_workers" in runtime:
-                run_doc["runtime"]["max_parallel_workers"] = int(runtime.get("max_parallel_workers") or 1)
+                run_doc["runtime"]["max_parallel_workers"] = int(
+                    runtime.get("max_parallel_workers") or 1
+                )
             save_run_locked(project_root, run_doc)
-    _core_common_yaml_io.write_yaml_file(_orchestration_config_service.orchestrator_plan_path(project_root, run_id), plan)
+    _core_common_yaml_io.write_yaml_file(
+        _orchestration_config_service.orchestrator_plan_path(project_root, run_id), plan
+    )
     for order, worker in enumerate(workers, start=1):
         if not isinstance(worker, dict):
             continue
@@ -14479,30 +17950,68 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
                     id=task_id,
                     title=str(worker.get("title") or task_id),
                     process=str(worker.get("process") or "task-batch-execution"),
-                    objective=str(worker.get("objective") or worker.get("title") or task_id),
+                    objective=str(
+                        worker.get("objective") or worker.get("title") or task_id
+                    ),
                     order=order,
-                    execution_mode=str(worker.get("execution_mode") or "implementation"),
-                    allowed_file=_context_contract_inputs.assignment_scope_items(worker.get("allowed_files")),
+                    execution_mode=str(
+                        worker.get("execution_mode") or "implementation"
+                    ),
+                    allowed_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("allowed_files")
+                    ),
                     allowed_glob=[],
-                    allowed_read_file=_context_contract_inputs.assignment_scope_items(worker.get("allowed_read_files")),
+                    allowed_read_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("allowed_read_files")
+                    ),
                     read_file=[],
-                    context_artifact=normalize_context_artifacts(worker.get("context_artifacts")),
-                    required_source=_context_contract_inputs.assignment_scope_items(worker.get("required_sources")),
-                    workspace_knowledge_resource=_context_contract_inputs.normalize_workspace_access(worker.get("workspace_access"))["knowledge_resources"],
-                    workspace_template=_context_contract_inputs.normalize_workspace_access(worker.get("workspace_access"))["templates"],
-                    workspace_tool=_context_contract_inputs.normalize_workspace_access(worker.get("workspace_access"))["tools"],
-                    workspace_mcp=_context_contract_inputs.normalize_workspace_access(worker.get("workspace_access"))["mcp"],
-                    forbidden_file=_context_contract_inputs.assignment_scope_items(worker.get("forbidden_files")),
+                    context_artifact=normalize_context_artifacts(
+                        worker.get("context_artifacts")
+                    ),
+                    required_source=_context_contract_inputs.assignment_scope_items(
+                        worker.get("required_sources")
+                    ),
+                    workspace_knowledge_resource=_context_contract_inputs.normalize_workspace_access(
+                        worker.get("workspace_access")
+                    )["knowledge_resources"],
+                    workspace_template=_context_contract_inputs.normalize_workspace_access(
+                        worker.get("workspace_access")
+                    )["templates"],
+                    workspace_tool=_context_contract_inputs.normalize_workspace_access(
+                        worker.get("workspace_access")
+                    )["tools"],
+                    workspace_mcp=_context_contract_inputs.normalize_workspace_access(
+                        worker.get("workspace_access")
+                    )["mcp"],
+                    forbidden_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("forbidden_files")
+                    ),
                     forbidden_glob=[],
                     owner=str(worker.get("owner") or task_id),
                     role=str(worker.get("role") or "worker"),
                     writer="true" if bool(worker.get("writer", True)) else "false",
-                    required_output=_context_contract_inputs.normalize_required_outputs(worker.get("required_outputs")),
-                    expected_report_language=str(worker.get("expected_report_language") or "en"),
-                    expected_report_artifact=str(worker.get("expected_report_artifact") or ""),
-                    force_with_handoff=bool(plan.get("allow_write_scope_overlap", False) or as_list(worker.get("dependencies")) or as_list(worker.get("depends_on"))),
-                    agent_model=_context_contract_inputs.normalize_agent_model(worker.get("model") or default_model),
-                    reasoning_effort=_context_contract_inputs.normalize_agent_reasoning_effort(worker.get("reasoning_effort") or worker.get("agent_reasoning_effort") or default_reasoning_effort),
+                    required_output=_context_contract_inputs.normalize_required_outputs(
+                        worker.get("required_outputs")
+                    ),
+                    expected_report_language=str(
+                        worker.get("expected_report_language") or "en"
+                    ),
+                    expected_report_artifact=str(
+                        worker.get("expected_report_artifact") or ""
+                    ),
+                    force_with_handoff=bool(
+                        plan.get("allow_write_scope_overlap", False)
+                        or as_list(worker.get("dependencies"))
+                        or as_list(worker.get("depends_on"))
+                    ),
+                    agent_model=_context_contract_inputs.normalize_agent_model(
+                        worker.get("model") or default_model
+                    ),
+                    reasoning_effort=_context_contract_inputs.normalize_agent_reasoning_effort(
+                        worker.get("reasoning_effort")
+                        or worker.get("agent_reasoning_effort")
+                        or default_reasoning_effort
+                    ),
                     dry_run=False,
                 ),
             )
@@ -14510,22 +18019,45 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
                 print(output, end="")
                 return status
         task = _worker_assignment_service.load(project_root, task_id)
-        task["worker_may_rebuild_context"] = bool(worker.get("worker_may_rebuild_context", False))
+        task["worker_may_rebuild_context"] = bool(
+            worker.get("worker_may_rebuild_context", False)
+        )
         task["runtime_driver"] = str(worker.get("runtime_driver") or default_driver)
-        agent_model = _context_contract_inputs.normalize_agent_model(worker.get("model") or default_model)
+        agent_model = _context_contract_inputs.normalize_agent_model(
+            worker.get("model") or default_model
+        )
         if agent_model:
             task["agent_model"] = agent_model
-        agent_reasoning_effort = _context_contract_inputs.normalize_agent_reasoning_effort(worker.get("reasoning_effort") or worker.get("agent_reasoning_effort") or default_reasoning_effort)
+        agent_reasoning_effort = (
+            _context_contract_inputs.normalize_agent_reasoning_effort(
+                worker.get("reasoning_effort")
+                or worker.get("agent_reasoning_effort")
+                or default_reasoning_effort
+            )
+        )
         if agent_reasoning_effort:
             task["agent_reasoning_effort"] = agent_reasoning_effort
-        task["workspace_access"] = _context_contract_inputs.normalize_workspace_access(worker.get("workspace_access"))
+        task["workspace_access"] = _context_contract_inputs.normalize_workspace_access(
+            worker.get("workspace_access")
+        )
         task["subagent_policy"] = _worker_plan_policy.subagent_policy(worker)
-        blocked_by = sorted({safe_id(str(item), "task") for item in [*as_list(worker.get("dependencies")), *as_list(worker.get("depends_on"))] if item})
+        blocked_by = sorted(
+            {
+                safe_id(str(item), "task")
+                for item in [
+                    *as_list(worker.get("dependencies")),
+                    *as_list(worker.get("depends_on")),
+                ]
+                if item
+            }
+        )
         if blocked_by:
             task.setdefault("dependencies", {})["blocked_by"] = blocked_by
         save_task(project_root, task)
     materialize_plan_overlap_policy(project_root, plan)
-    _orchestration_config_service.write_orchestrator_config_resolution_artifacts(project_root, plan)
+    _orchestration_config_service.write_orchestrator_config_resolution_artifacts(
+        project_root, plan
+    )
     command_project_context_refresh(argparse.Namespace(project_root=str(project_root)))
     for worker in workers:
         if not isinstance(worker, dict):
@@ -14533,21 +18065,47 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         task_id = safe_id(str(worker.get("id") or "worker"), "worker")
         capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
         if capsule_status in {"fresh", "legacy"}:
-            suffix = " (legacy capsule without assignment checksum)" if capsule_status == "legacy" else ""
+            suffix = (
+                " (legacy capsule without assignment checksum)"
+                if capsule_status == "legacy"
+                else ""
+            )
             print(f"PRESENT: {capsule_rel}{suffix}")
         elif capsule_status == "stale":
-            print(f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place")
+            print(
+                f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place"
+            )
             return 1
         else:
-            status, output = run_command_capture(command_assignment_capsule, argparse.Namespace(project_root=str(project_root), assignment=str(_work_paths.assignment_document(project_root, task_id)), force=bool(plan.get("allow_write_scope_overlap", False))))
+            status, output = run_command_capture(
+                command_assignment_capsule,
+                argparse.Namespace(
+                    project_root=str(project_root),
+                    assignment=str(
+                        _work_paths.assignment_document(project_root, task_id)
+                    ),
+                    force=bool(plan.get("allow_write_scope_overlap", False)),
+                ),
+            )
             print(output, end="")
             if status:
                 return status
-        status, output = run_command_capture(command_worker_launch_prompt_create, argparse.Namespace(project_root=str(project_root), task=task_id, output=None, apply=True, dry_run=False))
+        status, output = run_command_capture(
+            command_worker_launch_prompt_create,
+            argparse.Namespace(
+                project_root=str(project_root),
+                task=task_id,
+                output=None,
+                apply=True,
+                dry_run=False,
+            ),
+        )
         print(output, end="")
         if status:
             return status
-        task_doctor_status = command_task_doctor(argparse.Namespace(project_root=str(project_root), task=task_id))
+        task_doctor_status = command_task_doctor(
+            argparse.Namespace(project_root=str(project_root), task=task_id)
+        )
         if task_doctor_status:
             return task_doctor_status
         if str(runtime.get("start_policy") or "manual") == "prepare":
@@ -14563,15 +18121,29 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
                     process=str(worker.get("process") or "task-batch-execution"),
                     run=run_id,
                     task=task_id,
-                    capsule=rel(locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{task_id}.capsule.yaml", project_root),
-                    allowed_file=_context_contract_inputs.assignment_scope_items(worker.get("allowed_files")),
-                    allowed_read_file=_context_contract_inputs.assignment_scope_items(worker.get("allowed_read_files")),
-                    forbidden_file=_context_contract_inputs.assignment_scope_items(worker.get("forbidden_files")),
+                    capsule=rel(
+                        locate_flow_root(project_root)
+                        / "contexts"
+                        / "assignment-capsules"
+                        / f"{task_id}.capsule.yaml",
+                        project_root,
+                    ),
+                    allowed_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("allowed_files")
+                    ),
+                    allowed_read_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("allowed_read_files")
+                    ),
+                    forbidden_file=_context_contract_inputs.assignment_scope_items(
+                        worker.get("forbidden_files")
+                    ),
                     ttl=3600,
                 )
             )
     write_orchestration_summary(project_root, plan)
-    if str(runtime.get("start_policy") or "manual") == "supervisor" and bool(getattr(args, "shell_plan", False)):
+    if str(runtime.get("start_policy") or "manual") == "supervisor" and bool(
+        getattr(args, "shell_plan", False)
+    ):
         supervisor_status = command_supervisor_run(
             argparse.Namespace(
                 project_root=str(project_root),
@@ -14585,22 +18157,39 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         )
         if supervisor_status:
             return supervisor_status
-    doctor_status = command_run_doctor(argparse.Namespace(project_root=str(project_root), run=run_id))
-    _process_event_recorder.emit_process_event(project_root, "orchestrator.plan.applied", process_id="multi-agent-task-orchestration", subject=run_id, payload={"run_id": run_id, "doctor_status": doctor_status}, correlation_id=f"run-{run_id}")
-    print(f"WROTE: {rel(_work_paths.run_root(project_root, run_id) / 'orchestration-summary.md', project_root)}")
+    doctor_status = command_run_doctor(
+        argparse.Namespace(project_root=str(project_root), run=run_id)
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "orchestrator.plan.applied",
+        process_id="multi-agent-task-orchestration",
+        subject=run_id,
+        payload={"run_id": run_id, "doctor_status": doctor_status},
+        correlation_id=f"run-{run_id}",
+    )
+    print(
+        f"WROTE: {rel(_work_paths.run_root(project_root, run_id) / 'orchestration-summary.md', project_root)}"
+    )
     return doctor_status
 
 
 def command_orchestrator_plan_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    plan = _orchestration_config_service.load_orchestrator_plan(project_root, args.plan, getattr(args, "run", None))
+    plan = _orchestration_config_service.load_orchestrator_plan(
+        project_root, args.plan, getattr(args, "run", None)
+    )
     run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
     run_id = safe_id(str(run.get("id") or "run"), "run")
     print(f"RUN: {run_id}")
-    print(f"PLAN: {rel(_orchestration_config_service.orchestrator_plan_path(project_root, run_id), project_root)}")
+    print(
+        f"PLAN: {rel(_orchestration_config_service.orchestrator_plan_path(project_root, run_id), project_root)}"
+    )
     if _work_paths.run_document(project_root, run_id).is_file():
-        return command_run_status(argparse.Namespace(project_root=str(project_root), run=run_id))
+        return command_run_status(
+            argparse.Namespace(project_root=str(project_root), run=run_id)
+        )
     print("STATUS: plan-created")
     return 0
 
@@ -14665,22 +18254,39 @@ def command_run_create(args: argparse.Namespace) -> int:
         "updated_at": _core_common_clock.now_utc(),
         "objective": args.objective or "",
         "platform": getattr(args, "platform", None) or "",
-        "selected_specializations": [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(getattr(args, "specialization", []))],
+        "selected_specializations": [
+            _specialization_catalog_reader.resource_id(str(item))
+            for item in as_list(getattr(args, "specialization", []))
+        ],
         "scope": {"type": "project", "project_root": "."},
         "tasks": [],
         "final_artifacts": [],
         "events": {"emitted": ["run.created"]},
         "privacy": {"public_safe": True},
     }
-    planned = [path, _work_paths.run_root(project_root, run_id) / "plan.md", _work_paths.run_root(project_root, run_id) / "task-index.md"]
+    planned = [
+        path,
+        _work_paths.run_root(project_root, run_id) / "plan.md",
+        _work_paths.run_root(project_root, run_id) / "task-index.md",
+    ]
     if getattr(args, "dry_run", False):
         print_plan("run-create dry run", planned, project_root)
         return 0
     root = _work_paths.run_root(project_root, run_id)
     root.mkdir(parents=True, exist_ok=True)
     save_run(project_root, run)
-    (root / "plan.md").write_text(f"# Run Plan: {args.title}\n\nObjective: {args.objective or 'TBD'}\n", encoding="utf-8")
-    _process_event_recorder.emit_process_event(project_root, "run.created", process_id=run["process"], subject=run_id, payload={"run_id": run_id, "path": rel(path, project_root)}, correlation_id=f"run-{run_id}")
+    (root / "plan.md").write_text(
+        f"# Run Plan: {args.title}\n\nObjective: {args.objective or 'TBD'}\n",
+        encoding="utf-8",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "run.created",
+        process_id=run["process"],
+        subject=run_id,
+        payload={"run_id": run_id, "path": rel(path, project_root)},
+        correlation_id=f"run-{run_id}",
+    )
     print(f"WROTE: {rel(path, project_root)}")
     return 0
 
@@ -14695,28 +18301,57 @@ def command_run_list(args: argparse.Namespace) -> int:
         return 0
     for path in runs:
         data = load_yaml_document(path)
-        print(f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}")
+        print(
+            f"{data.get('id', path.parent.name)}\t{data.get('status', 'unknown')}\t{data.get('title', '')}"
+        )
     return 0
 
 
 def command_run_status(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
-    tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
+    tasks = (
+        [item for item in run.get("tasks", []) if isinstance(item, dict)]
+        if isinstance(run.get("tasks"), list)
+        else []
+    )
     counts: dict[str, int] = {}
     for item in tasks:
-        counts[str(item.get("status", "unknown"))] = counts.get(str(item.get("status", "unknown")), 0) + 1
+        counts[str(item.get("status", "unknown"))] = (
+            counts.get(str(item.get("status", "unknown")), 0) + 1
+        )
     print(f"RUN: {run.get('id')}")
     print(f"TITLE: {run.get('title')}")
     print(f"STATUS: {run.get('status')}")
-    print("TASKS: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items())) if counts else "TASKS: none")
+    print(
+        "TASKS: " + ", ".join(f"{key}={value}" for key, value in sorted(counts.items()))
+        if counts
+        else "TASKS: none"
+    )
     for item in sorted(tasks, key=lambda value: int(value.get("order", 0) or 0)):
-        task = load_yaml_document(_work_paths.assignment_document(project_root, str(item.get("id", ""))))
-        iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
-        latest = iterations[-1] if iterations and isinstance(iterations[-1], dict) else {}
-        latest_text = f" latest={latest.get('id')}:{latest.get('kind')}:{latest.get('status')}" if latest else ""
-        print(f"- {item.get('order')}: {item.get('id')} [{item.get('status')}]{latest_text}")
-    blockers = [str(item.get("id")) for item in tasks if item.get("blocking", True) is not False and str(item.get("status")) in {"blocked", "failed"}]
+        task = load_yaml_document(
+            _work_paths.assignment_document(project_root, str(item.get("id", "")))
+        )
+        iterations = (
+            task.get("iterations") if isinstance(task.get("iterations"), list) else []
+        )
+        latest = (
+            iterations[-1] if iterations and isinstance(iterations[-1], dict) else {}
+        )
+        latest_text = (
+            f" latest={latest.get('id')}:{latest.get('kind')}:{latest.get('status')}"
+            if latest
+            else ""
+        )
+        print(
+            f"- {item.get('order')}: {item.get('id')} [{item.get('status')}]{latest_text}"
+        )
+    blockers = [
+        str(item.get("id"))
+        for item in tasks
+        if item.get("blocking", True) is not False
+        and str(item.get("status")) in {"blocked", "failed"}
+    ]
     if blockers:
         print("BLOCKERS: " + ", ".join(blockers))
     return 0
@@ -14726,9 +18361,20 @@ def command_run_doctor(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = str(args.run or "").strip()
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
-        checks = _run_task_consistency_service.validate_run_consistency(project_root, run_id, include_runtime_events=bool(getattr(args, "runtime_events", False)))
+        checks = _run_task_consistency_service.validate_run_consistency(
+            project_root,
+            run_id,
+            include_runtime_events=bool(getattr(args, "runtime_events", False)),
+        )
     result = print_checks(checks)
-    _process_event_recorder.emit_process_event(project_root, "run.doctor.failed" if result else "run.doctor.passed", severity="error" if result else "info", subject=run_id, payload={"run_id": run_id, "result": "fail" if result else "pass"}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "run.doctor.failed" if result else "run.doctor.passed",
+        severity="error" if result else "info",
+        subject=run_id,
+        payload={"run_id": run_id, "result": "fail" if result else "pass"},
+        correlation_id=f"run-{run_id}",
+    )
     return result
 
 
@@ -14750,11 +18396,22 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
         return 0
     artifacts = [rel(summary, project_root), rel(handoff, project_root)]
     run["final_artifacts"] = artifacts
-    emitted = run.setdefault("events", {}).setdefault("emitted", []) if isinstance(run.setdefault("events", {}), dict) else []
+    emitted = (
+        run.setdefault("events", {}).setdefault("emitted", [])
+        if isinstance(run.setdefault("events", {}), dict)
+        else []
+    )
     if isinstance(emitted, list) and "run.summary.created" not in emitted:
         emitted.append("run.summary.created")
     save_run_locked(project_root, run, include_summary_handoff=True)
-    _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "run.summary.created",
+        process_id=str(run.get("process", "")),
+        subject=run_id,
+        payload={"run_id": run_id, "artifacts": artifacts},
+        correlation_id=f"run-{run_id}",
+    )
     print(f"WROTE: {rel(summary, project_root)}")
     print(f"WROTE: {rel(handoff, project_root)}")
     return 0
@@ -14771,15 +18428,27 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
     run_id = str(run.get("id", safe_id(args.run, "run")))
-    tasks = [item for item in run.get("tasks", []) if isinstance(item, dict)] if isinstance(run.get("tasks"), list) else []
-    incomplete = [str(item.get("id")) for item in tasks if item.get("blocking", True) is not False and str(item.get("status")) != "done"]
+    tasks = (
+        [item for item in run.get("tasks", []) if isinstance(item, dict)]
+        if isinstance(run.get("tasks"), list)
+        else []
+    )
+    incomplete = [
+        str(item.get("id"))
+        for item in tasks
+        if item.get("blocking", True) is not False and str(item.get("status")) != "done"
+    ]
     if incomplete:
         raise SystemExit("FAIL: blocking tasks are not done: " + ", ".join(incomplete))
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would complete run {run_id}")
         return 0
     run["status"] = "completed"
-    emitted = run.setdefault("events", {}).setdefault("emitted", []) if isinstance(run.setdefault("events", {}), dict) else []
+    emitted = (
+        run.setdefault("events", {}).setdefault("emitted", [])
+        if isinstance(run.setdefault("events", {}), dict)
+        else []
+    )
     if isinstance(emitted, list) and "run.completed" not in emitted:
         emitted.append("run.completed")
     summary = _work_paths.summary(project_root, run_id)
@@ -14789,8 +18458,22 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
     if isinstance(emitted, list) and "run.summary.created" not in emitted:
         emitted.append("run.summary.created")
     save_run_locked(project_root, run, include_summary_handoff=True)
-    _process_event_recorder.emit_process_event(project_root, "run.completed", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id}, correlation_id=f"run-{run_id}")
-    _process_event_recorder.emit_process_event(project_root, "run.summary.created", process_id=str(run.get("process", "")), subject=run_id, payload={"run_id": run_id, "artifacts": artifacts}, correlation_id=f"run-{run_id}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "run.completed",
+        process_id=str(run.get("process", "")),
+        subject=run_id,
+        payload={"run_id": run_id},
+        correlation_id=f"run-{run_id}",
+    )
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "run.summary.created",
+        process_id=str(run.get("process", "")),
+        subject=run_id,
+        payload={"run_id": run_id, "artifacts": artifacts},
+        correlation_id=f"run-{run_id}",
+    )
     print(f"COMPLETED: {run_id}")
     return 0
 
@@ -14809,12 +18492,22 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     task_id = safe_id(args.id, "task")
     process_id = safe_id(args.process, "task")
     require_official_process_active(project_root, process_id)
-    stage_id = safe_id(str(getattr(args, "stage", "") or ""), "stage") if getattr(args, "stage", None) else ""
+    stage_id = (
+        safe_id(str(getattr(args, "stage", "") or ""), "stage")
+        if getattr(args, "stage", None)
+        else ""
+    )
     if stage_id:
         definition = resolve_process_definition(project_root, process_id)
-        declared_stages = {str(item.get("id") or "") for item in as_list(definition.process.get("stages")) if isinstance(item, dict)}
+        declared_stages = {
+            str(item.get("id") or "")
+            for item in as_list(definition.process.get("stages"))
+            if isinstance(item, dict)
+        }
         if stage_id not in declared_stages:
-            raise SystemExit(f"FAIL: stage {stage_id} is not declared by process {process_id}")
+            raise SystemExit(
+                f"FAIL: stage {stage_id} is not declared by process {process_id}"
+            )
     path = _work_paths.assignment_document(project_root, task_id)
     if path.exists():
         raise SystemExit(f"FAIL: task already exists: {rel(path, project_root)}")
@@ -14833,7 +18526,10 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         "updated_at": _core_common_clock.now_utc(),
         "objective": args.objective or "",
         "platform": getattr(args, "platform", None) or "",
-        "selected_specializations": [_specialization_catalog_reader.resource_id(str(item)) for item in as_list(getattr(args, "specialization", []))],
+        "selected_specializations": [
+            _specialization_catalog_reader.resource_id(str(item))
+            for item in as_list(getattr(args, "specialization", []))
+        ],
         "order": order,
         "dependencies": {"blocked_by": [], "blocks": []},
         "iterations": [],
@@ -14841,12 +18537,33 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     }
     if stage_id:
         task["stage"] = stage_id
-    allowed_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "allowed_file", [])), *as_list(getattr(args, "allowed_glob", []))])
-    allowed_read_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "read_file", [])), *as_list(getattr(args, "allowed_read_file", []))])
-    context_artifacts = normalize_context_artifacts(getattr(args, "context_artifact", []))
-    required_sources = _context_contract_inputs.assignment_scope_items(getattr(args, "required_source", []))
-    forbidden_files = _context_contract_inputs.assignment_scope_items([*as_list(getattr(args, "forbidden_file", [])), *as_list(getattr(args, "forbidden_glob", []))])
-    required_outputs = _context_contract_inputs.normalize_required_outputs(getattr(args, "required_output", []))
+    allowed_files = _context_contract_inputs.assignment_scope_items(
+        [
+            *as_list(getattr(args, "allowed_file", [])),
+            *as_list(getattr(args, "allowed_glob", [])),
+        ]
+    )
+    allowed_read_files = _context_contract_inputs.assignment_scope_items(
+        [
+            *as_list(getattr(args, "read_file", [])),
+            *as_list(getattr(args, "allowed_read_file", [])),
+        ]
+    )
+    context_artifacts = normalize_context_artifacts(
+        getattr(args, "context_artifact", [])
+    )
+    required_sources = _context_contract_inputs.assignment_scope_items(
+        getattr(args, "required_source", [])
+    )
+    forbidden_files = _context_contract_inputs.assignment_scope_items(
+        [
+            *as_list(getattr(args, "forbidden_file", [])),
+            *as_list(getattr(args, "forbidden_glob", [])),
+        ]
+    )
+    required_outputs = _context_contract_inputs.normalize_required_outputs(
+        getattr(args, "required_output", [])
+    )
     if getattr(args, "execution_mode", None):
         task["execution_mode"] = normalize_execution_mode(args.execution_mode)
         if task["execution_mode"]["kind"] == "implementation":
@@ -14872,7 +18589,12 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     if forbidden_files:
         task["forbidden_files"] = forbidden_files
     writer = str(getattr(args, "writer", "true")).lower() == "true"
-    if allowed_files or getattr(args, "owner", None) or getattr(args, "role", None) or not writer:
+    if (
+        allowed_files
+        or getattr(args, "owner", None)
+        or getattr(args, "role", None)
+        or not writer
+    ):
         task["ownership"] = {
             "owner_id": safe_id(getattr(args, "owner", None) or task_id, "assignment"),
             "owner_label": f"worker-{safe_id(getattr(args, 'owner', None) or task_id, 'assignment')}",
@@ -14885,25 +18607,41 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         task["non_overlap"] = {
             "policy": "block_on_write_overlap",
             "active_parallel_tasks": [],
-            "current_write_scope": _context_contract_inputs.assignment_write_scope(task),
+            "current_write_scope": _context_contract_inputs.assignment_write_scope(
+                task
+            ),
             "rule": "Do not edit files owned by active parallel tasks.",
         }
     if required_outputs:
         task["required_outputs"] = required_outputs
-    agent_model = _context_contract_inputs.normalize_agent_model(getattr(args, "agent_model", None) or getattr(args, "model", None) or "")
+    agent_model = _context_contract_inputs.normalize_agent_model(
+        getattr(args, "agent_model", None) or getattr(args, "model", None) or ""
+    )
     if agent_model:
         task["agent_model"] = agent_model
-    agent_reasoning_effort = _context_contract_inputs.normalize_agent_reasoning_effort(getattr(args, "reasoning_effort", None) or getattr(args, "agent_reasoning_effort", None) or "")
+    agent_reasoning_effort = _context_contract_inputs.normalize_agent_reasoning_effort(
+        getattr(args, "reasoning_effort", None)
+        or getattr(args, "agent_reasoning_effort", None)
+        or ""
+    )
     if agent_reasoning_effort:
         task["agent_reasoning_effort"] = agent_reasoning_effort
     expected_report: dict[str, Any] = {}
     if getattr(args, "expected_report_language", None):
         expected_report["language"] = args.expected_report_language
     if getattr(args, "expected_report_artifact", None):
-        expected_report["artifact"] = _context_contract_inputs.normalize_assignment_path(args.expected_report_artifact)
+        expected_report["artifact"] = (
+            _context_contract_inputs.normalize_assignment_path(
+                args.expected_report_artifact
+            )
+        )
         if len(required_outputs) == 1:
             required_outputs[0].setdefault("path", expected_report["artifact"])
-    missing_output_paths = [str(item.get("id") or "output") for item in required_outputs if not str(item.get("path") or "").strip()]
+    missing_output_paths = [
+        str(item.get("id") or "output")
+        for item in required_outputs
+        if not str(item.get("path") or "").strip()
+    ]
     if missing_output_paths:
         raise SystemExit(
             "FAIL: every required output needs a path; use "
@@ -14914,12 +18652,23 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
         expected_report.setdefault("format", "concise_markdown")
         expected_report.setdefault("include", [item["id"] for item in required_outputs])
         task["expected_report"] = expected_report
-    overlap_check = validate_assignment_scope_overlaps(project_root, task, assignment_path=path)
-    if overlap_check["status"] == "fail" and not getattr(args, "force_with_handoff", False):
-        raise SystemExit("FAIL: task write scope overlaps active assignments: " + dump_yaml(overlap_check))
+    overlap_check = validate_assignment_scope_overlaps(
+        project_root, task, assignment_path=path
+    )
+    if overlap_check["status"] == "fail" and not getattr(
+        args, "force_with_handoff", False
+    ):
+        raise SystemExit(
+            "FAIL: task write scope overlaps active assignments: "
+            + dump_yaml(overlap_check)
+        )
     if overlap_check["status"] == "fail":
         task.setdefault("non_overlap", {})["overlap_check"] = overlap_check
-    planned = [path, _work_paths.task_artifacts(project_root, run_id, task_id), _work_paths.run_root(project_root, run_id) / "task-index.md"]
+    planned = [
+        path,
+        _work_paths.task_artifacts(project_root, run_id, task_id),
+        _work_paths.run_root(project_root, run_id) / "task-index.md",
+    ]
     if getattr(args, "dry_run", False):
         print_plan("task-create dry run", planned, project_root)
         if allowed_files or forbidden_files:
@@ -14928,13 +18677,36 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
                 print(f"- {item}")
             print("OVERLAP_CHECK: " + overlap_check["status"])
         return 0
-    _work_paths.task_artifacts(project_root, run_id, task_id).mkdir(parents=True, exist_ok=True)
+    _work_paths.task_artifacts(project_root, run_id, task_id).mkdir(
+        parents=True, exist_ok=True
+    )
     _core_common_yaml_io.write_yaml_file(path, task)
-    tasks.append({"id": task_id, "assignment": rel(path, project_root), "status": "open", "order": order, "blocking": True})
+    tasks.append(
+        {
+            "id": task_id,
+            "assignment": rel(path, project_root),
+            "status": "open",
+            "order": order,
+            "blocking": True,
+        }
+    )
     run["tasks"] = tasks
     save_run_locked(project_root, run)
     for event_type in ["task.created", "assignment.created"]:
-        _process_event_recorder.emit_process_event(project_root, event_type, process_id=task["process"], subject=task_id, assignment_id_value=task_id, assignment_path=rel(path, project_root), payload={"run_id": run_id, "task_id": task_id, "path": rel(path, project_root)}, correlation_id=f"run-{run_id}")
+        _process_event_recorder.emit_process_event(
+            project_root,
+            event_type,
+            process_id=task["process"],
+            subject=task_id,
+            assignment_id_value=task_id,
+            assignment_path=rel(path, project_root),
+            payload={
+                "run_id": run_id,
+                "task_id": task_id,
+                "path": rel(path, project_root),
+            },
+            correlation_id=f"run-{run_id}",
+        )
     print(f"WROTE: {rel(path, project_root)}")
     return 0
 
@@ -14942,8 +18714,13 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
 def command_task_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
-    for item in sorted([task for task in run.get("tasks", []) if isinstance(task, dict)], key=lambda value: int(value.get("order", 0) or 0)):
-        print(f"{item.get('order')}\t{item.get('id')}\t{item.get('status')}\t{item.get('assignment')}")
+    for item in sorted(
+        [task for task in run.get("tasks", []) if isinstance(task, dict)],
+        key=lambda value: int(value.get("order", 0) or 0),
+    ):
+        print(
+            f"{item.get('order')}\t{item.get('id')}\t{item.get('status')}\t{item.get('assignment')}"
+        )
     return 0
 
 
@@ -14960,12 +18737,27 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    require_official_process_active(project_root, _run_task_inputs.task_process_id(task))
+    require_official_process_active(
+        project_root, _run_task_inputs.task_process_id(task)
+    )
     task["status"] = "in_progress"
     save_task(project_root, task)
-    update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "in_progress")
+    update_run_task_status_locked(
+        project_root, str(task.get("run_id", "")), task_id, "in_progress"
+    )
     for event_type in ["task.started", "assignment.started"]:
-        _process_event_recorder.emit_process_event(project_root, event_type, process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id}, correlation_id=f"run-{task.get('run_id')}")
+        _process_event_recorder.emit_process_event(
+            project_root,
+            event_type,
+            process_id=_run_task_inputs.task_process_id(task),
+            subject=task_id,
+            assignment_id_value=task_id,
+            assignment_path=rel(
+                _work_paths.assignment_document(project_root, task_id), project_root
+            ),
+            payload={"run_id": task.get("run_id"), "task_id": task_id},
+            correlation_id=f"run-{task.get('run_id')}",
+        )
     print(f"STARTED: {task_id}")
     return 0
 
@@ -14975,7 +18767,10 @@ def command_task_complete(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml", stale_after_seconds=0 if getattr(args, "completion_id", None) else 300):
+    with registry_file_lock(
+        _work_paths.run_root(project_root, run_id) / "run.yaml",
+        stale_after_seconds=0 if getattr(args, "completion_id", None) else 300,
+    ):
         return _command_task_complete_locked(args)
 
 
@@ -14987,22 +18782,48 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
         command_output(args).write(f"DRY-RUN: would complete task {task_id}")
         return 0
     waivers = _work_output_policy.waivers(getattr(args, "waive_required_output", []))
-    output_failures = [item.message for item in _work_output_policy.checks(project_root, task, waivers) if item.level == "FAIL"]
+    output_failures = [
+        item.message
+        for item in _work_output_policy.checks(project_root, task, waivers)
+        if item.level == "FAIL"
+    ]
     if output_failures:
-        raise SystemExit("FAIL: task required outputs are not complete: " + "; ".join(output_failures))
+        raise SystemExit(
+            "FAIL: task required outputs are not complete: "
+            + "; ".join(output_failures)
+        )
     artifacts = [item for item in (args.artifact or [])]
     task["status"] = "done"
     task["result"] = {"status": "done", "summary": args.summary, "artifacts": artifacts}
     if waivers:
         task["result"]["waivers"] = waivers
     save_task(project_root, task)
-    update_run_task_status_locked(project_root, str(task.get("run_id", "")), task_id, "done")
+    update_run_task_status_locked(
+        project_root, str(task.get("run_id", "")), task_id, "done"
+    )
     for event_type in ["task.completed", "assignment.completed"]:
-        event_kwargs = dict(process_id=_run_task_inputs.task_process_id(task), subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "summary": args.summary}, correlation_id=f"run-{task.get('run_id')}")
+        event_kwargs = dict(
+            process_id=_run_task_inputs.task_process_id(task),
+            subject=task_id,
+            assignment_id_value=task_id,
+            assignment_path=rel(
+                _work_paths.assignment_document(project_root, task_id), project_root
+            ),
+            payload={
+                "run_id": task.get("run_id"),
+                "task_id": task_id,
+                "summary": args.summary,
+            },
+            correlation_id=f"run-{task.get('run_id')}",
+        )
         if getattr(args, "completion_id", None):
-            emit_worker_completion_event(project_root, event_type, args.completion_id, **event_kwargs)
+            emit_worker_completion_event(
+                project_root, event_type, args.completion_id, **event_kwargs
+            )
         else:
-            _process_event_recorder.emit_process_event(project_root, event_type, **event_kwargs)
+            _process_event_recorder.emit_process_event(
+                project_root, event_type, **event_kwargs
+            )
     command_output(args).write(f"DONE: {task_id}")
     return 0
 
@@ -15010,10 +18831,28 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
 def command_task_doctor(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    checks = _run_task_consistency_service.validate_task_consistency(project_root, task_id)
+    checks = _run_task_consistency_service.validate_task_consistency(
+        project_root, task_id
+    )
     result = print_checks(checks)
     task = _worker_assignment_service.load(project_root, task_id)
-    _process_event_recorder.emit_process_event(project_root, "task.doctor.failed" if result else "task.doctor.passed", severity="error" if result else "info", subject=task_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"task_id": task_id, "result": "fail" if result else "pass", "verification_fingerprint": _work_output_policy.fingerprint(project_root, task)})
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "task.doctor.failed" if result else "task.doctor.passed",
+        severity="error" if result else "info",
+        subject=task_id,
+        assignment_id_value=task_id,
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={
+            "task_id": task_id,
+            "result": "fail" if result else "pass",
+            "verification_fingerprint": _work_output_policy.fingerprint(
+                project_root, task
+            ),
+        },
+    )
     return result
 
 
@@ -15027,25 +18866,61 @@ def command_iteration_add(args: argparse.Namespace) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
-    iter_id = safe_id(args.id, "iter") if args.id else _run_task_inputs.next_iteration_id(task)
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iter_id = (
+        safe_id(args.id, "iter")
+        if args.id
+        else _run_task_inputs.next_iteration_id(task)
+    )
+    iterations = (
+        task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    )
     if any(isinstance(item, dict) and item.get("id") == iter_id for item in iterations):
         raise SystemExit(f"FAIL: duplicate iteration id: {iter_id}")
     artifact_kind = "debug-log.md" if kind == "debug" else "work-log.md"
-    artifact = rel(_work_paths.task_artifacts(project_root, str(task.get("run_id", "")), task_id) / artifact_kind, project_root)
-    iteration = {"id": iter_id, "kind": kind, "status": status, "started_at": _core_common_clock.now_utc(), "summary": args.summary, "artifacts": [artifact]}
+    artifact = rel(
+        _work_paths.task_artifacts(project_root, str(task.get("run_id", "")), task_id)
+        / artifact_kind,
+        project_root,
+    )
+    iteration = {
+        "id": iter_id,
+        "kind": kind,
+        "status": status,
+        "started_at": _core_common_clock.now_utc(),
+        "summary": args.summary,
+        "artifacts": [artifact],
+    }
     if status in {"completed", "passed", "failed", "cancelled"}:
         iteration["completed_at"] = _core_common_clock.now_utc()
     if getattr(args, "dry_run", False):
         print(f"DRY-RUN: would add {iter_id} to {task_id}")
         return 0
-    _work_paths.task_artifacts(project_root, str(task.get("run_id", "")), task_id).mkdir(parents=True, exist_ok=True)
+    _work_paths.task_artifacts(
+        project_root, str(task.get("run_id", "")), task_id
+    ).mkdir(parents=True, exist_ok=True)
     iterations.append(iteration)
     task["iterations"] = iterations
     if status == "in_progress":
         task["status"] = "debugging" if kind == "debug" else "in_progress"
     save_task(project_root, task)
-    _process_event_recorder.emit_process_event(project_root, "iteration.added", process_id=_run_task_inputs.task_process_id(task), subject=iter_id, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "iteration_id": iter_id, "kind": kind, "status": status}, correlation_id=f"run-{task.get('run_id')}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "iteration.added",
+        process_id=_run_task_inputs.task_process_id(task),
+        subject=iter_id,
+        assignment_id_value=task_id,
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={
+            "run_id": task.get("run_id"),
+            "task_id": task_id,
+            "iteration_id": iter_id,
+            "kind": kind,
+            "status": status,
+        },
+        correlation_id=f"run-{task.get('run_id')}",
+    )
     print(f"ADDED: {iter_id}")
     return 0
 
@@ -15057,7 +18932,9 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
-    iterations = task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    iterations = (
+        task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    )
     found = False
     for item in iterations:
         if isinstance(item, dict) and item.get("id") == args.iteration:
@@ -15074,7 +18951,25 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
         return 0
     task["iterations"] = iterations
     save_task(project_root, task)
-    _process_event_recorder.emit_process_event(project_root, "iteration.completed" if status in {"completed", "passed"} else "iteration.failed", process_id=_run_task_inputs.task_process_id(task), subject=args.iteration, assignment_id_value=task_id, assignment_path=rel(_work_paths.assignment_document(project_root, task_id), project_root), payload={"run_id": task.get("run_id"), "task_id": task_id, "iteration_id": args.iteration, "status": status}, correlation_id=f"run-{task.get('run_id')}")
+    _process_event_recorder.emit_process_event(
+        project_root,
+        "iteration.completed"
+        if status in {"completed", "passed"}
+        else "iteration.failed",
+        process_id=_run_task_inputs.task_process_id(task),
+        subject=args.iteration,
+        assignment_id_value=task_id,
+        assignment_path=rel(
+            _work_paths.assignment_document(project_root, task_id), project_root
+        ),
+        payload={
+            "run_id": task.get("run_id"),
+            "task_id": task_id,
+            "iteration_id": args.iteration,
+            "status": status,
+        },
+        correlation_id=f"run-{task.get('run_id')}",
+    )
     print(f"UPDATED: {args.iteration}")
     return 0
 
@@ -15089,21 +18984,32 @@ def command_hooks_dispatch(args: argparse.Namespace) -> int:
             print(f"FAIL: {item.message}")
         return 1
     if getattr(args, "send", False):
-        raise SystemExit("FAIL: --send is reserved for a future network transport and is disabled in the MVP")
+        raise SystemExit(
+            "FAIL: --send is reserved for a future network transport and is disabled in the MVP"
+        )
     event = _telemetry_event_service.processforge_event(
         project_root,
         args.event_type,
         severity=args.severity,
         session_id=args.session_id,
         assignment_id_value=args.assignment_id,
-        payload={"dry_run": bool(args.dry_run), "outbox": bool(args.outbox), "since": args.since, "source": "hooks-dispatch"},
+        payload={
+            "dry_run": bool(args.dry_run),
+            "outbox": bool(args.outbox),
+            "since": args.since,
+            "source": "hooks-dispatch",
+        },
         privacy="sanitized",
     )
     actions: list[dict[str, Any]] = []
     if args.dry_run:
-        actions = _runtime_hook_dispatcher.dispatch_hooks(project_root, event, dry_run=True)
+        actions = _runtime_hook_dispatcher.dispatch_hooks(
+            project_root, event, dry_run=True
+        )
     else:
-        _process_event_recorder.admit_process_event(project_root, event, actions=actions)
+        _process_event_recorder.admit_process_event(
+            project_root, event, actions=actions
+        )
     if not actions:
         print("HOOKS: none")
     else:
@@ -15115,7 +19021,16 @@ def command_hooks_dispatch(args: argparse.Namespace) -> int:
                 print(f"RESULT: {action['result']}")
     if not args.dry_run:
         if actions:
-            _process_event_recorder.emit_process_event(project_root, "hook.dispatched", payload={"event_id": _hook_dispatch_policy.event_id_value(event), "actions": actions}, privacy="sanitized", correlation_id=str(event.get("correlation_id")))
+            _process_event_recorder.emit_process_event(
+                project_root,
+                "hook.dispatched",
+                payload={
+                    "event_id": _hook_dispatch_policy.event_id_value(event),
+                    "actions": actions,
+                },
+                privacy="sanitized",
+                correlation_id=str(event.get("correlation_id")),
+            )
         print(f"EVENT: {_hook_dispatch_policy.event_id_value(event)}")
     return 0
 
@@ -15150,7 +19065,11 @@ def command_chat_record(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if args.content_file:
-        content = Path(args.content_file).expanduser().read_text(encoding="utf-8", errors="replace")
+        content = (
+            Path(args.content_file)
+            .expanduser()
+            .read_text(encoding="utf-8", errors="replace")
+        )
     elif args.content is not None:
         content = args.content
     else:
@@ -15182,34 +19101,53 @@ def command_chat_export(args: argparse.Namespace) -> int:
     if args.target != "wtaicc":
         raise SystemExit("FAIL: only --target wtaicc is supported by the MVP")
     if not args.outbox:
-        raise SystemExit("FAIL: chat-export is file-first; pass --outbox to write a delivery payload")
+        raise SystemExit(
+            "FAIL: chat-export is file-first; pass --outbox to write a delivery payload"
+        )
     messages = load_chat_messages(project_root, args.session_id)
     event = _telemetry_event_service.processforge_event(
         project_root,
         "session.message.recorded",
         session_id=args.session_id,
         subject=f"chat/{args.session_id}",
-        data={"session_id": args.session_id, "message_count": len(messages), "target": args.target},
+        data={
+            "session_id": args.session_id,
+            "message_count": len(messages),
+            "target": args.target,
+        },
         privacy="sanitized",
         correlation_id=args.session_id,
     )
     chat_payload = {
         "included": True,
         "mode": "full" if args.include_content else "metadata_only",
-        "messages": _chat_export_service.chat_export_messages(messages, include_content=args.include_content),
+        "messages": _chat_export_service.chat_export_messages(
+            messages, include_content=args.include_content
+        ),
     }
     payload = _hook_dispatch_policy.wtaicc_outbox_payload(event, chat=chat_payload)
-    outbox_root = locate_flow_root(project_root) / "runtime" / "hooks" / "outbox" / "wtaicc"
+    outbox_root = (
+        locate_flow_root(project_root) / "runtime" / "hooks" / "outbox" / "wtaicc"
+    )
     outbox_root.mkdir(parents=True, exist_ok=True)
-    stamp = _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    stamp = (
+        _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
+    )
     target = outbox_root / f"chat-{safe_id(args.session_id, 'session')}-{stamp}.json"
-    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    target.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     _process_event_recorder.append_process_event(project_root, event, dispatch=False)
     _process_event_recorder.emit_process_event(
         project_root,
         "hook.dispatched",
         session_id=args.session_id,
-        data={"target": args.target, "outbox": rel(target, project_root), "message_count": len(messages)},
+        data={
+            "target": args.target,
+            "outbox": rel(target, project_root),
+            "message_count": len(messages),
+        },
         privacy="sanitized",
         correlation_id=args.session_id,
     )
@@ -15223,43 +19161,76 @@ def command_context_resolve(args: argparse.Namespace) -> int:
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
     _run_task_inputs.require_flow_root(project_root)
-    if getattr(args, "platform", None) or getattr(args, "process", None) or getattr(args, "specialization", None):
+    if (
+        getattr(args, "platform", None)
+        or getattr(args, "process", None)
+        or getattr(args, "specialization", None)
+    ):
         flow_root = locate_flow_root(project_root)
-        workplace_manifest = _project_coordination_state.resolve_workplace_manifest(flow_root / "process-forge.local.yaml") if (flow_root / "process-forge.local.yaml").is_file() else None
+        workplace_manifest = (
+            _project_coordination_state.resolve_workplace_manifest(
+                flow_root / "process-forge.local.yaml"
+            )
+            if (flow_root / "process-forge.local.yaml").is_file()
+            else None
+        )
         if getattr(args, "workplace", None):
-            workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(Path(args.workplace).expanduser())
+            workplace_manifest = (
+                _project_coordination_state.workplace_manifest_path_from_root(
+                    Path(args.workplace).expanduser()
+                )
+            )
         platform_ids = [str(item) for item in as_list(getattr(args, "platform", []))]
         resolved = resolve_specialization_context(
             project_root,
             workplace_manifest,
             platform_ids=platform_ids,
             process_id=getattr(args, "process", None),
-            specialization_ids=[str(item) for item in as_list(getattr(args, "specialization", []))],
+            specialization_ids=[
+                str(item) for item in as_list(getattr(args, "specialization", []))
+            ],
         )
         if getattr(args, "json", False):
-            print(json.dumps({"resolved_context": resolved}, ensure_ascii=False, indent=2, sort_keys=True))
+            print(
+                json.dumps(
+                    {"resolved_context": resolved},
+                    ensure_ascii=False,
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
         else:
             print(dump_yaml({"resolved_context": resolved}), end="")
         return 1 if resolved.get("conflicts") else 0
     from processforge_core.project.snapshot import load_snapshot
 
-    check_result = project_context_check_result(project_root, explicit_workplace=getattr(args, "workplace", None))
+    check_result = project_context_check_result(
+        project_root, explicit_workplace=getattr(args, "workplace", None)
+    )
     payload = {
-        "snapshot": load_snapshot(project_root) if not check_result.get("broken") else {},
+        "snapshot": load_snapshot(project_root)
+        if not check_result.get("broken")
+        else {},
         "check": check_result,
     }
     if getattr(args, "json", False):
         print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
         print(dump_yaml(payload), end="")
-    return 1 if check_result.get("broken") or check_result.get("policy_action") == "block" else 0
+    return (
+        1
+        if check_result.get("broken") or check_result.get("policy_action") == "block"
+        else 0
+    )
 
 
 def command_context_compile(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     assignment = Path(args.assignment).expanduser().resolve()
-    print("DEPRECATED: context-compile is a compatibility command. Use assignment-capsule with YAML front matter for .pf projects.")
+    print(
+        "DEPRECATED: context-compile is a compatibility command. Use assignment-capsule with YAML front matter for .pf projects."
+    )
     ecp_path, capsule_path, conflict_report = compile_execution_context(
         project_root,
         assignment,
@@ -15275,7 +19246,12 @@ def command_context_compile(args: argparse.Namespace) -> int:
 
 
 def assignment_capsule_path(project_root: Path, task_id: str) -> Path:
-    return locate_flow_root(project_root) / "contexts" / "assignment-capsules" / f"{safe_id(task_id, 'task')}.capsule.yaml"
+    return (
+        locate_flow_root(project_root)
+        / "contexts"
+        / "assignment-capsules"
+        / f"{safe_id(task_id, 'task')}.capsule.yaml"
+    )
 
 
 def existing_capsule_status(project_root: Path, task_id: str) -> tuple[str, str]:
@@ -15285,12 +19261,25 @@ def existing_capsule_status(project_root: Path, task_id: str) -> tuple[str, str]
     capsule = load_yaml_document(capsule_path)
     if isinstance(capsule, dict) and "execution_contract" in capsule:
         from processforge_core.work.context import validate_execution_contract
+
         assignment_path = _work_paths.assignment_document(project_root, task_id)
-        metadata = extract_assignment_front_matter(assignment_path) if assignment_path.is_file() else {}
-        validation = validate_execution_contract(project_root, assignment_path, metadata, capsule, sys.modules[__name__])
-        return ("fresh" if validation["status"] == "valid" else "stale"), rel(capsule_path, project_root)
+        metadata = (
+            extract_assignment_front_matter(assignment_path)
+            if assignment_path.is_file()
+            else {}
+        )
+        validation = validate_execution_contract(
+            project_root, assignment_path, metadata, capsule, sys.modules[__name__]
+        )
+        return ("fresh" if validation["status"] == "valid" else "stale"), rel(
+            capsule_path, project_root
+        )
     capsule_meta = capsule.get("capsule") if isinstance(capsule, dict) else {}
-    recorded_checksum = str(capsule_meta.get("assignment_checksum") or "") if isinstance(capsule_meta, dict) else ""
+    recorded_checksum = (
+        str(capsule_meta.get("assignment_checksum") or "")
+        if isinstance(capsule_meta, dict)
+        else ""
+    )
     if not recorded_checksum:
         return "legacy", rel(capsule_path, project_root)
     assignment_path = _work_paths.assignment_document(project_root, task_id)
@@ -15305,48 +19294,138 @@ def command_doctor_context(args: argparse.Namespace) -> int:
     flow_root = _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
     manifest = flow_root / "process-forge.yaml"
-    checks.append(check("PASS" if manifest.is_file() else "FAIL", f"{rel(manifest, project_root)} found"))
+    checks.append(
+        check(
+            "PASS" if manifest.is_file() else "FAIL",
+            f"{rel(manifest, project_root)} found",
+        )
+    )
     if manifest.is_file():
         manifest_text = manifest.read_text(encoding="utf-8", errors="replace")
-        checks.append(check("PASS" if is_public_path_safe(manifest_text) else "FAIL", "public manifest has no local absolute paths"))
-        checks.append(check("PASS" if not contains_secret_value(manifest_text) else "FAIL", "public manifest contains no secret values"))
+        checks.append(
+            check(
+                "PASS" if is_public_path_safe(manifest_text) else "FAIL",
+                "public manifest has no local absolute paths",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if not contains_secret_value(manifest_text) else "FAIL",
+                "public manifest contains no secret values",
+            )
+        )
 
     snapshot_yaml, snapshot_md = project_context_snapshot_paths(project_root)
     context_index = flow_root / "contexts" / "context-index.yaml"
     resolved_rules = flow_root / "contexts" / "resolved-rules.yaml"
     conflict_report = flow_root / "contexts" / "context-conflict-report.md"
     cache = flow_root / "runtime" / "cache" / "context-cache.yaml"
-    checks.append(check("PASS" if snapshot_yaml.is_file() else "WARN", "project context snapshot YAML found"))
-    checks.append(check("PASS" if snapshot_md.is_file() else "WARN", "project context snapshot MD found"))
-    snapshot_freshness, snapshot_stale, snapshot = project_context_freshness(project_root)
+    checks.append(
+        check(
+            "PASS" if snapshot_yaml.is_file() else "WARN",
+            "project context snapshot YAML found",
+        )
+    )
+    checks.append(
+        check(
+            "PASS" if snapshot_md.is_file() else "WARN",
+            "project context snapshot MD found",
+        )
+    )
+    snapshot_freshness, snapshot_stale, snapshot = project_context_freshness(
+        project_root
+    )
     if snapshot_yaml.is_file():
-        checks.append(check("PASS" if snapshot_freshness == "fresh" else "FAIL", f"project context snapshot freshness is {snapshot_freshness}" + (f": {', '.join(snapshot_stale)}" if snapshot_stale else "")))
-        health = snapshot.get("snapshot", {}).get("health", {}).get("status", "pass") if isinstance(snapshot.get("snapshot"), dict) else "pass"
-        checks.append(check("PASS" if health != "blocked" else "FAIL", f"project context snapshot health is {health}"))
-    checks.append(check("PASS" if context_index.is_file() else ("WARN" if snapshot_yaml.is_file() else "FAIL"), "context index found"))
-    checks.append(check("PASS" if resolved_rules.is_file() else ("WARN" if snapshot_yaml.is_file() else "FAIL"), "resolved rules found"))
-    checks.append(check("PASS" if conflict_report.is_file() else ("WARN" if snapshot_yaml.is_file() else "FAIL"), "conflict report found"))
+        checks.append(
+            check(
+                "PASS" if snapshot_freshness == "fresh" else "FAIL",
+                f"project context snapshot freshness is {snapshot_freshness}"
+                + (f": {', '.join(snapshot_stale)}" if snapshot_stale else ""),
+            )
+        )
+        health = (
+            snapshot.get("snapshot", {}).get("health", {}).get("status", "pass")
+            if isinstance(snapshot.get("snapshot"), dict)
+            else "pass"
+        )
+        checks.append(
+            check(
+                "PASS" if health != "blocked" else "FAIL",
+                f"project context snapshot health is {health}",
+            )
+        )
+    checks.append(
+        check(
+            "PASS"
+            if context_index.is_file()
+            else ("WARN" if snapshot_yaml.is_file() else "FAIL"),
+            "context index found",
+        )
+    )
+    checks.append(
+        check(
+            "PASS"
+            if resolved_rules.is_file()
+            else ("WARN" if snapshot_yaml.is_file() else "FAIL"),
+            "resolved rules found",
+        )
+    )
+    checks.append(
+        check(
+            "PASS"
+            if conflict_report.is_file()
+            else ("WARN" if snapshot_yaml.is_file() else "FAIL"),
+            "conflict report found",
+        )
+    )
     status = _project_session_read_service.report_status(conflict_report)
     if conflict_report.is_file():
-        checks.append(check("PASS" if status in {"resolved", "warn", "requires_approval"} else "FAIL", f"conflict status is {status}"))
+        checks.append(
+            check(
+                "PASS"
+                if status in {"resolved", "warn", "requires_approval"}
+                else "FAIL",
+                f"conflict status is {status}",
+            )
+        )
     freshness, stale = _project_session_read_service.legacy_freshness(project_root)
     if context_index.is_file():
-        checks.append(check("PASS" if freshness == "fresh" else "FAIL", f"context freshness is {freshness}" + (f": {', '.join(stale)}" if stale else "")))
+        checks.append(
+            check(
+                "PASS" if freshness == "fresh" else "FAIL",
+                f"context freshness is {freshness}"
+                + (f": {', '.join(stale)}" if stale else ""),
+            )
+        )
     checks.append(check("PASS" if cache.is_file() else "WARN", "context cache found"))
 
     gitignore = project_root / ".gitignore"
     if gitignore.is_file():
         ignore_text = gitignore.read_text(encoding="utf-8", errors="replace")
-        runtime_cache_ignored = "runtime/cache/" in ignore_text or "/runtime/cache/" in ignore_text or "runtime/" in ignore_text or ".pf/runtime/" in ignore_text
-        checks.append(check("PASS" if runtime_cache_ignored else "FAIL", ".gitignore contains runtime cache ignore"))
+        runtime_cache_ignored = (
+            "runtime/cache/" in ignore_text
+            or "/runtime/cache/" in ignore_text
+            or "runtime/" in ignore_text
+            or ".pf/runtime/" in ignore_text
+        )
+        checks.append(
+            check(
+                "PASS" if runtime_cache_ignored else "FAIL",
+                ".gitignore contains runtime cache ignore",
+            )
+        )
     else:
         checks.append(check("WARN", ".gitignore missing"))
 
     if args.assignment:
         assignment = Path(args.assignment).expanduser().resolve()
-        _index, _resolved, report, assignment_status = build_context_payload(project_root, assignment)
+        _index, _resolved, report, assignment_status = build_context_payload(
+            project_root, assignment
+        )
         context_status = normalized_context_status(assignment_status)
-        assignment_conflict_report = flow_root / "contexts" / f"{assignment_id(assignment)}.conflicts.md"
+        assignment_conflict_report = (
+            flow_root / "contexts" / f"{assignment_id(assignment)}.conflicts.md"
+        )
         if assignment_status == "blocked":
             checks.append(check("FAIL", "assignment context status is blocked"))
         elif assignment_status == "requires_approval":
@@ -15355,30 +19434,86 @@ def command_doctor_context(args: argparse.Namespace) -> int:
             checks.append(check("WARN", "assignment context is usable with warnings"))
         else:
             checks.append(check("PASS", "assignment context status is pass"))
-        checks.append(check("PASS" if assignment_conflict_report.is_file() else "FAIL", "assignment-specific conflict report found"))
+        checks.append(
+            check(
+                "PASS" if assignment_conflict_report.is_file() else "FAIL",
+                "assignment-specific conflict report found",
+            )
+        )
         if assignment_conflict_report.is_file():
-            checks.append(check("PASS" if _project_session_read_service.report_status(assignment_conflict_report) == assignment_status else "FAIL", "assignment conflict report status matches resolver"))
-        ecp_candidates = sorted((flow_root / "contexts").glob(f"{assignment_id(assignment)}*.ecp.yaml"), key=lambda path: path.stat().st_mtime, reverse=True)
-        ecp = ecp_candidates[0] if ecp_candidates else flow_root / "contexts" / f"{assignment_id(assignment)}.ecp.yaml"
+            checks.append(
+                check(
+                    "PASS"
+                    if _project_session_read_service.report_status(
+                        assignment_conflict_report
+                    )
+                    == assignment_status
+                    else "FAIL",
+                    "assignment conflict report status matches resolver",
+                )
+            )
+        ecp_candidates = sorted(
+            (flow_root / "contexts").glob(f"{assignment_id(assignment)}*.ecp.yaml"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        ecp = (
+            ecp_candidates[0]
+            if ecp_candidates
+            else flow_root / "contexts" / f"{assignment_id(assignment)}.ecp.yaml"
+        )
         if ecp.is_file():
             ecp_text = ecp.read_text(encoding="utf-8", errors="replace")
             checksum = sha256_file(assignment) if assignment.is_file() else "missing"
-            checks.append(check("PASS" if checksum in ecp_text else "FAIL", f"assignment ECP is fresh ({rel(ecp, project_root)})"))
-            ecp_data = _AnswersDocumentReader().read(ecp)
-            ecp_status = ecp_data.get("context_status") if isinstance(ecp_data, dict) else None
-            checks.append(check("PASS" if ecp_status == context_status else "FAIL", f"assignment ECP context_status is {ecp_status}"))
-            report_ref = ecp_data.get("conflict_report") if isinstance(ecp_data, dict) else None
-            checks.append(check("PASS" if report_ref == rel(assignment_conflict_report, project_root) else "FAIL", "assignment ECP references assignment conflict report"))
-            ecp_checksums = ecp_data.get("checksums", {}) if isinstance(ecp_data, dict) else {}
-            expected_context_index_checksum = sha256_file(context_index) if context_index.is_file() else "missing"
             checks.append(
                 check(
-                    "PASS" if ecp_checksums.get("context_index") == expected_context_index_checksum else "FAIL",
+                    "PASS" if checksum in ecp_text else "FAIL",
+                    f"assignment ECP is fresh ({rel(ecp, project_root)})",
+                )
+            )
+            ecp_data = _AnswersDocumentReader().read(ecp)
+            ecp_status = (
+                ecp_data.get("context_status") if isinstance(ecp_data, dict) else None
+            )
+            checks.append(
+                check(
+                    "PASS" if ecp_status == context_status else "FAIL",
+                    f"assignment ECP context_status is {ecp_status}",
+                )
+            )
+            report_ref = (
+                ecp_data.get("conflict_report") if isinstance(ecp_data, dict) else None
+            )
+            checks.append(
+                check(
+                    "PASS"
+                    if report_ref == rel(assignment_conflict_report, project_root)
+                    else "FAIL",
+                    "assignment ECP references assignment conflict report",
+                )
+            )
+            ecp_checksums = (
+                ecp_data.get("checksums", {}) if isinstance(ecp_data, dict) else {}
+            )
+            expected_context_index_checksum = (
+                sha256_file(context_index) if context_index.is_file() else "missing"
+            )
+            checks.append(
+                check(
+                    "PASS"
+                    if ecp_checksums.get("context_index")
+                    == expected_context_index_checksum
+                    else "FAIL",
                     "assignment ECP context index checksum is fresh",
                 )
             )
         else:
-            checks.append(check("FAIL" if assignment_status != "blocked" else "PASS", "assignment ECP missing"))
+            checks.append(
+                check(
+                    "FAIL" if assignment_status != "blocked" else "PASS",
+                    "assignment ECP missing",
+                )
+            )
 
     result = print_checks(checks)
     _process_event_recorder.emit_process_event(
@@ -15403,8 +19538,18 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     if manifest.is_file():
         checks.append(check("PASS", f"{rel(manifest, project_root)} found"))
         text = manifest.read_text(encoding="utf-8", errors="replace")
-        checks.append(check("PASS" if is_public_path_safe(text) else "FAIL", "public manifest has no local absolute paths"))
-        checks.append(check("PASS" if not contains_secret_value(text) else "FAIL", "public manifest contains no secret values"))
+        checks.append(
+            check(
+                "PASS" if is_public_path_safe(text) else "FAIL",
+                "public manifest has no local absolute paths",
+            )
+        )
+        checks.append(
+            check(
+                "PASS" if not contains_secret_value(text) else "FAIL",
+                "public manifest contains no secret values",
+            )
+        )
         loaded_manifest = _update_document_reader.doctor_yaml(
             manifest,
             "process-forge-manifest.schema.json",
@@ -15426,12 +19571,21 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     distribution_root: Path | None = None
     if local_manifest.is_file():
         checks.append(check("PASS", "process-forge.local.yaml found"))
-        workplace = _project_coordination_state.resolve_workplace_manifest(local_manifest)
+        workplace = _project_coordination_state.resolve_workplace_manifest(
+            local_manifest
+        )
         if workplace and workplace.is_file():
             workplace_manifest_path = workplace
             checks.append(check("PASS", "workplace manifest is reachable"))
-            registry = _workplace_registry_reader.resolve_registry_path(workplace, "distributions", "distributions.yaml")
-            checks.append(check("PASS" if registry.is_file() else "FAIL", "workplace distributions registry is reachable"))
+            registry = _workplace_registry_reader.resolve_registry_path(
+                workplace, "distributions", "distributions.yaml"
+            )
+            checks.append(
+                check(
+                    "PASS" if registry.is_file() else "FAIL",
+                    "workplace distributions registry is reachable",
+                )
+            )
             distribution_root = resolve_distribution_path(workplace, "processforge")
         else:
             checks.append(
@@ -15443,10 +19597,19 @@ def command_doctor_project(args: argparse.Namespace) -> int:
                 )
             )
     else:
-        workplace_data = manifest_data.get("workplace", {}) if isinstance(manifest_data.get("workplace"), dict) else {}
+        workplace_data = (
+            manifest_data.get("workplace", {})
+            if isinstance(manifest_data.get("workplace"), dict)
+            else {}
+        )
         if workplace_data.get("reference") == "auto":
             auto_workplace_mode = True
-            checks.append(check("PASS", "process-forge.local.yaml omitted by explicit workplace.reference auto mode"))
+            checks.append(
+                check(
+                    "PASS",
+                    "process-forge.local.yaml omitted by explicit workplace.reference auto mode",
+                )
+            )
             distribution_root = project_root
         else:
             checks.append(
@@ -15461,7 +19624,9 @@ def command_doctor_project(args: argparse.Namespace) -> int:
 
     checks.extend(distribution_checks(distribution_root))
     scan_policy = _project_scan_policy.scan_policy_from_manifest(manifest_data)
-    if ProjectScanPolicy.looks_like_processforge_distribution(project_root) and not _project_initialization_inputs.allows_core(manifest_data):
+    if ProjectScanPolicy.looks_like_processforge_distribution(
+        project_root
+    ) and not _project_initialization_inputs.allows_core(manifest_data):
         checks.append(
             check_with_hint(
                 "FAIL",
@@ -15470,7 +19635,9 @@ def command_doctor_project(args: argparse.Namespace) -> int:
                 "set project.type to processforge-development or processforge-core-development, or choose a normal project root",
             )
         )
-    path_roles = _project_scan_policy.project_path_roles(project_root, distribution_root, workplace_manifest_path, manifest_data)
+    path_roles = _project_scan_policy.project_path_roles(
+        project_root, distribution_root, workplace_manifest_path, manifest_data
+    )
     guarded_roles = {"distribution_root", "workplace_root", "knowledge_root"}
     for role in path_roles:
         role_name = str(role.get("role"))
@@ -15483,8 +19650,17 @@ def command_doctor_project(args: argparse.Namespace) -> int:
         if not path_is_relative_to(role_path, project_root):
             continue
         same_as_project = role_path.resolve() == project_root.resolve()
-        if same_as_project and role_name == "distribution_root" and _project_initialization_inputs.allows_core(manifest_data):
-            checks.append(check("PASS", "ProcessForge distribution root allowed by explicit project type"))
+        if (
+            same_as_project
+            and role_name == "distribution_root"
+            and _project_initialization_inputs.allows_core(manifest_data)
+        ):
+            checks.append(
+                check(
+                    "PASS",
+                    "ProcessForge distribution root allowed by explicit project type",
+                )
+            )
             continue
         if same_as_project:
             continue
@@ -15520,9 +19696,16 @@ def command_doctor_project(args: argparse.Namespace) -> int:
 
     if gitignore.is_file():
         ignore_text = gitignore.read_text(encoding="utf-8", errors="replace")
-        for entry in [".codex/hooks.json", ".pf/process-forge.local.yaml", ".pf/runtime/", ".pf/cache/"]:
+        for entry in [
+            ".codex/hooks.json",
+            ".pf/process-forge.local.yaml",
+            ".pf/runtime/",
+            ".pf/cache/",
+        ]:
             exact = entry in ignore_text
-            effective = exact or gitignore_effectively_protects(project_root, entry) is True
+            effective = (
+                exact or gitignore_effectively_protects(project_root, entry) is True
+            )
             if effective:
                 checks.append(check("PASS", f".gitignore protects {entry}"))
                 if not exact:
@@ -15546,18 +19729,40 @@ def command_doctor_project(args: argparse.Namespace) -> int:
     else:
         checks.append(check("FAIL", ".gitignore missing"))
 
-    package_exists = any((flow_root / "packages").glob("project.*.yaml")) if (flow_root / "packages").is_dir() else False
-    checks.append(check("PASS" if package_exists else ("WARN" if auto_workplace_mode else "FAIL"), "project package draft exists"))
+    package_exists = (
+        any((flow_root / "packages").glob("project.*.yaml"))
+        if (flow_root / "packages").is_dir()
+        else False
+    )
+    checks.append(
+        check(
+            "PASS" if package_exists else ("WARN" if auto_workplace_mode else "FAIL"),
+            "project package draft exists",
+        )
+    )
     resource_report = flow_root / "artifacts" / "global-resource-matching-report.md"
-    missing_capabilities = _report_projection_reader.section_items(resource_report, "## Missing Required Capabilities")
-    capability_waivers = active_capability_waivers(project_root) if missing_capabilities else {}
-    unwaived_capabilities = [capability for capability in missing_capabilities if capability not in capability_waivers]
-    waived_capabilities = [capability for capability in missing_capabilities if capability in capability_waivers]
+    missing_capabilities = _report_projection_reader.section_items(
+        resource_report, "## Missing Required Capabilities"
+    )
+    capability_waivers = (
+        active_capability_waivers(project_root) if missing_capabilities else {}
+    )
+    unwaived_capabilities = [
+        capability
+        for capability in missing_capabilities
+        if capability not in capability_waivers
+    ]
+    waived_capabilities = [
+        capability
+        for capability in missing_capabilities
+        if capability in capability_waivers
+    ]
     if unwaived_capabilities:
         checks.append(
             check_with_hint(
                 "FAIL",
-                "required capability registry declarations are missing: " + ", ".join(unwaived_capabilities),
+                "required capability registry declarations are missing: "
+                + ", ".join(unwaived_capabilities),
                 "ProcessForge capability resolution is registry-driven. This means no active provider declared the capability; it does not prove the runtime lacked actual access.",
                 "register the capability provider in the workplace, rerun project-onboard or project-context-refresh, then rerun doctor-project",
                 _report_projection_reader.waiver_help(),
@@ -15567,27 +19772,53 @@ def command_doctor_project(args: argparse.Namespace) -> int:
         checks.append(
             check(
                 "WARN",
-                "required capabilities covered by explicit runtime-access waiver: " + ", ".join(waived_capabilities),
+                "required capabilities covered by explicit runtime-access waiver: "
+                + ", ".join(waived_capabilities),
             )
         )
     elif resource_report.is_file():
         checks.append(check("PASS", "required capabilities are resolved or built in"))
-    if _report_projection_reader.section_has_items(resource_report, "## Missing Required Platform Contracts"):
-        checks.append(check("FAIL", """required platform contract is missing from workplace registry
+    if _report_projection_reader.section_has_items(
+        resource_report, "## Missing Required Platform Contracts"
+    ):
+        checks.append(
+            check(
+                "FAIL",
+                """required platform contract is missing from workplace registry
 Why:
   The selected project type requires platform knowledge and rules.
 Fix:
-  python bin/pf.py platform-contract-install --workplace <workplace-root> --id <platform> --apply"""))
-    if _report_projection_reader.section_has_items(resource_report, "## Missing Required Platform Resources"):
-        checks.append(check("FAIL", """required platform resources are missing from workplace registries
+  python bin/pf.py platform-contract-install --workplace <workplace-root> --id <platform> --apply""",
+            )
+        )
+    if _report_projection_reader.section_has_items(
+        resource_report, "## Missing Required Platform Resources"
+    ):
+        checks.append(
+            check(
+                "FAIL",
+                """required platform resources are missing from workplace registries
 Why:
   A platform contract declared required packages, tools, MCP providers, or templates that are not registered.
 Fix:
-  Register the missing resource in the workplace registry, then rerun project-onboard or project-context-refresh."""))
-    if _report_projection_reader.section_has_items(resource_report, "## Missing Recommended Platform Resources"):
-        checks.append(check("WARN", "recommended platform resources are missing from workplace registries"))
+  Register the missing resource in the workplace registry, then rerun project-onboard or project-context-refresh.""",
+            )
+        )
+    if _report_projection_reader.section_has_items(
+        resource_report, "## Missing Recommended Platform Resources"
+    ):
+        checks.append(
+            check(
+                "WARN",
+                "recommended platform resources are missing from workplace registries",
+            )
+        )
     checks.extend(public_snapshot_path_checks(project_root))
-    checks.extend(_knowledge_resource_index_service.project_checks(project_root, distribution_root, workplace_manifest_path))
+    checks.extend(
+        _knowledge_resource_index_service.project_checks(
+            project_root, distribution_root, workplace_manifest_path
+        )
+    )
 
     for rel_path in [
         "runtime/bin/pf.py",
@@ -15649,11 +19880,22 @@ def update_workplace_root(raw: str) -> Path:
 def print_update_source_list(data: dict[str, Any], *, json_output: bool = False) -> int:
     sources = _update_source_contract_policy.sorted_sources(data)
     if json_output:
-        print(json.dumps({"schema_version": 1, "sources": sources}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"schema_version": 1, "sources": sources},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     print("ID\tENABLED\tPRIORITY\tSOURCE_KIND\tCHANNELS\tLOCATION")
     for source in sources:
-        channels = ",".join(str(item) for item in source.get("channels", [])) if isinstance(source.get("channels"), list) else ""
+        channels = (
+            ",".join(str(item) for item in source.get("channels", []))
+            if isinstance(source.get("channels"), list)
+            else ""
+        )
         print(
             "\t".join(
                 [
@@ -15682,7 +19924,9 @@ def command_update_bootstrap_source_list(args: argparse.Namespace) -> int:
 def command_update_bootstrap_source_validate(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     path = _update_document_reader.source_registry(workplace_root)
-    checks = _update_source_contract_policy.validate_registry(_update_document_reader.yaml(path), path)
+    checks = _update_source_contract_policy.validate_registry(
+        _update_document_reader.yaml(path), path
+    )
     return print_checks(checks)
 
 
@@ -15703,30 +19947,44 @@ def build_installed_update_sites(
     checks: list[Check] = []
     overrides_path = _update_document_reader.overrides_path(workplace_root)
     if overrides_path.is_file():
-        checks.extend(_update_document_validation_service.site_overrides(_update_document_reader.yaml(overrides_path), overrides_path))
+        checks.extend(
+            _update_document_validation_service.site_overrides(
+                _update_document_reader.yaml(overrides_path), overrides_path
+            )
+        )
     overrides = _update_registry_reader.overrides(workplace_root)
     installed_versions = _update_registry_reader.installed_versions(workplace_root)
     sites: list[dict[str, Any]] = []
     try:
         records = _update_registry_reader.entities(workplace_root, core_root=core_root)
     except (ValueError, OSError) as error:
-        checks.append(check("FAIL", f"unable to read configured update sources: {error}"))
+        checks.append(
+            check("FAIL", f"unable to read configured update sources: {error}")
+        )
         records = []
     for record in records:
         installed_version = record["version"]
         if not _update_site_policy.core_subject(record):
-            installed_version = installed_versions.get((record["type"], record["id"]), installed_version)
+            installed_version = installed_versions.get(
+                (record["type"], record["id"]), installed_version
+            )
         data = record["data"]
         update_sites = data.get("update_sites")
         if isinstance(update_sites, list):
             seen: set[str] = set()
             for index, site in enumerate(update_sites):
                 label = f"{rel(record['manifest_path'], workplace_root)}.update_sites[{index}]"
-                _update_source_contract_policy.append_source_checks(checks, site, label, provider_key="type")
+                _update_source_contract_policy.append_source_checks(
+                    checks, site, label, provider_key="type"
+                )
                 if isinstance(site, dict) and isinstance(site.get("manifest_url"), str):
                     source_id = _update_site_policy.source_id(site)
                     if source_id in seen:
-                        checks.append(check("FAIL", f"{label} duplicate update site id {source_id}"))
+                        checks.append(
+                            check(
+                                "FAIL", f"{label} duplicate update site id {source_id}"
+                            )
+                        )
                     seen.add(source_id)
                     sites.append(
                         _update_site_policy.record(
@@ -15741,25 +19999,47 @@ def build_installed_update_sites(
                         )
                     )
         elif update_sites is not None:
-            checks.append(check("FAIL", f"{rel(record['manifest_path'], workplace_root)} update_sites must be a list"))
+            checks.append(
+                check(
+                    "FAIL",
+                    f"{rel(record['manifest_path'], workplace_root)} update_sites must be a list",
+                )
+            )
 
         if record["type"] == "knowledge_package":
-            resources = data.get("resources") if isinstance(data.get("resources"), list) else []
+            resources = (
+                data.get("resources") if isinstance(data.get("resources"), list) else []
+            )
             for resource in resources:
                 if not isinstance(resource, dict) or not resource.get("id"):
                     continue
-                update_policy = resource.get("update_policy") if isinstance(resource.get("update_policy"), dict) else {}
-                resource_sites = resource.get("update_sites") or update_policy.get("update_sites")
+                update_policy = (
+                    resource.get("update_policy")
+                    if isinstance(resource.get("update_policy"), dict)
+                    else {}
+                )
+                resource_sites = resource.get("update_sites") or update_policy.get(
+                    "update_sites"
+                )
                 if resource_sites is None:
                     continue
                 resource_subject_id = f"{record['id']}/{resource.get('id')}"
                 if not isinstance(resource_sites, list):
-                    checks.append(check("FAIL", f"{rel(record['manifest_path'], workplace_root)} resource {resource.get('id')} update_sites must be a list"))
+                    checks.append(
+                        check(
+                            "FAIL",
+                            f"{rel(record['manifest_path'], workplace_root)} resource {resource.get('id')} update_sites must be a list",
+                        )
+                    )
                     continue
                 for index, site in enumerate(resource_sites):
                     label = f"{rel(record['manifest_path'], workplace_root)}.resources[{resource.get('id')}].update_sites[{index}]"
-                    _update_source_contract_policy.append_source_checks(checks, site, label, provider_key="type")
-                    if isinstance(site, dict) and isinstance(site.get("manifest_url"), str):
+                    _update_source_contract_policy.append_source_checks(
+                        checks, site, label, provider_key="type"
+                    )
+                    if isinstance(site, dict) and isinstance(
+                        site.get("manifest_url"), str
+                    ):
                         sites.append(
                             _update_site_policy.record(
                                 workplace_root,
@@ -15770,21 +20050,49 @@ def build_installed_update_sites(
                                 record["manifest_path"],
                                 site,
                                 overrides,
-                                parent={"type": "knowledge_package", "id": record["id"]},
+                                parent={
+                                    "type": "knowledge_package",
+                                    "id": record["id"],
+                                },
                             )
                         )
 
-    sites.sort(key=lambda item: (item["subject"]["type"], item["subject"]["id"], int(item["source"].get("priority", 1000)), item["site_id"]))
-    derived = {"schema_version": 1, "generated_at": _core_common_clock.now_utc(), "sites": sites}
+    sites.sort(
+        key=lambda item: (
+            item["subject"]["type"],
+            item["subject"]["id"],
+            int(item["source"].get("priority", 1000)),
+            item["site_id"],
+        )
+    )
+    derived = {
+        "schema_version": 1,
+        "generated_at": _core_common_clock.now_utc(),
+        "sites": sites,
+    }
     return derived, checks
 
 
-def print_derived_update_sites(data: dict[str, Any], *, subject_type: str = "all", json_output: bool = False) -> int:
+def print_derived_update_sites(
+    data: dict[str, Any], *, subject_type: str = "all", json_output: bool = False
+) -> int:
     sites = data.get("sites") if isinstance(data.get("sites"), list) else []
     if subject_type != "all":
-        sites = [site for site in sites if isinstance(site, dict) and site.get("subject", {}).get("type") == subject_type]
+        sites = [
+            site
+            for site in sites
+            if isinstance(site, dict)
+            and site.get("subject", {}).get("type") == subject_type
+        ]
     if json_output:
-        print(json.dumps({"schema_version": 1, "sites": sites}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"schema_version": 1, "sites": sites},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     print("SITE_ID\tENABLED\tSUBJECT_TYPE\tSUBJECT_ID\tSOURCE_TYPE\tLOCATION\tMANIFEST")
     for site in sites:
@@ -15820,7 +20128,10 @@ def command_update_entity_sources_rebuild(args: argparse.Namespace) -> int:
         print(json.dumps(derived, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(derived, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    target.write_text(
+        json.dumps(derived, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     print(f"SITES: {len(derived['sites'])}")
     print(f"TARGET: {rel(target, workplace_root)}")
     return 0
@@ -15842,8 +20153,12 @@ def command_update_entity_sources_list(args: argparse.Namespace) -> int:
             print_checks(checks)
             return 1
         if not args.json:
-            print(f"WARN: {rel(target, workplace_root)} missing; listing live manifest scan")
-    return print_derived_update_sites(data, subject_type=args.subject_type, json_output=args.json)
+            print(
+                f"WARN: {rel(target, workplace_root)} missing; listing live manifest scan"
+            )
+    return print_derived_update_sites(
+        data, subject_type=args.subject_type, json_output=args.json
+    )
 
 
 def command_update_manifest_validate(args: argparse.Namespace) -> int:
@@ -15862,11 +20177,17 @@ def command_update_manifest_validate(args: argparse.Namespace) -> int:
     if not isinstance(data, dict) or not data:
         print(f"FAIL: normalized update manifest is empty or invalid: {path}")
         return 1
-    return print_checks(_update_document_validation_service.normalized_manifest(data, path))
+    return print_checks(
+        _update_document_validation_service.normalized_manifest(data, path)
+    )
 
 
 def command_self_update_check(args: argparse.Namespace) -> int:
-    distribution_root = Path(args.distribution_root).expanduser().resolve() if args.distribution_root else ROOT
+    distribution_root = (
+        Path(args.distribution_root).expanduser().resolve()
+        if args.distribution_root
+        else ROOT
+    )
     channel = args.channel
     update_index = _update_document_reader.index(distribution_root)
     if not update_index:
@@ -15877,7 +20198,11 @@ def command_self_update_check(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"FAIL: {error}")
         return 1
-    product = update_index.get("product", {}) if isinstance(update_index.get("product"), dict) else {}
+    product = (
+        update_index.get("product", {})
+        if isinstance(update_index.get("product"), dict)
+        else {}
+    )
     current = str(args.current_version or product.get("current_version") or "1.0.0")
     print(f"PRODUCT: {product.get('id', 'processforge')}")
     print(f"CURRENT: {current}")
@@ -15886,8 +20211,15 @@ def command_self_update_check(args: argparse.Namespace) -> int:
     if _core_common_release_identity.release_key(current) is None:
         print("FAIL: current version is not valid SemVer 2.0.0")
         return 1
-    if latest and _update_version_selection_policy.select([latest], current)[0] is not None:
-        migration = latest.get("migration", {}) if isinstance(latest.get("migration"), dict) else {}
+    if (
+        latest
+        and _update_version_selection_policy.select([latest], current)[0] is not None
+    ):
+        migration = (
+            latest.get("migration", {})
+            if isinstance(latest.get("migration"), dict)
+            else {}
+        )
         print(f"UPDATE: available")
         print(f"MIGRATION_REQUIRED: {bool(migration.get('required', False))}")
         if migration.get("guide"):
@@ -15901,16 +20233,24 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     manifest = load_yaml_document(flow_root / "process-forge.yaml")
-    process_forge_data = manifest.get("process_forge", {}) if isinstance(manifest.get("process_forge"), dict) else {}
+    process_forge_data = (
+        manifest.get("process_forge", {})
+        if isinstance(manifest.get("process_forge"), dict)
+        else {}
+    )
     current = str(args.current_version or process_forge_data.get("version") or "1.0.0")
     distribution_root: Path | None = None
     local_manifest = flow_root / "process-forge.local.yaml"
     if local_manifest.is_file():
-        workplace = _project_coordination_state.resolve_workplace_manifest(local_manifest)
+        workplace = _project_coordination_state.resolve_workplace_manifest(
+            local_manifest
+        )
         if workplace and workplace.is_file():
             distribution_root = resolve_distribution_path(workplace, "processforge")
     if not distribution_root:
-        distribution_root = project_root if (project_root / "updates").is_dir() else ROOT
+        distribution_root = (
+            project_root if (project_root / "updates").is_dir() else ROOT
+        )
     update_index = _update_document_reader.index(distribution_root)
     if not update_index:
         print(f"FAIL: update index not found under {distribution_root / 'updates'}")
@@ -15923,7 +20263,9 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"FAIL: {error}")
         return 1
-    report = _update_assessment_renderer.render(project_root, current, args.channel, latest)
+    report = _update_assessment_renderer.render(
+        project_root, current, args.channel, latest
+    )
     target = flow_root / "artifacts" / "processforge-update-assessment.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ensure_trailing_newline(report), encoding="utf-8")
@@ -15944,50 +20286,100 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     if not args.dry_run:
         target_sites = _update_document_reader.derived_sites_path(workplace_root)
         target_sites.parent.mkdir(parents=True, exist_ok=True)
-        target_sites.write_text(json.dumps(derived, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        target_sites.write_text(
+            json.dumps(derived, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
     installed = _update_registry_reader.installed_subjects(workplace_root)
     candidates: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
-    for site in derived.get("sites", []) if isinstance(derived.get("sites"), list) else []:
+    for site in (
+        derived.get("sites", []) if isinstance(derived.get("sites"), list) else []
+    ):
         if not isinstance(site, dict) or not bool(site.get("enabled", False)):
             continue
-        subject = site.get("subject") if isinstance(site.get("subject"), dict) else {}
+        subject = site.get("subject")
+        if not isinstance(subject, dict):
+            subject = {}
         if subject.get("type") == "project_pf":
             continue
-        source = site.get("source") if isinstance(site.get("source"), dict) else {}
+        source = site.get("source")
+        if not isinstance(source, dict):
+            source = {}
         effective_channel = str(source.get("channel") or channel)
-        raw_manifest, warnings = _update_transfer_service.manifest(source, workplace_root)
+        raw_manifest, warnings = _update_transfer_service.manifest(
+            source, workplace_root
+        )
         if not raw_manifest:
-            conflicts.append({"site_id": site.get("site_id"), "reason": "; ".join(warnings) or "manifest fetch failed"})
+            conflicts.append(
+                {
+                    "site_id": site.get("site_id"),
+                    "reason": "; ".join(warnings) or "manifest fetch failed",
+                }
+            )
             continue
-        versions = _update_version_selection_policy.normalize(raw_manifest, site, effective_channel)
-        installed_subject = installed.get((str(subject.get("type")), str(subject.get("id"))), {})
-        installed_version = str(subject.get("installed_version") or installed_subject.get("version") or "")
+        versions = _update_version_selection_policy.normalize(
+            raw_manifest, site, effective_channel
+        )
+        installed_subject = installed.get(
+            (str(subject.get("type")), str(subject.get("id"))), {}
+        )
+        installed_version = str(
+            subject.get("installed_version") or installed_subject.get("version") or ""
+        )
         source_policy = _update_site_policy.policy(source, installed_subject)
         pinned = source_policy.get("pin_version")
-        selected, compare_warnings, conflict_reason = _update_version_selection_policy.select_admissible(
-            versions,
-            installed_version or None,
-            pin_version=pinned,
-            allow_major=(source_policy.get("allow_major") is not False),
+        selected, compare_warnings, conflict_reason = (
+            _update_version_selection_policy.select_admissible(
+                versions,
+                installed_version or None,
+                pin_version=pinned,
+                allow_major=(source_policy.get("allow_major") is not False),
+            )
         )
         warnings.extend(compare_warnings)
         if conflict_reason is not None:
-            conflicts.append({"site_id": site.get("site_id"), "reason": conflict_reason})
+            conflicts.append(
+                {"site_id": site.get("site_id"), "reason": conflict_reason}
+            )
             continue
         if not selected:
             continue
         release_subject = selected.get("subject") or subject
-        if _update_site_policy.core_subject(release_subject) != _update_site_policy.core_subject(subject):
-            conflicts.append({"site_id": site.get("site_id"), "reason": "Core update source subject mismatch"})
+        if _update_site_policy.core_subject(
+            release_subject
+        ) != _update_site_policy.core_subject(subject):
+            conflicts.append(
+                {
+                    "site_id": site.get("site_id"),
+                    "reason": "Core update source subject mismatch",
+                }
+            )
             continue
-        trust = source.get("trust") if isinstance(source.get("trust"), dict) else {}
-        require_sha = bool(trust.get("require_sha256", trust.get("require_sha256_for_install", source_policy.get("require_sha256", True))))
+        trust = source.get("trust")
+        if not isinstance(trust, dict):
+            trust = {}
+        require_sha = bool(
+            trust.get(
+                "require_sha256",
+                trust.get(
+                    "require_sha256_for_install",
+                    source_policy.get("require_sha256", True),
+                ),
+            )
+        )
         sha256 = str(selected.get("sha256") or "")
-        installable = bool(selected.get("download_url")) and (not require_sha or bool(sha256))
+        installable = bool(selected.get("download_url")) and (
+            not require_sha or bool(sha256)
+        )
         status = "available" if installable else "missing_required_hash"
         candidate = {
-            "id": _update_version_selection_policy.candidate_id(str(subject.get("type")), str(subject.get("id")), str(selected.get("version")), str(selected.get("source_id"))),
+            "id": _update_version_selection_policy.candidate_id(
+                str(subject.get("type")),
+                str(subject.get("id")),
+                str(selected.get("version")),
+                str(selected.get("source_id")),
+            ),
             "subject": selected.get("subject") or subject,
             "installed_version": installed_version or None,
             "current_version": installed_version or None,
@@ -16007,36 +20399,75 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             "reason": None if installable else "sha256 required before stage/apply",
             "warnings": sorted(set(warnings)),
             "update_policy": selected.get("update_policy") or source_policy,
-            "post_update_doctor": selected.get("post_update_doctor") or source_policy.get("post_update_doctor", []),
+            "post_update_doctor": selected.get("post_update_doctor")
+            or source_policy.get("post_update_doctor", []),
         }
         candidates.append(candidate)
-    cache = {"schema_version": 1, "generated_at": _core_common_clock.now_utc(), "channel": channel, "candidates": candidates, "conflicts": conflicts}
+    cache = {
+        "schema_version": 1,
+        "generated_at": _core_common_clock.now_utc(),
+        "channel": channel,
+        "candidates": candidates,
+        "conflicts": conflicts,
+    }
     if args.dry_run:
         print(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True))
         return 0
     path = _update_document_reader.candidates_path(workplace_root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     create_update_notifications_from_candidates(workplace_root, candidates)
     print(f"CANDIDATES: {len(candidates)}")
     print(f"TARGET: {rel(path, workplace_root)}")
-    print(f"NOTIFICATIONS: {rel(_update_document_reader.notifications_path(workplace_root), workplace_root)}")
+    print(
+        f"NOTIFICATIONS: {rel(_update_document_reader.notifications_path(workplace_root), workplace_root)}"
+    )
     return 0
 
 
 def command_update_candidates_list(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     data = _update_candidate_reader.read(workplace_root)
-    candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
+    candidates = (
+        data.get("candidates") if isinstance(data.get("candidates"), list) else []
+    )
     if args.json:
-        print(json.dumps({"schema_version": 1, "candidates": candidates}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"schema_version": 1, "candidates": candidates},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     print("ID\tSTATUS\tSUBJECT_TYPE\tSUBJECT_ID\tCURRENT\tAVAILABLE\tCHANGELOG")
     for item in candidates:
         if not isinstance(item, dict):
             continue
-        subject = item.get("subject") if isinstance(item.get("subject"), dict) else {}
-        print("\t".join([str(item.get("id", "")), str(item.get("status", "")), str(subject.get("type", "")), str(subject.get("id", "")), str(item.get("installed_version") or item.get("current_version") or ""), str(item.get("available_version", "")), str(item.get("changelog_url") or "")]))
+        subject = item.get("subject")
+        if not isinstance(subject, dict):
+            subject = {}
+        print(
+            "\t".join(
+                [
+                    str(item.get("id", "")),
+                    str(item.get("status", "")),
+                    str(subject.get("type", "")),
+                    str(subject.get("id", "")),
+                    str(
+                        item.get("installed_version")
+                        or item.get("current_version")
+                        or ""
+                    ),
+                    str(item.get("available_version", "")),
+                    str(item.get("changelog_url") or ""),
+                ]
+            )
+        )
     return 0
 
 
@@ -16052,20 +20483,34 @@ def command_update_candidates_show(args: argparse.Namespace) -> int:
 
 def command_update_candidates_clear(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
-    for path in [_update_document_reader.candidates_path(workplace_root), _update_document_reader.notifications_path(workplace_root)]:
+    for path in [
+        _update_document_reader.candidates_path(workplace_root),
+        _update_document_reader.notifications_path(workplace_root),
+    ]:
         if path.is_file() and not args.dry_run:
             path.unlink()
-    print("CLEARED: update candidates and notifications" if not args.dry_run else "DRY_RUN: would clear update candidates and notifications")
+    print(
+        "CLEARED: update candidates and notifications"
+        if not args.dry_run
+        else "DRY_RUN: would clear update candidates and notifications"
+    )
     return 0
 
 
-def create_update_notifications_from_candidates(workplace_root: Path, candidates: list[dict[str, Any]]) -> dict[str, Any]:
+def create_update_notifications_from_candidates(
+    workplace_root: Path, candidates: list[dict[str, Any]]
+) -> dict[str, Any]:
     path = _update_document_reader.notifications_path(workplace_root)
     existing = {}
     if path.is_file():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            for item in data.get("notifications", []) if isinstance(data, dict) and isinstance(data.get("notifications"), list) else []:
+            for item in (
+                data.get("notifications", [])
+                if isinstance(data, dict)
+                and isinstance(data.get("notifications"), list)
+                else []
+            ):
                 if isinstance(item, dict) and item.get("id"):
                     existing[str(item["id"])] = item
         except json.JSONDecodeError:
@@ -16074,7 +20519,11 @@ def create_update_notifications_from_candidates(workplace_root: Path, candidates
     for candidate in candidates:
         if candidate.get("status") != "available":
             continue
-        subject = candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
+        subject = (
+            candidate.get("subject")
+            if isinstance(candidate.get("subject"), dict)
+            else {}
+        )
         notification_id = f"notification-{candidate.get('id')}"
         previous = existing.get(notification_id, {})
         if previous.get("status") == "acknowledged":
@@ -16086,7 +20535,8 @@ def create_update_notifications_from_candidates(workplace_root: Path, candidates
             "subject": subject,
             "channel": candidate.get("channel") or "stable",
             "version": candidate.get("available_version"),
-            "current_version": candidate.get("installed_version") or candidate.get("current_version"),
+            "current_version": candidate.get("installed_version")
+            or candidate.get("current_version"),
             "available_version": candidate.get("available_version"),
             "source_id": candidate.get("source_id"),
             "changelog_url": candidate.get("changelog_url"),
@@ -16097,31 +20547,53 @@ def create_update_notifications_from_candidates(workplace_root: Path, candidates
             "acknowledged_at": None,
             "snoozed_until": None,
         }
-    result = {"schema_version": 1, "updated_at": now, "notifications": sorted(existing.values(), key=lambda item: str(item.get("id")))}
+    result = {
+        "schema_version": 1,
+        "updated_at": now,
+        "notifications": sorted(
+            existing.values(), key=lambda item: str(item.get("id"))
+        ),
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     mirror_update_notifications_to_director(workplace_root, result)
     return result
 
 
-def mirror_update_notifications_to_director(workplace_root: Path, notifications: dict[str, Any]) -> None:
+def mirror_update_notifications_to_director(
+    workplace_root: Path, notifications: dict[str, Any]
+) -> None:
     office = workplace_root / "director" / "inbox"
     if not office.is_dir():
         return
-    for item in notifications.get("notifications", []) if isinstance(notifications.get("notifications"), list) else []:
+    for item in (
+        notifications.get("notifications", [])
+        if isinstance(notifications.get("notifications"), list)
+        else []
+    ):
         if not isinstance(item, dict) or item.get("status") == "acknowledged":
             continue
         target = office / f"{safe_id(str(item.get('id')))}.json"
         if target.exists():
             continue
-        target.write_text(json.dumps(item, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        target.write_text(
+            json.dumps(item, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
 
 
 def command_update_notifications_create(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     data = _update_candidate_reader.read(workplace_root)
-    candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
-    notifications = create_update_notifications_from_candidates(workplace_root, [item for item in candidates if isinstance(item, dict)])
+    candidates = (
+        data.get("candidates") if isinstance(data.get("candidates"), list) else []
+    )
+    notifications = create_update_notifications_from_candidates(
+        workplace_root, [item for item in candidates if isinstance(item, dict)]
+    )
     print(f"NOTIFICATIONS: {len(notifications.get('notifications', []))}")
     return 0
 
@@ -16135,16 +20607,36 @@ def command_update_notifications_list(args: argparse.Namespace) -> int:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {}
-    notifications = data.get("notifications") if isinstance(data.get("notifications"), list) else []
+    notifications = (
+        data.get("notifications") if isinstance(data.get("notifications"), list) else []
+    )
     if args.json:
-        print(json.dumps({"schema_version": 1, "notifications": notifications}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"schema_version": 1, "notifications": notifications},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     print("ID\tSTATUS\tSUBJECT_ID\tCURRENT\tAVAILABLE\tCHANGELOG")
     for item in notifications:
         if not isinstance(item, dict):
             continue
         subject = item.get("subject") if isinstance(item.get("subject"), dict) else {}
-        print("\t".join([str(item.get("id", "")), str(item.get("status", "")), str(subject.get("id", "")), str(item.get("current_version") or ""), str(item.get("available_version") or item.get("version") or ""), str(item.get("changelog_url") or "")]))
+        print(
+            "\t".join(
+                [
+                    str(item.get("id", "")),
+                    str(item.get("status", "")),
+                    str(subject.get("id", "")),
+                    str(item.get("current_version") or ""),
+                    str(item.get("available_version") or item.get("version") or ""),
+                    str(item.get("changelog_url") or ""),
+                ]
+            )
+        )
     return 0
 
 
@@ -16160,7 +20652,11 @@ def command_update_notifications_acknowledge(args: argparse.Namespace) -> int:
         print(f"FAIL: notifications cache invalid JSON: {exc}")
         return 1
     changed = False
-    for item in data.get("notifications", []) if isinstance(data.get("notifications"), list) else []:
+    for item in (
+        data.get("notifications", [])
+        if isinstance(data.get("notifications"), list)
+        else []
+    ):
         if isinstance(item, dict) and item.get("id") == args.notification:
             item["status"] = "acknowledged"
             item["acknowledged_at"] = _core_common_clock.now_utc()
@@ -16169,7 +20665,10 @@ def command_update_notifications_acknowledge(args: argparse.Namespace) -> int:
         print(f"FAIL: notification not found: {args.notification}")
         return 1
     data["updated_at"] = _core_common_clock.now_utc()
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
     print(f"ACKNOWLEDGED: {args.notification}")
     return 0
 
@@ -16182,7 +20681,9 @@ def command_update_changelog_show(args: argparse.Namespace) -> int:
         return 1
     changelog_url = str(candidate.get("changelog_url") or "")
     print(f"CHANGELOG_URL: {changelog_url or 'none'}")
-    if changelog_url.startswith("file://") or (changelog_url and "://" not in changelog_url):
+    if changelog_url.startswith("file://") or (
+        changelog_url and "://" not in changelog_url
+    ):
         path = _update_document_reader.file_url_path(changelog_url, workplace_root)
         if path.is_file():
             print(path.read_text(encoding="utf-8")[:4000])
@@ -16198,7 +20699,10 @@ def safe_extract_zip(archive_path: Path, destination: Path) -> None:
     with zipfile.ZipFile(archive_path) as archive:
         for info in archive.infolist():
             target = (destination / info.filename).resolve()
-            if destination_resolved != target and destination_resolved not in target.parents:
+            if (
+                destination_resolved != target
+                and destination_resolved not in target.parents
+            ):
                 raise ValueError(f"unsafe archive member: {info.filename}")
         archive.extractall(destination)
 
@@ -16209,8 +20713,26 @@ def artifact_manifest_from_zip(archive_path: Path) -> dict[str, Any]:
     with zipfile.ZipFile(archive_path) as archive:
         if CORE_MANIFEST_NAME in archive.namelist():
             raise ValueError("Core distribution supplied for a package candidate")
-        names = [name for name in archive.namelist() if name.endswith((".yaml", ".yml", ".json"))]
-        preferred = [name for name in names if Path(name).name in {"package.yaml", "package.yml", "template.yaml", "template.yml", "tool.yaml", "tool.yml", "process.yaml", "process.yml"}]
+        names = [
+            name
+            for name in archive.namelist()
+            if name.endswith((".yaml", ".yml", ".json"))
+        ]
+        preferred = [
+            name
+            for name in names
+            if Path(name).name
+            in {
+                "package.yaml",
+                "package.yml",
+                "template.yaml",
+                "template.yml",
+                "tool.yaml",
+                "tool.yml",
+                "process.yaml",
+                "process.yml",
+            }
+        ]
         for name in preferred + names:
             try:
                 text = archive.read(name).decode("utf-8")
@@ -16235,16 +20757,26 @@ def command_update_stage(args: argparse.Namespace) -> int:
     if reason:
         print(f"FAIL: {reason}")
         return 1
-    stage_dir = _update_document_reader.runtime_root(workplace_root) / "staged" / str(candidate["id"])
+    stage_dir = (
+        _update_document_reader.runtime_root(workplace_root)
+        / "staged"
+        / str(candidate["id"])
+    )
     if args.dry_run:
-        print(f"DRY_RUN: would stage {candidate['id']} into {rel(stage_dir, workplace_root)}")
+        print(
+            f"DRY_RUN: would stage {candidate['id']} into {rel(stage_dir, workplace_root)}"
+        )
         return 0
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
     stage_dir.mkdir(parents=True, exist_ok=True)
-    artifact_path = _update_transfer_service.artifact(candidate, stage_dir, workplace_root)
+    artifact_path = _update_transfer_service.artifact(
+        candidate, stage_dir, workplace_root
+    )
     actual_sha = sha256_file(artifact_path)
-    expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
+    expected_sha = str(
+        candidate.get("sha256") or candidate.get("artifact_sha256") or ""
+    )
     verified = not expected_sha or actual_sha.lower() == expected_sha.lower()
     record = {
         "schema_version": 1,
@@ -16253,16 +20785,24 @@ def command_update_stage(args: argparse.Namespace) -> int:
         "status": "verified" if verified else "failed",
         "workplace": rel(workplace_root, workplace_root.parent),
         "candidate": candidate,
-        "artifact": {"path": rel(artifact_path, workplace_root), "sha256": actual_sha, "expected_sha256": expected_sha or None},
+        "artifact": {
+            "path": rel(artifact_path, workplace_root),
+            "sha256": actual_sha,
+            "expected_sha256": expected_sha or None,
+        },
         "verification": {"sha256": "pass" if verified else "fail"},
     }
-    _update_document_reader.staged_path(workplace_root, str(candidate["id"])).write_text(dump_yaml(record), encoding="utf-8")
+    _update_document_reader.staged_path(
+        workplace_root, str(candidate["id"])
+    ).write_text(dump_yaml(record), encoding="utf-8")
     print(f"STAGED: {rel(artifact_path, workplace_root)}")
     print(f"SHA256: {'pass' if verified else 'fail'}")
     return 0 if verified else 1
 
 
-def command_update_verify(args: argparse.Namespace, *, persist_record: bool = True) -> int:
+def command_update_verify(
+    args: argparse.Namespace, *, persist_record: bool = True
+) -> int:
     workplace_root = update_workplace_root(args.workplace)
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     record = _update_document_reader.staged_record(workplace_root, args.candidate)
@@ -16270,8 +20810,13 @@ def command_update_verify(args: argparse.Namespace, *, persist_record: bool = Tr
         print(f"FAIL: staged candidate not found: {args.candidate}")
         return 1
     return _verify_staged_update(
-        workplace_root, candidate, record, persist_record=persist_record,
-        core_root=Path(args.core_root).expanduser() if getattr(args, "core_root", None) else None,
+        workplace_root,
+        candidate,
+        record,
+        persist_record=persist_record,
+        core_root=Path(args.core_root).expanduser()
+        if getattr(args, "core_root", None)
+        else None,
     )
 
 
@@ -16280,12 +20825,13 @@ def _check_core_update_source(
 ) -> None:
     """Bind the channel release to the operator's enabled distribution source."""
     subject = candidate.get("subject") or {}
-    if not _update_site_policy.core_subject(subject) or not _update_site_policy.core_candidate_site(candidate):
+    if not _update_site_policy.core_subject(
+        subject
+    ) or not _update_site_policy.core_candidate_site(candidate):
         raise ValueError("Core update source subject mismatch")
     sites, checks = build_installed_update_sites(workplace_root, core_root=core_root)
     matches = [
-        site for site in sites["sites"]
-        if site["site_id"] == candidate["site_id"]
+        site for site in sites["sites"] if site["site_id"] == candidate["site_id"]
     ]
     if any(item.level == "FAIL" for item in checks) or len(matches) != 1:
         raise ValueError("Core update source is missing, invalid or ambiguous")
@@ -16302,7 +20848,9 @@ def _check_core_update_source(
         raise ValueError("Core update source channel has changed")
     installed = _update_registry_reader.installed_subjects(workplace_root)
     identity = site["subject"]
-    policy = _update_site_policy.policy(source, installed.get((identity["type"], identity["id"])))
+    policy = _update_site_policy.policy(
+        source, installed.get((identity["type"], identity["id"]))
+    )
     selected, _, reason = _update_version_selection_policy.select_admissible(
         [{"version": candidate.get("available_version")}],
         identity.get("installed_version"),
@@ -16310,7 +20858,9 @@ def _check_core_update_source(
         allow_major=policy.get("allow_major") is not False,
     )
     if selected is None:
-        raise ValueError(reason or "Core candidate is no longer newer than the installed version")
+        raise ValueError(
+            reason or "Core candidate is no longer newer than the installed version"
+        )
     trust = source.get("trust", {})
     if not isinstance(trust, dict):
         raise ValueError("invalid Core update source trust settings")
@@ -16319,12 +20869,18 @@ def _check_core_update_source(
         or trust.get("signature_required")
         or trust.get("allow_unsigned") is False
     ):
-        raise ValueError("Core update source requires signature verification, which is unavailable")
+        raise ValueError(
+            "Core update source requires signature verification, which is unavailable"
+        )
 
 
 def _verify_staged_update(
-    workplace_root: Path, candidate: dict[str, Any], record: dict[str, Any],
-    *, persist_record: bool, core_root: Path | None,
+    workplace_root: Path,
+    candidate: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    persist_record: bool,
+    core_root: Path | None,
 ) -> int:
     reason = _update_version_selection_policy.cached_candidate_error(candidate)
     if reason:
@@ -16332,13 +20888,17 @@ def _verify_staged_update(
         return 1
     artifact_value = record.get("artifact")
     artifact_info = artifact_value if isinstance(artifact_value, dict) else {}
-    artifact_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(artifact_info.get("path") or "")))
+    artifact_path = path_resolution_to_path(
+        workplace_path_resolution(workplace_root, str(artifact_info.get("path") or ""))
+    )
     if not artifact_path.is_file():
         print(f"FAIL: staged artifact missing: {artifact_path}")
         return 1
     subject_value = candidate.get("subject")
     subject = subject_value if isinstance(subject_value, dict) else {}
-    if _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate):
+    if _update_site_policy.core_subject(
+        subject
+    ) or _update_site_policy.core_candidate_site(candidate):
         from processforge_core.maintenance.core_candidate import verify_core_candidate
         from processforge_core.maintenance.update import CoreUpdateError
 
@@ -16355,18 +20915,31 @@ def _verify_staged_update(
     else:
         installed = _update_registry_reader.installed_subjects(workplace_root)
         current = installed.get((str(subject.get("type")), str(subject.get("id"))))
-        if current is not None and _core_common_release_identity.release_key(current.get("version")) is None:
+        if (
+            current is not None
+            and _core_common_release_identity.release_key(current.get("version"))
+            is None
+        ):
             print("FAIL: installed version is not valid SemVer 2.0.0")
             return 1
-        expected_sha = str(candidate.get("sha256") or candidate.get("artifact_sha256") or "")
+        expected_sha = str(
+            candidate.get("sha256") or candidate.get("artifact_sha256") or ""
+        )
         actual_sha = sha256_file(artifact_path).lower()
         staged_sha = str(artifact_info.get("sha256") or "")
-        if any(value and actual_sha != value.lower() for value in (expected_sha, staged_sha)):
+        if any(
+            value and actual_sha != value.lower()
+            for value in (expected_sha, staged_sha)
+        ):
             print("FAIL: sha256 mismatch")
             return 1
         artifact_info["sha256"] = actual_sha
         try:
-            manifest = artifact_manifest_from_zip(artifact_path) if artifact_path.suffix.lower() == ".zip" else {}
+            manifest = (
+                artifact_manifest_from_zip(artifact_path)
+                if artifact_path.suffix.lower() == ".zip"
+                else {}
+            )
         except (ValueError, zipfile.BadZipFile) as error:
             print(f"FAIL: {error}")
             return 1
@@ -16374,10 +20947,14 @@ def _verify_staged_update(
             if str(manifest.get("id") or "") != str(subject.get("id") or ""):
                 print("FAIL: artifact subject id mismatch")
                 return 1
-            if str(manifest.get("type") or subject.get("type") or "") != str(subject.get("type") or ""):
+            if str(manifest.get("type") or subject.get("type") or "") != str(
+                subject.get("type") or ""
+            ):
                 print("FAIL: artifact subject type mismatch")
                 return 1
-            if str(manifest.get("version") or "") != str(candidate.get("available_version") or ""):
+            if str(manifest.get("version") or "") != str(
+                candidate.get("available_version") or ""
+            ):
                 print("FAIL: artifact version mismatch")
                 return 1
         identity = "pass" if manifest else "not_applicable"
@@ -16435,8 +21012,12 @@ def project_roots_under_workplace(workplace_root: Path) -> list[Path]:
     return candidates
 
 
-def mark_impacted_project_contexts_after_update(workplace_root: Path, candidate: dict[str, Any], *, reason: str) -> list[Path]:
-    subject = candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
+def mark_impacted_project_contexts_after_update(
+    workplace_root: Path, candidate: dict[str, Any], *, reason: str
+) -> list[Path]:
+    subject = candidate.get("subject")
+    if not isinstance(subject, dict):
+        subject = {}
     subject_type = str(subject.get("type") or "")
     subject_id = str(subject.get("id") or "")
     if subject_type not in SNAPSHOT_IMPACTING_UPDATE_SUBJECT_TYPES:
@@ -16447,16 +21028,32 @@ def mark_impacted_project_contexts_after_update(workplace_root: Path, candidate:
         if not snapshot_path.is_file():
             continue
         snapshot = load_yaml_document(snapshot_path)
-        resolved = snapshot.get("resolved") if isinstance(snapshot.get("resolved"), dict) else {}
-        resources = resolved.get("knowledge_resources") if isinstance(resolved.get("knowledge_resources"), list) else []
+        resolved = snapshot.get("resolved")
+        if not isinstance(resolved, dict):
+            resolved = {}
+        resources = (
+            resolved.get("knowledge_resources")
+            if isinstance(resolved.get("knowledge_resources"), list)
+            else []
+        )
         impacted = subject_type != "knowledge_resource"
         for resource in resources:
             if not isinstance(resource, dict):
                 continue
-            if resource.get("id") == subject_id or resource.get("package_id") == subject_id:
+            if (
+                resource.get("id") == subject_id
+                or resource.get("package_id") == subject_id
+            ):
                 impacted = True
         if impacted:
-            marked.append(mark_project_context_stale(project_root, subject=subject_id or subject_type, reason=reason, source="update-apply"))
+            marked.append(
+                mark_project_context_stale(
+                    project_root,
+                    subject=subject_id or subject_type,
+                    reason=reason,
+                    source="update-apply",
+                )
+            )
     return marked
 
 
@@ -16493,7 +21090,9 @@ def command_update_apply(args: argparse.Namespace) -> int:
         return 1
 
 
-def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path) -> int | Callable[[], int]:
+def _command_update_apply_locked(
+    args: argparse.Namespace, workplace_root: Path
+) -> int | Callable[[], int]:
     from processforge_core.maintenance.package_activation import PackageActivation
     from processforge_core.maintenance.package_rollback import package_file_mode
 
@@ -16505,13 +21104,19 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
     subject = (
         candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
     )
-    core_candidate = _update_site_policy.core_subject(subject) or _update_site_policy.core_candidate_site(candidate)
+    core_candidate = _update_site_policy.core_subject(
+        subject
+    ) or _update_site_policy.core_candidate_site(candidate)
     if not core_candidate:
         activation = PackageActivation(workplace_root, args.candidate)
         if not args.dry_run:
             activation.admit(rollback=False)
         verify_status = _verify_staged_update(
-            workplace_root, candidate, record, persist_record=not args.dry_run, core_root=None
+            workplace_root,
+            candidate,
+            record,
+            persist_record=not args.dry_run,
+            core_root=None,
         )
         if verify_status != 0:
             return verify_status
@@ -16545,8 +21150,12 @@ def _command_update_apply_locked(args: argparse.Namespace, workplace_root: Path)
         def install_core() -> int:
             try:
                 return apply_core_candidate(
-                    artifact_path, candidate, target, workplace_root,
-                    dry_run=args.dry_run, manage_runtime=manage_runtime,
+                    artifact_path,
+                    candidate,
+                    target,
+                    workplace_root,
+                    dry_run=args.dry_run,
+                    manage_runtime=manage_runtime,
                 )
             except CoreUpdateError as error:
                 print(f"FAIL: {error.code}: {error.message}")
@@ -16655,7 +21264,9 @@ def _command_update_rollback_locked(
 
     activation = PackageActivation(workplace_root, args.candidate)
     activation.admit(rollback=True)
-    rollback = PackageRollback.load(_update_document_reader, workplace_root, args.candidate)
+    rollback = PackageRollback.load(
+        _update_document_reader, workplace_root, args.candidate
+    )
     rollback.restore(activation)
     restore_path = rollback.destination
     record = {
@@ -16700,24 +21311,52 @@ def command_update_doctor(args: argparse.Namespace) -> int:
         check(level, message) for level, message in recovery_actions(workplace_root)
     ]
     candidates = _update_candidate_reader.read(workplace_root)
-    _update_schema_checks.append(checks, candidates, "update-candidates.schema.json", str(_update_document_reader.candidates_path(workplace_root)))
+    _update_schema_checks.append(
+        checks,
+        candidates,
+        "update-candidates.schema.json",
+        str(_update_document_reader.candidates_path(workplace_root)),
+    )
     notifications = {}
     if _update_document_reader.notifications_path(workplace_root).is_file():
         try:
-            notifications = json.loads(_update_document_reader.notifications_path(workplace_root).read_text(encoding="utf-8"))
+            notifications = json.loads(
+                _update_document_reader.notifications_path(workplace_root).read_text(
+                    encoding="utf-8"
+                )
+            )
         except json.JSONDecodeError:
             notifications = {}
     if notifications:
-        _update_schema_checks.append(checks, notifications, "update-notifications.schema.json", str(_update_document_reader.notifications_path(workplace_root)))
+        _update_schema_checks.append(
+            checks,
+            notifications,
+            "update-notifications.schema.json",
+            str(_update_document_reader.notifications_path(workplace_root)),
+        )
     staged_root = _update_document_reader.runtime_root(workplace_root) / "staged"
-    checks.append(check("PASS" if staged_root.exists() or candidates.get("candidates") is not None else "WARN", "update runtime state readable"))
+    checks.append(
+        check(
+            "PASS"
+            if staged_root.exists() or candidates.get("candidates") is not None
+            else "WARN",
+            "update runtime state readable",
+        )
+    )
     return print_checks(checks)
 
 
 def command_path_resolve(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     resolution = workplace_path_resolution(workplace_root, args.path)
-    for key in ["original", "expanded", "resolved", "is_absolute", "is_private", "path_status"]:
+    for key in [
+        "original",
+        "expanded",
+        "resolved",
+        "is_absolute",
+        "is_private",
+        "path_status",
+    ]:
         print(f"{key}: {resolution.get(key)}")
     if resolution.get("constants"):
         print("constants: " + ", ".join(resolution["constants"]))
@@ -16727,10 +21366,14 @@ def command_path_resolve(args: argparse.Namespace) -> int:
     return 0
 
 
-def local_search_runtime_snapshot(project_root: Path, workplace_root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def local_search_runtime_snapshot(
+    project_root: Path, workplace_root: Path
+) -> tuple[dict[str, Any], dict[str, Any]]:
     from processforge_core.resources.snapshot import snapshot_with_resolved_search_roots
 
-    context = project_context_check_result(project_root, explicit_workplace=str(workplace_root))
+    context = project_context_check_result(
+        project_root, explicit_workplace=str(workplace_root)
+    )
     snapshot_path, _snapshot_md = project_context_snapshot_paths(project_root)
     snapshot = load_yaml_document(snapshot_path) if snapshot_path.is_file() else {}
     runtime_snapshot = snapshot_with_resolved_search_roots(
@@ -16741,18 +21384,24 @@ def local_search_runtime_snapshot(project_root: Path, workplace_root: Path) -> t
     return context, runtime_snapshot
 
 
-def workplace_search_package_manifest_index(workplace_root: Path) -> dict[str, dict[str, Any]]:
+def workplace_search_package_manifest_index(
+    workplace_root: Path,
+) -> dict[str, dict[str, Any]]:
     """Compatible facade for the concrete physical Workplace catalogue."""
     from processforge_core.resources.catalog_read import WorkplaceSearchCatalogReader
 
-    return WorkplaceSearchCatalogReader(workplace_root, distribution_root=ROOT).package_manifest_index()
+    return WorkplaceSearchCatalogReader(
+        workplace_root, distribution_root=ROOT
+    ).package_manifest_index()
 
 
 def workplace_search_runtime_snapshot(workplace_root: Path) -> dict[str, Any]:
     """Compatible facade for the concrete physical Workplace search snapshot."""
     from processforge_core.resources.catalog_read import WorkplaceSearchCatalogReader
 
-    return WorkplaceSearchCatalogReader(workplace_root, distribution_root=ROOT).runtime_snapshot()
+    return WorkplaceSearchCatalogReader(
+        workplace_root, distribution_root=ROOT
+    ).runtime_snapshot()
 
 
 def observe_search_index_for_project(
@@ -16830,7 +21479,10 @@ def observe_search_index_for_project(
 
 
 def defer_search_index_maintenance(
-    workplace_root: Path, *, reason: str, after_invalidation: Callable[[], None] | None = None
+    workplace_root: Path,
+    *,
+    reason: str,
+    after_invalidation: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Invalidate, complete any dependent publication, then observe the index."""
     from processforge_core.resources.index_maintenance import IndexMaintenanceError
@@ -16888,7 +21540,10 @@ def project_configuration_service(configuration_path: Path) -> ConfigService:
     from processforge_core.configuration import ConfigService, ProjectPFConfig
     from processforge_core.configuration.yaml_store import YamlConfigStore
 
-    return ConfigService(YamlConfigStore(configuration_path, model=ProjectPFConfig), defaults=ProjectPFConfig())
+    return ConfigService(
+        YamlConfigStore(configuration_path, model=ProjectPFConfig),
+        defaults=ProjectPFConfig(),
+    )
 
 
 def resource_search_index(
@@ -16899,24 +21554,50 @@ def resource_search_index(
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration import ConfigurationProvider
 
-    selected_project = None if snapshot.get("search_index_scope") == "workplace" else project_root
-    provider = build_configuration_provider(project_root=selected_project, workplace_root=workplace_root)
+    selected_project = (
+        None if snapshot.get("search_index_scope") == "workplace" else project_root
+    )
+    provider = build_configuration_provider(
+        project_root=selected_project, workplace_root=workplace_root
+    )
     resolved = provider.snapshot()
     pinned = ConfigurationProvider.pinned(resolved.config, errors=resolved.errors)
-    host = build_storage_migration_host(project_root=selected_project, workplace_root=workplace_root,
-        device_config_path=provider.device_path, configuration=pinned)
-    return ResourceSearchIndex(project_root, snapshot, workplace_root,
-        configuration=pinned, storage_host=host)
+    host = build_storage_migration_host(
+        project_root=selected_project,
+        workplace_root=workplace_root,
+        device_config_path=provider.device_path,
+        configuration=pinned,
+    )
+    return ResourceSearchIndex(
+        project_root, snapshot, workplace_root, configuration=pinned, storage_host=host
+    )
 
 
 def search_index_doctor_result(status: dict[str, Any], context: dict[str, Any]) -> int:
     sqlite_info = status.get("sqlite") if isinstance(status.get("sqlite"), dict) else {}
     checks = [
-        check("PASS" if sqlite_info.get("fts5_available") else "FAIL", "SQLite FTS5 available"),
-        check("PASS" if status.get("status") != "degraded" else "FAIL", "search index readable"),
-        check("PASS" if str(context.get("status") or "") in {"fresh", "fresh_with_updates"} else "WARN", f"project context freshness: {context.get('status')}"),
-        check("PASS" if status.get("status") == "fresh" else "WARN", f"search index status: {status.get('status')}"),
-        check("PASS" if int(status.get("failed_file_count") or 0) == 0 else "WARN", "failed file count is zero"),
+        check(
+            "PASS" if sqlite_info.get("fts5_available") else "FAIL",
+            "SQLite FTS5 available",
+        ),
+        check(
+            "PASS" if status.get("status") != "degraded" else "FAIL",
+            "search index readable",
+        ),
+        check(
+            "PASS"
+            if str(context.get("status") or "") in {"fresh", "fresh_with_updates"}
+            else "WARN",
+            f"project context freshness: {context.get('status')}",
+        ),
+        check(
+            "PASS" if status.get("status") == "fresh" else "WARN",
+            f"search index status: {status.get('status')}",
+        ),
+        check(
+            "PASS" if int(status.get("failed_file_count") or 0) == 0 else "WARN",
+            "failed file count is zero",
+        ),
     ]
     return print_checks(checks)
 
@@ -16927,7 +21608,13 @@ def command_core_update_status(args: argparse.Namespace) -> int:
     try:
         payload = core_status(Path(args.core_root).expanduser().resolve())
     except CoreUpdateError as exc:
-        print(json.dumps({"error": {"code": exc.code, "message": exc.message}}, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"error": {"code": exc.code, "message": exc.message}},
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 1
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0
@@ -16940,11 +21627,21 @@ def command_core_update_plan(args: argparse.Namespace) -> int:
         payload = build_plan(
             Path(args.core_root).expanduser().resolve(),
             Path(args.archive).expanduser().resolve(),
-            workplace_root=Path(args.workplace_root).expanduser().resolve() if args.workplace_root else None,
-            expected_installed_version=getattr(args, "expected_installed_version", None),
+            workplace_root=Path(args.workplace_root).expanduser().resolve()
+            if args.workplace_root
+            else None,
+            expected_installed_version=getattr(
+                args, "expected_installed_version", None
+            ),
         )
     except CoreUpdateError as exc:
-        print(json.dumps({"error": {"code": exc.code, "message": exc.message}}, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"error": {"code": exc.code, "message": exc.message}},
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 1
     printable = {key: value for key, value in payload.items() if key != "new_manifest"}
     print(json.dumps(printable, indent=2, sort_keys=True))
@@ -16966,7 +21663,9 @@ def command_core_update_apply(args: argparse.Namespace) -> int:
             Path(args.archive).expanduser().resolve(),
             confirm=bool(args.confirm),
             force_local_modifications=bool(args.force_local_modifications),
-            expected_installed_version=getattr(args, "expected_installed_version", None),
+            expected_installed_version=getattr(
+                args, "expected_installed_version", None
+            ),
             workplace_root=Path(args.workplace_root).expanduser().resolve()
             if args.workplace_root
             else None,
@@ -17000,10 +21699,14 @@ def command_core_update_repair(args: argparse.Namespace) -> int:
     try:
         if getattr(args, "manage_runtime", False):
             if not args.resume:
-                raise CoreUpdateError("resume_required", "Runtime management requires --resume")
+                raise CoreUpdateError(
+                    "resume_required", "Runtime management requires --resume"
+                )
             from pf_cli.core_update_lifecycle import managed_core_update
 
-            payload, exit_code = managed_core_update(args, sys.modules[__name__], resume=True)
+            payload, exit_code = managed_core_update(
+                args, sys.modules[__name__], resume=True
+            )
             print(json.dumps(payload, indent=2, sort_keys=True))
             return exit_code
         if args.resume:
@@ -17038,7 +21741,13 @@ def command_core_update_repair(args: argparse.Namespace) -> int:
     return 0 if payload.get("status") != "manual_repair_required" else 2
 
 
-def write_resource_proposal(workplace_root: Path, command: str, object_id: str, payload: dict[str, Any], slug: str | None = None) -> tuple[str, Path]:
+def write_resource_proposal(
+    workplace_root: Path,
+    command: str,
+    object_id: str,
+    payload: dict[str, Any],
+    slug: str | None = None,
+) -> tuple[str, Path]:
     slug = slug or resource_management_slug(command, object_id)
     proposal = {
         "schema_version": 1,
@@ -17052,21 +21761,35 @@ def write_resource_proposal(workplace_root: Path, command: str, object_id: str, 
             "secret_values_stored": False,
         },
     }
-    path = write_resource_management_artifact(workplace_root, "proposals", slug, dump_yaml(proposal))
+    path = write_resource_management_artifact(
+        workplace_root, "proposals", slug, dump_yaml(proposal)
+    )
     return slug, path
 
 
-def emit_package_root_resolution_event(workplace_root: Path, command: str, package_id: str, package_root: PackageRootResolution) -> None:
-    has_unavailable = any("path does not exist" in warning or "cannot" in warning for warning in package_root.warnings)
+def emit_package_root_resolution_event(
+    workplace_root: Path,
+    command: str,
+    package_id: str,
+    package_root: PackageRootResolution,
+) -> None:
+    has_unavailable = any(
+        "path does not exist" in warning or "cannot" in warning
+        for warning in package_root.warnings
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
             scope="workplace",
             command=command,
-            event_type="package.root.unavailable" if has_unavailable else "package.root.resolved",
+            event_type="package.root.unavailable"
+            if has_unavailable
+            else "package.root.resolved",
             target={"package_id": package_id, "package_root": package_root.root_id},
             status="warn" if has_unavailable or package_root.fallback else "resolved",
-            message="; ".join(package_root.warnings) if package_root.warnings else "package root resolved",
+            message="; ".join(package_root.warnings)
+            if package_root.warnings
+            else "package root resolved",
         ),
     )
 
@@ -17075,15 +21798,22 @@ def _legacy_command_knowledge_add_url(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
     package_root_id = getattr(args, "package_root", None)
-    package_root = _project_package_catalog_reader.resolve_root(workplace_root, package_root_id, mode="read" if args.dry_run else "write")
-    emit_package_root_resolution_event(workplace_root, "knowledge-add-url", package_id, package_root)
-    resource_id = safe_id(args.id or resource_id_from_url(args.url, "article"), "resource")
+    package_root = _project_package_catalog_reader.resolve_root(
+        workplace_root, package_root_id, mode="read" if args.dry_run else "write"
+    )
+    emit_package_root_resolution_event(
+        workplace_root, "knowledge-add-url", package_id, package_root
+    )
+    resource_id = safe_id(
+        args.id or resource_id_from_url(args.url, "article"), "resource"
+    )
     resource = _resource_record_service.normalize(
         {
             "id": resource_id,
             "kind": args.kind,
             "title": args.title or resource_id.replace("-", " ").title(),
-            "description": args.description or f"External {args.kind} resource registered from URL.",
+            "description": args.description
+            or f"External {args.kind} resource registered from URL.",
             "source": {"type": "url", "url": args.url},
             "license": {"name": args.license or "unknown"},
             "load_policy": args.load_policy,
@@ -17120,10 +21850,16 @@ def _legacy_command_knowledge_add_url(args: argparse.Namespace) -> int:
             print(warning)
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
-    _manifest_path, manifest, package_root = _project_package_catalog_reader.load_manifest(workplace_root, package_id, package_root_id, mode="write")
+    _manifest_path, manifest, package_root = (
+        _project_package_catalog_reader.load_manifest(
+            workplace_root, package_id, package_root_id, mode="write"
+        )
+    )
     package_existed = _manifest_path.is_file()
     result = upsert_resource(manifest["resources"], resource)
-    manifest_path, index_path, package_root = _package_manifest_writer.write(workplace_root, package_id, manifest, package_root_id)
+    manifest_path, index_path, package_root = _package_manifest_writer.write(
+        workplace_root, package_id, manifest, package_root_id
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
@@ -17143,7 +21879,9 @@ def _legacy_command_knowledge_add_url(args: argparse.Namespace) -> int:
             event_type="package.updated" if package_existed else "package.created",
             target={"package_id": package_id, "package_root": package_root.root_id},
             status=result,
-            message="package manifest updated through package root" if package_existed else "package manifest created through package root",
+            message="package manifest updated through package root"
+            if package_existed
+            else "package manifest created through package root",
         ),
     )
     _workplace_resource_events.append_workplace_resource_event(
@@ -17152,7 +21890,11 @@ def _legacy_command_knowledge_add_url(args: argparse.Namespace) -> int:
             scope="workplace",
             command="knowledge-add-url",
             event_type="knowledge.package.updated",
-            target={"package_id": package_id, "resource_id": resource_id, "package_root": package_root.root_id},
+            target={
+                "package_id": package_id,
+                "resource_id": resource_id,
+                "package_root": package_root.root_id,
+            },
             status="updated",
             message="package resource index refreshed",
         ),
@@ -17182,12 +21924,20 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
     package_root_id = getattr(args, "package_root", None)
-    package_root = _project_package_catalog_reader.resolve_root(workplace_root, package_root_id, mode="read" if args.dry_run else "write")
-    emit_package_root_resolution_event(workplace_root, "knowledge-add-resource", package_id, package_root)
+    package_root = _project_package_catalog_reader.resolve_root(
+        workplace_root, package_root_id, mode="read" if args.dry_run else "write"
+    )
+    emit_package_root_resolution_event(
+        workplace_root, "knowledge-add-resource", package_id, package_root
+    )
     data = load_yaml_document(Path(args.resource_file).expanduser().resolve())
     if not data or yaml_error(data):
-        raise SystemExit(f"FAIL: resource file is missing or invalid: {args.resource_file}")
-    resource = _resource_record_service.normalize(data, package_id, workplace_root, register_private_path=args.apply)
+        raise SystemExit(
+            f"FAIL: resource file is missing or invalid: {args.resource_file}"
+        )
+    resource = _resource_record_service.normalize(
+        data, package_id, workplace_root, register_private_path=args.apply
+    )
     resource_id = str(resource["id"])
     slug, proposal_path = write_resource_proposal(
         workplace_root,
@@ -17199,7 +21949,9 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
             "package_root_warnings": package_root.warnings,
             "resource": resource,
             "private_input_path": data.get("path"),
-            "suggested_registration": "register a knowledge_root/template_root/package_root when the path should be reused" if data.get("path") else None,
+            "suggested_registration": "register a knowledge_root/template_root/package_root when the path should be reused"
+            if data.get("path")
+            else None,
             "apply_writes": ["package.yaml", "indexes/resource-index.yaml"],
         },
     )
@@ -17215,16 +21967,24 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
         ),
     )
     if data.get("path"):
-        path_errors = resource.get("path_resolution", {}).get("errors") if isinstance(resource.get("path_resolution"), dict) else []
+        path_errors = (
+            resource.get("path_resolution", {}).get("errors")
+            if isinstance(resource.get("path_resolution"), dict)
+            else []
+        )
         _workplace_resource_events.append_workplace_resource_event(
             workplace_root,
             _workplace_resource_events.resource_management_event(
                 scope="workplace",
                 command="knowledge-add-resource",
-                event_type="knowledge.resource.path.unresolved" if path_errors else "knowledge.resource.path.resolved",
+                event_type="knowledge.resource.path.unresolved"
+                if path_errors
+                else "knowledge.resource.path.resolved",
                 target={"package_id": package_id, "resource_id": resource_id},
                 status="error" if path_errors else "resolved",
-                message=", ".join(path_errors) if path_errors else "resource path resolved to public path_ref",
+                message=", ".join(path_errors)
+                if path_errors
+                else "resource path resolved to public path_ref",
             ),
         )
     if args.dry_run:
@@ -17232,10 +21992,16 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
             print(warning)
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
-    _manifest_path, manifest, package_root = _project_package_catalog_reader.load_manifest(workplace_root, package_id, package_root_id, mode="write")
+    _manifest_path, manifest, package_root = (
+        _project_package_catalog_reader.load_manifest(
+            workplace_root, package_id, package_root_id, mode="write"
+        )
+    )
     package_existed = _manifest_path.is_file()
     result = upsert_resource(manifest["resources"], resource)
-    manifest_path, index_path, package_root = _package_manifest_writer.write(workplace_root, package_id, manifest, package_root_id)
+    manifest_path, index_path, package_root = _package_manifest_writer.write(
+        workplace_root, package_id, manifest, package_root_id
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
@@ -17244,7 +22010,9 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
             event_type="package.updated" if package_existed else "package.created",
             target={"package_id": package_id, "package_root": package_root.root_id},
             status=result,
-            message="package manifest updated through package root" if package_existed else "package manifest created through package root",
+            message="package manifest updated through package root"
+            if package_existed
+            else "package manifest created through package root",
         ),
     )
     _workplace_resource_events.append_workplace_resource_event(
@@ -17253,7 +22021,11 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
             scope="workplace",
             command="knowledge-add-resource",
             event_type="knowledge.resource.added",
-            target={"package_id": package_id, "resource_id": resource_id, "package_root": package_root.root_id},
+            target={
+                "package_id": package_id,
+                "resource_id": resource_id,
+                "package_root": package_root.root_id,
+            },
             status=result,
             message="resource manifest and index updated",
         ),
@@ -17295,13 +22067,17 @@ def build_knowledge_resource_add_plan(
     workplace_root = Path(args.workplace).expanduser().resolve()
     if not (workplace_root / "workplace.yaml").is_file():
         raise SystemExit(f"FAIL: workplace is not initialized: {workplace_root}")
-    package_id = _resource_identity_policy.validate_resource_id(str(args.package), "knowledge package")
+    package_id = _resource_identity_policy.validate_resource_id(
+        str(args.package), "knowledge package"
+    )
     package_root_id = getattr(args, "package_root", None)
-    manifest_path, manifest, package_root = _project_package_catalog_reader.load_manifest(
-        workplace_root,
-        package_id,
-        package_root_id,
-        mode="read",
+    manifest_path, manifest, package_root = (
+        _project_package_catalog_reader.load_manifest(
+            workplace_root,
+            package_id,
+            package_root_id,
+            mode="read",
+        )
     )
     if manifest_path.is_file() and yaml_error(manifest):
         raise SystemExit(
@@ -17362,7 +22138,9 @@ def build_knowledge_resource_add_plan(
     ]
     registry_writes: list[AuthoringWrite] = []
     raw_path = str(raw_resource.get("path") or "")
-    path_ref = resource.get("path_ref") if isinstance(resource.get("path_ref"), dict) else {}
+    path_ref = (
+        resource.get("path_ref") if isinstance(resource.get("path_ref"), dict) else {}
+    )
     if raw_path and path_ref.get("registry") == "private_resource_paths":
         private_registry = workplace_root / "registries" / "private-resource-paths.yaml"
         registry_bytes, _private_result, _private_data = planned_registry_upsert(
@@ -17381,7 +22159,9 @@ def build_knowledge_resource_add_plan(
                 allow_replace=private_registry.is_file(),
             )
         )
-    transaction_id = f"{safe_id(command_name, 'knowledge')}-{resource_id}-{uuid.uuid4().hex[:12]}"
+    transaction_id = (
+        f"{safe_id(command_name, 'knowledge')}-{resource_id}-{uuid.uuid4().hex[:12]}"
+    )
     plan = AuthoringPlan(
         transaction_id=transaction_id,
         command=command_name,
@@ -17521,7 +22301,9 @@ def command_knowledge_add_url(args: argparse.Namespace) -> int:
     print(f"PACKAGE_ROOT: {package_root.root_id}")
     print(f"MANIFEST: {rel(manifest_path, workplace_root)}")
     print(f"INDEX: {rel(index_path, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="knowledge-add-url"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="knowledge-add-url")
+    )
     return 0
 
 
@@ -17530,7 +22312,9 @@ def command_knowledge_add_resource(args: argparse.Namespace) -> int:
     resource_file = Path(args.resource_file).expanduser().resolve()
     data = load_yaml_document(resource_file)
     if not data or yaml_error(data):
-        raise SystemExit(f"FAIL: resource file is missing or invalid: {args.resource_file}")
+        raise SystemExit(
+            f"FAIL: resource file is missing or invalid: {args.resource_file}"
+        )
     plan, resource, result, manifest_path, index_path, package_root = (
         build_knowledge_resource_add_plan(
             args,
@@ -17550,7 +22334,9 @@ def command_knowledge_add_resource(args: argparse.Namespace) -> int:
     print(f"PACKAGE_ROOT: {package_root.root_id}")
     print(f"MANIFEST: {rel(manifest_path, workplace_root)}")
     print(f"INDEX: {rel(index_path, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="knowledge-add-resource"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="knowledge-add-resource")
+    )
     return 0
 
 
@@ -17558,14 +22344,31 @@ def command_knowledge_index_refresh(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
     package_root_id = getattr(args, "package_root", None)
-    manifest_path, manifest, package_root = _project_package_catalog_reader.load_manifest(workplace_root, package_id, package_root_id, mode="read" if args.dry_run else "write")
-    emit_package_root_resolution_event(workplace_root, "knowledge-index-refresh", package_id, package_root)
-    index_path = _knowledge_resource_index_service.index_path(manifest_path, workplace_root, package_id)
+    manifest_path, manifest, package_root = (
+        _project_package_catalog_reader.load_manifest(
+            workplace_root,
+            package_id,
+            package_root_id,
+            mode="read" if args.dry_run else "write",
+        )
+    )
+    emit_package_root_resolution_event(
+        workplace_root, "knowledge-index-refresh", package_id, package_root
+    )
+    index_path = _knowledge_resource_index_service.index_path(
+        manifest_path, workplace_root, package_id
+    )
     slug, proposal_path = write_resource_proposal(
         workplace_root,
         "knowledge-index-refresh",
         package_id,
-        {"package_id": package_id, "package_root": package_root.root_id, "package_root_warnings": package_root.warnings, "index_path": rel(index_path, workplace_root), "resource_count": len(manifest.get("resources", []))},
+        {
+            "package_id": package_id,
+            "package_root": package_root.root_id,
+            "package_root_warnings": package_root.warnings,
+            "index_path": rel(index_path, workplace_root),
+            "resource_count": len(manifest.get("resources", [])),
+        },
     )
     if args.dry_run:
         for warning in package_root.warnings:
@@ -17573,7 +22376,16 @@ def command_knowledge_index_refresh(args: argparse.Namespace) -> int:
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
     index_path.parent.mkdir(parents=True, exist_ok=True)
-    index_path.write_text(ensure_trailing_newline(dump_yaml(_package_manifest_writer.build_index(manifest, workplace_root, package_root.root_id))), encoding="utf-8")
+    index_path.write_text(
+        ensure_trailing_newline(
+            dump_yaml(
+                _package_manifest_writer.build_index(
+                    manifest, workplace_root, package_root.root_id
+                )
+            )
+        ),
+        encoding="utf-8",
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
@@ -17589,26 +22401,39 @@ def command_knowledge_index_refresh(args: argparse.Namespace) -> int:
         workplace_root,
         slug,
         "Knowledge Index Refresh Report",
-        [f"- package: {package_id}", f"- package_root: {package_root.root_id}", f"- index: {rel(index_path, workplace_root)}", "- heavy content loaded: no"],
+        [
+            f"- package: {package_id}",
+            f"- package_root: {package_root.root_id}",
+            f"- index: {rel(index_path, workplace_root)}",
+            "- heavy content loaded: no",
+        ],
     )
     print(f"PACKAGE_ROOT: {package_root.root_id}")
     print(f"INDEX: {rel(index_path, workplace_root)}")
     print(f"REPORT: {rel(report, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="knowledge-index-refresh"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="knowledge-index-refresh")
+    )
     return 0
 
 
 def command_knowledge_package_doctor(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
-    checks = _knowledge_package_validation_service.doctor(workplace_root, package_id, getattr(args, "package_root", None))
+    checks = _knowledge_package_validation_service.doctor(
+        workplace_root, package_id, getattr(args, "package_root", None)
+    )
     return print_checks(checks)
 
 
 def command_knowledge_package_create(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
-    package_id = _resource_identity_policy.validate_resource_id(str(args.id), "knowledge package")
-    package_root = _project_package_catalog_reader.resolve_root(workplace_root, args.package_root, mode="write" if args.apply else "read")
+    package_id = _resource_identity_policy.validate_resource_id(
+        str(args.id), "knowledge package"
+    )
+    package_root = _project_package_catalog_reader.resolve_root(
+        workplace_root, args.package_root, mode="write" if args.apply else "read"
+    )
     package_dir = _resource_identity_policy.contained_resource_path(
         package_root.resolved_path,
         package_root.resolved_path / package_id,
@@ -17619,17 +22444,49 @@ def command_knowledge_package_create(args: argparse.Namespace) -> int:
         package_dir / "package.yaml",
         "knowledge package",
     )
-    slug, proposal_path = write_resource_proposal(workplace_root, "knowledge-package-create", package_id, {"package_id": package_id, "package_root": package_root.root_id, "target": rel(manifest_path, workplace_root)})
-    emit_package_root_resolution_event(workplace_root, "knowledge-package-create", package_id, package_root)
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="knowledge-package-create", event_type="knowledge_package.authoring.started", target={"package_id": package_id, "package_root": package_root.root_id}, status="dry_run" if args.dry_run else "started", message="knowledge package authoring started"))
+    slug, proposal_path = write_resource_proposal(
+        workplace_root,
+        "knowledge-package-create",
+        package_id,
+        {
+            "package_id": package_id,
+            "package_root": package_root.root_id,
+            "target": rel(manifest_path, workplace_root),
+        },
+    )
+    emit_package_root_resolution_event(
+        workplace_root, "knowledge-package-create", package_id, package_root
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="knowledge-package-create",
+            event_type="knowledge_package.authoring.started",
+            target={"package_id": package_id, "package_root": package_root.root_id},
+            status="dry_run" if args.dry_run else "started",
+            message="knowledge package authoring started",
+        ),
+    )
     if args.dry_run:
         for warning in package_root.warnings:
             print(warning)
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
     if manifest_path.exists() and not args.force:
-        raise SystemExit(f"FAIL: knowledge package already exists: {rel(manifest_path, workplace_root)}")
-    for dirname in ["resources", "indexes", "prompts", "summaries", "tests", "artifacts", "reviews", "handoffs"]:
+        raise SystemExit(
+            f"FAIL: knowledge package already exists: {rel(manifest_path, workplace_root)}"
+        )
+    for dirname in [
+        "resources",
+        "indexes",
+        "prompts",
+        "summaries",
+        "tests",
+        "artifacts",
+        "reviews",
+        "handoffs",
+    ]:
         (package_dir / dirname).mkdir(parents=True, exist_ok=True)
     package = {
         "schema_version": 1,
@@ -17648,17 +22505,81 @@ def command_knowledge_package_create(args: argparse.Namespace) -> int:
         "tags": [args.kind, "knowledge"],
     }
     write_authoring_text(manifest_path, dump_yaml(package))
-    write_authoring_text(package_dir / "README.md", f"# {args.title}\n\nKnowledge package `{package_id}`.")
-    write_authoring_text(package_dir / "indexes" / "resource-index.yaml", dump_yaml({"schema_version": 1, "package": package_id, "resources": []}))
-    write_authoring_text(package_dir / "artifacts" / "knowledge-package-authoring-report.md", f"# Knowledge Package Authoring Report\n\n- package: {package_id}\n- package_root: {package_root.root_id}")
-    write_authoring_text(package_dir / "reviews" / "knowledge-package-authoring-review.md", "# Knowledge Package Authoring Review\n\nResult: pass_with_conditions")
-    write_authoring_text(package_dir / "handoffs" / "knowledge-package-ready-handoff.md", f"# Handoff: knowledge-package-create -> knowledge consumers\n\nPackage `{package_id}` is ready for resource additions.")
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="knowledge-package-create", event_type="knowledge_package.created", target={"package_id": package_id, "package_root": package_root.root_id}, status="created", message="knowledge package created"))
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="knowledge-package-create", event_type="knowledge_package.resource_index.created", target={"package_id": package_id}, status="created", message="resource index created"))
-    doctor_status, doctor_output = run_command_capture(command_knowledge_package_doctor, argparse.Namespace(workplace=str(workplace_root), package=package_id, package_root=package_root.root_id))
+    write_authoring_text(
+        package_dir / "README.md",
+        f"# {args.title}\n\nKnowledge package `{package_id}`.",
+    )
+    write_authoring_text(
+        package_dir / "indexes" / "resource-index.yaml",
+        dump_yaml({"schema_version": 1, "package": package_id, "resources": []}),
+    )
+    write_authoring_text(
+        package_dir / "artifacts" / "knowledge-package-authoring-report.md",
+        f"# Knowledge Package Authoring Report\n\n- package: {package_id}\n- package_root: {package_root.root_id}",
+    )
+    write_authoring_text(
+        package_dir / "reviews" / "knowledge-package-authoring-review.md",
+        "# Knowledge Package Authoring Review\n\nResult: pass_with_conditions",
+    )
+    write_authoring_text(
+        package_dir / "handoffs" / "knowledge-package-ready-handoff.md",
+        f"# Handoff: knowledge-package-create -> knowledge consumers\n\nPackage `{package_id}` is ready for resource additions.",
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="knowledge-package-create",
+            event_type="knowledge_package.created",
+            target={"package_id": package_id, "package_root": package_root.root_id},
+            status="created",
+            message="knowledge package created",
+        ),
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="knowledge-package-create",
+            event_type="knowledge_package.resource_index.created",
+            target={"package_id": package_id},
+            status="created",
+            message="resource index created",
+        ),
+    )
+    doctor_status, doctor_output = run_command_capture(
+        command_knowledge_package_doctor,
+        argparse.Namespace(
+            workplace=str(workplace_root),
+            package=package_id,
+            package_root=package_root.root_id,
+        ),
+    )
     print(doctor_output, end="")
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="knowledge-package-create", event_type="knowledge_package.doctor.passed" if doctor_status == 0 else "knowledge_package.doctor.failed", target={"package_id": package_id}, status="passed" if doctor_status == 0 else "failed", message="knowledge package doctor completed"))
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="knowledge-package-create", event_type="knowledge_package.authoring.completed", target={"package_id": package_id}, status="completed", message="knowledge package authoring completed"))
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="knowledge-package-create",
+            event_type="knowledge_package.doctor.passed"
+            if doctor_status == 0
+            else "knowledge_package.doctor.failed",
+            target={"package_id": package_id},
+            status="passed" if doctor_status == 0 else "failed",
+            message="knowledge package doctor completed",
+        ),
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="knowledge-package-create",
+            event_type="knowledge_package.authoring.completed",
+            target={"package_id": package_id},
+            status="completed",
+            message="knowledge package authoring completed",
+        ),
+    )
     print(f"PACKAGE: {rel(manifest_path, workplace_root)}")
     return doctor_status
 
@@ -17666,13 +22587,19 @@ def command_knowledge_package_create(args: argparse.Namespace) -> int:
 def platform_contract_path(workplace_root: Path, platform: str) -> Path | None:
     platform_id, contract_id = _platform_contract_reader.normalize_id_pair(platform)
     for candidate_id in [contract_id, platform_id]:
-        entry = _platform_contract_reader.registry_entry(workplace_root / "workplace.yaml", candidate_id)
+        entry = _platform_contract_reader.registry_entry(
+            workplace_root / "workplace.yaml", candidate_id
+        )
         if entry and entry.get("path"):
             path = workplace_root / str(entry["path"])
             if path.is_file():
                 return path
     _root_id, root_path = resolve_platform_root(workplace_root, None, mode="read")
-    for candidate in [root_path / contract_id / "platform-contract.yaml", root_path / platform_id / "platform-contract.yaml", workplace_root / "platforms" / platform_id / "platform.yaml"]:
+    for candidate in [
+        root_path / contract_id / "platform-contract.yaml",
+        root_path / platform_id / "platform-contract.yaml",
+        workplace_root / "platforms" / platform_id / "platform.yaml",
+    ]:
         if candidate.is_file():
             return candidate
     return None
@@ -17690,12 +22617,17 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
             "FAIL",
             "platform contract found",
             "The requested platform is not registered or its platform contract path is missing.",
-            f"python bin/pf.py platform-create --workplace <workplace-root> --id {platform} --title \"{platform}\" --apply",
+            f'python bin/pf.py platform-create --workplace <workplace-root> --id {platform} --title "{platform}" --apply',
         )
     )
     if contract_path:
         text = contract_path.read_text(encoding="utf-8", errors="replace")
-        checks.append(check("PASS" if is_public_path_safe(text) else "FAIL", "platform contract has no local absolute paths"))
+        checks.append(
+            check(
+                "PASS" if is_public_path_safe(text) else "FAIL",
+                "platform contract has no local absolute paths",
+            )
+        )
         data = _update_document_reader.doctor_yaml(
             contract_path,
             "platform-contract.schema.json",
@@ -17704,29 +22636,77 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
         )
         if data is None:
             return print_checks(checks)
-        checks.append(check("PASS" if data.get("id") else "FAIL", "platform contract id present"))
-        contract_id = _platform_contract_reader.contract_id(str(data.get("id") or platform))
-        for entry in policy_entries(_context_contract_inputs.documents.policy("platform-id-policy.yaml", distribution_root=ROOT), "discouraged_platform_ids"):
+        checks.append(
+            check("PASS" if data.get("id") else "FAIL", "platform contract id present")
+        )
+        contract_id = _platform_contract_reader.contract_id(
+            str(data.get("id") or platform)
+        )
+        for entry in policy_entries(
+            _context_contract_inputs.documents.policy(
+                "platform-id-policy.yaml", distribution_root=ROOT
+            ),
+            "discouraged_platform_ids",
+        ):
             if policy_id_matches(contract_id, entry):
                 checks.append(
                     check_with_hint(
                         str(entry.get("user_created_behavior", "WARN")).upper(),
-                        str(entry.get("message", f"platform id discouraged: {contract_id}")),
-                        str(entry.get("why", "The platform id matched a data-driven platform id policy.")),
-                        str(entry.get("fix", "update the platform id or policy manifest")),
+                        str(
+                            entry.get(
+                                "message", f"platform id discouraged: {contract_id}"
+                            )
+                        ),
+                        str(
+                            entry.get(
+                                "why",
+                                "The platform id matched a data-driven platform id policy.",
+                            )
+                        ),
+                        str(
+                            entry.get(
+                                "fix", "update the platform id or policy manifest"
+                            )
+                        ),
                     )
                 )
         hints = data.get("project_type_hints")
         if not isinstance(hints, list):
-            applies_to = data.get("applies_to") if isinstance(data.get("applies_to"), dict) else {}
-            hints = applies_to.get("project_type_hints") if isinstance(applies_to.get("project_type_hints"), list) else []
-        checks.append(check("PASS" if isinstance(hints, list) and hints else "WARN", "project_type_hints configured"))
-        requires = data.get("requires") if isinstance(data.get("requires"), dict) else {}
-        checks.append(check("PASS" if requires.get("capabilities") else "WARN", "required capabilities listed"))
+            applies_to = data.get("applies_to")
+            if not isinstance(applies_to, dict):
+                applies_to = {}
+            hints = (
+                applies_to.get("project_type_hints")
+                if isinstance(applies_to.get("project_type_hints"), list)
+                else []
+            )
+        checks.append(
+            check(
+                "PASS" if isinstance(hints, list) and hints else "WARN",
+                "project_type_hints configured",
+            )
+        )
+        requires = data.get("requires")
+        if not isinstance(requires, dict):
+            requires = {}
+        checks.append(
+            check(
+                "PASS" if requires.get("capabilities") else "WARN",
+                "required capabilities listed",
+            )
+        )
         extends_refs = _platform_contract_policy.extends(data)
         required_platform_refs = _platform_contract_policy.required_platforms(data)
-        checks.append(check("PASS", "extends entries are valid") if all(ref.get("id") for ref in extends_refs) else check("FAIL", "extends entries are valid"))
-        checks.append(check("PASS", "requires.platforms entries are valid") if all(ref.get("id") for ref in required_platform_refs) else check("FAIL", "requires.platforms entries are valid"))
+        checks.append(
+            check("PASS", "extends entries are valid")
+            if all(ref.get("id") for ref in extends_refs)
+            else check("FAIL", "extends entries are valid")
+        )
+        checks.append(
+            check("PASS", "requires.platforms entries are valid")
+            if all(ref.get("id") for ref in required_platform_refs)
+            else check("FAIL", "requires.platforms entries are valid")
+        )
         for ref in extends_refs:
             if ref.get("required") is False:
                 checks.append(
@@ -17737,7 +22717,10 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                         "set required: true or move the platform reference to requires.platforms if it is only a dependency",
                     )
                 )
-        required_platform_by_id = {str(ref["id"]): bool(ref.get("required", True)) for ref in required_platform_refs}
+        required_platform_by_id = {
+            str(ref["id"]): bool(ref.get("required", True))
+            for ref in required_platform_refs
+        }
         for ref in extends_refs:
             if required_platform_by_id.get(str(ref["id"])) is False:
                 checks.append(
@@ -17748,14 +22731,16 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                         "set requires.platforms[].required: true for the parent platform",
                     )
                 )
-        platform_resolution = _platform_contract_resolver.resolve(workplace_root / "workplace.yaml", [data.get("id") or platform])
+        platform_resolution = _platform_contract_resolver.resolve(
+            workplace_root / "workplace.yaml", [data.get("id") or platform]
+        )
         for missing in platform_resolution["missing_required_contracts"]:
             checks.append(
                 check_with_hint(
                     "FAIL",
                     f"required platform available: {missing}",
                     "The platform contract extends or requires a platform that is not registered in the workplace.",
-                    f"python bin/pf.py platform-create --workplace <workplace-root> --id {missing} --title \"{missing}\" --apply",
+                    f'python bin/pf.py platform-create --workplace <workplace-root> --id {missing} --title "{missing}" --apply',
                 )
             )
         for cycle in platform_resolution["circular_platforms"]:
@@ -17767,9 +22752,23 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                     "remove one extends edge from the cycle and rerun platform-contract-doctor",
                 )
             )
-        checks.append(check("PASS" if platform_resolution["platform_stack"] else "FAIL", "resolved platform stack valid"))
-        checks.append(check("PASS", "resolved platform stack computed without mutating workplace state"))
-        inherited_required, inherited_recommended = _project_platform_selection_service.resource_findings(workplace_root / "workplace.yaml", platform_resolution)
+        checks.append(
+            check(
+                "PASS" if platform_resolution["platform_stack"] else "FAIL",
+                "resolved platform stack valid",
+            )
+        )
+        checks.append(
+            check(
+                "PASS",
+                "resolved platform stack computed without mutating workplace state",
+            )
+        )
+        inherited_required, inherited_recommended = (
+            _project_platform_selection_service.resource_findings(
+                workplace_root / "workplace.yaml", platform_resolution
+            )
+        )
         for item in inherited_required:
             checks.append(
                 check_with_hint(
@@ -17789,7 +22788,9 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                 )
             )
         for package_id in list_value(requires.get("knowledge_packages")):
-            manifest = _project_package_catalog_reader.index(workplace_root, None, workplace_root / "workplace.yaml").get(package_id)
+            manifest = _project_package_catalog_reader.index(
+                workplace_root, None, workplace_root / "workplace.yaml"
+            ).get(package_id)
             checks.append(
                 check("PASS", f"required knowledge package available: {package_id}")
                 if manifest
@@ -17797,12 +22798,16 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                     "FAIL",
                     f"required knowledge package available: {package_id}",
                     "This platform contract marks the package as required.",
-                    f"python bin/pf.py knowledge-package-create --workplace <workplace-root> --id {package_id} --package-root global --title \"{package_id}\" --apply",
+                    f'python bin/pf.py knowledge-package-create --workplace <workplace-root> --id {package_id} --package-root global --title "{package_id}" --apply',
                     "mark it as required: false or move it to includes.knowledge_packages if optional",
                 )
             )
-        for package_id in _platform_contract_policy.includes(data, "knowledge_packages"):
-            manifest = _project_package_catalog_reader.index(workplace_root, None, workplace_root / "workplace.yaml").get(package_id)
+        for package_id in _platform_contract_policy.includes(
+            data, "knowledge_packages"
+        ):
+            manifest = _project_package_catalog_reader.index(
+                workplace_root, None, workplace_root / "workplace.yaml"
+            ).get(package_id)
             checks.append(
                 check("PASS", f"optional knowledge package available: {package_id}")
                 if manifest
@@ -17810,7 +22815,7 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                     "WARN",
                     f"optional knowledge package available: {package_id}",
                     "This platform contract recommends the package, but onboarding can continue without it.",
-                    f"python bin/pf.py knowledge-package-create --workplace <workplace-root> --id {package_id} --package-root global --title \"{package_id}\" --apply",
+                    f'python bin/pf.py knowledge-package-create --workplace <workplace-root> --id {package_id} --package-root global --title "{package_id}" --apply',
                 )
             )
         for template_id in list_value(requires.get("templates")):
@@ -17821,7 +22826,7 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                     "FAIL",
                     f"required template available: {template_id}",
                     "This platform contract marks the template as required.",
-                    f"python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title \"{template_id}\" --apply",
+                    f'python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title "{template_id}" --apply',
                     "move it to includes.templates if optional",
                 )
             )
@@ -17833,26 +22838,42 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                     "WARN",
                     f"optional template available: {template_id}",
                     "This platform contract recommends the template, but onboarding can continue without it.",
-                    f"python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title \"{template_id}\" --apply",
+                    f'python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title "{template_id}" --apply',
                 )
             )
         for forbidden in ["package.yaml", "template.yaml"]:
-            copied = [path for path in contract_path.parent.rglob(forbidden) if path != contract_path]
-            checks.append(check("PASS" if not copied else "FAIL", f"no copied {forbidden} inside platform contract"))
+            copied = [
+                path
+                for path in contract_path.parent.rglob(forbidden)
+                if path != contract_path
+            ]
+            checks.append(
+                check(
+                    "PASS" if not copied else "FAIL",
+                    f"no copied {forbidden} inside platform contract",
+                )
+            )
     return print_checks(checks)
 
 
 def command_docs_import_plan(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     source = safe_id(args.source, "source")
-    topics = [safe_id(item.strip(), "topic") for item in str(args.topics).split(",") if item.strip()]
+    topics = [
+        safe_id(item.strip(), "topic")
+        for item in str(args.topics).split(",")
+        if item.strip()
+    ]
     plan_id = safe_id(args.id or f"{source}-{'-'.join(topics)}", "documentation-import")
     resources = [
         {
             "id": f"{source}-{topic}-docs",
             "kind": "documentation",
             "title": f"{source.upper()} {topic.upper()} documentation mirror",
-            "path_ref": {"registry": "external_resources", "id": f"{source}-{topic}-docs"},
+            "path_ref": {
+                "registry": "external_resources",
+                "id": f"{source}-{topic}-docs",
+            },
             "load_policy": "on_demand",
             "index_policy": "full_text",
             "source": {"type": "documentation_source", "id": source, "topic": topic},
@@ -17868,11 +22889,18 @@ def command_docs_import_plan(args: argparse.Namespace) -> int:
         "topics": topics,
         "created_at": _core_common_clock.now_utc(),
         "mode": "plan_only",
-        "download": {"enabled": False, "reason": "MVP does not crawl or download large documentation sets"},
+        "download": {
+            "enabled": False,
+            "reason": "MVP does not crawl or download large documentation sets",
+        },
         "resources": resources,
         "index_policy": "write_resource_index_without_loading_full_content",
     }
-    target = resource_management_root(workplace_root) / "documentation-import-plans" / f"{plan_id}.yaml"
+    target = (
+        resource_management_root(workplace_root)
+        / "documentation-import-plans"
+        / f"{plan_id}.yaml"
+    )
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ensure_trailing_newline(dump_yaml(plan)), encoding="utf-8")
     _workplace_resource_events.append_workplace_resource_event(
@@ -17881,7 +22909,10 @@ def command_docs_import_plan(args: argparse.Namespace) -> int:
             scope="workplace",
             command="docs-import-plan",
             event_type="knowledge.resource.add.requested",
-            target={"package_id": args.package or "documentation", "resource_id": plan_id},
+            target={
+                "package_id": args.package or "documentation",
+                "resource_id": plan_id,
+            },
             status="planned",
             message="documentation import plan created without downloading content",
         ),
@@ -17894,12 +22925,20 @@ def command_template_add(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     template_id = safe_id(args.id, "template")
     source = Path(args.source).expanduser().resolve()
-    target_root = path_resolution_to_path(workplace_path_resolution(workplace_root, f"${{PF_TEMPLATES}}/{args.type}/{template_id}"))
+    target_root = path_resolution_to_path(
+        workplace_path_resolution(
+            workplace_root, f"${{PF_TEMPLATES}}/{args.type}/{template_id}"
+        )
+    )
     slug, proposal_path = write_resource_proposal(
         workplace_root,
         "template-add",
         template_id,
-        {"template_id": template_id, "source": str(source), "target": rel(target_root, workplace_root)},
+        {
+            "template_id": template_id,
+            "source": str(source),
+            "target": rel(target_root, workplace_root),
+        },
     )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
@@ -17947,15 +22986,31 @@ def command_template_add(args: argparse.Namespace) -> int:
     return 0
 
 
-def resolve_platform_root(workplace_root: Path, platform_root_id: str | None = None, *, mode: str = "read") -> tuple[str, Path]:
+def resolve_platform_root(
+    workplace_root: Path, platform_root_id: str | None = None, *, mode: str = "read"
+) -> tuple[str, Path]:
     registry_path = workplace_root / "registries" / "platform-contract-roots.yaml"
     data = load_yaml_document(registry_path)
     roots = data.get("platform_contract_roots") if isinstance(data, dict) else None
-    entries = [entry for entry in roots if isinstance(entry, dict)] if isinstance(roots, list) else []
+    entries = (
+        [entry for entry in roots if isinstance(entry, dict)]
+        if isinstance(roots, list)
+        else []
+    )
     if not entries:
-        entries = [{"id": "global", "label": "Global platform contracts", "path": "${PF_PLATFORM_CONTRACTS}", "scope": "workplace", "status": "available"}]
+        entries = [
+            {
+                "id": "global",
+                "label": "Global platform contracts",
+                "path": "${PF_PLATFORM_CONTRACTS}",
+                "scope": "workplace",
+                "status": "available",
+            }
+        ]
         if mode == "write":
-            _workplace_registry_writer.upsert(registry_path, "platform_contract_roots", entries[0])
+            _workplace_registry_writer.upsert(
+                registry_path, "platform_contract_roots", entries[0]
+            )
     selected = None
     if platform_root_id:
         for entry in entries:
@@ -17963,12 +23018,22 @@ def resolve_platform_root(workplace_root: Path, platform_root_id: str | None = N
                 selected = entry
                 break
         if selected is None:
-            raise SystemExit(f"FAIL: platform root '{platform_root_id}' not found in registries/platform-contract-roots.yaml")
+            raise SystemExit(
+                f"FAIL: platform root '{platform_root_id}' not found in registries/platform-contract-roots.yaml"
+            )
     else:
-        available = [entry for entry in entries if str(entry.get("status", "available")) == "available"]
+        available = [
+            entry
+            for entry in entries
+            if str(entry.get("status", "available")) == "available"
+        ]
         selected = available[0] if available else entries[0]
     root_id = str(selected.get("id", "global"))
-    root_path = path_resolution_to_path(workplace_path_resolution(workplace_root, str(selected.get("path") or "${PF_PLATFORM_CONTRACTS}")))
+    root_path = path_resolution_to_path(
+        workplace_path_resolution(
+            workplace_root, str(selected.get("path") or "${PF_PLATFORM_CONTRACTS}")
+        )
+    )
     if mode == "write":
         root_path.mkdir(parents=True, exist_ok=True)
     return root_id, root_path
@@ -17983,17 +23048,52 @@ def command_template_create(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
     template_id = str(args.id)
     if not re.fullmatch(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*", template_id):
-        raise SystemExit("FAIL: template id must be lowercase and may use dots or dashes")
-    root_id, template_root = _template_catalog_service.resolve_root(workplace_root, getattr(args, "template_root", None), mode="write" if args.apply else "read")
+        raise SystemExit(
+            "FAIL: template id must be lowercase and may use dots or dashes"
+        )
+    root_id, template_root = _template_catalog_service.resolve_root(
+        workplace_root,
+        getattr(args, "template_root", None),
+        mode="write" if args.apply else "read",
+    )
     target = template_root / template_id
-    slug, proposal_path = write_resource_proposal(workplace_root, "template-create", template_id, {"template_id": template_id, "template_root": root_id, "target": rel(target, workplace_root)})
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="template-create", event_type="template.authoring.started", target={"template_id": template_id}, status="dry_run" if args.dry_run else "started", message="template authoring started"))
+    slug, proposal_path = write_resource_proposal(
+        workplace_root,
+        "template-create",
+        template_id,
+        {
+            "template_id": template_id,
+            "template_root": root_id,
+            "target": rel(target, workplace_root),
+        },
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="template-create",
+            event_type="template.authoring.started",
+            target={"template_id": template_id},
+            status="dry_run" if args.dry_run else "started",
+            message="template authoring started",
+        ),
+    )
     if args.dry_run:
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
     if target.exists() and not args.force:
-        raise SystemExit(f"FAIL: template already exists: {rel(target, workplace_root)}")
-    for dirname in ["files", "prompts", "examples", "tests", "artifacts", "reviews", "handoffs"]:
+        raise SystemExit(
+            f"FAIL: template already exists: {rel(target, workplace_root)}"
+        )
+    for dirname in [
+        "files",
+        "prompts",
+        "examples",
+        "tests",
+        "artifacts",
+        "reviews",
+        "handoffs",
+    ]:
         (target / dirname).mkdir(parents=True, exist_ok=True)
     manifest = {
         "schema_version": 1,
@@ -18003,28 +23103,111 @@ def command_template_create(args: argparse.Namespace) -> int:
         "kind": args.kind,
         "version": "1.0.0",
         "description": args.description or f"Reusable template {args.title}.",
-        "inputs": [{"id": "project", "required": True}, {"id": "scope", "required": False}],
+        "inputs": [
+            {"id": "project", "required": True},
+            {"id": "scope", "required": False},
+        ],
         "outputs": [{"path": f"{safe_id(template_id, 'template')}.md"}],
-        "files": [{"source": f"files/{safe_id(template_id, 'template')}.md", "target": "{{ output_path }}"}],
+        "files": [
+            {
+                "source": f"files/{safe_id(template_id, 'template')}.md",
+                "target": "{{ output_path }}",
+            }
+        ],
         "prompts": [{"path": "prompts/authoring-notes.md"}],
         "tags": [args.kind, "processforge-template"],
     }
     write_authoring_text(target / "template.yaml", dump_yaml(manifest))
-    write_authoring_text(target / "README.md", f"# {args.title}\n\nReusable template `{template_id}`.")
-    write_authoring_text(target / "files" / f"{safe_id(template_id, 'template')}.md", f"# {{{{ project }}}}\n\nTemplate scope: {{{{ scope }}}}")
-    write_authoring_text(target / "prompts" / "authoring-notes.md", f"# Authoring Notes\n\nUse template `{template_id}` through ProcessForge template selection.")
-    write_authoring_text(target / "artifacts" / "template-authoring-report.md", f"# Template Authoring Report\n\n- template: {template_id}\n- template_root: {root_id}")
-    write_authoring_text(target / "reviews" / "template-authoring-review.md", "# Template Authoring Review\n\nResult: pass_with_conditions")
-    write_authoring_text(target / "handoffs" / "template-ready-handoff.md", f"# Handoff: template-create -> template consumers\n\nTemplate `{template_id}` is ready for review.")
-    _workplace_registry_writer.upsert(workplace_root / "registries" / "templates.yaml", "templates", {"id": template_id, "title": args.title, "path": rel(target / "template.yaml", workplace_root), "template_root": root_id, "kind": args.kind, "status": "available"})
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="template-create", event_type="template.created", target={"template_id": template_id}, status="created", message="template structure created"))
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="template-create", event_type="template.registered", target={"template_id": template_id}, status="registered", message="template registry updated"))
-    doctor_status, doctor_output = run_command_capture(command_template_doctor, argparse.Namespace(workplace=str(workplace_root), template=template_id))
+    write_authoring_text(
+        target / "README.md", f"# {args.title}\n\nReusable template `{template_id}`."
+    )
+    write_authoring_text(
+        target / "files" / f"{safe_id(template_id, 'template')}.md",
+        f"# {{{{ project }}}}\n\nTemplate scope: {{{{ scope }}}}",
+    )
+    write_authoring_text(
+        target / "prompts" / "authoring-notes.md",
+        f"# Authoring Notes\n\nUse template `{template_id}` through ProcessForge template selection.",
+    )
+    write_authoring_text(
+        target / "artifacts" / "template-authoring-report.md",
+        f"# Template Authoring Report\n\n- template: {template_id}\n- template_root: {root_id}",
+    )
+    write_authoring_text(
+        target / "reviews" / "template-authoring-review.md",
+        "# Template Authoring Review\n\nResult: pass_with_conditions",
+    )
+    write_authoring_text(
+        target / "handoffs" / "template-ready-handoff.md",
+        f"# Handoff: template-create -> template consumers\n\nTemplate `{template_id}` is ready for review.",
+    )
+    _workplace_registry_writer.upsert(
+        workplace_root / "registries" / "templates.yaml",
+        "templates",
+        {
+            "id": template_id,
+            "title": args.title,
+            "path": rel(target / "template.yaml", workplace_root),
+            "template_root": root_id,
+            "kind": args.kind,
+            "status": "available",
+        },
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="template-create",
+            event_type="template.created",
+            target={"template_id": template_id},
+            status="created",
+            message="template structure created",
+        ),
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="template-create",
+            event_type="template.registered",
+            target={"template_id": template_id},
+            status="registered",
+            message="template registry updated",
+        ),
+    )
+    doctor_status, doctor_output = run_command_capture(
+        command_template_doctor,
+        argparse.Namespace(workplace=str(workplace_root), template=template_id),
+    )
     print(doctor_output, end="")
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="template-create", event_type="template.doctor.passed" if doctor_status == 0 else "template.doctor.failed", target={"template_id": template_id}, status="passed" if doctor_status == 0 else "failed", message="template doctor completed"))
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="template-create", event_type="template.authoring.completed", target={"template_id": template_id}, status="completed", message="template authoring completed"))
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="template-create",
+            event_type="template.doctor.passed"
+            if doctor_status == 0
+            else "template.doctor.failed",
+            target={"template_id": template_id},
+            status="passed" if doctor_status == 0 else "failed",
+            message="template doctor completed",
+        ),
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="template-create",
+            event_type="template.authoring.completed",
+            target={"template_id": template_id},
+            status="completed",
+            message="template authoring completed",
+        ),
+    )
     print(f"TEMPLATE: {rel(target, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="template-create"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="template-create")
+    )
     return doctor_status
 
 
@@ -18040,12 +23223,17 @@ def command_template_doctor(args: argparse.Namespace) -> int:
             "FAIL",
             "template manifest found",
             "The template id cannot be resolved through registries/templates.yaml or the default template root.",
-            f"python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title \"{template_id}\" --apply",
+            f'python bin/pf.py template-create --workplace <workplace-root> --id {template_id} --title "{template_id}" --apply',
         )
     )
     if manifest_path:
         text = manifest_path.read_text(encoding="utf-8", errors="replace")
-        checks.append(check("PASS" if is_public_path_safe(text) else "FAIL", "template manifest has no local absolute paths"))
+        checks.append(
+            check(
+                "PASS" if is_public_path_safe(text) else "FAIL",
+                "template manifest has no local absolute paths",
+            )
+        )
         data = _update_document_reader.doctor_yaml(
             manifest_path,
             "reusable-template.schema.json",
@@ -18055,12 +23243,36 @@ def command_template_doctor(args: argparse.Namespace) -> int:
         if data is None:
             return print_checks(checks)
         if data.get("schema_version") == 1:
-            checks.append(check("WARN", "legacy reusable template schema_version 1 requires explicit migration"))
-        checks.append(check("PASS" if data.get("id") == template_id else "FAIL", "template id matches requested id"))
+            checks.append(
+                check(
+                    "WARN",
+                    "legacy reusable template schema_version 1 requires explicit migration",
+                )
+            )
+        checks.append(
+            check(
+                "PASS" if data.get("id") == template_id else "FAIL",
+                "template id matches requested id",
+            )
+        )
         root = manifest_path.parent
-        for dirname in ["files", "prompts", "examples", "artifacts", "reviews", "handoffs"]:
-            checks.append(check("PASS" if (root / dirname).exists() else "WARN", f"{dirname}/ exists"))
-        for item in data.get("files", []) if isinstance(data.get("files"), list) else []:
+        for dirname in [
+            "files",
+            "prompts",
+            "examples",
+            "artifacts",
+            "reviews",
+            "handoffs",
+        ]:
+            checks.append(
+                check(
+                    "PASS" if (root / dirname).exists() else "WARN",
+                    f"{dirname}/ exists",
+                )
+            )
+        for item in (
+            data.get("files", []) if isinstance(data.get("files"), list) else []
+        ):
             source = item.get("source") if isinstance(item, dict) else None
             if source:
                 checks.append(
@@ -18073,7 +23285,9 @@ def command_template_doctor(args: argparse.Namespace) -> int:
                         f"restore {source} under the template root or remove the file entry from template.yaml",
                     )
                 )
-        for item in data.get("prompts", []) if isinstance(data.get("prompts"), list) else []:
+        for item in (
+            data.get("prompts", []) if isinstance(data.get("prompts"), list) else []
+        ):
             prompt_path = item.get("path") if isinstance(item, dict) else None
             if prompt_path:
                 checks.append(
@@ -18103,11 +23317,15 @@ def command_tool_register(args: argparse.Namespace) -> int:
         "healthcheck": {"command": args.healthcheck or f"{args.command} --version"},
         "status": args.status,
     }
-    slug, proposal_path = write_resource_proposal(workplace_root, "tool-register", tool_id, {"tool": entry})
+    slug, proposal_path = write_resource_proposal(
+        workplace_root, "tool-register", tool_id, {"tool": entry}
+    )
     if args.dry_run:
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
-    result = _workplace_registry_writer.upsert(workplace_root / "registries" / "tools.yaml", "tools", entry)
+    result = _workplace_registry_writer.upsert(
+        workplace_root / "registries" / "tools.yaml", "tools", entry
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
@@ -18119,10 +23337,17 @@ def command_tool_register(args: argparse.Namespace) -> int:
             message="tool registry updated",
         ),
     )
-    report = write_resource_management_report(workplace_root, slug, "Tool Register Report", [f"- tool: {tool_id}", f"- status: {result}"])
+    report = write_resource_management_report(
+        workplace_root,
+        slug,
+        "Tool Register Report",
+        [f"- tool: {tool_id}", f"- status: {result}"],
+    )
     print(f"{result.upper()}: {tool_id}")
     print(f"REPORT: {rel(report, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="tool-register"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="tool-register")
+    )
     return 0
 
 
@@ -18140,11 +23365,15 @@ def command_mcp_register(args: argparse.Namespace) -> int:
         "auth_ref": args.auth_ref,
         "status": args.status,
     }
-    slug, proposal_path = write_resource_proposal(workplace_root, "mcp-register", mcp_id, {"mcp": entry})
+    slug, proposal_path = write_resource_proposal(
+        workplace_root, "mcp-register", mcp_id, {"mcp": entry}
+    )
     if args.dry_run:
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         return 0
-    result = _workplace_registry_writer.upsert(workplace_root / "registries" / "mcp.yaml", "mcp_servers", entry)
+    result = _workplace_registry_writer.upsert(
+        workplace_root / "registries" / "mcp.yaml", "mcp_servers", entry
+    )
     _workplace_resource_events.append_workplace_resource_event(
         workplace_root,
         _workplace_resource_events.resource_management_event(
@@ -18156,29 +23385,48 @@ def command_mcp_register(args: argparse.Namespace) -> int:
             message="MCP registry updated",
         ),
     )
-    report = write_resource_management_report(workplace_root, slug, "MCP Register Report", [f"- mcp: {mcp_id}", f"- status: {result}"])
+    report = write_resource_management_report(
+        workplace_root,
+        slug,
+        "MCP Register Report",
+        [f"- mcp: {mcp_id}", f"- status: {result}"],
+    )
     print(f"{result.upper()}: {mcp_id}")
     print(f"REPORT: {rel(report, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="mcp-register"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="mcp-register")
+    )
     return 0
 
 
 def command_specialization_list(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
-    index = _specialization_catalog_reader.manifest_index(workplace_root / "workplace.yaml", project_root)
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
+    index = _specialization_catalog_reader.manifest_index(
+        workplace_root / "workplace.yaml", project_root
+    )
     rows = [
         {
             "id": item.get("id"),
             "name": item.get("name") or item.get("title") or item.get("id"),
             "status": item.get("status", "active"),
             "source": item.get("__source", "workplace"),
-            "path": rel(item.get("__manifest_path"), project_root or workplace_root) if isinstance(item.get("__manifest_path"), Path) else "",
+            "path": rel(item.get("__manifest_path"), project_root or workplace_root)
+            if isinstance(item.get("__manifest_path"), Path)
+            else "",
         }
         for item in index.values()
     ]
     if getattr(args, "json", False):
-        print(json.dumps({"specializations": rows}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"specializations": rows}, ensure_ascii=False, indent=2, sort_keys=True
+            )
+        )
         return 0
     for row in sorted(rows, key=lambda item: str(item.get("id"))):
         print(f"{row['id']}\t{row['status']}\t{row['source']}\t{row['path']}")
@@ -18187,11 +23435,19 @@ def command_specialization_list(args: argparse.Namespace) -> int:
 
 def command_specialization_show(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
-    project_root = Path(args.project_root).expanduser().resolve() if getattr(args, "project_root", None) else None
+    project_root = (
+        Path(args.project_root).expanduser().resolve()
+        if getattr(args, "project_root", None)
+        else None
+    )
     data = load_specialization(workplace_root / "workplace.yaml", args.id, project_root)
     if not data:
-        raise SystemExit(f"FAIL: specialization not found: {_specialization_catalog_reader.resource_id(args.id)}")
-    cleaned = {key: value for key, value in data.items() if not str(key).startswith("__")}
+        raise SystemExit(
+            f"FAIL: specialization not found: {_specialization_catalog_reader.resource_id(args.id)}"
+        )
+    cleaned = {
+        key: value for key, value in data.items() if not str(key).startswith("__")
+    }
     if getattr(args, "json", False):
         print(json.dumps(cleaned, ensure_ascii=False, indent=2, sort_keys=True))
     else:
@@ -18199,7 +23455,9 @@ def command_specialization_show(args: argparse.Namespace) -> int:
     return 0
 
 
-def specialization_doctor_checks(workplace_root: Path, specialization_id: str) -> list[Check]:
+def specialization_doctor_checks(
+    workplace_root: Path, specialization_id: str
+) -> list[Check]:
     normalized_id = _specialization_catalog_reader.resource_id(specialization_id)
     checks: list[Check] = []
     path = _specialization_catalog_reader.manifest_path(workplace_root, normalized_id)
@@ -18223,24 +23481,80 @@ def specialization_doctor_checks(workplace_root: Path, specialization_id: str) -
     )
     if data is None:
         return checks
-    checks.append(check("PASS" if isinstance(data, dict) and data.get("kind") == "processforge.specialization" else "FAIL", "specialization kind valid"))
-    checks.append(check("PASS" if data.get("id") == normalized_id else "FAIL", "specialization id matches requested id"))
-    checks.append(check("PASS" if is_public_path_safe(path.read_text(encoding="utf-8", errors="replace")) else "FAIL", "specialization has no private absolute paths"))
+    checks.append(
+        check(
+            "PASS"
+            if isinstance(data, dict)
+            and data.get("kind") == "processforge.specialization"
+            else "FAIL",
+            "specialization kind valid",
+        )
+    )
+    checks.append(
+        check(
+            "PASS" if data.get("id") == normalized_id else "FAIL",
+            "specialization id matches requested id",
+        )
+    )
+    checks.append(
+        check(
+            "PASS"
+            if is_public_path_safe(path.read_text(encoding="utf-8", errors="replace"))
+            else "FAIL",
+            "specialization has no private absolute paths",
+        )
+    )
     for bucket in _core_resources_buckets.RESOURCE_BUCKET_KEYS:
         for key in _core_resources_buckets.RESOURCE_GROUP_KEYS:
-            values = _core_resources_buckets.resource_bucket(data.get("resources") if isinstance(data.get("resources"), dict) else {}, bucket, key)
-            checks.append(check("PASS", f"resources.{bucket}.{key} valid list") if all(isinstance(item, str) for item in values) else check("FAIL", f"resources.{bucket}.{key} valid list"))
-    bindings = data.get("platform_bindings") if isinstance(data.get("platform_bindings"), list) else []
+            values = _core_resources_buckets.resource_bucket(
+                data.get("resources")
+                if isinstance(data.get("resources"), dict)
+                else {},
+                bucket,
+                key,
+            )
+            checks.append(
+                check("PASS", f"resources.{bucket}.{key} valid list")
+                if all(isinstance(item, str) for item in values)
+                else check("FAIL", f"resources.{bucket}.{key} valid list")
+            )
+    bindings = (
+        data.get("platform_bindings")
+        if isinstance(data.get("platform_bindings"), list)
+        else []
+    )
     for index, binding in enumerate(bindings):
         if not isinstance(binding, dict):
             checks.append(check("FAIL", f"platform_bindings[{index}] is object"))
             continue
-        checks.append(check("PASS" if list_value(binding.get("platforms")) or list_value(binding.get("platform_stack_includes")) else "WARN", f"platform_bindings[{index}] has platform selector"))
-        resources = binding.get("resources") if isinstance(binding.get("resources"), dict) else {}
+        checks.append(
+            check(
+                "PASS"
+                if list_value(binding.get("platforms"))
+                or list_value(binding.get("platform_stack_includes"))
+                else "WARN",
+                f"platform_bindings[{index}] has platform selector",
+            )
+        )
+        resources = (
+            binding.get("resources")
+            if isinstance(binding.get("resources"), dict)
+            else {}
+        )
         for bucket in _core_resources_buckets.RESOURCE_BUCKET_KEYS:
             for key in _core_resources_buckets.RESOURCE_GROUP_KEYS:
                 values = _core_resources_buckets.resource_bucket(resources, bucket, key)
-                checks.append(check("PASS", f"platform_bindings[{index}].resources.{bucket}.{key} valid list") if all(isinstance(item, str) for item in values) else check("FAIL", f"platform_bindings[{index}].resources.{bucket}.{key} valid list"))
+                checks.append(
+                    check(
+                        "PASS",
+                        f"platform_bindings[{index}].resources.{bucket}.{key} valid list",
+                    )
+                    if all(isinstance(item, str) for item in values)
+                    else check(
+                        "FAIL",
+                        f"platform_bindings[{index}].resources.{bucket}.{key} valid list",
+                    )
+                )
     return checks
 
 
@@ -18251,7 +23565,9 @@ def command_specialization_doctor(args: argparse.Namespace) -> int:
 
 def command_specialization_create(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
-    requested_id = _resource_identity_policy.validate_resource_id(str(args.id), "specialization")
+    requested_id = _resource_identity_policy.validate_resource_id(
+        str(args.id), "specialization"
+    )
     specialization_id = _resource_identity_policy.validate_resource_id(
         _specialization_catalog_reader.resource_id(requested_id),
         "specialization",
@@ -18262,20 +23578,28 @@ def command_specialization_create(args: argparse.Namespace) -> int:
         specialization_root / f"{specialization_id}.yaml",
         "specialization",
     )
-    slug, proposal_path = write_resource_proposal(workplace_root, "specialization-create", specialization_id, {"specialization": specialization_id, "target": rel(target, workplace_root)})
+    slug, proposal_path = write_resource_proposal(
+        workplace_root,
+        "specialization-create",
+        specialization_id,
+        {"specialization": specialization_id, "target": rel(target, workplace_root)},
+    )
     if not getattr(args, "apply", False):
         print(f"PROPOSAL: {rel(proposal_path, workplace_root)}")
         print(f"TARGET: {rel(target, workplace_root)}")
         return 0
     if target.exists() and not getattr(args, "force", False):
-        raise SystemExit(f"FAIL: specialization already exists: {rel(target, workplace_root)}")
+        raise SystemExit(
+            f"FAIL: specialization already exists: {rel(target, workplace_root)}"
+        )
     document = {
         "schema_version": 1,
         "kind": "processforge.specialization",
         "id": specialization_id,
         "name": args.title or specialization_id,
         "status": "active",
-        "description": args.description or "A workplace-defined specialist resource profile that selects resources data-driven.",
+        "description": args.description
+        or "A workplace-defined specialist resource profile that selects resources data-driven.",
         "scope": {"owner": "workspace", "visibility": "local"},
         "applies_to": {"project_types": [], "roles": [], "tags": []},
         "resources": _core_resources_buckets.default_resource_buckets(),
@@ -18285,28 +23609,60 @@ def command_specialization_create(args: argparse.Namespace) -> int:
         "metadata": {"tags": []},
     }
     write_authoring_text(target, dump_yaml(document))
-    _workplace_registry_writer.upsert(_specialization_catalog_reader.registry_path(workplace_root), "specializations", {"id": specialization_id, "path": rel(target, workplace_root), "status": "available", "scope": "workplace"})
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="specialization-create", event_type="specialization.created", target={"specialization_id": specialization_id}, status="created", message="specialization created"))
+    _workplace_registry_writer.upsert(
+        _specialization_catalog_reader.registry_path(workplace_root),
+        "specializations",
+        {
+            "id": specialization_id,
+            "path": rel(target, workplace_root),
+            "status": "available",
+            "scope": "workplace",
+        },
+    )
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="specialization-create",
+            event_type="specialization.created",
+            target={"specialization_id": specialization_id},
+            status="created",
+            message="specialization created",
+        ),
+    )
     print(f"SPECIALIZATION: {rel(target, workplace_root)}")
     return print_checks(specialization_doctor_checks(workplace_root, specialization_id))
 
 
 def command_specialization_bind_platform(args: argparse.Namespace) -> int:
     workplace_root = Path(args.workplace).expanduser().resolve()
-    specialization_id = _specialization_catalog_reader.resource_id(str(args.specialization))
-    path = _specialization_catalog_reader.manifest_path(workplace_root, specialization_id)
+    specialization_id = _specialization_catalog_reader.resource_id(
+        str(args.specialization)
+    )
+    path = _specialization_catalog_reader.manifest_path(
+        workplace_root, specialization_id
+    )
     if not path:
         raise SystemExit(f"FAIL: specialization not found: {specialization_id}")
     data = load_yaml_document(path)
     if not isinstance(data, dict) or yaml_error(data):
-        raise SystemExit(f"FAIL: specialization YAML invalid: {rel(path, workplace_root)}")
+        raise SystemExit(
+            f"FAIL: specialization YAML invalid: {rel(path, workplace_root)}"
+        )
     binding = {
         "platforms": [_platform_contract_reader.contract_id(str(args.platform))],
-        "platform_stack_includes": [_platform_contract_reader.contract_id(item) for item in getattr(args, "platform_stack_includes", [])],
-        "applies_to_project_types": [str(item) for item in getattr(args, "project_type", [])],
+        "platform_stack_includes": [
+            _platform_contract_reader.contract_id(item)
+            for item in getattr(args, "platform_stack_includes", [])
+        ],
+        "applies_to_project_types": [
+            str(item) for item in getattr(args, "project_type", [])
+        ],
         "tags": [],
         "resources": _core_resources_buckets.default_resource_buckets(),
-        "provides_capabilities": [str(item) for item in getattr(args, "provides_capability", [])],
+        "provides_capabilities": [
+            str(item) for item in getattr(args, "provides_capability", [])
+        ],
     }
     legacy_process_filters = [str(item) for item in getattr(args, "process", [])]
     if legacy_process_filters:
@@ -18328,7 +23684,20 @@ def command_specialization_bind_platform(args: argparse.Namespace) -> int:
         data["platform_bindings"] = bindings
     bindings.append(binding)
     write_authoring_text(path, dump_yaml(data))
-    _workplace_resource_events.append_workplace_resource_event(workplace_root, _workplace_resource_events.resource_management_event(scope="workplace", command="specialization-bind-platform", event_type="specialization.platform_bound", target={"specialization_id": specialization_id, "platform": _platform_contract_reader.contract_id(str(args.platform))}, status="updated", message="specialization platform binding added"))
+    _workplace_resource_events.append_workplace_resource_event(
+        workplace_root,
+        _workplace_resource_events.resource_management_event(
+            scope="workplace",
+            command="specialization-bind-platform",
+            event_type="specialization.platform_bound",
+            target={
+                "specialization_id": specialization_id,
+                "platform": _platform_contract_reader.contract_id(str(args.platform)),
+            },
+            status="updated",
+            message="specialization platform binding added",
+        ),
+    )
     print(f"UPDATED: {rel(path, workplace_root)}")
     return 0
 
@@ -18337,19 +23706,36 @@ def command_project_override_list(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     entries = _project_override_reader.project_override_entries(project_root)
     if getattr(args, "json", False):
-        print(json.dumps({"project_overrides": entries}, ensure_ascii=False, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"project_overrides": entries},
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 0
     for entry in entries:
-        print(f"{entry.get('kind')}\t{entry.get('target')}\t{entry.get('mode')}\t{entry.get('reason', '')}")
+        print(
+            f"{entry.get('kind')}\t{entry.get('target')}\t{entry.get('mode')}\t{entry.get('reason', '')}"
+        )
     return 0
 
 
 def command_project_override_add(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = locate_flow_root(project_root)
-    kind = _core_project_overrides.PROJECT_OVERRIDE_KINDS.get(str(args.kind), str(args.kind))
+    kind = _core_project_overrides.PROJECT_OVERRIDE_KINDS.get(
+        str(args.kind), str(args.kind)
+    )
     mode = str(args.mode)
-    if kind not in {"templates", "knowledge_packages", "tools", "mcp", "specializations"}:
+    if kind not in {
+        "templates",
+        "knowledge_packages",
+        "tools",
+        "mcp",
+        "specializations",
+    }:
         raise SystemExit(f"FAIL: unsupported project override kind: {args.kind}")
     if mode not in _project_override_modes:
         raise SystemExit(f"FAIL: unsupported project override mode: {mode}")
@@ -18373,7 +23759,14 @@ def command_project_override_add(args: argparse.Namespace) -> int:
         params[key] = param_value
     if params:
         entry["params"] = params
-    existing = next((item for item in entries if isinstance(item, dict) and str(item.get("target")) == str(args.target)), None)
+    existing = next(
+        (
+            item
+            for item in entries
+            if isinstance(item, dict) and str(item.get("target")) == str(args.target)
+        ),
+        None,
+    )
     if existing:
         existing.update(entry)
     else:
@@ -18391,16 +23784,48 @@ def command_project_override_doctor(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     path = _project_override_reader.project_overrides_path(project_root)
     checks: list[Check] = []
-    checks.append(check("PASS", "project overrides file optional") if not path.is_file() else check("PASS", "project overrides file found"))
+    checks.append(
+        check("PASS", "project overrides file optional")
+        if not path.is_file()
+        else check("PASS", "project overrides file found")
+    )
     data = _project_override_reader.load_project_overrides(project_root)
-    checks.append(check("PASS" if data.get("kind") in {None, "processforge.project_overrides"} else "FAIL", "project overrides kind valid"))
+    checks.append(
+        check(
+            "PASS"
+            if data.get("kind") in {None, "processforge.project_overrides"}
+            else "FAIL",
+            "project overrides kind valid",
+        )
+    )
     for entry in _project_override_reader.project_override_entries(project_root):
         mode = str(entry.get("mode") or "")
-        checks.append(check("PASS" if mode in _project_override_modes else "FAIL", f"{entry.get('kind')} {entry.get('target')} mode valid"))
-        override_path = _project_override_reader.project_override_path(project_root, entry)
+        checks.append(
+            check(
+                "PASS" if mode in _project_override_modes else "FAIL",
+                f"{entry.get('kind')} {entry.get('target')} mode valid",
+            )
+        )
+        override_path = _project_override_reader.project_override_path(
+            project_root, entry
+        )
         if override_path:
-            checks.append(check("PASS" if path_is_relative_to(override_path, locate_flow_root(project_root)) else "FAIL", f"{entry.get('target')} override path is project-local"))
-            checks.append(check("PASS" if override_path.is_file() else "WARN", f"{entry.get('target')} override file exists"))
+            checks.append(
+                check(
+                    "PASS"
+                    if path_is_relative_to(
+                        override_path, locate_flow_root(project_root)
+                    )
+                    else "FAIL",
+                    f"{entry.get('target')} override path is project-local",
+                )
+            )
+            checks.append(
+                check(
+                    "PASS" if override_path.is_file() else "WARN",
+                    f"{entry.get('target')} override file exists",
+                )
+            )
     return print_checks(checks)
 
 
@@ -18410,15 +23835,11 @@ def platform_authoring_values(args: argparse.Namespace) -> dict[str, Any]:
         "platform",
     )
     contract_id = _platform_contract_reader.contract_id(platform_id)
-    required_packages = [
-        item for item in getattr(args, "requires_package", []) if item
-    ]
+    required_packages = [item for item in getattr(args, "requires_package", []) if item]
     recommended_packages = [
         item for item in getattr(args, "recommends_package", []) if item
     ]
-    optional_packages = [
-        item for item in getattr(args, "optional_package", []) if item
-    ]
+    optional_packages = [item for item in getattr(args, "optional_package", []) if item]
     required_templates = [
         item for item in getattr(args, "requires_template", []) if item
     ]
@@ -18429,14 +23850,10 @@ def platform_authoring_values(args: argparse.Namespace) -> dict[str, Any]:
         item for item in getattr(args, "optional_template", []) if item
     ]
     required_tools = [item for item in getattr(args, "requires_tool", []) if item]
-    recommended_tools = [
-        item for item in getattr(args, "recommends_tool", []) if item
-    ]
+    recommended_tools = [item for item in getattr(args, "recommends_tool", []) if item]
     optional_tools = [item for item in getattr(args, "optional_tool", []) if item]
     required_mcp = [item for item in getattr(args, "requires_mcp", []) if item]
-    recommended_mcp = [
-        item for item in getattr(args, "recommends_mcp", []) if item
-    ]
+    recommended_mcp = [item for item in getattr(args, "recommends_mcp", []) if item]
     optional_mcp = [item for item in getattr(args, "optional_mcp", []) if item]
     project_types = [item for item in getattr(args, "project_type", []) if item] or [
         platform_id
@@ -18489,12 +23906,7 @@ def build_platform_authoring_plan(
         "platform",
     )
     contract_path = target / "platform-contract.yaml"
-    legacy_path = (
-        workplace_root
-        / "platforms"
-        / values["platform_id"]
-        / "platform.yaml"
-    )
+    legacy_path = workplace_root / "platforms" / values["platform_id"] / "platform.yaml"
     registry_data = load_yaml_document(workplace_root / "registries" / "platforms.yaml")
     registry_entries = (
         registry_data.get("platforms")
@@ -18505,8 +23917,7 @@ def build_platform_authoring_plan(
         (
             item
             for item in registry_entries
-            if isinstance(item, dict)
-            and str(item.get("id")) == values["platform_id"]
+            if isinstance(item, dict) and str(item.get("id")) == values["platform_id"]
         ),
         None,
     )
@@ -18515,7 +23926,9 @@ def build_platform_authoring_plan(
             "FAIL: unsupported legacy platform state exists at "
             f"{legacy_path}; remove or recreate it through a separately reviewed conversion"
         )
-    if existing_entry and "platforms/" in str(existing_entry.get("path") or "").replace("\\", "/"):
+    if existing_entry and "platforms/" in str(existing_entry.get("path") or "").replace(
+        "\\", "/"
+    ):
         raise SystemExit(
             "FAIL: unsupported legacy platform registry entry; remove or recreate it "
             "through a separately reviewed conversion"
@@ -18610,7 +24023,9 @@ def build_platform_authoring_plan(
         validation_callbacks=[],
     )
 
-    def validate_platform_plan(_plan: AuthoringPlan, staged: dict[Path, Path] | None) -> None:
+    def validate_platform_plan(
+        _plan: AuthoringPlan, staged: dict[Path, Path] | None
+    ) -> None:
         candidate = contract
         if staged is not None:
             candidate = load_yaml_document(staged[contract_path])
@@ -18635,7 +24050,9 @@ def build_platform_authoring_plan(
             if item.level == "FAIL"
         ]
         if failures:
-            raise SystemExit("FAIL: staged platform validation failed: " + "; ".join(failures))
+            raise SystemExit(
+                "FAIL: staged platform validation failed: " + "; ".join(failures)
+            )
 
     plan.validation_callbacks.append(validate_platform_plan)
     plan.post_commit_effects.append(
@@ -18658,25 +24075,37 @@ def build_platform_authoring_plan(
                         "event_type": "platform.contract.created",
                         "status": "created",
                         "message": "platform contract created",
-                        "target": {"platform": values["contract_id"], "transaction_id": transaction_id},
+                        "target": {
+                            "platform": values["contract_id"],
+                            "transaction_id": transaction_id,
+                        },
                     },
                     {
                         "event_type": "platform.contract.linked",
                         "status": "linked",
                         "message": "platform registry updated",
-                        "target": {"platform": values["contract_id"], "transaction_id": transaction_id},
+                        "target": {
+                            "platform": values["contract_id"],
+                            "transaction_id": transaction_id,
+                        },
                     },
                     {
                         "event_type": "platform.contract.doctor.passed",
                         "status": "passed",
                         "message": "staged platform checks passed",
-                        "target": {"platform": values["contract_id"], "transaction_id": transaction_id},
+                        "target": {
+                            "platform": values["contract_id"],
+                            "transaction_id": transaction_id,
+                        },
                     },
                     {
                         "event_type": "platform.authoring.completed",
                         "status": "completed",
                         "message": "platform authoring completed",
-                        "target": {"platform": values["contract_id"], "transaction_id": transaction_id},
+                        "target": {
+                            "platform": values["contract_id"],
+                            "transaction_id": transaction_id,
+                        },
                     },
                 ],
             },
@@ -18687,14 +24116,18 @@ def build_platform_authoring_plan(
 
 def command_platform_create(args: argparse.Namespace) -> int:
     mode = _authoring_input_service.mode(args)
-    plan, _values, contract_path = build_platform_authoring_plan(args, "platform-create")
+    plan, _values, contract_path = build_platform_authoring_plan(
+        args, "platform-create"
+    )
     workplace_root = Path(args.workplace).expanduser().resolve()
     if mode == "dry_run":
         render_authoring_dry_run(plan, workplace_root)
         return 0
     execute_authoring_plan(plan)
     print(f"PLATFORM: {rel(contract_path, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="platform-create"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(workplace_root, reason="platform-create")
+    )
     return 0
 
 
@@ -18715,17 +24148,13 @@ def install_platform_args(args: argparse.Namespace) -> argparse.Namespace:
             item for item in args.recommended_packages.split(",") if item
         ],
         optional_package=[],
-        requires_template=[
-            item for item in args.required_templates.split(",") if item
-        ],
+        requires_template=[item for item in args.required_templates.split(",") if item],
         recommends_template=[
             item for item in args.recommended_templates.split(",") if item
         ],
         optional_template=[],
         requires_tool=[item for item in args.required_tools.split(",") if item],
-        recommends_tool=[
-            item for item in args.recommended_tools.split(",") if item
-        ],
+        recommends_tool=[item for item in args.recommended_tools.split(",") if item],
         optional_tool=[],
         requires_mcp=[item for item in args.required_mcp.split(",") if item],
         recommends_mcp=[item for item in args.recommended_mcp.split(",") if item],
@@ -18750,7 +24179,11 @@ def command_platform_contract_install(args: argparse.Namespace) -> int:
         return 0
     execute_authoring_plan(plan)
     print(f"CONTRACT: {rel(contract_path, workplace_root)}")
-    print_search_index_maintenance_summary(defer_search_index_maintenance(workplace_root, reason="platform-contract-install"))
+    print_search_index_maintenance_summary(
+        defer_search_index_maintenance(
+            workplace_root, reason="platform-contract-install"
+        )
+    )
     return 0
 
 
@@ -18758,10 +24191,23 @@ def command_diagnostics_configure(args: argparse.Namespace) -> int:
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     path = project / ".pf" / "diagnostics.json"
-    options = diagnostics.invocation_options(args.diagnostic_profile, args.diagnostic_threshold, args.diagnostic_components, args.diagnostic_sink)
+    options = diagnostics.invocation_options(
+        args.diagnostic_profile,
+        args.diagnostic_threshold,
+        args.diagnostic_components,
+        args.diagnostic_sink,
+    )
+
     def proposal():
-        return diagnostics.configure_proposal(diagnostics._read_config(path), args.profile,
-            duration=args.duration, run_id=args.run_id, session_id=args.session_id, invocation=options)
+        return diagnostics.configure_proposal(
+            diagnostics._read_config(path),
+            args.profile,
+            duration=args.duration,
+            run_id=args.run_id,
+            session_id=args.session_id,
+            invocation=options,
+        )
+
     try:
         proposed, report = proposal()
         if args.apply:
@@ -18781,19 +24227,43 @@ def command_diagnostics_configure(args: argparse.Namespace) -> int:
         print(json.dumps(report, ensure_ascii=True, indent=2))
         return 0
     except (OSError, ValueError, TypeError):
-        print("FAIL: diagnostic configuration rejected; invalid input, policy lock or storage unavailable", file=sys.stderr)
+        print(
+            "FAIL: diagnostic configuration rejected; invalid input, policy lock or storage unavailable",
+            file=sys.stderr,
+        )
         return 1
 
 
 def command_diagnostics_status(args: argparse.Namespace) -> int:
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
-    options = diagnostics.invocation_options(args.diagnostic_profile, args.diagnostic_threshold, args.diagnostic_components, args.diagnostic_sink)
-    logger = diagnostics.for_project(project, run_id=args.run_id, session_id=args.session_id, invocation=options)
+    options = diagnostics.invocation_options(
+        args.diagnostic_profile,
+        args.diagnostic_threshold,
+        args.diagnostic_components,
+        args.diagnostic_sink,
+    )
+    logger = diagnostics.for_project(
+        project, run_id=args.run_id, session_id=args.session_id, invocation=options
+    )
     root = project / ".pf" / "runtime" / "diagnostics"
-    files = [{"name": p.name, "bytes": p.stat().st_size} for p in diagnostics.log_files(root) if p.is_file() and not p.is_symlink()]
-    print(json.dumps({"schema_version": 1, "effective": logger.effective(), "build": diagnostics.build_identity(__file__),
-                      "storage": files, "health_scope": "current-process; retained records carry prior counters"}, indent=2))
+    files = [
+        {"name": p.name, "bytes": p.stat().st_size}
+        for p in diagnostics.log_files(root)
+        if p.is_file() and not p.is_symlink()
+    ]
+    print(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "effective": logger.effective(),
+                "build": diagnostics.build_identity(__file__),
+                "storage": files,
+                "health_scope": "current-process; retained records carry prior counters",
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
@@ -18801,23 +24271,51 @@ def command_diagnostics_export(args: argparse.Namespace) -> int:
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     check = project_context_check_result(project)
-    metadata = {"context_check": {k: check.get(k) for k in ("snapshot_id", "status", "reasons", "broken_refs", "stale_resources", "policy_action")},
-                "entry_build": diagnostics.build_identity(__file__)}
+    metadata = {
+        "context_check": {
+            k: check.get(k)
+            for k in (
+                "snapshot_id",
+                "status",
+                "reasons",
+                "broken_refs",
+                "stale_resources",
+                "policy_action",
+            )
+        },
+        "entry_build": diagnostics.build_identity(__file__),
+    }
     snapshot_yaml, _ = project_context_snapshot_paths(project)
     if snapshot_yaml.is_file():
-        metadata["snapshot_sha256"] = hashlib.sha256(snapshot_yaml.read_bytes()).hexdigest()
-    result = diagnostics.export_bundle(project, Path(args.output).expanduser().resolve(), request_id=args.request_id,
-                                       run_id=args.run_id, since=args.since, until=args.until, metadata=metadata)
+        metadata["snapshot_sha256"] = hashlib.sha256(
+            snapshot_yaml.read_bytes()
+        ).hexdigest()
+    result = diagnostics.export_bundle(
+        project,
+        Path(args.output).expanduser().resolve(),
+        request_id=args.request_id,
+        run_id=args.run_id,
+        since=args.since,
+        until=args.until,
+        metadata=metadata,
+    )
     print(json.dumps(result, indent=2))
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="ProcessForge MVP init and doctor commands.")
+    parser = argparse.ArgumentParser(
+        description="ProcessForge MVP init and doctor commands."
+    )
     parser.add_argument("--diagnostic-profile", choices=list(diagnostics.PROFILES))
     parser.add_argument("--diagnostic-threshold", choices=list(diagnostics.LEVELS))
-    parser.add_argument("--diagnostic-components", help="Comma-separated optional diagnostic components.")
-    parser.add_argument("--diagnostic-sink", choices=["jsonl", "stderr", "both", "none"])
+    parser.add_argument(
+        "--diagnostic-components",
+        help="Comma-separated optional diagnostic components.",
+    )
+    parser.add_argument(
+        "--diagnostic-sink", choices=["jsonl", "stderr", "both", "none"]
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     UsageCommandParser(execute=UsageCommand().execute).register(sub.add_parser)
@@ -18825,17 +24323,19 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_parser,
         execute=JournalMaintenanceCommand(
             maintenance_factory=build_journal_maintenance_service,
-            execution_factory=execution_maintenance_scope
+            execution_factory=execution_maintenance_scope,
         ).execute,
     )
 
-    ActionsCommandParser(execute=ActionsCommand(
-        parser_factory=build_parser,
-        execution_factory=process_execution_service,
-        require_flow_root=_run_task_inputs.require_flow_root,
-        dump_yaml=dump_yaml,
-        version=CORE_PROPERTIES.loaded.version,
-    ).execute).register(sub.add_parser)
+    ActionsCommandParser(
+        execute=ActionsCommand(
+            parser_factory=build_parser,
+            execution_factory=process_execution_service,
+            require_flow_root=_run_task_inputs.require_flow_root,
+            dump_yaml=dump_yaml,
+            version=CORE_PROPERTIES.loaded.version,
+        ).execute
+    ).register(sub.add_parser)
 
     DiagnosticsCommandParser(
         configure=command_diagnostics_configure,
@@ -18943,7 +24443,6 @@ def build_parser() -> argparse.ArgumentParser:
         ).execute,
     )
 
-
     core_update_commands = CoreUpdateCommandParser(
         core_update_apply=command_core_update_apply,
         core_update_plan=command_core_update_plan,
@@ -18952,9 +24451,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     core_update_commands.register(sub.add_parser)
 
-    register_knowledge_add_batch(
-        sub.add_parser, execute=command_knowledge_add_batch
-    )
+    register_knowledge_add_batch(sub.add_parser, execute=command_knowledge_add_batch)
 
     knowledge_commands = KnowledgeCommandParser(
         docs_import_plan=command_docs_import_plan,
@@ -19127,10 +24624,12 @@ def build_parser() -> argparse.ArgumentParser:
     from pf_runtime.monitor import interval_value
 
     configuration_commands = ConfigurationCommandParser(
-        execute=ConfigurationCommand(service_factory=configuration_service,
-                                     project_service_factory=project_configuration_service,
-                                     flow_root=locate_flow_root,
-                                     configuration_factory=build_configuration_provider).execute,
+        execute=ConfigurationCommand(
+            service_factory=configuration_service,
+            project_service_factory=project_configuration_service,
+            flow_root=locate_flow_root,
+            configuration_factory=build_configuration_provider,
+        ).execute,
     )
     configuration_commands.register(sub.add_parser)
 
@@ -19347,7 +24846,13 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
             project_id_resolver=project_id,
             entry_file=__file__,
         ).run(argv, output=output)
-    except (DatabaseError, ExecutionError, MaintenanceError, IndexMaintenanceError, PackageUnavailable) as error:
+    except (
+        DatabaseError,
+        ExecutionError,
+        MaintenanceError,
+        IndexMaintenanceError,
+        PackageUnavailable,
+    ) as error:
         (output or CommandOutput(sys.stdout)).write(f"FAIL: {error.code}")
         return 1
     except OSError as error:

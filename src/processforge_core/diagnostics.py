@@ -86,7 +86,9 @@ _CURRENT: contextvars.ContextVar[Any] = contextvars.ContextVar(
 _IDENTITY: contextvars.ContextVar[dict[str, Any]] = contextvars.ContextVar(
     "pf_diagnostic_identity", default={}
 )
-_PROJECT_WRITABLE = contextvars.ContextVar("pf_diagnostic_project_writable", default=True)
+_PROJECT_WRITABLE = contextvars.ContextVar(
+    "pf_diagnostic_project_writable", default=True
+)
 _CACHE: OrderedDict[Any, Any] = OrderedDict()
 _CACHE_LOCK = threading.RLock()
 _IO_LOCK = threading.RLock()
@@ -1260,9 +1262,7 @@ def export_bundle(
             try:
                 record = json.loads(line)
                 identity = record.get("identity", {})
-                if request_id and str(identity.get("request_id")) != str(
-                    request_id
-                ):
+                if request_id and str(identity.get("request_id")) != str(request_id):
                     continue
                 if run_id and identity.get("run_id") != run_id:
                     continue

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Shared YAML freshness, policy, mutation, projection and retention checks."""
+
 from __future__ import annotations
 
 import concurrent.futures
@@ -48,11 +49,17 @@ class YamlCacheTests(unittest.TestCase):
             reader = YamlDocumentReader(lambda _: {})
             path.write_text("id: alpha\nstatus: open\n", encoding="utf-8")
             original = path.stat()
-            self.assertEqual(reader.load_fields(path, ("id", "status")), {"id": "alpha", "status": "open"})
+            self.assertEqual(
+                reader.load_fields(path, ("id", "status")),
+                {"id": "alpha", "status": "open"},
+            )
             path.write_text("id: bravo\nstatus: done\n", encoding="utf-8")
             os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
             self.assertEqual(path.stat().st_size, original.st_size)
-            self.assertEqual(reader.load_fields(path, ("id", "status")), {"id": "bravo", "status": "done"})
+            self.assertEqual(
+                reader.load_fields(path, ("id", "status")),
+                {"id": "bravo", "status": "done"},
+            )
             path.unlink()
             self.assertEqual(reader.load(path), {})
             self.assertEqual(reader.load_fields(path, ("id",)), {})
@@ -69,7 +76,9 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual((info["parses"], info["hits"]), (1, 1))
         self.assertLess(info["bytes"], len(text) // 4)
         with self.assertRaises(yaml.YAMLError):
-            scope.safe_load_fields("id: large\nstatus: open\nhistory: [broken", ("id", "status"))
+            scope.safe_load_fields(
+                "id: large\nstatus: open\nhistory: [broken", ("id", "status")
+            )
         self.assertEqual(scope._PARSE_CACHE.info()["entries"], 1)
 
     def test_full_value_can_supply_projection_without_another_parse(self):
@@ -108,8 +117,13 @@ class YamlCacheTests(unittest.TestCase):
     def test_resolver_change_is_visible_even_inside_one_request(self):
         loader = yaml.SafeLoader
         changed = dict(loader.yaml_implicit_resolvers)
-        changed["y"] = [item for item in changed["y"] if item[0] != "tag:yaml.org,2002:bool"]
-        with patch.object(yaml, "CSafeLoader", loader, create=True), scope.request_scope():
+        changed["y"] = [
+            item for item in changed["y"] if item[0] != "tag:yaml.org,2002:bool"
+        ]
+        with (
+            patch.object(yaml, "CSafeLoader", loader, create=True),
+            scope.request_scope(),
+        ):
             self.assertIs(scope.safe_load("value: yes\n")["value"], True)
             with patch.object(loader, "yaml_implicit_resolvers", changed):
                 self.assertEqual(scope.safe_load("value: yes\n")["value"], "yes")
@@ -126,16 +140,23 @@ class YamlCacheTests(unittest.TestCase):
             return len(calls)
 
         Custom.add_constructor("!counter", construct)
-        with patch.object(yaml, "CSafeLoader", Custom, create=True), scope.request_scope():
+        with (
+            patch.object(yaml, "CSafeLoader", Custom, create=True),
+            scope.request_scope(),
+        ):
             self.assertEqual(scope.safe_load("!counter x"), 1)
             self.assertEqual(scope.safe_load("!counter x"), 2)
         self.assertEqual(scope._PARSE_CACHE.info()["entries"], 0)
 
     def test_retention_limits_eviction_and_oversize_bypass(self):
-        limited = YamlParseCache(max_bytes=100000, max_entries=2, max_entry_bytes=100000)
+        limited = YamlParseCache(
+            max_bytes=100000, max_entries=2, max_entry_bytes=100000
+        )
         with patch.object(scope, "_PARSE_CACHE", limited):
             for number in range(30):
-                self.assertEqual(scope.safe_load(f"value: {number}\n"), {"value": number})
+                self.assertEqual(
+                    scope.safe_load(f"value: {number}\n"), {"value": number}
+                )
                 self.assertLessEqual(limited.info()["entries"], 2)
                 self.assertLessEqual(limited.info()["bytes"], 100000)
             self.assertGreater(limited.info()["evictions"], 0)
@@ -165,19 +186,28 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope.safe_load(text)["a"], ["one"])
 
     def test_reader_fallback_and_strict_error_envelope(self):
-        reader = YamlDocumentReader(lambda _: {"id": "fallback", "status": "open", "extra": 1})
+        reader = YamlDocumentReader(
+            lambda _: {"id": "fallback", "status": "open", "extra": 1}
+        )
         with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             path = Path(directory) / "run.yaml"
             path.write_text("id: native\n", encoding="utf-8")
             with patch.dict(sys.modules, {"yaml": None}):
                 self.assertEqual(reader.load(path)["extra"], 1)
-                self.assertEqual(reader.load_fields(path, ("id", "status")), {"id": "fallback", "status": "open"})
+                self.assertEqual(
+                    reader.load_fields(path, ("id", "status")),
+                    {"id": "fallback", "status": "open"},
+                )
             path.write_text("history: [broken", encoding="utf-8")
             error = reader.load(path)["__yaml_error__"]
-            self.assertEqual(reader.load_fields(path, ("id", "status"))["__yaml_error__"], error)
+            self.assertEqual(
+                reader.load_fields(path, ("id", "status"))["__yaml_error__"], error
+            )
             with self.assertRaises(SystemExit) as caught:
                 reader.read(path)
-            self.assertEqual(str(caught.exception), f"FAIL: {path} is invalid YAML: {error}")
+            self.assertEqual(
+                str(caught.exception), f"FAIL: {path} is invalid YAML: {error}"
+            )
             with patch.object(Path, "read_text", side_effect=OSError("read denied")):
                 with self.assertRaisesRegex(OSError, "read denied"):
                     reader.load(path)
@@ -186,12 +216,20 @@ class YamlCacheTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             project = Path(directory)
             (project / ".pf/runs").mkdir(parents=True)
-            (project / ".pf/process-forge.yaml").write_text("schema_version: 1\n", encoding="utf-8")
-            cases = {"z-last": "id: last\nstatus: open\n", "a-first": "id: first\nstatus: in_progress\n",
-                     "b-done": "id: done\nstatus: done\n", "c-missing-id": "status: blocked\n",
-                     "d-bad": "status: [broken", "e-reserved": "id: denied\nstatus: open\n__yaml_error__: invalid\n",
-                     "f-list": "[one, two]\n", "g-numeric": "id: 123\nstatus: open\n",
-                     "h-duplicate": "id: first\nstatus: review\n"}
+            (project / ".pf/process-forge.yaml").write_text(
+                "schema_version: 1\n", encoding="utf-8"
+            )
+            cases = {
+                "z-last": "id: last\nstatus: open\n",
+                "a-first": "id: first\nstatus: in_progress\n",
+                "b-done": "id: done\nstatus: done\n",
+                "c-missing-id": "status: blocked\n",
+                "d-bad": "status: [broken",
+                "e-reserved": "id: denied\nstatus: open\n__yaml_error__: invalid\n",
+                "f-list": "[one, two]\n",
+                "g-numeric": "id: 123\nstatus: open\n",
+                "h-duplicate": "id: first\nstatus: review\n",
+            }
             for name, text in cases.items():
                 target = project / ".pf/runs" / name / "run.yaml"
                 target.parent.mkdir()
@@ -201,14 +239,23 @@ class YamlCacheTests(unittest.TestCase):
                 result = []
                 for path in sorted((project / ".pf/runs").glob("*/run.yaml")):
                     value = core.load_yaml_document(path)
-                    if not core.yaml_error(value) and str(value.get("status", "")) in {"draft", "open", "in_progress", "blocked", "review"}:
+                    if not core.yaml_error(value) and str(value.get("status", "")) in {
+                        "draft",
+                        "open",
+                        "in_progress",
+                        "blocked",
+                        "review",
+                    }:
                         result.append(str(value.get("id") or path.parent.name))
                 return result
 
             from processforge_core.work.consistency import RunTaskInputReader
 
             self.assertEqual(RunTaskInputReader().active_run_ids(project), legacy())
-            self.assertEqual(RunTaskInputReader().active_run_ids(project), ["first", "c-missing-id", "123", "first", "last"])
+            self.assertEqual(
+                RunTaskInputReader().active_run_ids(project),
+                ["first", "c-missing-id", "123", "first", "last"],
+            )
             added = project / ".pf/runs/new"
             added.mkdir()
             (added / "run.yaml").write_text("id: new\nstatus: open\n", encoding="utf-8")

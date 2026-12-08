@@ -1,4 +1,5 @@
 """Publish an already permitted Work start through existing ordered operations."""
+
 from __future__ import annotations
 
 import hashlib
@@ -36,19 +37,31 @@ class StartEventWriter(Protocol):
 
 
 class StartStateReader(Protocol):
-    def __call__(self, *, run_id: str, assignment_id: str, session_id: str) -> dict[str, Any]: ...
+    def __call__(
+        self, *, run_id: str, assignment_id: str, session_id: str
+    ) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkStartPublicationService:
     run_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
-    assignment_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
-    atomic_yaml: Callable[[], Callable[[Path, dict[str, Any]], Any]] = field(repr=False, compare=False)
-    atomic_text: Callable[[], Callable[[Path, str], Any]] = field(repr=False, compare=False)
-    write_task_index: Callable[[], Callable[[dict[str, Any]], Any]] = field(repr=False, compare=False)
+    assignment_path: Callable[[], Callable[[str], Path]] = field(
+        repr=False, compare=False
+    )
+    atomic_yaml: Callable[[], Callable[[Path, dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
+    atomic_text: Callable[[], Callable[[Path, str], Any]] = field(
+        repr=False, compare=False
+    )
+    write_task_index: Callable[[], Callable[[dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
     emit: Callable[[], StartEventWriter] = field(repr=False, compare=False)
     state: Callable[[], StartStateReader] = field(repr=False, compare=False)
-    write_projection: Callable[[], Callable[[dict[str, Any]], Any]] = field(repr=False, compare=False)
+    write_projection: Callable[[], Callable[[dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
 
     def publish(
         self,

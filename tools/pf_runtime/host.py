@@ -33,7 +33,9 @@ if TYPE_CHECKING:
 # lock protects the read-modify-write cache and event-deduplication sequence;
 # durable authority still belongs to the existing PF Core files.
 STATE_LOCK = threading.RLock()
-PROCESS_DEFINITION_CACHE: dict[tuple[str, str], tuple[Path, int, dict[str, Any], str]] = {}
+PROCESS_DEFINITION_CACHE: dict[
+    tuple[str, str], tuple[Path, int, dict[str, Any], str]
+] = {}
 STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
 
 
@@ -1795,7 +1797,9 @@ def _is_session_end_fallback_duplicate(
         return False
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
-    for existing in ChatTranscriptReader(project_root).assistant_candidates(session_id, turn_id, content):
+    for existing in ChatTranscriptReader(project_root).assistant_candidates(
+        session_id, turn_id, content
+    ):
         body = existing["message"] if isinstance(existing.get("message"), dict) else {}
         participant = (
             existing["participant"]

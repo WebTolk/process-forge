@@ -9,7 +9,14 @@ import yaml  # type: ignore
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROCESS = ROOT / "packs" / "official" / "software-development" / "processes" / "software-feature-development.yaml"
+PROCESS = (
+    ROOT
+    / "packs"
+    / "official"
+    / "software-development"
+    / "processes"
+    / "software-feature-development.yaml"
+)
 
 
 def main() -> int:
@@ -22,7 +29,10 @@ def main() -> int:
     assert "release-delivery" in stages
     assert "evolve" in stages
     assert {"release-notes", "delivery-report", "evolution-report"} <= artifacts
-    assert "release and evolution" not in description or {"release-delivery", "evolve"} <= stages
+    assert (
+        "release and evolution" not in description
+        or {"release-delivery", "evolve"} <= stages
+    )
     print("PASS: software lifecycle description alignment smoke")
     return 0
 

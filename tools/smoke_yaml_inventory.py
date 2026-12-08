@@ -33,8 +33,9 @@ class YamlInventoryTests(unittest.TestCase):
         self.flow = self.root / ".pf"
         self.reader = YamlDocumentReader(fallback=yaml_io._parse_simple_yaml)
         self.inventory = WorkInventory(self.flow, self.reader.load)
-        adapter = SimpleNamespace(locate_flow_root=lambda _: self.flow,
-                                  load_yaml_document=self.reader.load)
+        adapter = SimpleNamespace(
+            locate_flow_root=lambda _: self.flow, load_yaml_document=self.reader.load
+        )
         self.garage = CurrentWorkService(self.root, self.reader)
         self.lifecycle = ProcessExecutionService(self.root, self.root, adapter)
 
@@ -44,12 +45,16 @@ class YamlInventoryTests(unittest.TestCase):
         return path
 
     def run_doc(self, run_id, tasks):
-        return self.write(self.flow / "runs" / run_id / "run.yaml",
-                          {"id": run_id, "status": "open", "tasks": tasks})
+        return self.write(
+            self.flow / "runs" / run_id / "run.yaml",
+            {"id": run_id, "status": "open", "tasks": tasks},
+        )
 
     def task_doc(self, task_id, run_id):
-        return self.write(self.inventory.assignment_path(task_id),
-                          {"id": task_id, "run_id": run_id, "status": "open"})
+        return self.write(
+            self.inventory.assignment_path(task_id),
+            {"id": task_id, "run_id": run_id, "status": "open"},
+        )
 
     def test_missing_nonmapping_and_invalid_documents(self):
         path = self.root / "doc.yaml"
@@ -99,31 +104,51 @@ class YamlInventoryTests(unittest.TestCase):
             self.assertEqual(path.stat().st_size, metadata.st_size)
             self.assertEqual(list(self.inventory.runs())[0][1]["status"], "done")
             self.run_doc("b", [])
-            self.assertEqual([p.parent.name for p, _ in self.inventory.runs()], ["a", "b"])
+            self.assertEqual(
+                [p.parent.name for p, _ in self.inventory.runs()], ["a", "b"]
+            )
             path.unlink()
             self.assertEqual([p.parent.name for p, _ in self.inventory.runs()], ["b"])
 
     def test_garage_placeholder_rules_are_not_lifecycle_rules(self):
         self.run_doc("a", [])
         self.run_doc("b", [{"id": "missing", "status": "draft"}, "ignored"])
-        self.write(self.inventory.assignment_path("first-assignment"), {"id": "first-assignment"})
-        self.assertEqual([(r["run_id"], r["assignment_id"]) for r in self.garage.items()],
-                         [("a", ""), ("b", "missing"), ("", "first-assignment")])
+        self.write(
+            self.inventory.assignment_path("first-assignment"),
+            {"id": "first-assignment"},
+        )
+        self.assertEqual(
+            [(r["run_id"], r["assignment_id"]) for r in self.garage.items()],
+            [("a", ""), ("b", "missing"), ("", "first-assignment")],
+        )
         self.assertEqual(self.lifecycle._work_records(include_historical=True), [])
 
     def test_lifecycle_retains_validation_and_historical_filtering(self):
         self.run_doc("a", [{"id": "t"}, {"id": "bad"}, {"id": "../unsafe"}])
         task = self.task_doc("t", "a")
         self.task_doc("bad", "other")
-        self.assertEqual([r["assignment_id"] for r in self.lifecycle._work_records(include_historical=True)], ["t"])
+        self.assertEqual(
+            [
+                r["assignment_id"]
+                for r in self.lifecycle._work_records(include_historical=True)
+            ],
+            ["t"],
+        )
         self.write(task, {"id": "t", "run_id": "a", "status": "completed"})
         self.assertEqual(self.lifecycle._work_records(include_historical=False), [])
         self.assertEqual(len(self.lifecycle._work_records(include_historical=True)), 1)
 
     def test_completion_intent_keeps_terminal_work_active(self):
         self.run_doc("a", [{"id": "t"}])
-        self.write(self.inventory.assignment_path("t"), {"id": "t", "run_id": "a", "status": "done"})
-        with patch.object(ProcessExecutionService, "_load_completion_intent", return_value=({"id": "intent"}, None)):
+        self.write(
+            self.inventory.assignment_path("t"),
+            {"id": "t", "run_id": "a", "status": "done"},
+        )
+        with patch.object(
+            ProcessExecutionService,
+            "_load_completion_intent",
+            return_value=({"id": "intent"}, None),
+        ):
             record = self.lifecycle._work_records(include_historical=False)[0]
             self.assertTrue(record["active"])
             self.assertTrue(record["pending_completion"])
@@ -132,7 +157,9 @@ class YamlInventoryTests(unittest.TestCase):
         self.run_doc("a", [{"id": "t"}])
         self.task_doc("t", "a")
         with request_scope():
-            self.assertEqual(self.lifecycle._select_work(run_id="a", assignment_id="t")[1]["id"], "t")
+            self.assertEqual(
+                self.lifecycle._select_work(run_id="a", assignment_id="t")[1]["id"], "t"
+            )
             with self.assertRaisesRegex(ValueError, "work_identity_mismatch"):
                 self.lifecycle._select_work(run_id="other", assignment_id="t")
             self.run_doc("a", [{"id": "t"}, {"id": "u"}])
@@ -140,23 +167,41 @@ class YamlInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "assignment_choice_required"):
                 self.lifecycle._select_work(run_id="a")
             self.inventory.assignment_path("t").unlink()
-            self.assertIsNone(self.lifecycle._select_work(run_id="a", assignment_id="t"))
+            self.assertIsNone(
+                self.lifecycle._select_work(run_id="a", assignment_id="t")
+            )
 
     def test_legacy_aliases_duplicate_discovery_and_invalid_selectors(self):
         path = self.run_doc("a", [{"id": "alias"}])
-        self.write(self.inventory.assignment_path("alias"), {"id": "real", "status": "open"})
+        self.write(
+            self.inventory.assignment_path("alias"), {"id": "real", "status": "open"}
+        )
         self.task_doc("real", "a")
-        self.write(self.flow / "runs" / "duplicate" / "run.yaml", self.reader.load(path))
-        self.assertEqual([r["assignment_id"] for r in self.lifecycle._work_records(include_historical=True)], ["real", "real"])
+        self.write(
+            self.flow / "runs" / "duplicate" / "run.yaml", self.reader.load(path)
+        )
+        self.assertEqual(
+            [
+                r["assignment_id"]
+                for r in self.lifecycle._work_records(include_historical=True)
+            ],
+            ["real", "real"],
+        )
         with self.assertRaisesRegex(ValueError, "assignment_choice_required"):
             self.lifecycle._select_work(run_id="a")
         with self.assertRaisesRegex(ValueError, "invalid_work_selector"):
             self.lifecycle._select_work(assignment_id="../unsafe")
 
     def test_catalog_precedence_strict_warnings_and_fresh_references(self):
-        user = self.write(self.root / "processes" / "user" / "p.yaml", {"id": "p", "name": "User"})
-        self.write(self.root / "processes" / "core" / "p.yaml", {"id": "p", "name": "Core"})
-        context = ProcessCatalogContext(self.root, self.flow, self.root / "distribution", frozenset())
+        user = self.write(
+            self.root / "processes" / "user" / "p.yaml", {"id": "p", "name": "User"}
+        )
+        self.write(
+            self.root / "processes" / "core" / "p.yaml", {"id": "p", "name": "Core"}
+        )
+        context = ProcessCatalogContext(
+            self.root, self.flow, self.root / "distribution", frozenset()
+        )
         with request_scope():
             first = catalog.process_catalog_entries(context, strict=True)[0]
             self.assertEqual(first.origin, "user")
@@ -190,7 +235,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--corpus", action="store_true")
     arguments = parser.parse_args()
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(YamlInventoryTests))
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(YamlInventoryTests)
+    )
     if not result.wasSuccessful():
         raise SystemExit(1)
     if arguments.corpus:

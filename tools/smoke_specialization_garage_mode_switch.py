@@ -20,8 +20,27 @@ def main() -> None:
         root = Path(tmp)
         workplace = write_workspace(root)
         project = write_project(root, workplace)
-        require_ok(run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace)))
-        output = require_ok(run_pf("session-start", "--project-root", str(project), "--mode", "resume", "--specialization", "fixture.specialization.dev", "--report-only"))
+        require_ok(
+            run_pf(
+                "project-context-refresh",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+            )
+        )
+        output = require_ok(
+            run_pf(
+                "session-start",
+                "--project-root",
+                str(project),
+                "--mode",
+                "resume",
+                "--specialization",
+                "fixture.specialization.dev",
+                "--report-only",
+            )
+        )
         if "SESSION:" not in output:
             raise AssertionError(output)
         events = history_records(event_path(project), "telemetry")

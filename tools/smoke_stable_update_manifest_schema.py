@@ -16,9 +16,21 @@ def main() -> int:
     parser.add_argument("--manifest")
     args = parser.parse_args()
     root = Path(args.root).resolve()
-    manifest = Path(args.manifest).resolve() if args.manifest else root / "release" / "updates" / "processforge-stable.json"
+    manifest = (
+        Path(args.manifest).resolve()
+        if args.manifest
+        else root / "release" / "updates" / "processforge-stable.json"
+    )
     result = subprocess.run(
-        [sys.executable, str(root / "tools" / "processforge.py"), "update", "manifest", "validate", "--file", str(manifest)],
+        [
+            sys.executable,
+            str(root / "tools" / "processforge.py"),
+            "update",
+            "manifest",
+            "validate",
+            "--file",
+            str(manifest),
+        ],
         cwd=root,
         text=True,
         encoding="utf-8",
