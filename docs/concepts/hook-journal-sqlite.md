@@ -72,11 +72,25 @@ If there is evidence of a missing Host registry, recover that registry before
 retrying. Keep writers stopped and use `--history workplace --resume --offline-confirmed`
 with the same Workplace after correcting an interruption.
 
-Resume checks the Host against its checkpoint and verifies each committed source
-against its saved original and its active or retired file before moving the next
-journal. If it reports `history_backup_invalid`, restore the matching Host
-database and journal copies from the same migration. An earlier backup can have
-the same Host UUID and omit sessions registered before the import.
+Before copying the first journal, the migrator records the source paths and
+hashes under `maintenance/history-v1/source-inventory`. Resume checks the Host
+checkpoint, the saved originals and the active or retired journal bytes. If a
+journal disappeared or changed during an interruption, restore its original
+bytes at the same path and resume.
+
+An older importer could stop before recording which Host it was using. An
+earlier Host can have the same UUID and still lack sessions. If resume reports
+`history_backup_invalid` after restoring the journal files, use an independent
+offline backup known to contain the Host state at the interruption. Restore
+that state to the Workplace and pass the retained backup for comparison:
+
+```bash
+python tools/migrate-storage.py --history workplace --workplace-root <workplace> --resume --offline-confirmed --verified-host-backup <absolute-backup-file> --json
+```
+
+PF compares the complete logical databases through the storage driver. A live
+registry path or a copy made from an uncertain restore cannot establish which
+sessions existed. Once PF records the checkpoint, ordinary `--resume` suffices.
 
 ## Upgrade an enrolled project
 

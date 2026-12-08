@@ -9,6 +9,7 @@ import re
 import sqlite3
 import tempfile
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -110,7 +111,7 @@ def has_workplace_history_backup(workplace: Path) -> bool:
     bundle = _safe(workplace / "maintenance/history-v1")
     if any(
         _safe(bundle / name).exists()
-        for name in ("registry-checkpoint", "registry-preparation")
+        for name in ("registry-checkpoint", "registry-preparation", "source-inventory")
     ):
         return True
     if next(_retired_workplace_sources(workplace), None) is not None:
@@ -279,49 +280,80 @@ def _import(
 
 
 def _prepare_workplace_registry(
-    owner: History, files: list[Source], host: StorageMigrationHost, *, resume: bool
+    owner: History,
+    files: list[Source],
+    host: StorageMigrationHost | None,
+    *,
+    resume: bool,
+    verified_host_backup: Path | None,
 ) -> None:
     from ..project.metadata import declared_workplace_id
     from ..runtime.execution_admission import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
-    from . import registry_checkpoint
+    from . import registry_checkpoint, source_checkpoint
 
     registry = HostRegistry(owner.root)
     bundle = _safe(owner.root / "maintenance/history-v1")
     receipt = _safe(bundle / "registry-checkpoint")
-    with ExecutionAdmission().workplace(owner.root):
-        committed = dict(_retired_workplace_sources(owner.root))
+    with (
+        ExecutionAdmission().workplace(owner.root)
+        if host is not None
+        else nullcontext()
+    ):
+        retired = dict(_retired_workplace_sources(owner.root))
+        active = {
+            source.path.relative_to(owner.root).as_posix(): _digest(source.path)
+            for source in files
+        }
+        available = retired | active
+        known = source_checkpoint.verify(bundle, available)
         originals = _safe(bundle / "originals")
-        if not receipt.exists() and originals.is_dir():
-            # Legacy imports without a checkpoint must prove already backed-up input in SQL.
-            for source in files:
-                digest = _verified_original(source.path, originals)
-                if digest is not None:
-                    committed[source.path.relative_to(owner.root).as_posix()] = digest
+        saved = set()
+        if originals.is_dir():
+            expected = set(available.values())
+            for copy in originals.iterdir():
+                if re.fullmatch(r"[a-f0-9]{64}", copy.name):
+                    if (
+                        not _safe(copy).is_file()
+                        or copy.name not in expected
+                        or _digest(copy) != copy.name
+                    ):
+                        raise MaintenanceError("history_backup_invalid")
+                    saved.add(copy.name)
         has_ledger = any(source.kind == "ledger" for source in files)
         bound, registered = registry_checkpoint.verify(
             registry,
             receipt,
-            committed,
+            retired,
+            active_backups={
+                path: digest for path, digest in active.items() if digest in saved
+            },
             backups_started=originals.is_dir(),
             resume=resume and has_ledger,
+            verified_host_backup=verified_host_backup,
         )
-        active = {source.path.relative_to(owner.root).as_posix() for source in files}
-        _validate_saved_sources(owner.root, registered, active)
-        if not has_ledger:
+        _validate_saved_sources(owner.root, registered, set(active))
+        if host is None:
             return
-        missing_selector = not registry._safe(registry.selector).exists()
-        if missing_selector:
-            context = host.context
-            if context.workplace_root != registry.workplace:
-                raise MaintenanceError("storage_enrollment_conflict")
-            if declared_workplace_id(_safe(owner.root / "workplace.yaml")) is None:
-                raise MaintenanceError("owner_identity_required")
-            if host.service.safety(context).state != "proven":
-                raise MaintenanceError("storage_offline_confirmation_required")
-        registry.ensure(legacy_ledger_migration=missing_selector)
-        if not bound:
+        if has_ledger:
+            missing_selector = not registry._safe(registry.selector).exists()
+            if missing_selector:
+                context = host.context
+                if context.workplace_root != registry.workplace:
+                    raise MaintenanceError("storage_enrollment_conflict")
+                if declared_workplace_id(_safe(owner.root / "workplace.yaml")) is None:
+                    raise MaintenanceError("owner_identity_required")
+                if host.service.safety(context).state != "proven":
+                    raise MaintenanceError("storage_offline_confirmation_required")
+            registry.ensure(legacy_ledger_migration=missing_selector)
+        elif files:
+            registry.ensure()
+        if files and not bound:
             registry_checkpoint.bind(registry, receipt)
+        source_checkpoint.publish(
+            bundle,
+            {path: digest for path, digest in active.items() if path not in known},
+        )
 
 
 def migrate(
@@ -330,12 +362,21 @@ def migrate(
     apply: bool,
     host: StorageMigrationHost | None = None,
     resume: bool = False,
+    verified_host_backup: Path | None = None,
 ) -> dict[str, Any]:
     files = list(sources(owner))
-    if apply and owner.scope == "workplace":
-        if host is None:
+    if owner.scope == "workplace" and (
+        apply or has_workplace_history_backup(owner.root)
+    ):
+        if apply and host is None:
             raise MaintenanceError("storage_host_required")
-        _prepare_workplace_registry(owner, files, host, resume=resume)
+        _prepare_workplace_registry(
+            owner,
+            files,
+            host if apply else None,
+            resume=resume,
+            verified_host_backup=verified_host_backup,
+        )
 
     report: dict[str, Any] = {
         "scope": owner.scope,
@@ -347,15 +388,6 @@ def migrate(
         if con is None:
             return {**report, "status": "migration_required"}
         registered = dict(con.execute("SELECT path,digest FROM history_sources"))
-        if (
-            not apply
-            and owner.scope == "workplace"
-            and any(
-                registered.get(path) != digest
-                for path, digest in _retired_workplace_sources(owner.root)
-            )
-        ):
-            raise MaintenanceError("history_backup_invalid")
         if apply:
             con.execute(
                 "UPDATE history_control SET state='importing' WHERE singleton=1"

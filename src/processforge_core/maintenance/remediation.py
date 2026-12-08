@@ -5,7 +5,20 @@ from __future__ import annotations
 from .contracts import JsonObject, MaintenanceError, StoreTarget
 
 _STORAGE_INSPECT = "script:tools/migrate-storage.py"
+_HISTORY_RECOVERY = {"history_backup_invalid", "history_workplace_registry_missing"}
 _GUIDANCE = {
+    "history_backup_invalid": (
+        "History recovery evidence does not match",
+        "Restore the original journal bytes at their recorded paths and verify the backup from the interrupted import.",
+        _STORAGE_INSPECT,
+        "restore_and_verify_history_backups",
+    ),
+    "history_workplace_registry_missing": (
+        "Workplace Host registry is missing",
+        "Keep writers stopped and restore the Host registry from the same migration before resuming.",
+        _STORAGE_INSPECT,
+        "restore_workplace_host_registry",
+    ),
     "journal_migration_required": (
         "Legacy journal import required",
         "Inspect the legacy records before importing them into the selected journal.",
@@ -56,8 +69,17 @@ def storage_report_remediation(
         row for row in report.get("targets", ()) if row.get("state") == "pending"
     ]
     selected = report.get("selected_target")
+    requested = report.get("requested_target")
     if isinstance(selected, dict) and "scope" in selected and "kind" in selected:
         scope, kind = selected["scope"], selected["kind"]
+    elif (
+        isinstance(code, str)
+        and code in _HISTORY_RECOVERY
+        and isinstance(requested, dict)
+        and requested.get("kind") == "history"
+        and requested.get("scope") in {"workplace", "project"}
+    ):
+        scope, kind = requested["scope"], "history"
     elif code == "storage_resume_required" and pending:
         scopes = {row["scope"] for row in pending}
         kinds = {row["kind"] for row in pending}
@@ -129,12 +151,22 @@ def storage_remediation(
     if code == "execution_activity_unknown":
         scope, kind = "unknown", "unknown"
     title, description, action_id, operator_action = _GUIDANCE[code]
+    if code in _HISTORY_RECOVERY:
+        if kind != "history" or scope not in {"project", "workplace"}:
+            return {}
+        if code == "history_backup_invalid" and scope == "workplace":
+            description += (
+                " If the older importer left no Host checkpoint, use --verified-host-backup"
+                " with an independent offline copy known to contain the Host state at the interruption."
+            )
     next_action: JsonObject = {"id": action_id, "read_only": True}
     if action_id == _STORAGE_INSPECT:
         next_action.update(
             kind="script",
             entrypoint="tools/migrate-storage.py",
-            arguments=["--inspect-checkpoints", *inspect_options],
+            arguments=["--history", scope, "--inspect"]
+            if code in _HISTORY_RECOVERY
+            else ["--inspect-checkpoints", *inspect_options],
             context_arguments={
                 "--" + name.replace("_", "-"): name for name in bindings
             },

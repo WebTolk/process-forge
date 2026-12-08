@@ -7,13 +7,14 @@ import re
 import sqlite3
 from pathlib import Path
 
-from ..database import SchemaDefinition, SchemaManager
+from ..database import DatabaseError, DatabaseTarget, SchemaDefinition, SchemaManager
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
 from ..maintenance.project_event_publication import (
     _sync_parent,
     publish_immutable_bytes,
 )
+from ..maintenance.storage_migration import _safe
 from ..runtime.host_registry import HostRegistry
 
 _NAMESPACE = "workplace_history_checkpoint"
@@ -70,13 +71,39 @@ def _read_proof(path: Path) -> bytes | None:
     return proof
 
 
+def _confirm_backup(
+    registry: HostRegistry, current: sqlite3.Connection, backup: Path | None
+) -> None:
+    """Compare the restored Host with a separate, operator-selected offline backup."""
+    if backup is None:
+        raise MaintenanceError("history_backup_invalid")
+    try:
+        path = _safe(backup)
+        if not path.is_file() or path.samefile(registry.path):
+            raise MaintenanceError("history_backup_invalid")
+        for suffix in ("-wal", "-shm", "-journal"):
+            _safe(Path(str(path) + suffix))
+        db = registry._database(registry.path, registry._marker())
+        target = DatabaseTarget(path, db.target.identity)
+        with SchemaManager._driver(db)._admin(
+            target, mode="ro", timeout_ms=5000
+        ) as ref:
+            ref.execute("BEGIN")
+            if _initial_token(ref) != _initial_token(current):
+                raise MaintenanceError("history_backup_invalid")
+    except (DatabaseError, OSError) as exc:
+        raise MaintenanceError("history_backup_invalid") from exc
+
+
 def verify(
     registry: HostRegistry,
     receipt: Path,
     sources: dict[str, str],
     *,
+    active_backups: dict[str, str],
     backups_started: bool,
     resume: bool,
+    verified_host_backup: Path | None,
 ) -> tuple[bool, dict[str, str]]:
     """Read both sides of the checkpoint before any Host or archive mutation."""
     expected = _read_proof(receipt)
@@ -100,16 +127,19 @@ def verify(
         if proof is not None:
             if (token or _initial_token(con)).encode("ascii") != proof:
                 raise MaintenanceError("history_backup_invalid")
-        elif token is None and not sources and (resume or backups_started):
-            # A legacy, half-published Host may finish its initial publication.
-            # A fully published earlier copy cannot establish an interrupted import.
+        elif token is None and (resume or backups_started):
             published = con.execute(
                 "SELECT published FROM host_control WHERE singleton=1"
             ).fetchone()
             if published not in ((0,), (1,)):
                 raise MaintenanceError("history_workplace_registry_incomplete")
-            if backups_started or published != (0,):
-                raise MaintenanceError("history_backup_invalid")
+            # Old importers wrote original bytes before committing history_sources.
+            # Neither those bytes nor published=0 identifies the exact restored Host.
+            if not (sources or active_backups) or any(
+                registered.get(path) != digest
+                for path, digest in active_backups.items()
+            ):
+                _confirm_backup(registry, con, verified_host_backup)
     return expected is not None and token is not None, registered
 
 

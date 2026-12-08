@@ -113,6 +113,11 @@ def _main_in_operation(
         parser.add_argument("--project-root", type=_absolute)
         parser.add_argument("--workplace-root", type=_absolute)
         parser.add_argument("--device-config", type=_absolute)
+        parser.add_argument(
+            "--verified-host-backup",
+            type=_absolute,
+            help="A separate, trusted offline copy of registry.sqlite3 for ambiguous legacy Workplace recovery.",
+        )
         parser.add_argument("--evidence-dir", type=_absolute)
         selectors = parser.add_mutually_exclusive_group()
         selectors.add_argument(
@@ -150,6 +155,10 @@ def _main_in_operation(
             parser.error("--project-root or --workplace-root required")
         if args.history and getattr(args, args.history + "_root") is None:
             parser.error("--history requires the root of the selected owner")
+        if args.verified_host_backup and not (
+            args.history == "workplace" and args.resume
+        ):
+            parser.error("--verified-host-backup requires --history workplace --resume")
         if args.project_database and args.project_root is None:
             parser.error("--project-database requires --project-root")
         if args.project_events and (
@@ -259,7 +268,11 @@ def _main_in_operation(
                                 "storage_offline_confirmation_required"
                             )
                         result = migrate(
-                            owner, apply=True, host=host, resume=operation == "resume"
+                            owner,
+                            apply=True,
+                            host=host,
+                            resume=operation == "resume",
+                            verified_host_backup=args.verified_host_backup,
                         )
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
