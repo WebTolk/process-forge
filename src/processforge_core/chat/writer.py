@@ -48,7 +48,7 @@ class ChatTranscriptWriter:
     ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
         history = History(project_root, "project")
         key = message_id or f"msg_{uuid.uuid4().hex}"
-        text, redaction = self.exports.redact_chat_content(content)
+        imported = False
         with history.connection(write=True) as con:
             assert con is not None
             ChatTranscriptReader(project_root).require_imported(session_id)
@@ -56,6 +56,7 @@ class ChatTranscriptWriter:
             path = rel(database, project_root)
             existing = history.find(con, "chat", session_id, key)
             if existing is None:
+                text, redaction = self.exports.redact_chat_content(content)
                 position = history.next_position(con, "chat", session_id)
                 record: dict[str, Any] = {
                     "schema_version": 1,
@@ -87,26 +88,39 @@ class ChatTranscriptWriter:
                 )
             else:
                 position, record = existing
-                if (
-                    event_id is None
-                    and con.execute(
+                imported = (
+                    con.execute(
                         "SELECT 1 FROM history_records r JOIN history_source_lines s ON s.seq=r.seq "
                         "WHERE r.kind='chat' AND r.stream=? AND r.item_id=? LIMIT 1",
                         (session_id, key),
                     ).fetchone()
-                ):
+                    is not None
+                )
+                if imported and not event_id:
                     return database, record, {}
-        body = record["message"]
+        raw_body = record.get("message")
+        body = raw_body if isinstance(raw_body, dict) else {}
+        participant = record.get("participant")
+        if not isinstance(participant, dict):
+            participant = (
+                {}
+                if imported
+                else self.exports.chat_participant(
+                    participant_id, participant_role, participant_type
+                )
+            )
         redaction = body.get("redaction", "none")
+        content_hash = body.get("content_hash")
+        if not imported and not content_hash:
+            content_hash = "sha256:" + opaque_identity_digest(body["content"])
         message = {
-            "role": body["role"],
-            "content_hash": body.get("content_hash")
-            or "sha256:" + opaque_identity_digest(body["content"]),
+            "role": body.get("role"),
+            "content_hash": content_hash,
             "redaction": redaction,
             "content_ref": {"path": path, "line": position, "message_id": key},
             "content_mode": "metadata_only",
         }
-        if include_event_content:
+        if include_event_content and not imported:
             message.update(
                 content=body["content"],
                 content_mode="full" if redaction == "none" else redaction,
@@ -124,10 +138,7 @@ class ChatTranscriptWriter:
             data={
                 "session_id": session_id,
                 "message_id": key,
-                "participant": record.get("participant")
-                or self.exports.chat_participant(
-                    participant_id, participant_role, participant_type
-                ),
+                "participant": participant,
                 "message": message,
             },
             event_id=event_id

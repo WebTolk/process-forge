@@ -127,10 +127,6 @@ def _entry(source: Source, line: bytes) -> tuple[str, str | None, dict[str, Any]
             "session-" + opaque_identity_digest(session),
         }:
             raise ValueError("chat source identity mismatch")
-        if not isinstance(record.get("message"), dict) or not isinstance(
-            record["message"].get("content"), str
-        ):
-            raise ValueError("missing chat body")
         return session, key, record
     key = record.get("event_id") if source.kind == "resource" else None
     if key is not None and not isinstance(key, str):

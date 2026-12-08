@@ -56,6 +56,11 @@ See [configuration](../authoring/workplace-configuration.md#project-history-and-
 
 Ordered records are in `history_records`. The columns `kind`, `stream` and `position` select one journal in order. Native usage, event and receipt tables retain their individual schemas. The `history_output` table stores byte streams by offset. Worker attempt attachments also retain the paths referenced by their execution receipts. Explicit exports and optional raw provider archives use private files.
 
+The project history import preserves each identified chat record, including legacy
+records with only metadata. Replaying a migrated message with an explicit event ID
+emits the original metadata and a reference to its row in the selected database.
+The private transcript retains the body when the old record contained one.
+
 For an existing installation, complete the enrolled database migrations below as applicable, stop writers, then inspect and apply for each owner. Pass absolute paths. The selected owner keeps verified backups and recovery evidence under `maintenance/history-v1` inside its storage root. Use `--resume` after an interrupted apply.
 
 ```bash

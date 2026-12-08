@@ -247,6 +247,7 @@ class History:
     ) -> int:
         message = record.get("message") if kind == "chat" else None
         role = message.get("role") if isinstance(message, dict) else None
+        turn = record.get("turn_id") if kind == "chat" else None
         content = message.get("content") if isinstance(message, dict) else None
         digest = opaque_identity_digest(content) if isinstance(content, str) else None
         row = con.execute(
@@ -258,8 +259,8 @@ class History:
                 if position is not None
                 else cls.next_position(con, kind, stream),
                 item_id,
-                role,
-                record.get("turn_id") if kind == "chat" else None,
+                role if isinstance(role, str) else None,
+                turn if isinstance(turn, str) else None,
                 digest,
                 encode(record),
             ),
