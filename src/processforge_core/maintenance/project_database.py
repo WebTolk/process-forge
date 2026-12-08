@@ -26,6 +26,7 @@ from .contracts import MaintenanceError, StoreTarget
 from .execution_migration import _hash, _read
 from .fresh_project import _domain, _receipt
 from .project_event_publication import publish_immutable_bytes
+from .remediation import StorageTargetError
 from .storage_migration import (
     StorageMigrationHost,
     _connection,
@@ -71,7 +72,7 @@ def _source_id(host: StorageMigrationHost, target: StoreTarget) -> str | None:
     flow = storage_owner_root(context, target)
     slot = _slot(flow, target)
     if slot is not None and slot["state"] != "ready":
-        raise MaintenanceError("storage_resume_required")
+        raise StorageTargetError("storage_resume_required", target)
     if target.target.exists():
         if slot is None:
             raise MaintenanceError("storage_migration_required")

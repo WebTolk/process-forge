@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .contracts import JsonObject
+from .contracts import JsonObject, MaintenanceError, StoreTarget
 
 _STORAGE_INSPECT = "script:tools/migrate-storage.py"
 _GUIDANCE = {
@@ -33,6 +33,14 @@ _GUIDANCE = {
 }
 
 
+class StorageTargetError(MaintenanceError):
+    """Report a blocker detected while checking one owner-selected target."""
+
+    def __init__(self, code: str, target: StoreTarget) -> None:
+        super().__init__(code)
+        self.selected_target = {"scope": target.scope, "kind": target.kind}
+
+
 def storage_report_remediation(
     report: JsonObject,
     *,
@@ -47,7 +55,10 @@ def storage_report_remediation(
     pending = [
         row for row in report.get("targets", ()) if row.get("state") == "pending"
     ]
-    if code == "storage_resume_required" and pending:
+    selected = report.get("selected_target")
+    if isinstance(selected, dict) and "scope" in selected and "kind" in selected:
+        scope, kind = selected["scope"], selected["kind"]
+    elif code == "storage_resume_required" and pending:
         scopes = {row["scope"] for row in pending}
         kinds = {row["kind"] for row in pending}
         scope = next(iter(scopes)) if len(scopes) == 1 else "unknown"
@@ -75,7 +86,26 @@ def storage_report_remediation(
                     "The pending checkpoint could not be verified. Recover the matching original plan before resuming."
                 )
                 recovery["operator_action"] = "recover_and_verify_original_plan"
-            elif any(row["plan_status"] == "not_applicable" for row in checkpoints):
+            elif len({row.get("checkpoint") for row in checkpoints}) > 1:
+                recovery["description"] = (
+                    "Inspect each pending checkpoint and resume it with its owning migration or initializer."
+                )
+                recovery["operator_action"] = "verify_each_checkpoint_before_resuming"
+            elif checkpoints[0].get("checkpoint") == "online_project_events":
+                recovery["description"] = (
+                    "The online event plan is verified. Resume it with --project-events --resume for the same project and workplace with a compatible Runtime."
+                )
+                recovery["operator_action"] = (
+                    "resume_project_events_with_compatible_runtime"
+                )
+            elif checkpoints[0].get("checkpoint") == "domain_initializer":
+                recovery["description"] = (
+                    "First creation of a storage domain is pending. Confirm its writers have stopped, then run --resume --offline-confirmed with the same roots."
+                )
+                recovery["operator_action"] = (
+                    "confirm_writers_stopped_before_resuming_initializer"
+                )
+            elif checkpoints[0].get("checkpoint") == "execution_initializer":
                 recovery["description"] = (
                     "A fresh execution initializer is pending. Inspect its owner and writer activity before recovery."
                 )

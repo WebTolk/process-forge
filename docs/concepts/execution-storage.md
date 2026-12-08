@@ -235,8 +235,12 @@ and the value of its named field from the caller's selected context. Use an
 `{"--project-root":"project_root"}` binds the selected project's absolute root.
 
 `--inspect-checkpoints` reads pending storage identity pins, their selected plans
-and the execution initializer without opening SQLite. An empty list means no
-pending checkpoint in this inventory. A verified plan matches its checksum,
+and first-creation records without opening SQLite. For a pending domain initializer,
+`checkpoint: domain_initializer` and `plan_status: not_applicable` identify the
+project creation receipt or the workplace index identity used to resume.
+For `checkpoint: online_project_events`, use `--project-events --resume` with
+the same enrolled project and workplace. An empty list means no pending checkpoint
+in this inventory. A verified plan matches its checksum,
 store identity, owner and migration descriptor. A missing, invalid or unavailable
 plan requires recovery of the original evidence before resume. The full
 `--inspect` inventory also probes database schemas and can open WAL coordination

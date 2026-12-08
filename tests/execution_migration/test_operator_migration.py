@@ -12,6 +12,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -420,6 +421,122 @@ def _follow_checkpoint_action(
     return json.loads(child.stdout)
 
 
+def test_online_event_plan_inspection_matches_resume(request: pytest.FixtureRequest):
+    from processforge_core.maintenance import project_event_coordinator as online
+
+    from .test_project_event_history_resume import CoordinatorTest
+
+    fixture = CoordinatorTest()
+    request.addfinalizer(fixture.doCleanups)
+    fixture.setUp()
+
+    with patch.object(
+        online._Coordinator, "create_backup", side_effect=RuntimeError("interrupted")
+    ):
+        with pytest.raises(RuntimeError, match="interrupted"):
+            fixture.operation("apply")
+    before = fixture.slot()
+    assert before["state"] == "pending"
+    args = ("--workplace-root", str(fixture.workplace), "--project-events")
+    child, result = invoke(fixture.project, *args, "--inspect")
+    assert (
+        child.returncode == 1 and result["error"]["code"] == "storage_resume_required"
+    )
+    recovery = result["remediation"]
+    assert (
+        recovery["operator_action"] == "resume_project_events_with_compatible_runtime"
+    )
+    verified = [
+        {
+            "scope": "project",
+            "kind": "events",
+            "checkpoint": "online_project_events",
+            "plan_status": "verified",
+            "plan_checksum": before["plan_checksum"],
+        }
+    ]
+    assert recovery["checkpoints"] == verified
+    assert (
+        _follow_checkpoint_action(
+            recovery["next_action"], fixture.project, fixture.workplace
+        )["checkpoints"]
+        == verified
+    )
+    child, resumed = invoke(fixture.project, *args, "--resume")
+    assert child.returncode == 0 and resumed["status"] == "ready", resumed
+    assert fixture.slot() == {**before, "state": "ready"}
+
+
+@pytest.mark.parametrize("scope", ["project", "workplace"])
+def test_first_index_inspection_matches_resume(
+    tmp_path: Path, scope: str, monkeypatch: pytest.MonkeyPatch
+):
+    from processforge_core.maintenance import fresh_project as fresh
+    from processforge_core.maintenance.storage_migration import _slot
+    from processforge_core.sqlite_storage import adapter_identity_access
+
+    from .test_fresh_project_domains import host_for, initialize, target_for
+
+    project, workplace = tmp_path / "project", tmp_path / "workplace"
+    project.mkdir()
+    workplace.mkdir()
+    assert fresh.create_project_storage_root(project)
+    (project / ".pf/process-forge.yaml").write_text(
+        "project:\n  id: index-owner\n", encoding="utf-8"
+    )
+    (workplace / "workplace.yaml").write_text(
+        "workplace:\n  id: workplace\n", encoding="utf-8"
+    )
+    bound_workplace = workplace if scope == "workplace" else None
+    initialize(project, bound_workplace)
+    host = host_for(project, bound_workplace)
+    target = target_for(host, "search", scope)
+    root = project / ".pf" if scope == "project" else workplace
+
+    def interrupt(*args):
+        raise RuntimeError("interrupted")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(fresh, "_initialize_domain", interrupt)
+        with (
+            pytest.raises(RuntimeError, match="interrupted"),
+            adapter_identity_access(
+                target.target, host, writable=True, building_search_index=True
+            ),
+        ):
+            pytest.fail("index opened before initialization completed")
+    before = _slot(root, target)
+    assert before is not None and before["state"] == "pending"
+    args = ("--workplace-root", str(workplace)) if bound_workplace else ()
+    child, result = invoke(project, *args, "--inspect")
+    assert (
+        child.returncode == 1 and result["error"]["code"] == "storage_resume_required"
+    )
+    recovery = result["remediation"]
+    expected = [
+        {
+            "scope": scope,
+            "kind": "search",
+            "checkpoint": "domain_initializer",
+            "plan_status": "not_applicable",
+        }
+    ]
+    assert recovery["checkpoints"] == expected
+    assert (
+        recovery["operator_action"]
+        == "confirm_writers_stopped_before_resuming_initializer"
+    )
+    assert (
+        _follow_checkpoint_action(recovery["next_action"], project, workplace)[
+            "checkpoints"
+        ]
+        == expected
+    )
+    child, resumed = invoke(project, *args, "--resume", "--offline-confirmed")
+    assert child.returncode == 0 and resumed["status"] == "ready", resumed
+    assert _slot(root, target) == {**before, "state": "ready"}
+
+
 def test_offline_uuid_resume_after_process_death(tmp_path: Path):
     import sqlite3
 
@@ -487,10 +604,38 @@ def test_offline_uuid_resume_after_process_death(tmp_path: Path):
         for p in evidence
         if p.name == "plan.json" and p.parent.name == pending["plan_checksum"][7:]
     )
+
+    def consolidation_blocker():
+        child, blocked = invoke(
+            project,
+            "--workplace-root",
+            str(workplace),
+            "--project-database",
+            "--apply",
+            "--offline-confirmed",
+        )
+        assert (
+            child.returncode == 1
+            and blocked["error"]["code"] == "storage_resume_required"
+        ), blocked
+        assert blocked["requested_target"] == {
+            "scope": "project",
+            "kind": "project_database",
+        }
+        assert blocked["remediation"]["target"] == {
+            "scope": "project",
+            "kind": "events",
+        }
+        return blocked["remediation"]
+
+    assert consolidation_blocker()["checkpoints"] == [verified]
     original_plan = plan_file.read_bytes()
     plan_file.unlink()
     _, missing = invoke(project, "--workplace-root", str(workplace), "--inspect")
     assert missing["error"] == report["error"]
+    consolidation = consolidation_blocker()
+    assert consolidation["checkpoints"] == missing["remediation"]["checkpoints"]
+    assert consolidation["operator_action"] == "recover_and_verify_original_plan"
     assert missing["remediation"]["checkpoints"][0]["plan_status"] == "missing"
     assert (
         missing["remediation"]["operator_action"] == "recover_and_verify_original_plan"

@@ -94,7 +94,10 @@ def _main_in_operation(
         from processforge_core.maintenance.project_event_maintenance import (
             run_project_event_migration,
         )
-        from processforge_core.maintenance.remediation import storage_report_remediation
+        from processforge_core.maintenance.remediation import (
+            StorageTargetError,
+            storage_report_remediation,
+        )
         from processforge_core.maintenance.storage_inspection import (
             checkpoint_report,
             inspect_checkpoints,
@@ -156,6 +159,8 @@ def _main_in_operation(
                 "--project-events requires --project-root and --workplace-root"
             )
         owner_scope = "unknown"
+        host: StorageMigrationHost | None = None
+        effective_config: dict[str, object] = {}
         operation: Literal["inspect", "apply", "resume"] = (
             "apply" if args.apply else "resume" if args.resume else "inspect"
         )
@@ -182,6 +187,7 @@ def _main_in_operation(
             pinned = ConfigurationProvider.pinned(
                 snapshot.config, errors=snapshot.errors
             )
+            effective_config = snapshot.config.to_dict()
             host = host_factory(
                 project_root=args.project_root,
                 workplace_root=args.workplace_root,
@@ -227,7 +233,7 @@ def _main_in_operation(
                 else []
             )
             if args.inspect_checkpoints:
-                result = checkpoint_report(host)
+                result = checkpoint_report(host, effective_config)
             elif unified_events:
                 result = StorageMigrationService._report("storage-" + operation)
                 result.update(status="ready", phase="ready", targets=unified_events)
@@ -296,14 +302,6 @@ def _main_in_operation(
                     operation=operation,
                     expected_target=selected_project_event_target(context),
                 )
-            if (result.get("error") or {}).get("code") == "storage_resume_required":
-                pending = [
-                    row
-                    for row in result.get("targets", ())
-                    if row.get("state") == "pending"
-                ]
-                if pending:
-                    result["checkpoints"] = inspect_checkpoints(host, pending)
         except Exception as error:
             result = StorageMigrationService._failure(
                 StorageMigrationService._report(
@@ -313,6 +311,23 @@ def _main_in_operation(
                 ),
                 error,
             )
+            if isinstance(error, StorageTargetError):
+                result["selected_target"] = error.selected_target
+        if (
+            host is not None
+            and (result.get("error") or {}).get("code") == "storage_resume_required"
+        ):
+            pending = [
+                row
+                for row in result.get("targets", ())
+                if row.get("state") == "pending"
+            ]
+            if not pending and result.get("selected_target"):
+                pending = [result["selected_target"]]
+            if pending:
+                result["checkpoints"] = inspect_checkpoints(
+                    host, effective_config, pending
+                )
         if args.project_events:
             result["requested_target"] = {"kind": "events", "scope": "project"}
         elif args.project_database:
