@@ -119,6 +119,11 @@ def _main_in_operation(
             help="A separate, trusted offline copy of registry.sqlite3 for ambiguous legacy Workplace recovery.",
         )
         parser.add_argument("--evidence-dir", type=_absolute)
+        parser.add_argument(
+            "--verified-journal-backup",
+            type=_absolute,
+            help="A separate complete offline Workplace backup with the original journal paths from before import.",
+        )
         selectors = parser.add_mutually_exclusive_group()
         selectors.add_argument(
             "--history",
@@ -159,6 +164,12 @@ def _main_in_operation(
             args.history == "workplace" and args.resume
         ):
             parser.error("--verified-host-backup requires --history workplace --resume")
+        if args.verified_journal_backup and not (
+            args.history == "workplace" and args.resume
+        ):
+            parser.error(
+                "--verified-journal-backup requires --history workplace --resume"
+            )
         if args.project_database and args.project_root is None:
             parser.error("--project-database requires --project-root")
         if args.project_events and (
@@ -273,6 +284,7 @@ def _main_in_operation(
                             host=host,
                             resume=operation == "resume",
                             verified_host_backup=args.verified_host_backup,
+                            verified_journal_backup=args.verified_journal_backup,
                         )
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate

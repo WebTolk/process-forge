@@ -5,8 +5,18 @@ from __future__ import annotations
 from .contracts import JsonObject, MaintenanceError, StoreTarget
 
 _STORAGE_INSPECT = "script:tools/migrate-storage.py"
-_HISTORY_RECOVERY = {"history_backup_invalid", "history_workplace_registry_missing"}
+_HISTORY_RECOVERY = {
+    "history_backup_invalid",
+    "history_workplace_registry_missing",
+    "history_source_inventory_required",
+}
 _GUIDANCE = {
+    "history_source_inventory_required": (
+        "Original Workplace journal inventory required",
+        "Keep writers stopped. Restore the original journal files at their original relative paths. For --resume, pass --verified-journal-backup with a separate complete Workplace backup taken before the interrupted import. PF verifies every journal path and its bytes before continuing.",
+        _STORAGE_INSPECT,
+        "verify_complete_preimport_journal_backup",
+    ),
     "history_backup_invalid": (
         "History recovery evidence does not match",
         "Restore the original journal bytes at their recorded paths and verify the backup from the interrupted import.",

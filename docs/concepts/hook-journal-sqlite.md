@@ -72,8 +72,9 @@ If there is evidence of a missing Host registry, recover that registry before
 retrying. Keep writers stopped and use `--history workplace --resume --offline-confirmed`
 with the same Workplace after correcting an interruption.
 
-Before copying the first journal, the migrator records the source paths and
-hashes under `maintenance/history-v1/source-inventory`. Resume checks the Host
+Before copying journal bytes, PF commits the complete set of source paths and
+SHA-256 hashes through the Workplace database driver. An immutable first copy
+in `maintenance/history-v1/initial-source-set` covers an interruption before that commit. Resume checks the Host
 checkpoint, the saved originals and the active or retired journal bytes. If a
 journal disappeared or changed during an interruption, restore its original
 bytes at the same path and resume.
@@ -90,7 +91,13 @@ python tools/migrate-storage.py --history workplace --workplace-root <workplace>
 
 PF compares the complete logical databases through the storage driver. A live
 registry path or a copy made from an uncertain restore cannot establish which
-sessions existed. Once PF records the checkpoint, ordinary `--resume` suffices.
+sessions existed. If an older import has no complete source inventory, PF returns
+`history_source_inventory_required`. Restore the journal files to their original
+relative paths. Use `--verified-journal-backup <absolute-directory>` on resume
+to identify a separate, complete offline backup of the same Workplace from before
+the import. It contains `workplace.yaml` and the journals in their original
+directory layout. When both proofs are required, pass both backup options in
+one command. Once verified, ordinary `--resume` reuses the recorded inventory.
 
 ## Upgrade an enrolled project
 

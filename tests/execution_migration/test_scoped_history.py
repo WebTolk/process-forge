@@ -561,7 +561,14 @@ def test_workplace_ledger_resume_after_host_selector_publication(project):
         assert refused.returncode == 1
         assert json.loads(refused.stdout)["error"]["code"] == "history_backup_invalid"
         assert source.read_bytes() == original
-    command.extend(["--verified-host-backup", str(trusted_host)])
+    command.extend(
+        [
+            "--verified-host-backup",
+            str(trusted_host),
+            "--verified-journal-backup",
+            str(_journal_backup(workplace, source)),
+        ]
+    )
     for _ in range(2):
         completed = subprocess.run(command, capture_output=True, text=True, timeout=30)
         assert completed.returncode == 0, completed.stdout + completed.stderr
@@ -580,6 +587,17 @@ def test_workplace_ledger_resume_after_host_selector_publication(project):
     with closing(sqlite3.connect(registry.path)) as db:
         assert db.execute("SELECT published FROM host_control").fetchone() == (1,)
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+
+def _journal_backup(workplace, *journals):
+    root = workplace.parent / "original-workplace"
+    root.mkdir()
+    shutil.copy2(workplace / "workplace.yaml", root / "workplace.yaml")
+    for path in journals:
+        copy = root / path.relative_to(workplace)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, copy)
+    return root
 
 
 def _workplace_history_command(workplace, action, *options):
@@ -869,7 +887,10 @@ def test_workplace_resume_refuses_invalid_registry_publication(project, publishe
 
 
 @pytest.mark.parametrize("change", ["missing", "replaced"])
-def test_workplace_resume_checks_source_backed_up_before_sql_commit(project, change):
+@pytest.mark.parametrize("lose_file_inventory", [False, True])
+def test_workplace_resume_checks_source_backed_up_before_sql_commit(
+    project, change, lose_file_inventory
+):
     from processforge_core.database import DatabaseError
     from processforge_core.history import migration
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -906,6 +927,8 @@ def test_workplace_resume_checks_source_backed_up_before_sql_commit(project, cha
     else:
         seed(ledger, {"session_id": "other", "event": "agent.checked_out"})
     archive = workplace / "maintenance/history-v1"
+    if lose_file_inventory:
+        (archive / "initial-source-set").unlink()
     with pytest.raises(MaintenanceError, match="history_backup_invalid"):
         migrate(History(workplace, "workplace"), apply=False)
     for _ in range(2):
@@ -954,6 +977,7 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
     bundle = workplace / "maintenance/history-v1"
     if has_original:
         _backup(ledger, bundle / "originals")
+    journals = _journal_backup(workplace, ledger)
     for options in (
         (),
         ("--verified-host-backup", str(early)),
@@ -975,9 +999,21 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
         assert str(workplace) not in json.dumps(recovery)
         assert not (bundle / "registry-checkpoint").exists()
         assert ledger.read_bytes() == original
+    incomplete = _workplace_history_command(
+        workplace, "--resume", "--verified-host-backup", str(exact)
+    )
+    assert incomplete.returncode == 1
+    result = json.loads(incomplete.stdout)
+    assert result["error"]["code"] == "history_source_inventory_required"
+    assert "--verified-journal-backup" in result["remediation"]["description"]
     for _ in range(2):
         completed = _workplace_history_command(
-            workplace, "--resume", "--verified-host-backup", str(exact)
+            workplace,
+            "--resume",
+            "--verified-host-backup",
+            str(exact),
+            "--verified-journal-backup",
+            str(journals),
         )
         assert completed.returncode == 0, completed.stdout
         assert json.loads(completed.stdout)["records"] == 1
@@ -985,6 +1021,79 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
     assert registry.snapshot(sessions=True)["sessions"] == {
         "kept": {"agent_id": "stable-agent"}
     }
+
+
+@pytest.mark.parametrize("change", ["missing", "replacement", "swapped", "same-bytes"])
+def test_legacy_first_source_copy_requires_the_entire_original_path_mapping(
+    project, change
+):
+    from processforge_core.history.migration import _backup
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
+    workplace = project.parent / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: journal-backup}\n", encoding="utf-8"
+    )
+    resource = workplace / "runtime/events/events.ndjson"
+    ledger = workplace / "runtime/agent-ledger/sessions.ndjson"
+    events = [
+        {"session_id": "kept", "event": event}
+        for event in ("agent.checked_in", "agent.checked_out", "agent.checked_in")
+    ]
+    resource_event = events[0] if change == "same-bytes" else {"event_id": "resource"}
+    resource_bytes = seed(resource, resource_event)
+    if change == "same-bytes":
+        events = [resource_event]
+    ledger_bytes = seed(ledger, *events)
+    reference = _journal_backup(workplace, resource, ledger)
+    registry = HostRegistry(workplace)
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure(legacy_ledger_migration=True)
+        registry.merge({"sessions": {"kept": {"agent_id": "operator"}}})
+    trusted_host = workplace.parent / "host.sqlite3"
+    shutil.copy2(registry.path, trusted_host)
+    bundle = workplace / "maintenance/history-v1"
+    _backup(resource, bundle / "originals")
+    if change == "swapped":
+        _backup(ledger, bundle / "originals")
+        resource.write_bytes(ledger_bytes)
+        ledger.write_bytes(resource_bytes)
+    elif change == "replacement":
+        seed(ledger, {"session_id": "other", "event": "agent.checked_out"})
+    else:
+        ledger.unlink()
+    host = ["--verified-host-backup", str(trusted_host)]
+    journals = ["--verified-journal-backup", str(reference)]
+    host_digest = hashlib.sha256(registry.path.read_bytes()).digest()
+    for options, code in (
+        (host, "history_source_inventory_required"),
+        (host + journals, "history_backup_invalid"),
+    ):
+        for _ in range(2):
+            rejected = _workplace_history_command(workplace, "--resume", *options)
+            assert rejected.returncode == 1
+            result = json.loads(rejected.stdout)
+            assert result["error"]["code"] == code
+            assert result["remediation"]["target"] == {
+                "kind": "history",
+                "scope": "workplace",
+            }
+            assert hashlib.sha256(registry.path.read_bytes()).digest() == host_digest
+            assert not (bundle / "initial-source-set").exists()
+    resource.write_bytes(resource_bytes)
+    ledger.write_bytes(ledger_bytes)
+    for options in (host + journals, []):
+        accepted = _workplace_history_command(workplace, "--resume", *options)
+        assert accepted.returncode == 0, accepted.stdout
+        assert json.loads(accepted.stdout)["records"] == 1 + len(events)
+    history = History(workplace, "workplace")
+    assert list(history.entries("ledger")) == events
+    assert list(history.entries("resource")) == [resource_event]
+    for journal, original in ((resource, resource_bytes), (ledger, ledger_bytes)):
+        assert (
+            bundle / "retired" / journal.relative_to(workplace)
+        ).read_bytes() == original
 
 
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(

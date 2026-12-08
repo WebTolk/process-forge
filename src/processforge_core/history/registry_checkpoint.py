@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+from dataclasses import dataclass
 from pathlib import Path
 
 from ..database import DatabaseError, DatabaseTarget, SchemaDefinition, SchemaManager
@@ -16,6 +17,7 @@ from ..maintenance.project_event_publication import (
 )
 from ..maintenance.storage_migration import _safe
 from ..runtime.host_registry import HostRegistry
+from .source_checkpoint import database_inventory
 
 _NAMESPACE = "workplace_history_checkpoint"
 _DDL = (
@@ -95,6 +97,14 @@ def _confirm_backup(
         raise MaintenanceError("history_backup_invalid") from exc
 
 
+@dataclass(frozen=True)
+class RegistryEvidence:
+    bound: bool
+    registered: dict[str, str]
+    inventory: dict[str, str] | None
+    started: bool
+
+
 def verify(
     registry: HostRegistry,
     receipt: Path,
@@ -104,7 +114,7 @@ def verify(
     backups_started: bool,
     resume: bool,
     verified_host_backup: Path | None,
-) -> tuple[bool, dict[str, str]]:
+) -> RegistryEvidence:
     """Read both sides of the checkpoint before any Host or archive mutation."""
     expected = _read_proof(receipt)
     preparation = _read_proof(registry._safe(receipt.with_name("registry-preparation")))
@@ -114,9 +124,10 @@ def verify(
     if not registry._safe(registry.path).is_file():
         if proof is not None or sources or backups_started or resume:
             raise MaintenanceError("history_workplace_registry_missing")
-        return False, {}
+        return RegistryEvidence(False, {}, None, False)
     with registry._open(registry._marker()) as con:
         token = _token(con)
+        inventory = database_inventory(con)
         registered = {}
         if con.execute(
             "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='history_sources'"
@@ -140,7 +151,12 @@ def verify(
                 for path, digest in active_backups.items()
             ):
                 _confirm_backup(registry, con, verified_host_backup)
-    return expected is not None and token is not None, registered
+    return RegistryEvidence(
+        expected is not None and token is not None,
+        registered,
+        inventory,
+        bool(token or proof or registered),
+    )
 
 
 def bind(registry: HostRegistry, receipt: Path) -> None:
