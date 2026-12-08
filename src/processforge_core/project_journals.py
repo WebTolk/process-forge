@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -27,6 +27,7 @@ from .maintenance.project_event_publication import _sync_parent, publish_immutab
 from .maintenance.storage_migration import _safe, _uuid
 from .process_event_journal import SCHEMA as EVENT_SCHEMA
 from .raw_hook_journal import SCHEMA as HOOK_SCHEMA
+from .sqlite_storage import legacy_events_pending
 
 if TYPE_CHECKING:
     from .maintenance.storage_migration import StorageMigrationHost
@@ -108,33 +109,51 @@ def journal_database(
     main = next((t for t in context.targets if t.kind == "main"), None)
     if main is None:
         return None
-    from .maintenance.fresh_project import _domain, _receipt
-
     assert context.project_root is not None
     if not unified_layout(context.project_root):
         return None
-    receipt = _receipt(context.project_root)
-    if receipt is not None:
-        if receipt["state"] != "ready":
-            raise MaintenanceError("execution_storage_not_ready")
-        if receipt["workplace"] != str(context.workplace_root or ""):
-            raise MaintenanceError("storage_fresh_target_conflict")
-        expected = _domain(receipt, selected)["store_id"]
-    else:
-        from .project.metadata import ProjectMetadataReader
-
-        flow = ProjectMetadataReader(context.project_root).flow_root()
-        plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
-        if (
-            plan.get("project") != selected.owner_id
-            or plan.get("namespace") != PROJECT_JOURNALS.checksum
-        ):
-            raise MaintenanceError("project_journal_plan_conflict")
-        expected = _uuid(plan["sources"][kind]["store_id"])
+    expected = expected_journal_id(context, selected)
     database = bound_database(host, context, main)
     if database is None:
         raise MaintenanceError("execution_storage_not_ready")
     return database, expected
+
+
+def creation_journal_id(
+    context: StorageMigrationContext, target: StoreTarget
+) -> str | None:
+    """Return the existing creation receipt's identity for this journal."""
+    from .maintenance.fresh_project import _domain, _receipt
+
+    assert context.project_root is not None
+    receipt = _receipt(context.project_root)
+    if receipt is None:
+        return None
+    if receipt["state"] != "ready":
+        raise MaintenanceError("execution_storage_not_ready")
+    if receipt["project_id"] != target.owner_id or receipt["workplace"] != str(
+        context.workplace_root or ""
+    ):
+        raise MaintenanceError("storage_fresh_target_conflict")
+    return _domain(receipt, target)["store_id"]
+
+
+def expected_journal_id(context: StorageMigrationContext, target: StoreTarget) -> str:
+    """Resolve the identity from the creation receipt or consolidation plan."""
+    from .project.metadata import ProjectMetadataReader
+
+    created = creation_journal_id(context, target)
+    if created is not None:
+        return created
+    assert context.project_root is not None
+    flow = ProjectMetadataReader(context.project_root).flow_root()
+    plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
+    if (
+        plan.get("project") != target.owner_id
+        or plan.get("namespace") != PROJECT_JOURNALS.checksum
+    ):
+        raise MaintenanceError("project_journal_plan_conflict")
+    return _uuid(plan["sources"][target.kind]["store_id"])
 
 
 def inventory(
@@ -167,8 +186,21 @@ def inventory(
         if status.state != "ready":
             raise MaintenanceError("project_journal_schema_unsupported")
         require_execution(con, db)
-        require_domains(con)
-        ids = dict(con.execute("SELECT kind,store_id FROM project_journal_domains"))
+        ids = require_domains(
+            con,
+            {target.kind: expected_journal_id(context, target) for target in journals},
+        )
+        legacy = next(
+            (
+                target.target.with_suffix(".ndjson")
+                for target in journals
+                if target.kind == "events"
+            ),
+            None,
+        )
+        blocker = journal_import_blocker(con, legacy)
+        if blocker:
+            raise MaintenanceError(blocker)
     return [
         {
             "kind": target.kind,
@@ -197,17 +229,37 @@ def require_execution(connection: sqlite3.Connection, database: Database) -> Non
 
 
 def require_domains(
-    connection: sqlite3.Connection, expected: tuple[str, str] | None = None
-) -> None:
+    connection: sqlite3.Connection, expected: Mapping[str, str] | None = None
+) -> dict[str, str]:
     rows = connection.execute(
         "SELECT kind,store_id FROM project_journal_domains ORDER BY kind"
     ).fetchall()
     if tuple(row[0] for row in rows) != _DOMAINS:
         raise MaintenanceError("project_journal_migration_required")
-    for row in rows:
-        _uuid(row[1])
-    if expected is not None and dict(rows).get(expected[0]) != expected[1]:
+    ids = {kind: _uuid(store_id) for kind, store_id in rows}
+    if expected is not None and any(
+        ids.get(kind) != store_id for kind, store_id in expected.items()
+    ):
         raise MaintenanceError("storage_identity_conflict")
+    return ids
+
+
+def journal_import_blocker(
+    connection: sqlite3.Connection,
+    legacy_path: Path | None,
+) -> str | None:
+    """Return the outstanding file-import obligation for this unified journal."""
+    if (
+        connection.execute(
+            "SELECT count(*) FROM journal_metadata WHERE key IN "
+            "('events.migration_state','raw.migration_state') AND value='ready'"
+        ).fetchone()[0]
+        != 2
+    ):
+        return "journal_migration_incomplete"
+    if legacy_path is not None and legacy_events_pending(legacy_path, connection):
+        return "journal_migration_required"
+    return None
 
 
 @contextmanager
@@ -217,6 +269,7 @@ def open_journal(
     writable: bool,
     expected: tuple[str, str] | None = None,
     migrating: bool = False,
+    legacy_path: Path | None = None,
 ) -> Iterator[sqlite3.Connection]:
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
@@ -225,16 +278,13 @@ def open_journal(
         state = _status(db, database.target.identity, (PROJECT_JOURNALS,))
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
-        require_domains(db, expected)
-        if (
-            not migrating
-            and db.execute(
-                "SELECT count(*) FROM journal_metadata WHERE key IN "
-                "('events.migration_state','raw.migration_state') AND value='ready'"
-            ).fetchone()[0]
-            != 2
-        ):
-            raise MaintenanceError("journal_migration_incomplete")
+        require_domains(
+            db, {expected[0]: expected[1]} if expected is not None else None
+        )
+        if not migrating:
+            blocker = journal_import_blocker(db, legacy_path)
+            if blocker:
+                raise MaintenanceError(blocker)
         db.row_factory = sqlite3.Row
         yield db
 
@@ -271,12 +321,7 @@ def initialize_fresh_domains(
                 )
         elif state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
-        require_domains(con)
-        if (
-            dict(con.execute("SELECT kind,store_id FROM project_journal_domains"))
-            != ids
-        ):
-            raise MaintenanceError("storage_identity_conflict")
+        require_domains(con, ids)
         con.commit()
 
 

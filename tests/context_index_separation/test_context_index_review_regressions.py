@@ -1,4 +1,4 @@
-"""Reproduce independent-review failures through actual SQLite and event paths."""
+"""Reproduce context index review failures through actual SQLite and event paths."""
 
 from __future__ import annotations
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance import journals
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import (
@@ -114,6 +116,19 @@ def _layout(tmp_path: Path, *, damage: bytes = b"", duplicates: bool = False) ->
     raw_record = _raw(project)
     raw.write_bytes(_line(raw_record) + (_line(raw_record) if duplicates else b""))
     return _Files(project, workplace, events, raw)
+
+
+def test_read_verified_legacy_event_by_relative_path(tmp_path, monkeypatch):
+    files = _layout(tmp_path)
+    result = JournalMaintenanceService().migrate(
+        files.project, files.workplace, apply=True
+    )
+    assert result["applied"]
+    journal = ProcessEventJournal()
+    expected = journal.get(files.event_db, "event-1")
+    assert expected is not None
+    monkeypatch.chdir(files.event_db.parent)
+    assert journal.get(Path(files.event_db.name), "event-1") == expected
 
 
 @pytest.mark.parametrize("first", ["caf\u00e9", "cafe\u0301"])
@@ -404,7 +419,10 @@ def test_source_changed_during_backup_is_refused_before_barriers(
         JournalMaintenanceService(backup=Drift()).migrate(
             files.project, files.workplace, apply=True
         )
-    assert ProcessEventJournal().count(files.event_db) == 1
+    with pytest.raises(JournalMigrationRequired, match="journal_migration_required"):
+        ProcessEventJournal().count(files.event_db)
+    with ProcessEventJournal().connection(files.event_db, migrating=True) as db:
+        assert db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
     assert RawHookJournal().count(files.raw_db) == 1
     assert _failure(files)["migration_state"] == "not_started"
 
@@ -739,7 +757,10 @@ def test_database_replaced_after_backup_is_not_mutated_by_service(
         JournalMaintenanceService(backup=Replace()).migrate(
             files.project, files.workplace, apply=True
         )
-    assert ProcessEventJournal().count(files.event_db) == 0
+    with pytest.raises(JournalMigrationRequired, match="journal_migration_required"):
+        ProcessEventJournal().count(files.event_db)
+    with ProcessEventJournal().connection(files.event_db, migrating=True) as db:
+        assert db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
     assert ProcessEventJournal().count(displaced) == 1
     assert RawHookJournal().count(files.raw_db) == 1
     assert _failure(files)["migration_state"] == "not_started"
@@ -802,6 +823,41 @@ assert 'processforge' not in sys.modules and 'pf_runtime.host' not in sys.module
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_standalone_import_keeps_database_failure_code(tmp_path, monkeypatch, capsys):
+    files = _layout(tmp_path)
+    JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
+
+    class MissingDatabase(SQLiteBackupService):
+        def create(self, source: Path, bundle: Path) -> JsonObject:
+            raise DatabaseError("database_missing")
+
+    service = JournalMaintenanceService(backup=MissingDatabase())
+    script = Path(__file__).resolve().parents[2] / "tools/migrate-hook-journals.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(
+        main.__globals__,
+        "migrate",
+        lambda project, workplace, **_: service.migrate(project, workplace, apply=True),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(script),
+            "--project-root",
+            str(files.project),
+            "--workplace",
+            str(files.workplace),
+            "--apply",
+        ],
+    )
+    assert main() == 1
+    result = capsys.readouterr()
+    assert json.loads(result.out) == {"status": "failed", "error": "database_missing"}
+    assert not result.err
+    assert _failure(files)["error"] == "database_missing"
 
 
 def test_legacy_script_keeps_flags_json_and_exit_behavior(tmp_path: Path) -> None:
