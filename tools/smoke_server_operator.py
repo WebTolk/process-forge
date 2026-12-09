@@ -2,27 +2,28 @@
 """Negotiated server stop and actual authenticated HTTP admission guards."""
 
 from __future__ import annotations
+
 import argparse
-from contextlib import redirect_stdout
-from http.server import ThreadingHTTPServer
-from http.client import HTTPException
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import redirect_stdout
+from http.client import HTTPException
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import processforge as core
-from pf_runtime import service
 import smoke_server_console
+from pf_runtime import service
 
 
 def put(path, value):

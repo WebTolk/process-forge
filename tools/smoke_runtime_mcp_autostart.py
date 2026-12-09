@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-import xml.etree.ElementTree as ET
 
-from pf_runtime import codex_mcp
-from pf_runtime import windows_autostart
+from pf_runtime import codex_mcp, windows_autostart
 
 
 def assert_true(value: bool, message: str) -> None:

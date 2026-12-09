@@ -6,22 +6,23 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
+from smoke_remediation_checksum_surface import load_release_module, load_validator
+
 from processforge_core.agent_entry.contract import encoded, load_contract
 
 # Core imports require the source path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
 from processforge_core.maintenance.update import CORE_MANIFEST_NAME, manifest_bytes
-from smoke_remediation_checksum_surface import load_release_module, load_validator
 
 
 def snapshot(root: Path) -> dict:

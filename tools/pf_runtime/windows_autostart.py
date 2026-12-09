@@ -7,14 +7,13 @@ import hashlib
 import json
 import locale
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable
 import xml.etree.ElementTree as ET
-
+from pathlib import Path
+from typing import Any, Callable
 
 TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 TASK_PREFIX = "ProcessForge Runtime"

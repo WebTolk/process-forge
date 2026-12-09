@@ -198,8 +198,8 @@ def main() -> int:
             str(input_path),
         )
         sys.path.insert(0, str(ROOT / "tools"))
-        from pf_runtime import host  # Imported only after the CLI proof above.
         import processforge as core
+        from pf_runtime import host  # Imported only after the CLI proof above.
 
         work_state = host.work_state_payload(
             workplace, core, session="projection-smoke-session"

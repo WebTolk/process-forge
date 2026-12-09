@@ -249,8 +249,9 @@ def retained(path):
 
 
 from dataclasses import FrozenInstanceError
-from processforge_core.evidence.readiness import StageReadinessPolicy
+
 from processforge_core.composition import build_stage_readiness_policy
+from processforge_core.evidence.readiness import StageReadinessPolicy
 
 
 def policy(diagnostic=lambda item: None):

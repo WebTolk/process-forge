@@ -4,18 +4,18 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import fields
 import hashlib
 import inspect
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+import unittest
+from dataclasses import fields
+from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -333,8 +333,8 @@ class SnapshotTests(unittest.TestCase):
     def test_original_method_differential(self):
         if BASELINE is None:
             self.skipTest("No retained baseline supplied")
-        from processforge_core.documents.reader import YamlDocumentReader
         from processforge_core.common.yaml_io import _parse_simple_yaml
+        from processforge_core.documents.reader import YamlDocumentReader
 
         documents = [
             None,

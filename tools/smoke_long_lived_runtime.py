@@ -3,14 +3,11 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import http.client
-from io import StringIO
 import json
 import os
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,22 +15,25 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from threading import Barrier
 from typing import Any
 
+# Capture before raw_ingress_kernel imports Core.
+import processforge  # noqa: E402, F401
+import smoke_worker_run_shell as worker
+from pf_runtime import host
+from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
-# Capture before raw_ingress_kernel imports Core.
-import processforge  # noqa: E402, F401
-from pf_runtime import host
-from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
-import smoke_worker_run_shell as worker
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"

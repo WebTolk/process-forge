@@ -19,9 +19,9 @@ from pf_runtime.host import ingest_event
 from pf_runtime.provider_adapters import AdapterPolicy, AdapterRegistry
 from pf_runtime.session_replay import replay_session_raw_records
 from smoke_conversation_completeness import (
-    setup_basic_project,
     events,
     remove_event,
+    setup_basic_project,
     transcript,
 )
 

@@ -127,10 +127,11 @@ def retained(path):
     return ns["ProcessExecutionService"]
 
 
-from processforge_core.evidence.validation import EvidenceValidationService
-from processforge_core.composition import build_evidence_validation_service
 from dataclasses import FrozenInstanceError
 from unittest.mock import patch
+
+from processforge_core.composition import build_evidence_validation_service
+from processforge_core.evidence.validation import EvidenceValidationService
 
 
 class ValidationTests(unittest.TestCase):

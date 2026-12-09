@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import composition, garage
 from processforge_core.common import request_scope
+from processforge_core.process_catalog import summary
 from processforge_core.project import mode, reports
 from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.process_catalog import summary
 from processforge_core.work import boundary_advisory
 
 BASELINE = None
