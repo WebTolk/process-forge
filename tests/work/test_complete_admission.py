@@ -41,16 +41,20 @@ def make_work(
     manifest_path.write_text(
         yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
     )
-    cli(
-        "project-context-refresh",
-        "--project-root",
-        str(project),
-        "--workplace",
-        str(workplace),
-        "--reason",
-        "completion admission fixture",
-        "--apply",
+    # The completion variants share the already loaded CLI.
+    refresh_exit = core.main(
+        [
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--reason",
+            "completion admission fixture",
+            "--apply",
+        ]
     )
+    assert refresh_exit == 0
     service = core.process_execution_service(project, str(workplace))
     started = service.start(
         objective="Complete only the whole Work",
