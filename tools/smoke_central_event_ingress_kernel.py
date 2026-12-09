@@ -7,9 +7,9 @@ import json
 import multiprocessing
 import shutil
 import socket
+import sys
 import tempfile
 import time
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 

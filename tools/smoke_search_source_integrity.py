@@ -4,12 +4,11 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))

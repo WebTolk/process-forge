@@ -3,17 +3,17 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 import argparse
-from contextlib import redirect_stdout
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]

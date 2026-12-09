@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
-import tempfile
 import shutil
+import tempfile
 from pathlib import Path
 
 from smoke_domain_neutral_core_helpers import load_processforge
-
 
 CLASSIFIER_RELATIVE_PATH = Path(
     "packs/official/fixture-pack/project-classifiers/fixture.yaml"

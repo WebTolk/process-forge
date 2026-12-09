@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import atexit
 import shutil
+import sys
 import tempfile
 from pathlib import Path
-import sys
 from typing import Any
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
+
 from processforge_core.process_execution import project_process_selection
 
 
