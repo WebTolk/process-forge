@@ -221,27 +221,43 @@ def main():
         )
         runtime = service.RuntimeProcess(wp, core, interval=2, configuration=settings)
         assert runtime.metrics_interval == 1
-        first, second = threading.Event(), threading.Event()
+        first_cycle = threading.Event()
+        configuration_updated = threading.Event()
+        second_sample = threading.Event()
         periods = []
         publish = runtime.publish_metrics
+        observer_wait = runtime.stop_event.wait
 
         def record_sample(*args, **kwargs):
             publish(*args, **kwargs)
             periods.append(runtime.state["metrics"]["interval_seconds"])
-            (first if len(periods) == 1 else second).set()
+            if len(periods) == 2:
+                second_sample.set()
 
-        with patch.object(runtime, "publish_metrics", side_effect=record_sample):
+        def wait_between_cycles(delay: float) -> bool:
+            if len(periods) == 1:
+                # The observer has released its operation lease before waiting.
+                first_cycle.set()
+                configuration_updated.wait()
+            return observer_wait(delay)
+
+        with (
+            patch.object(runtime, "publish_metrics", side_effect=record_sample),
+            patch.object(runtime.stop_event, "wait", side_effect=wait_between_cycles),
+        ):
             observer = threading.Thread(target=runtime.metrics_loop)
             observer.start()
             try:
-                assert first.wait(5), "one-second observer failed to publish"
+                assert first_cycle.wait(5), "one-second observer failed to publish"
                 settings.update({"runtime.metrics.interval_seconds": 2})
-                assert second.wait(5), (
+                configuration_updated.set()
+                assert second_sample.wait(5), (
                     "observer failed to reload configuration on its next cycle"
                 )
                 assert periods[:2] == [1, 2], periods
             finally:
                 runtime.stop_event.set()
+                configuration_updated.set()
                 observer.join(5)
                 assert not observer.is_alive()
         settings.update({"runtime.metrics.interval_seconds": 2})
