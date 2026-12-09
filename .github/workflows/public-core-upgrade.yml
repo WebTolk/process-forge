@@ -62,6 +62,43 @@ jobs:
                           "--tools-root", str(tools), "--python", sys.executable],
                          check=True)
           environment = dict(os.environ, PF_PYTHON_QA_ROOT=str(tools))
+          if os.name == "nt":
+              import winreg
+
+              # Native Codex hooks use py -3, which discovers registered Python installations.
+              environment["PY_PYTHON3"] = sys.winver
+              environment["PYTHON_MANAGER_DEFAULT"] = sys.winver
+              hook_probe = [
+                  "py", "-3", "-B", "-c",
+                  "import os, sys, yaml; "
+                  "raise SystemExit(0 if os.path.samefile(sys.executable, sys.argv[1]) else 1)",
+                  sys.executable,
+              ]
+
+              def launcher_matches() -> bool:
+                  try:
+                      return subprocess.run(
+                          hook_probe, env=environment, capture_output=True, timeout=30
+                      ).returncode == 0
+                  except FileNotFoundError:
+                      raise SystemExit(
+                          "The Windows runner needs the native Python launcher."
+                      ) from None
+                  except subprocess.TimeoutExpired:
+                      raise SystemExit("The Windows Python launcher probe timed out.") from None
+
+              if not launcher_matches():
+                  install_path = rf"Software\Python\PythonCore\{sys.winver}\InstallPath"
+                  executable = Path(sys.executable)
+                  with winreg.CreateKey(winreg.HKEY_CURRENT_USER, install_path) as key:
+                      winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(executable.parent))
+                      winreg.SetValueEx(key, "ExecutablePath", 0, winreg.REG_SZ, str(executable))
+                  if not launcher_matches():
+                      raise SystemExit(
+                          "The Windows launcher cannot run the Python selected for source QA."
+                      )
+              print("The Windows launcher uses the Python selected for source QA.")
+
           subprocess.run([sys.executable, "-B", "bin/pf.py", "release-test",
                           "--public", "--no-clean", "--only", "source-python-qa"],
                          env=environment, check=True)
