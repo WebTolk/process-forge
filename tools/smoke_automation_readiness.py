@@ -93,7 +93,7 @@ def suite(cls, root):
     ]:
         core = SimpleNamespace(
             required_output_checks=lambda *a: [
-                SimpleNamespace(level=l, message=l) for l in levels
+                SimpleNamespace(level=level, message=level) for level in levels
             ]
         )
         r = project({"automation_bindings": [binding]}, core)

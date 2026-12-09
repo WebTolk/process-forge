@@ -265,12 +265,6 @@ class ResolveSnapshotTests(unittest.TestCase):
         )
 
     def test_constructor_factory_without_io(self):
-        fail = lambda *a, **k: self.fail("Assembly must not call Core")
-        core = SimpleNamespace(
-            project_id=fail,
-            project_context_snapshot_paths=fail,
-            load_yaml_document=fail,
-        )
         memory = MemorySnapshots()
         old = composition.build_resource_resolve_service(Path("p"), Path("w"))
         built = composition.build_resource_resolve_service(
@@ -296,14 +290,6 @@ class ResolveSnapshotTests(unittest.TestCase):
             text = "local_search_resources:\n- id: fixture.knowledge:root\n  path: aa\n  application: {marker: aa}\n"
             path.write_text(text, encoding="utf-8")
 
-            def load(*args):
-                self.fail("Default reader must not call the legacy loader or paths")
-
-            core = SimpleNamespace(
-                project_id=lambda root: "fixture",
-                project_context_snapshot_paths=load,
-                load_yaml_document=load,
-            )
             service = composition.build_resource_resolve_service(
                 Path(directory), Path("w")
             )
@@ -439,7 +425,6 @@ class ResolveSnapshotTests(unittest.TestCase):
                 "path": "fixture-root",
             },
         )
-        factory = composition.build_resource_resolve_service
         injected = FixtureSnapshots(
             core.project_context_snapshot_paths, core.load_yaml_document
         )

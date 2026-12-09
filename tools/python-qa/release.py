@@ -87,6 +87,26 @@ _PLATFORM_CASE_SKIPS = {
             "ProjectEventAdmissionTests::test_windows_exited_runtime_with_handle_retained",
             "native Windows required",
         ),
+        (
+            "tests.runtime.test_windows_batch_entrypoints."
+            "WindowsBatchLauncherTests::test_batch_launchers_fall_back_for_broken_python_cmd",
+            "native Windows required",
+        ),
+        (
+            "tests.runtime.test_windows_batch_entrypoints."
+            "WindowsBatchLauncherTests::test_batch_launchers_use_python_cmd_from_path",
+            "native Windows required",
+        ),
+        (
+            "tests.runtime.test_windows_batch_entrypoints."
+            "WindowsBatchLauncherTests::test_batch_launchers_use_python_from_path",
+            "native Windows required",
+        ),
+        (
+            "tests.runtime.test_windows_batch_entrypoints."
+            "WindowsBatchLauncherTests::test_batch_launchers_use_real_exit_code",
+            "native Windows required",
+        ),
     },
 }
 _PARAMETER_SKIPS = {

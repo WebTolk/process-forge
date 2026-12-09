@@ -4123,7 +4123,6 @@ def release_checks(root: Path) -> list[Check]:
             continue
         if path.suffix.lower() in RELEASE_TEXT_SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
-            lower = text.lower()
             release_text_group = archive_path.split("/", 1)[0]
             user_facing_text = release_text_group in {
                 "README.md",
@@ -9352,7 +9351,6 @@ def command_process_create(args: argparse.Namespace) -> int:
     answers = _process_authoring_definition_builder.normalize(
         raw_answers, fallback_id, args.title or ""
     )
-    process_id = safe_id(str(answers["process"]["id"]), "new-process")
     output = answers.get("output") if isinstance(answers.get("output"), dict) else {}
     output_root = safe_id(
         str(getattr(args, "output_root", "") or output.get("process_root") or "user"),
