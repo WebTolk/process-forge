@@ -95,6 +95,7 @@ def _main_in_operation(
             run_project_event_migration,
         )
         from processforge_core.maintenance.remediation import (
+            HistoryRecoveryError,
             StorageTargetError,
             storage_report_remediation,
         )
@@ -113,7 +114,17 @@ def _main_in_operation(
         parser.add_argument("--project-root", type=_absolute)
         parser.add_argument("--workplace-root", type=_absolute)
         parser.add_argument("--device-config", type=_absolute)
+        parser.add_argument(
+            "--verified-host-backup",
+            type=_absolute,
+            help="A separate, trusted offline copy of registry.sqlite3 for ambiguous legacy Workplace recovery.",
+        )
         parser.add_argument("--evidence-dir", type=_absolute)
+        parser.add_argument(
+            "--verified-journal-backup",
+            type=_absolute,
+            help="A separate complete offline Workplace backup with the original journal paths from before import.",
+        )
         selectors = parser.add_mutually_exclusive_group()
         selectors.add_argument(
             "--history",
@@ -150,6 +161,12 @@ def _main_in_operation(
             parser.error("--project-root or --workplace-root required")
         if args.history and getattr(args, args.history + "_root") is None:
             parser.error("--history requires the root of the selected owner")
+        if (args.verified_host_backup or args.verified_journal_backup) and not (
+            args.history == "workplace" and (args.resume or args.inspect)
+        ):
+            parser.error(
+                "verified backups require --history workplace with --inspect or --resume"
+            )
         if args.project_database and args.project_root is None:
             parser.error("--project-database requires --project-root")
         if args.project_events and (
@@ -249,7 +266,15 @@ def _main_in_operation(
                     pinned,
                 )
                 if operation == "inspect":
-                    result = migrate(owner, apply=False)
+                    result = migrate(
+                        owner,
+                        apply=False,
+                        resume=bool(
+                            args.verified_host_backup or args.verified_journal_backup
+                        ),
+                        verified_host_backup=args.verified_host_backup,
+                        verified_journal_backup=args.verified_journal_backup,
+                    )
                 else:
                     with host.service._admitted_gate(
                         host.context, owner.directory, None
@@ -258,7 +283,14 @@ def _main_in_operation(
                             raise MaintenanceError(
                                 "storage_offline_confirmation_required"
                             )
-                        result = migrate(owner, apply=True, host=host)
+                        result = migrate(
+                            owner,
+                            apply=True,
+                            host=host,
+                            resume=operation == "resume",
+                            verified_host_backup=args.verified_host_backup,
+                            verified_journal_backup=args.verified_journal_backup,
+                        )
             elif args.project_database:
                 from processforge_core.maintenance.project_database import consolidate
 
@@ -313,6 +345,8 @@ def _main_in_operation(
             )
             if isinstance(error, StorageTargetError):
                 result["selected_target"] = error.selected_target
+            if isinstance(error, HistoryRecoveryError):
+                result["error"].update(reason=error.reason, inputs=error.inputs)
         if (
             host is not None
             and (result.get("error") or {}).get("code") == "storage_resume_required"
@@ -343,7 +377,13 @@ def _main_in_operation(
                 owner_scope=owner_scope,
                 bindings=tuple(
                     name
-                    for name in ("project_root", "workplace_root", "device_config")
+                    for name in (
+                        "project_root",
+                        "workplace_root",
+                        "device_config",
+                        "verified_host_backup",
+                        "verified_journal_backup",
+                    )
                     if getattr(args, name) is not None
                 ),
                 inspect_options=("--project-events",) if args.project_events else (),
