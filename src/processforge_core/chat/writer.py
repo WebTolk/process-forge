@@ -12,6 +12,7 @@ from ..common.clock import now_utc
 from ..common.ids import opaque_identity_digest
 from ..common.paths import rel
 from ..history.store import History
+from ..project.configuration_inputs import project_operation_configuration
 from .export import ChatExportService
 from .transcripts import ChatTranscriptReader
 
@@ -46,7 +47,8 @@ class ChatTranscriptWriter:
         message_id: str | None = None,
         event_id: str | None = None,
     ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
-        history = History(project_root, "project")
+        workplace, configuration = project_operation_configuration(project_root)
+        history = History(project_root, "project", workplace, configuration)
         key = message_id or f"msg_{uuid.uuid4().hex}"
         imported = False
         with history.connection(write=True) as con:

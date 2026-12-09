@@ -90,7 +90,7 @@ def _postimage(
     ):
         raise ValueError("installed_subject_identity_required")
     if before is None:
-        return {
+        after = {
             "type": subject["type"],
             "id": subject["id"],
             "scope": subject.get("scope") or "global",
@@ -98,11 +98,17 @@ def _postimage(
             "installed_at": now_utc(),
             "install_path": install_path,
         }
-    after = copy.deepcopy(before)
-    after["version"] = candidate.get("available_version")
-    after["updated_at"] = now_utc()
-    if install_path is not None:
-        after["install_path"] = install_path
+    else:
+        after = copy.deepcopy(before)
+        after["version"] = candidate.get("available_version")
+        after["updated_at"] = now_utc()
+        if install_path is not None:
+            after["install_path"] = install_path
+    if candidate.get("managed_official_pack") is True and install_path:
+        after["manifest"] = (Path(install_path) / "package.yaml").as_posix()
+        after["official_pack_sha256"] = str(
+            candidate.get("sha256") or candidate.get("artifact_sha256")
+        ).lower()
     return after
 
 

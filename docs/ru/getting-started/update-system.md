@@ -32,6 +32,36 @@ python bin/pf.py update rollback --workplace <workplace> --candidate <candidate-
 контрольные суммы sha256 и проверка источника релиза и миграционных указаний.
 См. [требования](../requirements.md).
 
+## Установите опциональный официальный пакет процессов
+
+Включите доверенный источник релизов в `registries/update-sources.yaml` рабочего
+места. Ограничьте его точным типом и ID пакета, например
+`subjects: [{type: process_package, ids: [processforge.official.joomla-content-management]}]`.
+В `package.yaml` внешнего пакета указываются те же `type` и `id`. Для первой
+установки явно выберите этот ID.
+
+```bash
+python bin/pf.py update candidates refresh --workplace <workplace> --install-pack processforge.official.joomla-content-management
+python bin/pf.py update candidates list --workplace <workplace>
+python bin/pf.py update stage --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update verify --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --confirm
+python bin/pf.py pack-activate --workplace <workplace> --id processforge.official.joomla-content-management --apply
+```
+
+PF проверяет архив и публикует его в `packs/official/joomla-content-management/`
+текущего Core. Реестр установок хранит версию и путь к манифесту. Активация
+действует в выбранном Workplace. Последующие проверки используют источник
+установленного пакета. Откат восстанавливает прежние файлы и запись в реестре.
+При обновлении Core PF сохраняет файлы пакета и останавливает установку при
+конфликте с путём, которым владеет архив Core. Существующий Work сохраняет
+закреплённое определение процесса.
+
+Если в Workplace уже есть копия под `packages/`, явный выбор позволяет
+установить тот же релиз в официальный каталог. Откат восстанавливает прежнюю
+регистрацию. Для обновлений используется ID пакета. Для Work используется
+ID процесса.
+
 ## Обновите установленное ядро
 
 Для подготовленного кандидата `processforge_core` команда `update verify`

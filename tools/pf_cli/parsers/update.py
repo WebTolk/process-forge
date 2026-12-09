@@ -173,6 +173,10 @@ class UpdateCommandParser:
             "--channel", default="stable", help="Update channel."
         )
         update_candidates_refresh.add_argument(
+            "--install-pack",
+            help="Select an exact official process pack from an enabled bootstrap source.",
+        )
+        update_candidates_refresh.add_argument(
             "--core-root",
             help="Read the installed Core version from this installation.",
         )

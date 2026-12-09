@@ -19946,7 +19946,8 @@ def build_installed_update_sites(
         records = []
     for record in records:
         installed_version = record["version"]
-        if not _update_site_policy.core_subject(record):
+        managed_pack = record.get("managed_official_pack") is True
+        if not (_update_site_policy.core_subject(record) or managed_pack):
             installed_version = installed_versions.get(
                 (record["type"], record["id"]), installed_version
             )
@@ -19968,18 +19969,19 @@ def build_installed_update_sites(
                             )
                         )
                     seen.add(source_id)
-                    sites.append(
-                        _update_site_policy.record(
-                            workplace_root,
-                            record["type"],
-                            record["id"],
-                            record["scope"],
-                            installed_version,
-                            record["manifest_path"],
-                            site,
-                            overrides,
-                        )
+                    site_record = _update_site_policy.record(
+                        workplace_root,
+                        record["type"],
+                        record["id"],
+                        record["scope"],
+                        installed_version,
+                        record["manifest_path"],
+                        site,
+                        overrides,
                     )
+                    if managed_pack:
+                        site_record["managed_official_pack"] = True
+                    sites.append(site_record)
         elif update_sites is not None:
             checks.append(
                 check(
@@ -20253,17 +20255,64 @@ def command_project_upgrade_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def _official_install_site(workplace_root: Path, pack_id: str) -> dict[str, Any]:
+    from pf_native_control import installed_official_pack_receipt
+
+    from processforge_core.maintenance.official_packs import (
+        bootstrap_pack_source,
+        official_pack_target,
+    )
+
+    target = official_pack_target(ROOT, pack_id)
+    registry_path = _update_document_reader.source_registry(workplace_root)
+    registry = _update_document_reader.yaml(registry_path)
+    checks = _update_source_contract_policy.validate_registry(registry, registry_path)
+    if any(item.level == "FAIL" for item in checks):
+        raise ValueError("official_pack_bootstrap_registry_invalid")
+    source = bootstrap_pack_source(registry, pack_id)
+    installed = installed_official_pack_receipt(ROOT, target.name)
+    site = _update_site_policy.record(
+        workplace_root,
+        "process_package",
+        pack_id,
+        "global",
+        installed[1]["version"] if installed else "",
+        registry_path,
+        source,
+        _update_registry_reader.overrides(workplace_root),
+    )
+    site["managed_official_pack"] = True
+    return site
+
+
 def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     channel = args.channel
     selected_core = getattr(args, "core_root", None)
     target = Path(selected_core).expanduser() if selected_core else None
-    derived, checks = build_installed_update_sites(workplace_root, core_root=target)
+    pack_id = getattr(args, "install_pack", None)
+    if pack_id is not None:
+        if target is not None and target.resolve() != ROOT.resolve():
+            print(
+                "FAIL: select the running Core for an official process pack installation"
+            )
+            return 1
+        try:
+            sites = [_official_install_site(workplace_root, pack_id)]
+        except (ValueError, OSError) as error:
+            print(f"FAIL: official process pack: {error}")
+            return 1
+        if not sites[0]["enabled"]:
+            print("FAIL: official process pack bootstrap source is disabled")
+            return 1
+        derived, checks = {"sites": sites}, []
+    else:
+        derived, checks = build_installed_update_sites(workplace_root, core_root=target)
     failures = [item for item in checks if item.level == "FAIL"]
     if failures:
         print_checks(checks)
         return 1
-    if not args.dry_run:
+    if not args.dry_run and pack_id is None:
         target_sites = _update_document_reader.derived_sites_path(workplace_root)
         target_sites.parent.mkdir(parents=True, exist_ok=True)
         target_sites.write_text(
@@ -20304,9 +20353,10 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         installed_subject = installed.get(
             (str(subject.get("type")), str(subject.get("id"))), {}
         )
-        installed_version = str(
-            subject.get("installed_version") or installed_subject.get("version") or ""
-        )
+        managed_pack = site.get("managed_official_pack") is True
+        installed_version = str(subject.get("installed_version") or "")
+        if not managed_pack and not installed_version:
+            installed_version = str(installed_subject.get("version") or "")
         source_policy = _update_site_policy.policy(source, installed_subject)
         pinned = source_policy.get("pin_version")
         selected, compare_warnings, conflict_reason = (
@@ -20326,6 +20376,17 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         if not selected:
             continue
         release_subject = selected.get("subject") or subject
+        if managed_pack and (
+            release_subject.get("id") != subject["id"]
+            or release_subject.get("type") != "process_package"
+        ):
+            conflicts.append(
+                {
+                    "site_id": site.get("site_id"),
+                    "reason": "official process pack subject mismatch",
+                }
+            )
+            continue
         if _update_site_policy.core_subject(
             release_subject
         ) != _update_site_policy.core_subject(subject):
@@ -20339,6 +20400,18 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         trust = source.get("trust")
         if not isinstance(trust, dict):
             trust = {}
+        if managed_pack and (
+            trust.get("require_signature_for_install")
+            or trust.get("signature_required")
+            or trust.get("allow_unsigned") is False
+        ):
+            conflicts.append(
+                {
+                    "site_id": site.get("site_id"),
+                    "reason": "official process pack signature verification unavailable",
+                }
+            )
+            continue
         require_sha = bool(
             trust.get(
                 "require_sha256",
@@ -20350,7 +20423,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         )
         sha256 = str(selected.get("sha256") or "")
         installable = bool(selected.get("download_url")) and (
-            not require_sha or bool(sha256)
+            bool(sha256) or not (require_sha or managed_pack)
         )
         status = "available" if installable else "missing_required_hash"
         candidate = {
@@ -20382,6 +20455,9 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             "post_update_doctor": selected.get("post_update_doctor")
             or source_policy.get("post_update_doctor", []),
         }
+        if managed_pack:
+            candidate["managed_official_pack"] = True
+            candidate["managed_pack_core"] = str((target or ROOT).resolve())
         candidates.append(candidate)
     cache = {
         "schema_version": 1,
@@ -20915,15 +20991,24 @@ def _verify_staged_update(
             return 1
         artifact_info["sha256"] = actual_sha
         try:
-            manifest = (
-                artifact_manifest_from_zip(artifact_path)
-                if artifact_path.suffix.lower() == ".zip"
-                else {}
-            )
+            if candidate.get("managed_official_pack") is True:
+                from processforge_core.maintenance.official_packs import (
+                    prepare_official_pack,
+                )
+
+                _managed_official_pack_target(candidate)
+                prepare_official_pack(artifact_path, ROOT, candidate)
+                manifest = subject
+            else:
+                manifest = (
+                    artifact_manifest_from_zip(artifact_path)
+                    if artifact_path.suffix.lower() == ".zip"
+                    else {}
+                )
         except (ValueError, zipfile.BadZipFile) as error:
             print(f"FAIL: {error}")
             return 1
-        if manifest:
+        if manifest and candidate.get("managed_official_pack") is not True:
             if str(manifest.get("id") or "") != str(subject.get("id") or ""):
                 print("FAIL: artifact subject id mismatch")
                 return 1
@@ -21037,6 +21122,28 @@ def mark_impacted_project_contexts_after_update(
     return marked
 
 
+def _official_pack_writer() -> Any:
+    return registry_file_lock(
+        ROOT / "runtime/update/official-process-packs.json", stale_after_seconds=0
+    )
+
+
+def _managed_official_pack_target(candidate: dict[str, Any]) -> Path:
+    from pf_native_control import installed_official_pack_receipt
+
+    from processforge_core.maintenance.official_packs import official_pack_target
+
+    if candidate.get("managed_pack_core") != str(ROOT.resolve()):
+        raise ValueError("official_pack_candidate_core_mismatch")
+    target = official_pack_target(ROOT, candidate["subject"]["id"])
+    installed = installed_official_pack_receipt(ROOT, target.name)
+    if (installed[1]["version"] if installed else None) != candidate.get(
+        "installed_version"
+    ):
+        raise ValueError("official_pack_candidate_version_changed")
+    return target
+
+
 def command_update_apply(args: argparse.Namespace) -> int:
     if not args.confirm:
         print("FAIL: update apply requires --confirm")
@@ -21044,13 +21151,21 @@ def command_update_apply(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     try:
         if args.dry_run:
-            result = _command_update_apply_locked(args, workplace_root)
+            candidate = _update_candidate_reader.find(workplace_root, args.candidate)
+            result = _command_update_apply_locked(args, workplace_root, candidate)
         else:
             with registry_file_lock(
                 _update_document_reader.installed_registry(workplace_root),
                 stale_after_seconds=0,
             ):
-                result = _command_update_apply_locked(args, workplace_root)
+                candidate = _update_candidate_reader.find(
+                    workplace_root, args.candidate
+                )
+                managed = candidate and candidate.get("managed_official_pack") is True
+                with _official_pack_writer() if managed else contextlib.nullcontext():
+                    result = _command_update_apply_locked(
+                        args, workplace_root, candidate
+                    )
         if callable(result):
             if hasattr(args, "_deferred_core_update"):
                 args._deferred_core_update = result
@@ -21071,12 +21186,11 @@ def command_update_apply(args: argparse.Namespace) -> int:
 
 
 def _command_update_apply_locked(
-    args: argparse.Namespace, workplace_root: Path
+    args: argparse.Namespace, workplace_root: Path, candidate: dict[str, Any] | None
 ) -> int | Callable[[], int]:
     from processforge_core.maintenance.package_activation import PackageActivation
     from processforge_core.maintenance.package_rollback import package_file_mode
 
-    candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     record = _update_document_reader.staged_record(workplace_root, args.candidate)
     if not candidate or not record:
         print(f"FAIL: staged candidate not found: {args.candidate}")
@@ -21087,8 +21201,11 @@ def _command_update_apply_locked(
     core_candidate = _update_site_policy.core_subject(
         subject
     ) or _update_site_policy.core_candidate_site(candidate)
+    managed_pack = candidate.get("managed_official_pack") is True
     if not core_candidate:
-        activation = PackageActivation(workplace_root, args.candidate)
+        activation = PackageActivation(
+            workplace_root, args.candidate, core_root=ROOT if managed_pack else None
+        )
         if not args.dry_run:
             activation.admit(rollback=False)
         verify_status = _verify_staged_update(
@@ -21147,8 +21264,12 @@ def _command_update_apply_locked(
         return 1
     backup_dir = _update_document_reader.backup_dir(workplace_root, args.candidate)
     apply_path = _update_document_reader.applied_path(workplace_root, args.candidate)
-    file_mode = package_file_mode(subject, policy)
-    if file_mode:
+    file_mode = not managed_pack and package_file_mode(subject, policy)
+    extract = safe_extract_zip
+    if managed_pack:
+        install_path = _managed_official_pack_target(candidate)
+        extract = partial(_stage_official_pack, candidate)
+    elif file_mode:
         paths = (
             policy.get("executable_paths")
             if isinstance(policy.get("executable_paths"), list)
@@ -21162,8 +21283,13 @@ def _command_update_apply_locked(
         )
     else:
         install_path = _update_registry_reader.install_path(workplace_root, candidate)
+    if not managed_pack and install_path.resolve().is_relative_to(
+        ROOT / "packs/official"
+    ):
+        raise ValueError("official_pack_install_requires_managed_candidate")
     if args.dry_run:
-        print(f"DRY_RUN: would apply {args.candidate}")
+        preview = f" to {rel(install_path, workplace_root)}" if managed_pack else ""
+        print(f"DRY_RUN: would apply {args.candidate}{preview}")
         return 0
     scratch, metadata = activation.prepare_update(
         install_path,
@@ -21172,7 +21298,7 @@ def _command_update_apply_locked(
         _update_document_reader.installed_registry(workplace_root),
         rel(install_path, workplace_root),
         file_mode=file_mode,
-        extract=safe_extract_zip,
+        extract=extract,
         verified_sha256=str(
             candidate.get("sha256")
             or candidate.get("artifact_sha256")
@@ -21218,6 +21344,14 @@ def _command_update_apply_locked(
     return 0
 
 
+def _stage_official_pack(
+    candidate: dict[str, Any], artifact: Path, destination: Path
+) -> None:
+    from processforge_core.maintenance.official_packs import prepare_official_pack
+
+    prepare_official_pack(artifact, ROOT, candidate, destination)
+
+
 def command_update_rollback(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     try:
@@ -21247,6 +21381,51 @@ def _command_update_rollback_locked(
     rollback = PackageRollback.load(
         _update_document_reader, workplace_root, args.candidate
     )
+    if not rollback.metadata.data["after"].get("official_pack_sha256"):
+        return _publish_package_rollback(args, workplace_root, rollback, activation)
+    with _official_pack_writer():
+        activation = PackageActivation(workplace_root, args.candidate, core_root=ROOT)
+        activation.admit(rollback=True)
+        rollback = _check_official_pack_rollback(rollback, activation)
+        return _publish_package_rollback(args, workplace_root, rollback, activation)
+
+
+def _check_official_pack_rollback(rollback: Any, activation: Any) -> Any:
+    from dataclasses import replace
+
+    from pf_native_control import installed_official_pack_receipt
+
+    from processforge_core.maintenance.official_packs import official_pack_target
+    from processforge_core.maintenance.package_publication import publication_state
+
+    metadata = rollback.metadata.data
+    target = official_pack_target(ROOT, metadata["subject"]["id"])
+    if target != rollback.destination:
+        raise ValueError("official_pack_rollback_target_changed")
+    if metadata["phase"] == "rolled_back" or rollback.preparation_only:
+        return rollback
+    _, pending = publication_state(ROOT)
+    if pending == activation.core_candidate:
+        return rollback
+    if (
+        metadata["phase"] == "backup_ready"
+        and rollback.metadata.original_is_installed()
+    ):
+        # Core was never fenced. Cancel the prepared install without touching
+        # a live generation another Workplace may have published meanwhile.
+        return replace(rollback, preparation_only=True)
+    installed = installed_official_pack_receipt(ROOT, target.name)
+    if (
+        installed is None
+        or installed[1]["archive_sha256"] != metadata["after"]["official_pack_sha256"]
+    ):
+        raise ValueError("official_pack_rollback_generation_changed")
+    return rollback
+
+
+def _publish_package_rollback(
+    args: argparse.Namespace, workplace_root: Path, rollback: Any, activation: Any
+) -> int:
     rollback.restore(activation)
     restore_path = rollback.destination
     record = {
