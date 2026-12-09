@@ -291,11 +291,11 @@ def main():
                     "registered_projects",
                     return_value=([], metrics.registrations({}), True),
                 ),
-                patch.object(runtime, "publish_metrics") as publish,
+                patch.object(runtime, "publish_metrics") as publish_mock,
                 patch.object(runtime, "save"),
             ):
                 runtime.metrics_loop()
-                assert publish.call_count == 1
+                assert publish_mock.call_count == 1
             assert runtime.stop_event.delay == (
                 period - elapsed if elapsed < period else period
             )

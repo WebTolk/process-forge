@@ -2,15 +2,19 @@
 """Resource resolve snapshot injection and retained-service compatibility."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import fields
+import copy
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, chdir
+from dataclasses import fields
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,13 +27,6 @@ from processforge_core.common import request_scope
 
 BASELINE = None
 SCRATCH = None
-import copy
-from contextlib import ExitStack, chdir
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
-
-from processforge_core import garage
 
 RESOURCE_ID = "fixture.knowledge:root"
 DEFAULT_DOCUMENT = {

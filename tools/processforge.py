@@ -14,7 +14,6 @@ import io
 import json
 import math
 import os
-import platform
 import re
 import shutil
 import signal
@@ -5616,10 +5615,6 @@ def public_snapshot_path_checks(project_root: Path) -> list[Check]:
     return checks
 
 
-def sha256_file(path: Path) -> str:
-    return _file_digests.sha256_file(path)
-
-
 def resolve_flow_reference(project_root: Path, value: str) -> Path:
     return _ProjectMetadataReader(project_root).resolve_reference(value)
 
@@ -7850,14 +7845,6 @@ ACTIVE_ASSIGNMENT_STATUSES = {
     "review",
     "ready_for_review",
 }
-
-
-def as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return value
-    return [value]
 
 
 def normalize_context_artifacts(value: Any) -> list[dict[str, Any]]:
