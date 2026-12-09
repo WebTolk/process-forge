@@ -48,6 +48,7 @@ def sealed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         "processes/user/pinned.yaml": b"id: captured-private\n",
     }
     image._active = False
+    image._source_checkout = False
     # Restore every process-global hook installed by activate at fixture exit.
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
@@ -440,6 +441,7 @@ def test_live_private_catalog_coexists_with_captured_core_and_release_policy(
         }
         image.files['processes/core/core.yaml'] = b'id: captured-core\\n'
         image._active = False
+        image._source_checkout = False
         image.activate()
         from processforge_core.process_catalog.models import ProcessCatalogContext
         from processforge_core.process_catalog.service import process_catalog_entries, resolve_process_definition

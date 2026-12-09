@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import logging
 import re
+import sys
+from collections.abc import Mapping
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 from processforge_core.common import rel, safe_id, yaml_error
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
 
-from ..maintenance.package_publication import package_read
+from ..maintenance.package_publication import PackageUnavailable, package_read
 from .models import ProcessCatalogContext, ProcessDefinitionRef
 
 _documents = YamlDocumentReader(fallback=_parse_simple_yaml)
@@ -91,12 +95,25 @@ def official_pack_manifest_records(
 ) -> list[tuple[Path, dict[str, Any]]]:
     """One owner for the existing ordered official-pack manifest traversal."""
     distribution_root = distribution_root.resolve()
-    load = documents.load if documents is not None else load_yaml_document
+    reader = documents if documents is not None else _documents
+    # Native entry provides the admitted image. The catalog also runs from
+    # an isolated copy of src/ without the entry module or tools directory.
+    native = sys.modules.get("pf_native_control")
+    owned = native.captured_core_files(distribution_root) if native else None
+    packs = distribution_root / "packs" / "official"
+    paths = set(packs.glob("*/package.yaml"))
+    if native is not None:
+        paths.update(
+            receipt.with_name("package.yaml")
+            for receipt in packs.glob(f"*/{native.OFFICIAL_PACK_RECEIPT}")
+        )
     records: list[tuple[Path, dict[str, Any]]] = []
-    for path in sorted(
-        (distribution_root / "packs" / "official").glob("*/package.yaml")
-    ):
-        data = load(path)
+    for path in sorted(paths):
+        try:
+            data = _official_manifest(distribution_root, path, reader, native, owned)
+        except (OSError, ValueError, PackageUnavailable) as error:
+            _report_unavailable_pack(path.parent, error)
+            continue
         if (
             isinstance(data, dict)
             and not yaml_error(data)
@@ -106,6 +123,48 @@ def official_pack_manifest_records(
         ):
             records.append((path, data))
     return records
+
+
+def _report_unavailable_pack(path: Path, error: Exception) -> None:
+    reason = (
+        str(error)
+        if isinstance(error, (ValueError, PackageUnavailable))
+        else type(error).__name__
+    )
+    logging.getLogger(__name__).warning(
+        "Official pack %s unavailable: %s", path.name, reason
+    )
+
+
+def _installed_yaml(
+    native: ModuleType, root: Path, path: Path, reader: YamlDocumentReader
+) -> dict[str, Any]:
+    raw = native.read_installed_official_pack(root, path.relative_to(root).as_posix())
+    return reader.load_text(raw.decode("utf-8"))
+
+
+def _official_manifest(
+    root: Path,
+    path: Path,
+    reader: YamlDocumentReader,
+    native: ModuleType | None,
+    owned: Mapping[str, bytes] | None,
+) -> dict[str, Any]:
+    if native is None or (
+        owned is not None and path.relative_to(root).as_posix() in owned
+    ):
+        return reader.load(path)
+    with package_read(root):
+        installed = native.installed_official_pack_receipt(root, path.parent.name)
+        if installed is None:
+            if owned is not None:
+                raise ValueError("official_pack_unregistered")
+            return reader.load(path)
+        _, receipt = installed
+        data = _installed_yaml(native, root, path, reader)
+        if any(data.get(key) != receipt[key] for key in ("id", "version")):
+            raise ValueError("official_pack_manifest_receipt_mismatch")
+        return data
 
 
 def _official_pack_manifest_records(
@@ -132,8 +191,14 @@ def _official_process_definition_refs(
         declared = {
             str(item) for item in _as_list(provided.get("processes")) if str(item)
         }
-        for path in sorted(process_root.glob("*.yaml")):
-            data = load_yaml_document(path)
+        try:
+            definitions = _official_process_documents(
+                context.distribution_root, manifest_path, manifest, process_root
+            )
+        except (OSError, ValueError, PackageUnavailable) as error:
+            _report_unavailable_pack(manifest_path.parent, error)
+            continue
+        for path, data in definitions:
             if yaml_error(data) or not isinstance(data, dict):
                 continue
             process_id = str(data.get("id") or path.stem)
@@ -155,6 +220,44 @@ def _official_process_definition_refs(
                 )
             )
     return entries
+
+
+def _official_process_documents(
+    root: Path, manifest_path: Path, manifest: dict[str, Any], process_root: Path
+) -> list[tuple[Path, dict[str, Any]]]:
+    root = root.resolve()
+    native = sys.modules.get("pf_native_control")
+    owned = native.captured_core_files(root) if native else None
+    if native is None or (
+        owned is not None and manifest_path.relative_to(root).as_posix() in owned
+    ):
+        return [
+            (path, load_yaml_document(path))
+            for path in sorted(process_root.glob("*.yaml"))
+            if owned is None or path.relative_to(root).as_posix() in owned
+        ]
+    with package_read(root):
+        installed = native.installed_official_pack_receipt(
+            root, manifest_path.parent.name
+        )
+        if installed is None:
+            if owned is not None:
+                raise ValueError("official_pack_unregistered")
+            return [
+                (path, load_yaml_document(path))
+                for path in sorted(process_root.glob("*.yaml"))
+            ]
+        if _installed_yaml(native, root, manifest_path, _documents) != manifest:
+            raise PackageUnavailable()
+        _, receipt = installed
+        paths = sorted(
+            manifest_path.parent / name
+            for name in receipt["files"]
+            if Path(name).parent.as_posix() == "processes" and name.endswith(".yaml")
+        )
+        return [
+            (path, _installed_yaml(native, root, path, _documents)) for path in paths
+        ]
 
 
 def official_process_definition_refs(

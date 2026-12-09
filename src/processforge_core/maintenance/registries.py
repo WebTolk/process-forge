@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
 from ..common.ids import safe_id
+from ..process_catalog.service import official_pack_manifest_records
 from ..resources.project_packages import ProjectPackageCatalogReader
 from ..resources.snapshot import WorkspacePathReferenceReader
 from .documents import UpdateDocumentReader
@@ -189,6 +191,35 @@ class UpdateRegistryReader:
                         "data": data,
                     }
                 )
+
+        distribution_root = (core_root or self.distribution_root).resolve()
+        native = sys.modules.get("pf_native_control")
+        managed_packs = {}
+        if native is not None:
+            owned = native.captured_core_files(distribution_root) or {}
+            managed_packs = {
+                data["id"]: (path, data)
+                for path, data in official_pack_manifest_records(distribution_root)
+                if (path.parent / native.OFFICIAL_PACK_RECEIPT).is_file()
+                and path.relative_to(distribution_root).as_posix() not in owned
+            }
+        records = [
+            record
+            for record in records
+            if record["type"] != "process_package" or record["id"] not in managed_packs
+        ]
+        for pack_id, (path, data) in managed_packs.items():
+            records.append(
+                {
+                    "type": "process_package",
+                    "id": pack_id,
+                    "scope": "global",
+                    "version": data["version"],
+                    "manifest_path": path,
+                    "data": data,
+                    "managed_official_pack": True,
+                }
+            )
 
         process_root = self._references(workplace_root).path_resolution_to_path(self._references(workplace_root).workplace_path_resolution(workplace_root, "${PF_WORKPLACE}/processes"))
         for path in self.documents.manifest_candidates(process_root, ["*.yaml", "*.yml"]):

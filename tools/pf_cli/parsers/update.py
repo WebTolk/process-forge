@@ -102,6 +102,10 @@ class UpdateCommandParser:
         update_candidates_refresh = update_candidates_sub.add_parser("refresh", help="Fetch update manifests and refresh candidates.")
         update_candidates_refresh.add_argument("--workplace", required=True, help="Workplace root path or workplace.yaml.")
         update_candidates_refresh.add_argument("--channel", default="stable", help="Update channel.")
+        update_candidates_refresh.add_argument(
+            "--install-pack",
+            help="Select an exact official process pack from an enabled bootstrap source.",
+        )
         update_candidates_refresh.add_argument("--core-root", help="Read the installed Core version from this installation.")
         update_candidates_refresh.add_argument("--dry-run", action="store_true", help="Print candidates without writing runtime state.")
         update_candidates_refresh.set_defaults(func=self._update_candidates_refresh)

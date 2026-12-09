@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Install an explicitly selected official process pack in the Core catalog,
+  activate it per Workplace and manage its updates through the native updater.
+
 ## 1.3.1 - 2026-11-25
 
 See the [release notes](docs/releases/1.3.1.md) and

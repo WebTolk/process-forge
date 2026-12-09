@@ -107,40 +107,65 @@ def recovery_actions(workplace: Path) -> Iterator[tuple[str, str]]:
 class PackageActivation:
     """One recoverable switch. Its caller serializes apply and rollback."""
 
-    def __init__(self, workplace: Path, candidate: str) -> None:
+    def __init__(
+        self, workplace: Path, candidate: str, *, core_root: Path | None = None
+    ) -> None:
         if not candidate or safe_id(candidate) != candidate:
             raise ValueError("package_rollback_candidate_id_invalid")
         self.workplace = workplace
         self.candidate = candidate
+        self.core_root = core_root
+        self.core_candidate = hashlib.sha256(
+            f"{workplace.as_posix()}\n{candidate}".encode("utf-8")
+        ).hexdigest()
         runtime = (workplace / "runtime/update").resolve()
         self.work = _owned(runtime / "preparing" / candidate)
         self.backup = _owned(runtime / "backups" / candidate)
 
     def admit(self, *, rollback: bool) -> None:
-        _, pending = publication_state(self.workplace)
-        if pending and not (rollback and pending == self.candidate):
-            raise ValueError(
-                f"package backup requires rollback before reapply: {pending}"
-            )
+        for root, candidate in self._publications():
+            _, pending = publication_state(root)
+            if pending and not (rollback and pending == candidate):
+                raise ValueError(
+                    f"package backup requires rollback before reapply: {pending}"
+                )
         # A previous, already rolled-back history is parked only while installing
         # its fully built replacement. No active payload changes in this window.
         retired = _owned(self.work / "retired-backup")
         if not self.backup.exists() and retired.is_dir():
             retired.rename(self.backup)
 
+    def _publications(self) -> Iterator[tuple[Path, str]]:
+        yield self.workplace, self.candidate
+        if self.core_root is not None and self.core_root != self.workplace:
+            yield self.core_root, self.core_candidate
+
     def _record(self, pending: str) -> None:
-        path = publication_path(self.workplace)
-        state = {
-            "schema_version": 1,
-            "generation": uuid.uuid4().hex,
-            "pending": pending,
-        }
-        with atomic_staging(path) as staging:
-            with staging.open("w", encoding="utf-8") as stream:
-                json.dump(state, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(staging, path)
+        switching = pending == self.candidate
+        publications = list(self._publications())
+        # Fence the shared Core first and release it last. A crash between
+        # writes cannot leave a switch available to another Workplace writer.
+        if switching:
+            publications.reverse()
+        for root, candidate in publications:
+            path = publication_path(root)
+            remaining = pending if root == self.workplace else ""
+            state = {
+                "schema_version": 1,
+                "generation": uuid.uuid4().hex,
+                "pending": candidate if switching else remaining,
+            }
+            with atomic_staging(path) as staging:
+                with staging.open("w", encoding="utf-8") as stream:
+                    json.dump(state, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(staging, path)
+
+    def _scratch_parent(self, destination: Path) -> Path:
+        if self.core_root is None:
+            return destination.parent
+        return _owned(self.core_root / "runtime/update/official-pack-staging")
 
     def _scratch(self, destination: Path) -> Path | None:
         owner = _owned(self.work / "workspace.yaml")
@@ -154,7 +179,7 @@ class PackageActivation:
             or not re.fullmatch("[0-9a-f]{32}", token)
         ):
             raise ValueError("package_workspace_identity_changed")
-        scratch = _owned(destination.parent / (".pf-package-" + token))
+        scratch = _owned(self._scratch_parent(destination) / (".pf-package-" + token))
         if scratch.exists():
             identity = scratch.stat()
             if (identity.st_dev, identity.st_ino) != (
@@ -180,7 +205,11 @@ class PackageActivation:
         self.work.mkdir(mode=0o700, parents=True)
         destination.parent.mkdir(parents=True, exist_ok=True)
         token = uuid.uuid4().hex
-        scratch = destination.parent / (".pf-package-" + token)
+        scratch_parent = self._scratch_parent(destination)
+        scratch_parent.mkdir(parents=True, exist_ok=True)
+        if scratch_parent.stat().st_dev != destination.parent.stat().st_dev:
+            raise ValueError("package_workspace_volume_mismatch")
+        scratch = scratch_parent / (".pf-package-" + token)
         if scratch.exists() or scratch.is_symlink():
             raise ValueError("package_workspace_collision")
         scratch.mkdir()

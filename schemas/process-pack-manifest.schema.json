@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://processforge.local/schemas/process-pack-manifest.schema.json",
-  "title": "Official Bundled Process Pack Manifest",
+  "title": "Official Process Pack Manifest",
   "type": "object",
   "required": [
     "schema_version",
@@ -26,6 +26,9 @@
     "kind": {
       "const": "processforge.pack"
     },
+    "type": {
+      "const": "process_package"
+    },
     "id": {
       "$ref": "#/$defs/dottedId"
     },
@@ -44,7 +47,7 @@
       "const": "official"
     },
     "tier": {
-      "const": "bundled"
+      "enum": ["bundled", "optional"]
     },
     "status": {
       "enum": [
@@ -58,7 +61,7 @@
       "type": "boolean"
     },
     "bundled_with_distribution": {
-      "const": true
+      "type": "boolean"
     },
     "core_runtime_dependency": {
       "const": false
@@ -154,6 +157,16 @@
       "additionalProperties": true
     }
   },
+  "allOf": [
+    {
+      "if": {"properties": {"tier": {"const": "bundled"}}},
+      "then": {"properties": {"bundled_with_distribution": {"const": true}}},
+      "else": {
+        "required": ["type"],
+        "properties": {"bundled_with_distribution": {"const": false}}
+      }
+    }
+  ],
   "$defs": {
     "simpleId": {
       "type": "string",
