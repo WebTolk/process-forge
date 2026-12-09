@@ -879,6 +879,12 @@ class NativeImage:
                 submodule_search_locations=locations,
             )
 
+        shipped_packs = {
+            tuple(relative.split("/")[:3])
+            for relative in image.files
+            if relative.startswith("packs/official/")
+        }
+
         def captured_open(
             file: Any,
             mode: str = "r",
@@ -944,6 +950,12 @@ class NativeImage:
                 and Path(relative).suffix.lower() in {".yaml", ".yml"}
             ):
                 raw = io.BytesIO(_private_process_bytes(image.root, relative))
+            elif (
+                relative not in image.files
+                and report_parts[:2] == ["packs", "official"]
+                and tuple(report_parts[:3]) not in shipped_packs
+            ):
+                raw = io.BytesIO(read_installed_official_pack(image.root, relative))
             else:
                 raw = io.BytesIO(image.read(relative))
             raw.name = str(image.root / relative)
@@ -1481,6 +1493,60 @@ def _read_regular(root: Path, relative: str, limit: int) -> bytes:
     return raw
 
 
+OFFICIAL_PACK_RECEIPT = ".processforge-install.json"
+
+
+def installed_official_pack_receipt(
+    root: Path, directory: str
+) -> tuple[bytes, dict[str, Any]] | None:
+    """Read installer metadata without promoting package files to Core code."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", directory, flags=re.ASCII):
+        return None
+    relative = f"packs/official/{directory}/{OFFICIAL_PACK_RECEIPT}"
+    try:
+        raw = _read_regular(root, relative, MAX_MANIFEST)
+    except FileNotFoundError:
+        return None
+    try:
+        receipt = json.loads(raw, object_pairs_hook=_pairs)
+    except (ValueError, RecursionError) as error:
+        raise Refusal("official_pack_receipt_invalid") from error
+    if (
+        not isinstance(receipt, dict)
+        or receipt.get("schema_version") != 1
+        or receipt.get("id") != f"processforge.official.{directory}"
+        or not isinstance(receipt.get("version"), str)
+        or not re.fullmatch(r"[0-9a-f]{64}", str(receipt.get("archive_sha256", "")))
+        or not isinstance(receipt.get("files"), dict)
+        or "package.yaml" not in receipt["files"]
+    ):
+        raise Refusal("official_pack_receipt_invalid")
+    return raw, receipt
+
+
+def read_installed_official_pack(root: Path, relative: str) -> bytes:
+    parts = safe_path(relative).split("/")
+    if len(parts) < 4 or parts[:2] != ["packs", "official"]:
+        raise NativeControlError()
+    installed = installed_official_pack_receipt(root, parts[2])
+    if installed is None:
+        raise NativeControlError()
+    raw, receipt = installed
+    member = "/".join(parts[3:])
+    if member == OFFICIAL_PACK_RECEIPT:
+        return raw
+    expected = receipt["files"].get(member)
+    if not isinstance(expected, dict):
+        raise Refusal("official_pack_file_unregistered")
+    size = expected.get("size")
+    if type(size) is not int or not 0 <= size <= MAX_FILE:
+        raise Refusal("official_pack_file_size_invalid")
+    content = _read_regular(root, relative, size)
+    if len(content) != size or digest(content) != expected.get("sha256"):
+        raise Refusal("official_pack_file_drift")
+    return content
+
+
 @dataclass(frozen=True)
 class Publication:
     """Accepted immutable image inputs; full manifest digest is only metadata."""
@@ -1854,6 +1920,13 @@ def operation_lease(*, deadline: float | None = None) -> AbstractContextManager[
 def current_entry() -> NativeEntry | None:
     """Return the already accepted native entry without discovery or I/O."""
     return _ENTRY
+
+
+def captured_core_files(root: Path) -> Mapping[str, bytes] | None:
+    """Return file ownership for the Core accepted by this interpreter."""
+    entry = current_entry()
+    image = entry.image if entry is not None else None
+    return image.files if image is not None and image.root == root else None
 
 
 def _log_owned_execution_refusal(reason: str, **facts: Any) -> None:

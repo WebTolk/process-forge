@@ -24,6 +24,11 @@ class YamlDocumentReader:
         if not path.is_file():
             return {}
         text = path.read_text(encoding="utf-8", errors="replace")
+        return self.load_text(text, fields)
+
+    def load_text(
+        self, text: str, fields: tuple[str, ...] | None = None
+    ) -> dict[str, Any]:
         try:
             data = safe_load(text) if fields is None else safe_load_fields(text, fields)
             return data if isinstance(data, dict) else {}

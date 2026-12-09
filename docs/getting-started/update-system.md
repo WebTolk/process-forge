@@ -29,6 +29,36 @@ Use `file:///` manifest/artifact URLs for deterministic local testing. Real
 remote servers need HTTPS and trusted certificates, sha256 hashes, and review
 of the release source and migration notes. See [requirements](../requirements.md).
 
+## Install an optional official process pack
+
+Enable a trusted release source in the Workplace's `registries/update-sources.yaml`.
+Restrict the source to the exact package identity, for example
+`subjects: [{type: process_package, ids: [processforge.official.joomla-content-management]}]`.
+The external pack's `package.yaml` declares the same `type` and `id`. Select that
+ID explicitly for the first installation.
+
+```bash
+python bin/pf.py update candidates refresh --workplace <workplace> --install-pack processforge.official.joomla-content-management
+python bin/pf.py update candidates list --workplace <workplace>
+python bin/pf.py update stage --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update verify --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --confirm
+python bin/pf.py pack-activate --workplace <workplace> --id processforge.official.joomla-content-management --apply
+```
+
+PF verifies the archive and publishes it in the running Core's
+`packs/official/joomla-content-management/`. The installed-subject registry records
+the version and manifest path. Activation is scoped to the selected Workplace.
+Subsequent candidate refreshes use the installed pack's update source. Package
+rollback restores the previous installed subject and payload. Core updates
+preserve the separately installed files and refuse a collision with an incoming
+Core-owned path. Existing Work retains its pinned process definition.
+
+On a Workplace with an earlier copy under `packages/`, explicit selection can
+install the same release into the official catalog. Its rollback restores the
+legacy registration. Use the existing package ID for updates and the process ID
+for Work.
+
 ## Update the installed Core
 
 For a staged `processforge_core` candidate, `update verify` checks the ZIP
