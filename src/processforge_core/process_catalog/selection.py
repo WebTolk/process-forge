@@ -28,7 +28,7 @@ class ProcessSelectionService:
     def select(
         self, selection: dict[str, Any], requested: str
     ) -> tuple[str, dict[str, Any]]:
-        """Return the requested or sole allowed process, or a blocked response."""
+        """Return a process ID, a blocked result, or `process_choice_required`."""
         allowed = self.stable_ids(selection.get("allowed"))
         if requested:
             if requested not in allowed:
