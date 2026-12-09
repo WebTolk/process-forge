@@ -7,9 +7,10 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL_SOURCES = ROOT / "tools/python-qa"
@@ -36,7 +37,11 @@ class ReleaseQualityTests(unittest.TestCase):
         (self.source / "tests").mkdir()
 
     def _qualify(
-        self, *, step_result: str, final_status: str = ""
+        self,
+        *,
+        step_result: str,
+        final_status: str = "",
+        test_result: dict[str, object] | None = None,
     ) -> tuple[int, dict[str, Any]]:
         def check(
             _runner: Any,
@@ -50,6 +55,8 @@ class ReleaseQualityTests(unittest.TestCase):
                 compact_root = Path(environment["PF_COMPACT_TEST_ROOT"])
                 self.assertTrue(compact_root.is_dir())
                 self.assertEqual(compact_root.parent, directory)
+                if test_result is not None:
+                    return test_result
             if operation == "versions":
                 (directory / "versions.log").write_text(
                     '{"tools":{"ruff":"example"}}', encoding="utf-8"
@@ -211,11 +218,52 @@ class ReleaseQualityTests(unittest.TestCase):
                 self.assertEqual(evidence["unqualified_skips"], 1)
                 self.assertEqual(evidence["unqualified_test_ids"], [applicable_test_id])
 
+    def test_applicable_boot_variant_skip_blocks_release_quality(self) -> None:
+        """A Linux-only reason only applies to the previous boot case on Windows."""
+        (self.source / "pytest.xml").write_text(
+            """<testsuites><testsuite>
+            <testcase classname="tests.maintenance.test_file_update" name="test_control"/>
+            <testcase classname="tests.maintenance.test_file_update"
+                      name="test_channel_apply_timeout_stops_writer_before_resume[previous-boot]">
+                <skipped type="pytest.skip" message="Linux boot identity"/>
+            </testcase>
+            <testcase classname="tests.maintenance.test_file_update"
+                      name="test_channel_apply_timeout_stops_writer_before_resume[confirmed]">
+                <skipped type="pytest.skip" message="Linux boot identity"/>
+            </testcase>
+            </testsuite></testsuites>""",
+            encoding="utf-8",
+        )
+        (self.source / "pytest-native.xml").write_text(
+            "<testsuites/>", encoding="utf-8"
+        )
+        (self.source / "coverage.json").write_text(
+            '{"meta":{"branch_coverage":true},"totals":{}}',
+            encoding="utf-8",
+        )
+        runner = Mock()
+        runner.plan.return_value.command = ("python", "-m", "pytest")
+        runner.plan.return_value.directory = self.source
+        runner.plan.return_value.environment = {}
+        with (
+            patch.object(release_quality, "system", return_value="Windows"),
+            patch.object(
+                release_quality.subprocess, "run", return_value=CompletedProcess([], 0)
+            ),
+        ):
+            result = release_quality._check(
+                runner, self.source, self.source, "test", ("--cov-branch",), {}
+            )
+        self.assertEqual(result["evidence"]["inapplicable"], 1)
+        self.assertEqual(result["evidence"]["unqualified_skips"], 1)
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(result["status"], "incomplete")
+        code, report = self._qualify(step_result="passed", test_result=result)
+        self.assertEqual(code, 1)
+        self.assertEqual(report["result"], "failed")
+
     def test_cold_start_suites_run_once_even_if_the_main_tests_fail(self) -> None:
         """Exercise both registered pytest invocations and preserve the first failure."""
-        from subprocess import CompletedProcess
-        from unittest.mock import Mock
-
         runner = Mock()
         runner.plan.return_value.command = ("python", "-m", "pytest")
         runner.plan.return_value.directory = self.source

@@ -20,19 +20,14 @@ from qa import QualityError, QualityRunner
 
 _PLATFORM_SKIPS = {
     "Windows": {
-        "Linux boot identity",
         "Linux PID namespace backend",
         "Linux native errors",
         "Linux procfs identity",
-        "Linux wrapper mode scenario",
         "POSIX replacement case",
         "Real Linux namespaces",
         "Real fork only",
         "Real fork unlock only",
         "Real root-owned Linux cohort required",
-        "native Linux required",
-        "requires Linux namespaces and DAC",
-        "requires POSIX staging mode preservation",
     },
     "Linux": {
         "Non-Linux refusal only",
@@ -46,14 +41,52 @@ _PLATFORM_SKIPS = {
         "Windows junction behavior is specific to NTFS.",
         "Windows junction boundary",
         "Windows lifetime only",
-        "Windows move consumes the staging name",
         "Windows native handle regression",
         "Windows private DACL creation",
         "Windows tasklist observation seam",
-        "native Windows required",
         "native Windows Job proof",
         "real Windows handle identity",
         "real Windows sharing boundary",
+    },
+}
+_PLATFORM_CASE_SKIPS = {
+    "Windows": {
+        (
+            "tests.maintenance.test_file_update::"
+            "test_channel_apply_timeout_stops_writer_before_resume[previous-boot]",
+            "Linux boot identity",
+        ),
+        (
+            "tests.maintenance.test_file_update::"
+            "test_linux_channel_installer_preserves_filesystem_permissions",
+            "requires Linux namespaces and DAC",
+        ),
+        (
+            "tests.maintenance.test_file_update::"
+            "test_unreadable_staged_payload_preserves_preimage_and_can_resume",
+            "requires POSIX staging mode preservation",
+        ),
+        (
+            "tests.refactoring_contracts.test_cli_runtime::test_posix_direct_invocation",
+            "Linux wrapper mode scenario",
+        ),
+        (
+            "tests.runtime.test_project_event_admission_ownership."
+            "ProjectEventAdmissionTests::test_linux_unknown_state_and_unreaped_runtime",
+            "native Linux required",
+        ),
+    },
+    "Linux": {
+        (
+            "tests.execution_migration.test_project_event_publication::"
+            "test_windows_consumed_staging_name_is_never_unlinked",
+            "Windows move consumes the staging name",
+        ),
+        (
+            "tests.runtime.test_project_event_admission_ownership."
+            "ProjectEventAdmissionTests::test_windows_exited_runtime_with_handle_retained",
+            "native Windows required",
+        ),
     },
 }
 _PARAMETER_SKIPS = {
@@ -200,12 +233,15 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
     skipped: list[str] = []
     failed: set[str] = set()
     errors: set[str] = set()
-    allowed = _PLATFORM_SKIPS.get(system(), set())
+    platform = system()
+    allowed = _PLATFORM_SKIPS.get(platform, set())
+    allowed_cases = _PLATFORM_CASE_SKIPS.get(platform, set())
     for case in chain.from_iterable(report.iter("testcase") for report in reports):
         skip = case.find("skipped")
         # Parameter representations and tracebacks can contain private fixture data.
         classname = case.get("classname", "")
-        function = re.match(r"[^\W\d]\w*", case.get("name", ""))
+        name = case.get("name", "")
+        function = re.match(r"[^\W\d]\w*", name)
         test_id = (
             classname + "::" + function[0]
             if function and re.fullmatch(r"\w+(?:\.\w+)*", classname)
@@ -220,7 +256,9 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
         elif skip is not None:
             reason = skip.get("message", "")
             if skip.get("type") == "pytest.skip" and (
-                reason in allowed or (classname, reason) in _PARAMETER_SKIPS
+                reason in allowed
+                or (f"{classname}::{name}", reason) in allowed_cases
+                or (classname, reason) in _PARAMETER_SKIPS
             ):
                 counts["inapplicable"] += 1
             else:
