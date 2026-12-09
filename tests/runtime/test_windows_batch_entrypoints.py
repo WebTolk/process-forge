@@ -72,17 +72,18 @@ class WindowsBatchLauncherTests(unittest.TestCase):
         registered_launcher = shutil.which("py.exe")
         if registered_launcher is None:
             self.skipTest("registered Windows Python launcher required")
-        # Ask the installed launcher for the interpreter it will execute.
-        registered_python = subprocess.check_output(  # nosec B603
-            [registered_launcher, "-3", "-c", "import sys; print(sys.executable)"],
+        # Use ASCII JSON even when Windows encodes the pipe in a local code page.
+        probe = "import json, sys; print(json.dumps(sys.executable, ensure_ascii=True))"
+        interpreter_json = subprocess.check_output(  # nosec B603
+            [registered_launcher, "-3", "-c", probe],
             cwd=self.fixture,
-            encoding="utf-8",
+            encoding="ascii",
             timeout=30,
         )
         shim = self.fixture / "broken Python shim"
         shim.mkdir()
         (shim / "python.cmd").write_text("@exit /b 103\n", encoding="utf-8")
-        self._check_launchers(shim, Path(registered_python.strip()), ERRORLEVEL="0")
+        self._check_launchers(shim, Path(json.loads(interpreter_json)), ERRORLEVEL="0")
 
     def _check_launchers(
         self, python_path: Path, expected_python: Path, **overrides: str
