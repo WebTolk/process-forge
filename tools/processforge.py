@@ -2039,7 +2039,7 @@ def command_workplace_setup_review(args: argparse.Namespace) -> int:
         session_id=session_id,
     )
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
-    review = f"""# Guided Workplace Setup Review
+    review = """# Guided Workplace Setup Review
 
 ## Result
 
@@ -6616,7 +6616,7 @@ def write_project_context_snapshot_outputs(
                 "# Project Context Refresh Report",
                 "",
                 f"- snapshot_id: {snapshot['snapshot']['id']}",
-                f"- status: fresh",
+                "- status: fresh",
                 f"- previous_status: {status}",
                 f"- generation: {rel(generation_path, project_root)}",
                 f"- current: {rel(snapshot_yaml, project_root)}",
@@ -9265,7 +9265,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-outbox:{event_type}",
-                destination=f".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
+                destination=".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hooks.yaml selects {event_type}",
@@ -9275,7 +9275,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-result:{event_type}",
-                destination=f".pf/runtime/hooks/results/<delivery-id>.json",
+                destination=".pf/runtime/hooks/results/<delivery-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hook delivery runs for {event_type}",
@@ -20217,7 +20217,7 @@ def command_self_update_check(args: argparse.Namespace) -> int:
             if isinstance(latest.get("migration"), dict)
             else {}
         )
-        print(f"UPDATE: available")
+        print("UPDATE: available")
         print(f"MIGRATION_REQUIRED: {bool(migration.get('required', False))}")
         if migration.get("guide"):
             print(f"GUIDE: {migration.get('guide')}")
@@ -23119,7 +23119,7 @@ def command_template_create(args: argparse.Namespace) -> int:
     )
     write_authoring_text(
         target / "files" / f"{safe_id(template_id, 'template')}.md",
-        f"# {{{{ project }}}}\n\nTemplate scope: {{{{ scope }}}}",
+        "# {{ project }}\n\nTemplate scope: {{ scope }}",
     )
     write_authoring_text(
         target / "prompts" / "authoring-notes.md",
