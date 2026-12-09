@@ -447,9 +447,12 @@ class ResolveSnapshotTests(unittest.TestCase):
                 ),
             ),
         ):
-            call = lambda: pf_host.resolve_payload(
-                Path("w"), core, session="s", resource_id=RESOURCE_ID
-            )
+
+            def call():
+                return pf_host.resolve_payload(
+                    Path("w"), core, session="s", resource_id=RESOURCE_ID
+                )
+
             actual = call()
             self.assertEqual(
                 actual["resource"]["navigation"], "private_runtime_authorized"

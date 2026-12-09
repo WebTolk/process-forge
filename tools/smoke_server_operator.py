@@ -199,9 +199,10 @@ def main():
         thread.start()
         endpoint = f"http://127.0.0.1:{server.server_port}"
         guarded = dict(require_idle=True, expected_instance_id=runtime.instance_id)
-        post = lambda path, payload, token=runtime.token: service.http_json(
-            "POST", endpoint + path, token, payload
-        )
+
+        def post(path, payload, token=runtime.token):
+            return service.http_json("POST", endpoint + path, token, payload)
+
         try:
             assert post("/shutdown", guarded, "wrong")[0] == 401
             assert (

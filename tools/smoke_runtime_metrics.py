@@ -32,9 +32,10 @@ def main():
         base = Path(temp)
         wp, project = base / "workplace", base / "project"
         now = datetime.now(timezone.utc).timestamp()
-        stamp = lambda seconds: datetime.fromtimestamp(
-            now + seconds, timezone.utc
-        ).isoformat()
+
+        def stamp(seconds):
+            return datetime.fromtimestamp(now + seconds, timezone.utc).isoformat()
+
         presence = dict(
             agent_id="test",
             session_id="opaque/private",
