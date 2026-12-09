@@ -4,23 +4,25 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-BASELINE = None
-SCRATCH = None
-import copy
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from processforge_core import process_execution
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from processforge_core import process_execution  # noqa: E402
+from processforge_core.composition import build_stage_readiness_policy  # noqa: E402
+
+BASELINE = None
+SCRATCH = None
 
 
 def outcome(call):
@@ -246,12 +248,6 @@ def retained(path):
     ns = dict(vars(process_execution))
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
     return ns["ProcessExecutionService"]
-
-
-from dataclasses import FrozenInstanceError
-
-from processforge_core.composition import build_stage_readiness_policy
-from processforge_core.evidence.readiness import StageReadinessPolicy
 
 
 def policy(diagnostic=lambda item: None):

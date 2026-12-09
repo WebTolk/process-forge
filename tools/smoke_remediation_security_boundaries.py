@@ -7,7 +7,8 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-import processforge
+# Activate the source distribution before loading its resource adapters.
+import processforge  # noqa: F401
 from specialization_smoke_helpers import read_yaml, run_pf, write_workspace, write_yaml
 
 from processforge_core.resources.identity import ResourceIdentityPolicy

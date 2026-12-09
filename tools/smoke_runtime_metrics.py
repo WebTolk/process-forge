@@ -16,12 +16,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import processforge as core
-from pf_runtime import monitor, service
+import processforge as core  # noqa: E402
+from pf_runtime import monitor, service  # noqa: E402
 
-import processforge_core.runtime.metrics as metrics
-from processforge_core.configuration import ConfigService, ConfigurationError, PFConfig
-from processforge_core.configuration.yaml_store import YamlConfigStore
+import processforge_core.runtime.metrics as metrics  # noqa: E402
+from processforge_core.configuration import ConfigService, ConfigurationError, PFConfig  # noqa: E402
+from processforge_core.configuration.yaml_store import YamlConfigStore  # noqa: E402
 
 
 def put(path, value):

@@ -17,12 +17,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import processforge as core
+import processforge as core  # noqa: E402
 
-from processforge_core.agent_entry import migration
-from processforge_core.agent_entry.contract import BOM, block_span, load_contract
-from processforge_core.project import initialization
-from processforge_core.project.file_templates import ProjectFileTemplateBuilder
+from processforge_core.agent_entry import migration  # noqa: E402
+from processforge_core.agent_entry.contract import BOM, block_span, load_contract  # noqa: E402
+from processforge_core.project import initialization  # noqa: E402
+from processforge_core.project.file_templates import ProjectFileTemplateBuilder  # noqa: E402
 
 LEGACY_PREFIX = """# ProcessForge Project Instructions
 

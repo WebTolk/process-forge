@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
+from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder  # noqa: E402
 
 
 def labels(root: Path) -> set[str]:

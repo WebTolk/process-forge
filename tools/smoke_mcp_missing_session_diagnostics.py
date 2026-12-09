@@ -10,8 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from pf_runtime import mcp_server
-from pf_runtime.session_read import SessionReadError
+from pf_runtime import mcp_server  # noqa: E402
+from pf_runtime.session_read import SessionReadError  # noqa: E402
 
 
 def main() -> int:

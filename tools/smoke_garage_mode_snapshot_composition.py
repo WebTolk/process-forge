@@ -19,12 +19,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import composition, garage
-from processforge_core.common import request_scope
-from processforge_core.process_catalog import summary
-from processforge_core.project import mode, reports
-from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.work import boundary_advisory
+from processforge_core import composition, garage  # noqa: E402
+from processforge_core.common import request_scope  # noqa: E402
+from processforge_core.process_catalog import summary  # noqa: E402
+from processforge_core.project import mode, reports  # noqa: E402
+from processforge_core.project.metadata import ProjectMetadataReader  # noqa: E402
+from processforge_core.work import boundary_advisory  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

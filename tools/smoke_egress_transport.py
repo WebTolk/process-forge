@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -19,12 +18,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
-from smoke_egress_engine import denied, fixture, recipient
+from smoke_egress_engine import denied, fixture, recipient  # noqa: E402
 
-from processforge_core.egress.contracts import EgressError, binding_for, encoded
-from processforge_core.egress.engine import TrustedTool
-from processforge_core.egress.storage import Store
-from processforge_core.egress.transport import JsonTransport, windows_tls_context
+from processforge_core.egress.contracts import EgressError, encoded  # noqa: E402
+from processforge_core.egress.engine import TrustedTool  # noqa: E402
+from processforge_core.egress.transport import windows_tls_context  # noqa: E402
 
 
 def openssl_binary():

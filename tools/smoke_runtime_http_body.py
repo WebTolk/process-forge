@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
 
-from pf_runtime import service
+from pf_runtime import service  # noqa: E402
 
 
 class TrackedReader(io.BytesIO):

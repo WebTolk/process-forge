@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import copy
-import hashlib
 import json
 import runpy
 import subprocess
@@ -16,17 +14,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
-import processforge as core
-from process_execution_smoke_support import fixture, stage_evidence
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
-from smoke_hook_sqlite_support import events
+import processforge as core  # noqa: E402
+from process_execution_smoke_support import fixture, stage_evidence  # noqa: E402
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli  # noqa: E402
+from smoke_hook_sqlite_support import events  # noqa: E402
 
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.work.continuation import ContinuationService
-from processforge_core.work.worker_assignment import WorkerAssignmentService
+from processforge_core.agents.process_events import ProcessEventRecorder  # noqa: E402
+from processforge_core.composition import bind_process_events, bind_work_summaries  # noqa: E402
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer  # noqa: E402
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.work.continuation import ContinuationService  # noqa: E402
+from processforge_core.work.worker_assignment import WorkerAssignmentService  # noqa: E402
 
 _worker_assignment_service = WorkerAssignmentService()
 

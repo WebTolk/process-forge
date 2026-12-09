@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.resources.local_search import (
+from processforge_core.resources.local_search import (  # noqa: E402
     build_index,
     index_path,
     index_status,

@@ -15,8 +15,6 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
-from processforge_core.process_execution import project_process_selection
-
 
 def object_field(response: dict[str, object], key: str) -> dict[str, Any]:
     """Read a nested object from a decoded MCP result and reject malformed fields."""

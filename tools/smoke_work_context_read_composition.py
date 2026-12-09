@@ -23,25 +23,25 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-import yaml
+import yaml  # noqa: E402
 
-from processforge_core import diagnostics as d
-from processforge_core import process_execution as execution
-from processforge_core.bootstrap import RuntimeBootstrap
-from processforge_core.common.request_scope import request_scope
-from processforge_core.composition import (
+from processforge_core import diagnostics as d  # noqa: E402
+from processforge_core import process_execution as execution  # noqa: E402
+from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
+from processforge_core.common.request_scope import request_scope  # noqa: E402
+from processforge_core.composition import (  # noqa: E402
     build_process_execution_service,
     build_work_context_read_service,
 )
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.work.context import (
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.work.context import (  # noqa: E402
     SOURCE_LIMITS,
     ContextContractError,
     assignment_intent,
     fingerprint,
 )
-from processforge_core.work.context_documents import ContextContractInputs
-from processforge_core.work.context_read import WorkContextReadService
+from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
+from processforge_core.work.context_read import WorkContextReadService  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

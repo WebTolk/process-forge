@@ -20,15 +20,15 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as execution
-from processforge_core.bootstrap import RuntimeBootstrap
-from processforge_core.composition import (
+from processforge_core import process_execution as execution  # noqa: E402
+from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
+from processforge_core.composition import (  # noqa: E402
     build_process_execution_service,
     build_project_snapshot_read_service,
 )
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.project.snapshot import ProjectSnapshotReadService
-from processforge_core.work.context import ContextContractError
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.project.snapshot import ProjectSnapshotReadService  # noqa: E402
+from processforge_core.work.context import ContextContractError  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

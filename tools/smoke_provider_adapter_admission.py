@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -13,12 +12,12 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from pf_runtime.builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY
-from pf_runtime.codex_hooks import native_envelope
-from pf_runtime.host import ingest_event
-from pf_runtime.provider_adapters import AdapterPolicy, AdapterRegistry
-from pf_runtime.session_replay import replay_session_raw_records
-from smoke_conversation_completeness import (
+from pf_runtime.builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY  # noqa: E402
+from pf_runtime.codex_hooks import native_envelope  # noqa: E402
+from pf_runtime.host import ingest_event  # noqa: E402
+from pf_runtime.provider_adapters import AdapterPolicy, AdapterRegistry  # noqa: E402
+from pf_runtime.session_replay import replay_session_raw_records  # noqa: E402
+from smoke_conversation_completeness import (  # noqa: E402
     events,
     remove_event,
     setup_basic_project,

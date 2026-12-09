@@ -5,9 +5,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import copy
-import csv
-import fnmatch
 import hashlib
 import importlib.util
 import io
@@ -24,7 +21,6 @@ import sys
 import tempfile
 import threading
 import time
-import unicodedata
 import uuid
 import zipfile
 from collections.abc import Mapping
@@ -32,10 +28,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal
 from urllib.parse import urlparse
-from urllib.request import url2pathname, urlopen
 
 # Capture the stdlib-only native leaf before any Core/adapter import. Python's
 # -B flag does not prevent execution of an existing unchecked bytecode cache.
@@ -97,11 +92,8 @@ def _bootstrap_repo_src() -> Path:
 
 ROOT = _bootstrap_repo_src()
 
-import processforge_core.common.markdown as _core_common_markdown
 import processforge_core.common.release_identity as _core_common_release_identity
-import processforge_core.maintenance.release_commands as _core_maintenance_release_commands
 import processforge_core.project.configuration_inputs as _core_project_configuration_inputs
-import processforge_core.project.initialization_discovery as _core_project_initialization_discovery
 from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
 from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.agents.process_events import ProcessEventRecorder
@@ -111,11 +103,9 @@ from processforge_core.common.checks import Check, check
 from processforge_core.common.digests import FileDigestReader
 from processforge_core.common.ids import safe_id, title_from_id
 from processforge_core.common.ndjson import NdjsonReader
-from processforge_core.common.paths import path_matches_pattern
 
 # These Core imports require the source/distribution path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
-from processforge_core.common.values import string_list
 from processforge_core.composition import (  # noqa: E402
     build_core_properties,
     build_journal_maintenance_service,
@@ -124,14 +114,10 @@ from processforge_core.composition import (  # noqa: E402
 from processforge_core.configuration.assignment_parameters import (
     AssignmentParameterResolver,
 )
-from processforge_core.configuration.parameters import ParameterMergePolicy
 from processforge_core.configuration.project_parameters import ProjectParameterResolver
-from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.maintenance.release_manifest import ReleaseManifestPolicy
 from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
 from processforge_core.maintenance.sites import (
-    UPDATE_SOURCE_LOCAL_KEYS,
-    UPDATE_SOURCE_PUBLIC_KEYS,
     UpdateSitePolicy,
 )
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
@@ -140,10 +126,6 @@ from processforge_core.process_catalog.authoring import (
     ProcessAuthoringDefinitionBuilder,
 )
 from processforge_core.process_catalog.evolution import (
-    EVOLVE_CANDIDATE_TARGETS,
-    EVOLVE_MODES,
-    EVOLVE_SCOPES,
-    EVOLVE_TIMINGS,
     ProcessEvolutionPolicy,
 )
 from processforge_core.process_catalog.official_read import (
@@ -202,25 +184,13 @@ from processforge_core.project.snapshot_sources import (
 from processforge_core.project.workplace_templates import WorkplaceFileBuilder
 from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
 from processforge_core.resources.identity import (
-    RESOURCE_ID_PATTERN as _resource_id_pattern,
-)
-from processforge_core.resources.identity import (
-    WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames,
-)
-from processforge_core.resources.identity import (
     ResourceIdentityPolicy,
 )
 from processforge_core.resources.package_write import PackageManifestWriter
 from processforge_core.resources.private_paths import PrivateResourcePathWriter
 from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
 from processforge_core.runtime.drivers import (
-    RESERVED_WORKER_ENV_KEYS,
-    RUNTIME_DRIVER_PLACEHOLDERS,
     RuntimeDriverDefinitionPolicy,
-)
-from processforge_core.sqlite_storage import JournalError
-from processforge_core.work.context_documents import (
-    PATH_CONSTANT_PATTERN as _path_constant_pattern,
 )
 from processforge_core.work.context_documents import ContextContractInputs
 from processforge_core.work.scope_conflicts import ScopeConflictService
@@ -230,15 +200,11 @@ _process_authoring_definition_builder = ProcessAuthoringDefinitionBuilder()
 _runtime_driver_definition_policy = RuntimeDriverDefinitionPolicy()
 _update_site_policy = UpdateSitePolicy()
 from processforge_core.evolution.candidates import (
-    EVOLVE_APPLICABILITY_SCOPES,
-    EVOLVE_GENERALIZATION_LEVELS,
-    EVOLVE_PROMOTION_STATUSES,
     KnowledgeCandidateTargetingPolicy,
 )
 from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
 from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
 from processforge_core.process_catalog.coordination import (
-    PROCESS_COORDINATION_MODES,
     process_coordination_requirements,
 )
 from processforge_core.process_catalog.presentation import ProcessAuthoringRenderer
@@ -250,23 +216,14 @@ _knowledge_candidate_targeting_policy = KnowledgeCandidateTargetingPolicy()
 _update_version_selection_policy = UpdateVersionSelectionPolicy()
 _update_assessment_renderer = UpdateAssessmentRenderer()
 from processforge_core.common.privacy import (
-    BACKSLASH,
-    LOCAL_PATH_PATTERNS,
-    SECRET_VALUE_PATTERNS,
     contains_secret_value,
     is_public_path_safe,
 )
 from processforge_core.evolution.privacy import EvolvePrivacyPolicy
 from processforge_core.maintenance.source_contracts import (
-    CONTROL_CHAR_RE,
-    ENV_REFERENCE_RE,
-    UPDATE_SUBJECT_TYPES,
     UpdateSourceContractPolicy,
 )
 from processforge_core.project.coordination import (
-    COORDINATION_PROJECT_MODES,
-    DIRECTOR_OFFICE_DEFAULTS,
-    WORKPLACE_DEFAULT_PROJECT_MODES,
     ProjectCoordinationReader,
 )
 
@@ -306,7 +263,6 @@ from processforge_core.runtime.selection import RuntimeDriverSelectionService
 _runtime_driver_selection_service = RuntimeDriverSelectionService(ROOT)
 _platform_contract_policy = PlatformContractPolicy(_platform_contract_reader)
 _process_authoring_validation_service = ProcessAuthoringValidationService()
-from processforge_core.common.values import parameter_payload
 from processforge_core.presentation.process_parity import ProcessParityRenderer
 from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
 from processforge_core.project.platform_resolution import PlatformContractResolver
@@ -321,15 +277,11 @@ _platform_contract_resolver = PlatformContractResolver(ROOT)
 _process_semantic_policy = ProcessSemanticPolicy()
 _process_parity_renderer = ProcessParityRenderer()
 _worker_plan_policy = WorkerPlanPolicy()
-from processforge_core.common.values import registry_ids
 from processforge_core.maintenance.registries import UpdateRegistryReader
 from processforge_core.process_catalog.contracts import (
-    HANDOFF_MODES,
     ProcessContractValidationService,
     ProcessRouteDocumentReader,
 )
-from processforge_core.process_catalog.service import process_is_public_stable
-from processforge_core.project.classification import hint_matches, normalize_hint
 from processforge_core.project.platform_selection import ProjectPlatformSelectionService
 
 _project_platform_selection_service = ProjectPlatformSelectionService(ROOT)
@@ -351,9 +303,8 @@ _process_route_service = ProcessRouteService(ROOT)
 _handoff_document_reader = HandoffDocumentReader()
 _update_document_validation_service = UpdateDocumentValidationService(ROOT)
 from processforge_core.common.text import check_with_hint, ensure_trailing_newline
-from processforge_core.common.yaml_dump import dump_yaml, format_scalar
+from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.process_catalog.audit import BuiltinProcessCatalogAuditService
-from processforge_core.process_catalog.service import process_catalog_contexts
 from processforge_core.project.platform_documents import PlatformDocumentBuilder
 from processforge_core.project.registry_checks import WorkplaceRegistryValidationService
 from processforge_core.project.setup import WorkplaceSetupProposalBuilder
@@ -379,7 +330,6 @@ from processforge_core.common.paths import path_is_relative_to
 from processforge_core.resources.index_checks import KnowledgeResourceIndexService
 from processforge_core.resources.package_checks import KnowledgePackageValidationService
 from processforge_core.resources.records import (
-    HEAVY_RESOURCE_KINDS,
     ResourceRecordService,
 )
 from processforge_core.work.worker_assignment import WorkerAssignmentService
@@ -409,7 +359,6 @@ _update_candidate_reader = UpdateCandidateReader(ROOT)
 from processforge_core.common.text import COLON_WS
 from processforge_core.configuration.specializations import SpecializationCatalogReader
 from processforge_core.evolution.validation import (
-    EVOLVE_CANDIDATE_CATEGORIES,
     KnowledgeCandidateValidationService,
 )
 from processforge_core.maintenance.transfer import UpdateTransferService
@@ -422,8 +371,6 @@ _update_transfer_service = UpdateTransferService(ROOT)
 from processforge_core.authoring.journals import AuthoringJournalStore
 from processforge_core.configuration.parameter_sources import ParameterSourceService
 from processforge_core.project.initialization_inputs import (
-    META_PROJECT_TYPES,
-    PROCESSFORGE_CORE_PROJECT_TYPES,
     ProjectInitializationInputs,
 )
 from processforge_core.project.report_read import ReportProjectionReader
@@ -531,13 +478,8 @@ from processforge_subprocess import (
 import processforge_core.common.clock as _core_common_clock
 import processforge_core.common.json_io as _core_common_json_io
 import processforge_core.common.yaml_io as _core_common_yaml_io
-import processforge_core.maintenance.public_source_checks as _core_maintenance_public_source_checks
-import processforge_core.maintenance.release_provenance as _core_maintenance_release_provenance
-import processforge_core.maintenance.release_sources as _core_maintenance_release_sources
 import processforge_core.project.overrides as _core_project_overrides
-import processforge_core.project.scan_policy as _core_project_scan_policy
 import processforge_core.resources.buckets as _core_resources_buckets
-import processforge_core.resources.registries as _core_resources_registries
 import processforge_core.runtime.observation_inputs as _core_runtime_observation_inputs
 import processforge_core.work.consistency as _core_work_consistency
 from processforge_core import build_configuration_provider, diagnostics
@@ -555,9 +497,7 @@ from processforge_core.maintenance.release_provenance import ReleaseGitProvenanc
 from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 from processforge_core.operations.result import CommandOutput, NativeResult  # noqa: E402
 from processforge_core.process_catalog import (
-    ProcessCatalogContext,
     ProcessDefinitionRef,
-    process_catalog_metadata,
 )
 from processforge_core.process_catalog import (
     official_process_definition_refs as catalog_official_process_definition_refs,
@@ -567,9 +507,6 @@ from processforge_core.process_catalog import (
 )
 from processforge_core.process_catalog import (
     process_catalog_role as catalog_process_catalog_role,
-)
-from processforge_core.process_catalog import (
-    process_definition_exists as catalog_process_definition_exists,
 )
 from processforge_core.process_catalog import (
     process_root_candidates as catalog_process_root_candidates,

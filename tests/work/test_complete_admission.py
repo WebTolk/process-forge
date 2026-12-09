@@ -11,7 +11,6 @@ import processforge as core
 import pytest
 import yaml
 from process_execution_smoke_support import PROCESS, stage_evidence
-from smoke_garage_mode_not_promoted_by_session import cli
 from smoke_sql_project import initialize_sql_project
 
 
@@ -21,8 +20,11 @@ def make_work(
     final_retry: bool = False,
     verify_outcomes: list[dict[str, str]] | None = None,
 ):
+    """Create isolated Work records for completion and interruption tests."""
     workplace, project = root / "workplace", root / "project"
-    cli("workplace-init", "--workplace", str(workplace), "--apply")
+    # These cases share the loaded CLI for workplace and context setup.
+    init_exit = core.main(["workplace-init", "--workplace", str(workplace), "--apply"])
+    assert init_exit == 0
     initialize_sql_project(project, workplace)
     process = copy.deepcopy(PROCESS)
     if final_retry:
@@ -41,7 +43,6 @@ def make_work(
     manifest_path.write_text(
         yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
     )
-    # The completion variants share the already loaded CLI.
     refresh_exit = core.main(
         [
             "project-context-refresh",

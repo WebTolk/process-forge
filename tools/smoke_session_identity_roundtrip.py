@@ -15,14 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "tools" / "processforge.py"
 sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge as core
-from pf_runtime.session_read import (
+import processforge as core  # noqa: E402
+from pf_runtime.session_read import (  # noqa: E402
     SessionReadError,
     session_chat_payload,
     session_context_payload,
 )
 
-from processforge_core.chat.writer import ChatTranscriptWriter
+from processforge_core.chat.writer import ChatTranscriptWriter  # noqa: E402
 
 
 def cli(*args: str, expect: int = 0) -> subprocess.CompletedProcess[str]:

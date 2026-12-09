@@ -27,6 +27,8 @@ _Config = TypeVar("_Config", bound=PFConfig | ProjectPFConfig)
 
 
 class _Loader(yaml.SafeLoader):
+    """Load standard YAML data while rejecting duplicate mapping keys."""
+
     def construct_mapping(self, node, deep=False):
         result = {}
         for key_node, value_node in node.value:
@@ -118,7 +120,8 @@ class YamlConfigStore:
                 for token in yaml.scan(text)
             ):
                 raise InvalidConfiguration("configuration_alias_forbidden")
-            value = yaml.load(text, Loader=_Loader)
+            # The SafeLoader subclass preserves the safe constructor set.
+            value = yaml.load(text, Loader=_Loader)  # nosec B506
             config = cast(_Config, model.from_dict(value))
             return config, _presence(value)
         except (UnicodeError, yaml.YAMLError, RecursionError) as exc:

@@ -16,12 +16,12 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
-import processforge as core
-import yaml
+import processforge as core  # noqa: E402
+import yaml  # noqa: E402
 
-from processforge_core.common import request_scope as scope
-from processforge_core.documents.parse_cache import YamlParseCache
-from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.common import request_scope as scope  # noqa: E402
+from processforge_core.documents.parse_cache import YamlParseCache  # noqa: E402
+from processforge_core.documents.reader import YamlDocumentReader  # noqa: E402
 
 
 class YamlCacheTests(unittest.TestCase):

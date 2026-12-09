@@ -21,10 +21,10 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
-import processforge as core
-from pf_runtime.session_read import session_context_payload
+import processforge as core  # noqa: E402
+from pf_runtime.session_read import session_context_payload  # noqa: E402
 
-from processforge_core.resources.local_search import maintenance_tick, search
+from processforge_core.resources.local_search import maintenance_tick, search  # noqa: E402
 
 
 def cli(*args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:

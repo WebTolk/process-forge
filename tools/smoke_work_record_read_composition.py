@@ -22,19 +22,19 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-import yaml
+import yaml  # noqa: E402
 
-from processforge_core import diagnostics as d
-from processforge_core import process_execution as execution
-from processforge_core.bootstrap import RuntimeBootstrap
-from processforge_core.common import yaml_io
-from processforge_core.common.request_scope import request_scope
-from processforge_core.composition import build_process_execution_service
-from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.work.inventory import WorkInventory
-from processforge_core.work.metadata import WorkMetadataReadPass
-from processforge_core.work.records import CurrentWorkService, YamlWorkRecordReader
+from processforge_core import diagnostics as d  # noqa: E402
+from processforge_core import process_execution as execution  # noqa: E402
+from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
+from processforge_core.common import yaml_io  # noqa: E402
+from processforge_core.common.request_scope import request_scope  # noqa: E402
+from processforge_core.composition import build_process_execution_service  # noqa: E402
+from processforge_core.documents.reader import YamlDocumentReader  # noqa: E402
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.work.inventory import WorkInventory  # noqa: E402
+from processforge_core.work.metadata import WorkMetadataReadPass  # noqa: E402
+from processforge_core.work.records import CurrentWorkService, YamlWorkRecordReader  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

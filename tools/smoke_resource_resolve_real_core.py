@@ -24,12 +24,12 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.common import request_scope
-from processforge_core.ports import ProjectSnapshotReadPort
-from processforge_core.project.snapshot import load_snapshot
-from processforge_core.resources import access
-from processforge_core.resources.snapshot import selected_resource
-from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.common import request_scope  # noqa: E402
+from processforge_core.ports import ProjectSnapshotReadPort  # noqa: E402
+from processforge_core.project.snapshot import load_snapshot  # noqa: E402
+from processforge_core.resources import access  # noqa: E402
+from processforge_core.resources.snapshot import selected_resource  # noqa: E402
+from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

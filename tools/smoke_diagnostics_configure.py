@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import diagnostics as d
+from processforge_core import diagnostics as d  # noqa: E402
 
 
 def check_max_duration() -> None:

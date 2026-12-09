@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.agent_entry.contract import (
+from processforge_core.agent_entry.contract import (  # noqa: E402
     BOM,
     EntryError,
     block_span,
@@ -30,7 +30,7 @@ from processforge_core.agent_entry.contract import (
     encoded,
     load_contract,
 )
-from processforge_core.agent_entry.migration import (
+from processforge_core.agent_entry.migration import (  # noqa: E402
     JOURNALS,
     TARGETS,
     apply_entry,

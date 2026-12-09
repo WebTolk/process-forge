@@ -12,9 +12,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from processforge import load_run
+from processforge import load_run  # noqa: E402
 
-from processforge_core.work.paths import WorkPaths
+from processforge_core.work.paths import WorkPaths  # noqa: E402
 
 
 def main() -> int:

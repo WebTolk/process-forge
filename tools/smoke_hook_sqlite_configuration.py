@@ -11,17 +11,17 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from smoke_workplace_configuration import cli
+from smoke_workplace_configuration import cli  # noqa: E402
 
-from processforge_core.configuration import (
+from processforge_core.configuration import (  # noqa: E402
     ConfigService,
     ConfigurationError,
     PFConfig,
     ProjectPFConfig,
 )
-from processforge_core.configuration.resolution import ConfigurationResolver
-from processforge_core.configuration.yaml_store import YamlConfigStore
-from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.configuration.resolution import ConfigurationResolver  # noqa: E402
+from processforge_core.configuration.yaml_store import YamlConfigStore  # noqa: E402
+from processforge_core.process_event_journal import ProcessEventJournal  # noqa: E402
 
 
 def main():

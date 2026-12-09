@@ -16,11 +16,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.common import request_scope
-from processforge_core.composition import build_project_context_service
-from processforge_core.project.context import ProjectContextReaders
-from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.common import request_scope  # noqa: E402
+from processforge_core.composition import build_project_context_service  # noqa: E402
+from processforge_core.project.context import ProjectContextReaders  # noqa: E402
+from processforge_core.project.metadata import ProjectMetadataReader  # noqa: E402
+from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
 
 SCRATCH = ROOT / ".pf" / "tmp"
 

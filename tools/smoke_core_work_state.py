@@ -27,13 +27,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
 
-from processforge_core import diagnostics as d
-from processforge_core import process_execution as execution
-from processforge_core.bootstrap import RuntimeBootstrap
-from processforge_core.common.yaml_dump import dump_yaml as _canonical_dump_yaml
-from processforge_core.composition import build_process_execution_service
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.work.state import WorkStatePolicy
+from processforge_core import diagnostics as d  # noqa: E402
+from processforge_core import process_execution as execution  # noqa: E402
+from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
+from processforge_core.common.yaml_dump import dump_yaml as _canonical_dump_yaml  # noqa: E402
+from processforge_core.composition import build_process_execution_service  # noqa: E402
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.work.state import WorkStatePolicy  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

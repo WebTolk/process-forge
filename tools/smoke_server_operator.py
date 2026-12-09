@@ -21,9 +21,9 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import processforge as core
-import smoke_server_console
-from pf_runtime import service
+import processforge as core  # noqa: E402
+import smoke_server_console  # noqa: E402
+from pf_runtime import service  # noqa: E402
 
 
 def put(path, value):

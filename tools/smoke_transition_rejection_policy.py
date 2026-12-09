@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import copy
 import json
 import sys
 import tempfile
@@ -16,7 +15,7 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
 def retained(path):

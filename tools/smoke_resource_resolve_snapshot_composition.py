@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import ExitStack, chdir
+from contextlib import chdir
 from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,9 +22,9 @@ sys.path.insert(0, str(ROOT / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
 
-from processforge_core import composition, garage
-from processforge_core.common import request_scope
-from processforge_core.resources import access
+from processforge_core import composition, garage  # noqa: E402
+from processforge_core.common import request_scope  # noqa: E402
+from processforge_core.resources import access  # noqa: E402
 
 BASELINE = None
 SCRATCH = None

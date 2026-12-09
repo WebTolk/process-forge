@@ -13,9 +13,9 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
-from processforge_core.process_event_journal import ProcessEventJournal
-from processforge_core.sqlite_storage import JournalError
+from processforge_core import process_execution as module  # noqa: E402
+from processforge_core.process_event_journal import ProcessEventJournal  # noqa: E402
+from processforge_core.sqlite_storage import JournalError  # noqa: E402
 
 
 def retained(path):

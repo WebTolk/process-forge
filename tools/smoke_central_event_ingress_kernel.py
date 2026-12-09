@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import multiprocessing
-import shutil
 import socket
 import sys
 import tempfile

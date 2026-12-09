@@ -10,9 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
-
-from processforge_core.sqlite_storage import transaction
+from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel  # noqa: E402
 
 
 def main():

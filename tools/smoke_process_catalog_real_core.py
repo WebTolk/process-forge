@@ -21,15 +21,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.common.yaml_io import _parse_simple_yaml
-from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.process_catalog import definition_read, service
-from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
-from processforge_core.process_catalog.definition_read import (
+from processforge_core.common.yaml_io import _parse_simple_yaml  # noqa: E402
+from processforge_core.documents.reader import YamlDocumentReader  # noqa: E402
+from processforge_core.process_catalog import definition_read  # noqa: E402
+from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService  # noqa: E402
+from processforge_core.process_catalog.definition_read import (  # noqa: E402
     ProcessDefinitionReadService,
 )
-from processforge_core.process_execution import canonical_fingerprint
-from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.process_execution import canonical_fingerprint  # noqa: E402
+from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
 
 SCRATCH = None
 BASELINE = None

@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
-import processforge as core
-import yaml
+import processforge as core  # noqa: E402
+import yaml  # noqa: E402
 
-from processforge_core.common import request_scope as scope
+from processforge_core.common import request_scope as scope  # noqa: E402
 
 
 class RequestScopeTests(unittest.TestCase):

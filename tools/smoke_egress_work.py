@@ -16,26 +16,25 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
-import prepared_executor
-import process_execution_smoke_support as support
-import processforge as core
-from smoke_egress_engine import candidate_store, denied, policy_for, recipient
+import prepared_executor  # noqa: E402
+import process_execution_smoke_support as support  # noqa: E402
+import processforge as core  # noqa: E402
+from smoke_egress_engine import candidate_store, denied, policy_for, recipient  # noqa: E402
 
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.egress.contracts import (
-    EgressError,
+from processforge_core.agents.process_events import ProcessEventRecorder  # noqa: E402
+from processforge_core.composition import bind_process_events, bind_work_summaries  # noqa: E402
+from processforge_core.egress.contracts import (  # noqa: E402
     binding_for,
     digest,
     encoded,
     require_v2,
 )
-from processforge_core.egress.service import work_session
-from processforge_core.prepared.input import semantic_input
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.work.context import validate_execution_contract
-from processforge_core.work.resource_material import MaterialError, _resolve_source
+from processforge_core.egress.service import work_session  # noqa: E402
+from processforge_core.prepared.input import semantic_input  # noqa: E402
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer  # noqa: E402
+from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
+from processforge_core.work.context import validate_execution_contract  # noqa: E402
+from processforge_core.work.resource_material import MaterialError, _resolve_source  # noqa: E402
 
 spec = importlib.util.spec_from_file_location(
     "egress_schema_validation", ROOT / "tools/validate-process-forge-schemas.py"

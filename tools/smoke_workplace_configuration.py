@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import os
 import runpy
 import subprocess
 import sys
@@ -19,15 +18,15 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
-from processforge_core.configuration import (
+from processforge_core.configuration import (  # noqa: E402
     ConfigService,
     ConfigSnapshot,
     ConfigurationConflict,
     ConfigurationError,
     PFConfig,
 )
-from processforge_core.configuration.yaml_store import YamlConfigStore
-from processforge_platforms.file_security import native_file_security
+from processforge_core.configuration.yaml_store import YamlConfigStore  # noqa: E402
+from processforge_platforms.file_security import native_file_security  # noqa: E402
 
 KEY = "runtime.metrics.interval_seconds"
 
