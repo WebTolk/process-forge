@@ -170,6 +170,47 @@ class ReleaseQualityTests(unittest.TestCase):
         )
         self.assertEqual(evidence["coverage"]["num_branches"], 31)
 
+    def test_release_native_cases_are_inapplicable_on_the_other_platform(self) -> None:
+        """Only exempt a platform-specific case on the complementary system."""
+        (self.source / "pytest.xml").write_text(
+            """<testsuites><testsuite>
+            <testcase classname="tests.maintenance.test_file_update"
+                      name="test_channel_apply_timeout_stops_writer_before_resume[previous-boot]">
+                <skipped type="pytest.skip" message="Linux boot identity"/>
+            </testcase>
+            <testcase classname="tests.execution_migration.test_project_event_publication"
+                      name="test_windows_consumed_staging_name_is_never_unlinked">
+                <skipped type="pytest.skip" message="Windows move consumes the staging name"/>
+            </testcase>
+            </testsuite></testsuites>""",
+            encoding="utf-8",
+        )
+        (self.source / "pytest-native.xml").write_text(
+            "<testsuites/>", encoding="utf-8"
+        )
+        (self.source / "coverage.json").write_text(
+            '{"meta":{"branch_coverage":true},"totals":{}}',
+            encoding="utf-8",
+        )
+        for system_name, applicable_test_id in (
+            (
+                "Linux",
+                "tests.maintenance.test_file_update::"
+                "test_channel_apply_timeout_stops_writer_before_resume",
+            ),
+            (
+                "Windows",
+                "tests.execution_migration.test_project_event_publication::"
+                "test_windows_consumed_staging_name_is_never_unlinked",
+            ),
+        ):
+            with self.subTest(system=system_name):
+                with patch.object(release_quality, "system", return_value=system_name):
+                    evidence = release_quality._test_evidence(self.source)
+                self.assertEqual(evidence["inapplicable"], 1)
+                self.assertEqual(evidence["unqualified_skips"], 1)
+                self.assertEqual(evidence["unqualified_test_ids"], [applicable_test_id])
+
     def test_cold_start_suites_run_once_even_if_the_main_tests_fail(self) -> None:
         """Exercise both registered pytest invocations and preserve the first failure."""
         from subprocess import CompletedProcess

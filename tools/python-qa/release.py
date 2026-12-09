@@ -20,14 +20,19 @@ from qa import QualityError, QualityRunner
 
 _PLATFORM_SKIPS = {
     "Windows": {
+        "Linux boot identity",
         "Linux PID namespace backend",
         "Linux native errors",
         "Linux procfs identity",
+        "Linux wrapper mode scenario",
         "POSIX replacement case",
         "Real Linux namespaces",
         "Real fork only",
         "Real fork unlock only",
         "Real root-owned Linux cohort required",
+        "native Linux required",
+        "requires Linux namespaces and DAC",
+        "requires POSIX staging mode preservation",
     },
     "Linux": {
         "Non-Linux refusal only",
@@ -41,9 +46,11 @@ _PLATFORM_SKIPS = {
         "Windows junction behavior is specific to NTFS.",
         "Windows junction boundary",
         "Windows lifetime only",
+        "Windows move consumes the staging name",
         "Windows native handle regression",
         "Windows private DACL creation",
         "Windows tasklist observation seam",
+        "native Windows required",
         "native Windows Job proof",
         "real Windows handle identity",
         "real Windows sharing boundary",
