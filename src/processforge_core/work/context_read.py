@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import hashlib
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +23,9 @@ class WorkContextReadService:
         return self.inputs.locate_flow_root(self.project_root)
 
     def validation(self, assignment: dict[str, Any]) -> dict[str, Any]:
-        from .context import stage_view, validate_execution_contract
         import yaml
+
+        from .context import stage_view, validate_execution_contract
 
         path = (
             self.flow_root

@@ -6,12 +6,11 @@ Only reviewed, hash-declared text can be replaced as PF-owned content.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
-from pathlib import Path
 import re
-
+from dataclasses import dataclass
+from pathlib import Path
 
 MAX_CONTRACT_BYTES = 4096
 SOURCE_ROOT = Path(__file__).resolve().parents[3]

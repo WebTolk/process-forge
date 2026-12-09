@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import fnmatch
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 from processforge_core.common.checks import Check, check
