@@ -365,6 +365,7 @@ class ReleaseQualityTests(unittest.TestCase):
         (self.source / "pytest.xml").write_text(
             """<testsuites><testsuite>
             <testcase classname="tests.runtime.test_switch" name="test_success"/>
+            <testcase classname="tests.runtime.test_switch" name="test_history[fixture-first]"/>
             <testcase classname="tests.runtime.test_switch" name="test_history[fixture]">
                 <failure>private detail</failure>
             </testcase>
@@ -391,11 +392,15 @@ class ReleaseQualityTests(unittest.TestCase):
         )
         with patch.object(release_quality, "system", return_value="Windows"):
             evidence = release_quality._test_evidence(self.source)
-        self.assertEqual(evidence["passed"], 1)
+        self.assertEqual(evidence["passed"], 2)
         self.assertEqual(evidence["failures"], 1)
         self.assertEqual(evidence["errors"], 2)
         self.assertEqual(
             evidence["failed_test_ids"], ["tests.runtime.test_switch::test_history"]
+        )
+        self.assertEqual(
+            evidence["failed_case_numbers"],
+            {"tests.runtime.test_switch::test_history": [2]},
         )
         self.assertEqual(
             evidence["error_test_ids"],
@@ -404,6 +409,15 @@ class ReleaseQualityTests(unittest.TestCase):
                 "tests.runtime.test_switch::test_enrollment",
             ],
         )
+        self.assertEqual(
+            evidence["error_case_numbers"],
+            {
+                "tests.native_control.test_release_reports::test_exact_outputs": [1],
+                "tests.runtime.test_switch::test_enrollment": [1],
+            },
+        )
+        self.assertNotIn("fixture", json.dumps(evidence))
+        self.assertNotIn("private detail", json.dumps(evidence))
         self.assertEqual(evidence["inapplicable"], 1)
         self.assertEqual(evidence["unqualified_skips"], 1)
         self.assertEqual(

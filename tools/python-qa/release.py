@@ -253,8 +253,9 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
         ("passed", "failures", "errors", "inapplicable", "unqualified_skips"), 0
     )
     skipped: list[str] = []
-    failed: set[str] = set()
-    errors: set[str] = set()
+    failed: dict[str, list[int]] = {}
+    errors: dict[str, list[int]] = {}
+    case_numbers: Counter[str] = Counter()
     platform = system()
     allowed = _PLATFORM_SKIPS.get(platform, set())
     allowed_cases = _PLATFORM_CASE_SKIPS.get(platform, set())
@@ -269,12 +270,14 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
             if function and re.fullmatch(r"\w+(?:\.\w+)*", classname)
             else "unknown_test"
         )
+        # Keep a numeric position for each case within its sanitized test ID.
+        case_numbers[test_id] += 1
         if case.find("failure") is not None:
             counts["failures"] += 1
-            failed.add(test_id)
+            failed.setdefault(test_id, []).append(case_numbers[test_id])
         elif case.find("error") is not None:
             counts["errors"] += 1
-            errors.add(test_id)
+            errors.setdefault(test_id, []).append(case_numbers[test_id])
         elif skip is not None:
             reason = skip.get("message", "")
             if skip.get("type") == "pytest.skip" and (
@@ -293,6 +296,8 @@ def _test_evidence(directory: Path) -> dict[str, Any]:
         **counts,
         "failed_test_ids": sorted(failed),
         "error_test_ids": sorted(errors),
+        "failed_case_numbers": failed,
+        "error_case_numbers": errors,
         "unqualified_test_ids": sorted(set(skipped)),
         "branch_coverage": coverage["meta"]["branch_coverage"],
         "coverage": coverage["totals"],
