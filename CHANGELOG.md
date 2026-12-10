@@ -1,9 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
+See the [release notes](docs/releases/1.4.0.md) and
+[примечания к выпуску](docs/ru/releases/1.4.0.md).
+
+- Use the Core installer for channel and local ZIP updates. Check the target
+  archive and preserve update recovery when installation is interrupted.
+- Consolidate project data in SQLite. Preserve historical events and Workplace
+  Agent Ledger bindings when resuming supported migrations.
+- Apply consistent Work admission in CLI and MCP, including projects that
+  require a Director.
 - Install an explicitly selected official process pack in the Core catalog,
   activate it per Workplace and manage its updates through the native updater.
+- Validate release and update versions as SemVer. Recover interrupted ordinary
+  package activation and rollback.
 
 ## 1.3.1 - 2026-11-25
 
