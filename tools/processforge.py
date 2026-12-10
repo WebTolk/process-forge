@@ -21308,6 +21308,7 @@ def _command_update_apply_locked(
         rel(install_path, workplace_root),
         file_mode=file_mode,
         extract=extract,
+        unpack_zip=managed_pack,
         verified_sha256=str(
             candidate.get("sha256")
             or candidate.get("artifact_sha256")
