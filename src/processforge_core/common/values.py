@@ -5,6 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 
+def as_dict(value: object) -> dict[Any, Any]:
+    """Keep a dictionary or provide an empty dictionary for other values."""
+    return value if isinstance(value, dict) else {}
+
+
 def as_list(value: Any) -> list[Any]:
     """Return a supplied list or an empty list for other input types."""
     return value if isinstance(value, list) else []

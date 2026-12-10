@@ -39,6 +39,7 @@ def main_function(name):
     """Load only the actual owned Main adapter, keeping host bootstrap out."""
     from processforge_core.common import clock
     from processforge_core.common.paths import rel
+    from processforge_core.common.values import as_dict
 
     repository = Path(__file__).resolve().parents[2]
     path = repository / "tools/processforge.py"
@@ -53,6 +54,7 @@ def main_function(name):
         "Any": Any,
         "ROOT": repository,
         "_core_common_clock": clock,
+        "as_dict": as_dict,
         "rel": rel,
         "__file__": str(path),
     }
