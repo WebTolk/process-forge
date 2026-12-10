@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Smoke test that first-assignment is not treated as substantive current work."""
 
-from smoke_garage_mode_not_promoted_by_session import cli
-
 import sys
 import tempfile
 from pathlib import Path
 
+from smoke_garage_mode_not_promoted_by_session import cli
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-import processforge as core
+# Load the source distribution before importing the Work reader.
+import processforge as core  # noqa: F401
+
 from processforge_core.work.records import CurrentWorkService
 
 

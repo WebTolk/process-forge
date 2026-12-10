@@ -15,9 +15,10 @@ except ModuleNotFoundError as exc:  # pragma: no cover
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"

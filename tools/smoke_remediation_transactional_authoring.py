@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import importlib
-import json
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"

@@ -3,22 +3,20 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 import argparse
-from contextlib import redirect_stdout
 import io
 import json
-import os
-from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from processforge_core.configuration import (
     ConfigService,
     ConfigSnapshot,
@@ -28,6 +26,8 @@ from processforge_core.configuration import (
 )
 from processforge_core.configuration.yaml_store import YamlConfigStore
 from processforge_platforms.file_security import native_file_security
+
+ROOT = Path(__file__).resolve().parents[1]
 
 KEY = "runtime.metrics.interval_seconds"
 
@@ -148,7 +148,7 @@ def main():
             assert path.read_bytes() == before
         security = native_file_security()
         permissions = security.fingerprint(path)
-        latest = service.update({KEY: 1}, expected_revision=snapshot.revision)
+        service.update({KEY: 1}, expected_revision=snapshot.revision)
         assert security.fingerprint(path) == permissions
         rejects(
             lambda: service.update({KEY: 2}, expected_revision=snapshot.revision),
@@ -231,6 +231,7 @@ def main():
         assert set(p.name for p in root.iterdir()) == {"configuration.yaml.lock"}
         # Optional configuration is produced for newly generated workplaces.
         import processforge as core
+
         from processforge_core.project.workplace_templates import WorkplaceFileBuilder
 
         generated = WorkplaceFileBuilder(core.ROOT).build_workplace_files(root, {})

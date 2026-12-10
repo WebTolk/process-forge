@@ -8,15 +8,15 @@ import copy
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import textwrap
 import time
 import unittest
-from unittest.mock import patch
 import uuid
+from pathlib import Path
+from unittest.mock import patch
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
@@ -28,9 +28,9 @@ parser.add_argument("--baseline", action="store_true")
 OPTIONS, UNITTEST_ARGS = parser.parse_known_args()
 ROOT = OPTIONS.project_root.resolve()
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.process_catalog import summary as summary_module
-from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
-from processforge_core.process_catalog.models import ProcessDefinitionRef
+from processforge_core.process_catalog import summary as summary_module  # noqa: E402
+from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService  # noqa: E402
+from processforge_core.process_catalog.models import ProcessDefinitionRef  # noqa: E402
 
 ORIGINAL = None
 if OPTIONS.reference:

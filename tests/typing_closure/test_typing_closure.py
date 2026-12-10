@@ -1,8 +1,10 @@
 """Behavior boundaries for W70 typing corrections."""
 
+import hashlib
 import io
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -58,33 +60,84 @@ def test_export_invalid_and_metadata(body, include):
         )
 
 
-@pytest.mark.parametrize("body", [None, [], {}, {"content_hash": "h", "role": "user"}])
-def test_duplicate_chat_replay_without_append(tmp_path, body):
+@pytest.mark.parametrize(
+    ("body", "valid"),
+    [
+        (None, False),
+        ([], False),
+        ({}, False),
+        ({"content_hash": "h", "role": "user"}, False),
+        ({"content": "original text", "content_hash": "h", "role": "user"}, True),
+    ],
+)
+def test_historical_chat_preserves_the_original_record(
+    tmp_path, monkeypatch, body, valid
+):
+    """Keep the original transcript across rejected imports and duplicate writes."""
     from processforge_core.chat.transcripts import ChatTranscriptReader
+    from processforge_core.composition import build_configuration_provider
+    from processforge_core.history.migration import migrate
+    from processforge_core.history.store import History
+    from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.maintenance.fresh_project import (
+        create_project_storage_root,
+        initialize_project_storage,
+    )
 
-    path = ChatTranscriptReader(tmp_path).path("session")
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in ("XDG_CONFIG_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "device"))
+    assert create_project_storage_root(project)
+    (project / ".pf/process-forge.yaml").write_text(
+        "project: {id: historical-chat}\n", encoding="utf-8"
+    )
+    configuration = build_configuration_provider(project_root=project)
+    assert initialize_project_storage(project, None, configuration=configuration)
+    history = History(project, "project", configuration=configuration)
+    reader = ChatTranscriptReader(project)
+    path = reader.path("session")
     path.parent.mkdir(parents=True)
     prior = {"session_id": "session", "message_id": "m", "message": body}
-    path.write_text(json.dumps(prior) + "\n", encoding="utf-8")
-    original = path.read_bytes()
+    original = (json.dumps(prior) + "\r\n").encode("utf-8")
+    path.write_bytes(original)
+    if not valid:
+        with pytest.raises(MaintenanceError, match="^history_source_invalid$"):
+            migrate(history, apply=True)
+        assert path.read_bytes() == original
+        return
+
+    assert migrate(history, apply=True)["records"] == 1
+    with history.connection() as connection:
+        assert connection is not None
+        database = Path(connection.execute("PRAGMA database_list").fetchone()[2])
     events = Mock()
     writer = ChatTranscriptWriter(events=events)
-    returned = writer.append_chat_message(
-        tmp_path,
+    arguments = dict(
         session_id="session",
         participant_id="user",
         participant_role="operator",
         message_role="user",
         content="ignored",
         message_id="m",
-        event_id="e",
     )
-    assert returned == (path, prior, {})
-    assert path.read_bytes() == original
+    assert writer.append_chat_message(project, **arguments) == (database, prior, {})
+    events.emit_process_event.assert_not_called()
+    assert writer.append_chat_message(project, event_id="e", **arguments) == (
+        database,
+        prior,
+        {},
+    )
+    events.emit_process_event.assert_called_once()
+    message = events.emit_process_event.call_args.kwargs["data"]["message"]
+    assert message["content_mode"] == "metadata_only"
+    assert "content" not in message
+    assert reader.messages("session") == [prior]
+    archive = project / ".pf/maintenance/history-v1"
     assert (
-        events.emit_process_event.call_args.kwargs["data"]["message"]["content_mode"]
-        == "metadata_only"
-    )
+        archive / "originals" / hashlib.sha256(original).hexdigest()
+    ).read_bytes() == original
+    assert not path.exists()
     assert not path.with_suffix(path.suffix + ".lock").exists()
 
 

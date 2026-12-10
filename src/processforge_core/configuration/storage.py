@@ -10,16 +10,21 @@ from .models import PFConfig, ProjectPFConfig
 
 @dataclass(frozen=True)
 class ConfigSnapshot:
+    """Preserve the parsed configuration, revision and explicit key presence."""
+
     config: PFConfig | ProjectPFConfig
     revision: str | None
     explicit_keys: frozenset[str] = frozenset()
 
     @property
     def exists(self) -> bool:
+        """Report whether a persisted revision backs the snapshot."""
         return self.revision is not None
 
 
 class ConfigStore(Protocol):
+    """Address a configuration store through immutable revision snapshots."""
+
     def read(self) -> ConfigSnapshot: ...
 
     def write(

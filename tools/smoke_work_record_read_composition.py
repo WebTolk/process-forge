@@ -5,36 +5,37 @@ from __future__ import annotations
 
 import argparse
 import copy
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
-from datetime import datetime, timedelta, timezone
 import inspect
 import itertools
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import yaml
+
 from processforge_core import diagnostics as d
 from processforge_core import process_execution as execution
 from processforge_core.bootstrap import RuntimeBootstrap
-from processforge_core.composition import build_process_execution_service
 from processforge_core.common import yaml_io
+from processforge_core.common.request_scope import request_scope
+from processforge_core.composition import build_process_execution_service
 from processforge_core.documents.reader import YamlDocumentReader
 from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.common.request_scope import request_scope
-from processforge_core.work.records import YamlWorkRecordReader
-from processforge_core.work.records import CurrentWorkService
-from processforge_core.work.metadata import WorkMetadataReadPass
 from processforge_core.work.inventory import WorkInventory
+from processforge_core.work.metadata import WorkMetadataReadPass
+from processforge_core.work.records import CurrentWorkService, YamlWorkRecordReader
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
@@ -521,10 +522,6 @@ class LiveReaderTests(unittest.TestCase):
             )
 
     def test_concurrent_projects_and_requests_do_not_share_results(self):
-        core = SimpleNamespace(
-            locate_flow_root=lambda root: root / ".pf",
-            load_yaml_document=self.document_reader.load,
-        )
         readers = []
         for index in range(2):
             root = self.root / ("project-" + str(index))

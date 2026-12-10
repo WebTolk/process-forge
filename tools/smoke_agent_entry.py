@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import stat
@@ -17,10 +16,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
@@ -31,8 +30,8 @@ from processforge_core.agent_entry.contract import (
     load_contract,
 )
 from processforge_core.agent_entry.migration import (
-    TARGETS,
     JOURNALS,
+    TARGETS,
     apply_entry,
     check_entry,
     entry_lock,
@@ -43,6 +42,8 @@ from processforge_core.agent_entry.migration import (
     rollback_entry,
     security,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def tree(root):

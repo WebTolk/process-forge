@@ -8,7 +8,6 @@ from ..common.checks import Check, check
 from .schema_checks import UpdateSchemaChecks
 from .source_contracts import UpdateSourceContractPolicy
 
-
 SHA256_HEX_RE = re.compile(r"^[A-Fa-f0-9]{64}$")
 
 

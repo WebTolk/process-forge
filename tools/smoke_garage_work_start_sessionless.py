@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Smoke test for sessionless pf.work.start."""
 
-from smoke_garage_mode_not_promoted_by_session import MCP, ROOT, call_mcp, cli
-
 import json
 import subprocess
 import sys
@@ -10,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 import yaml
+from smoke_garage_mode_not_promoted_by_session import MCP, ROOT, call_mcp, cli
 
 
 def call_mcp_raw(

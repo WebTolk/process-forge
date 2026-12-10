@@ -1,11 +1,10 @@
 """Pure compatibility startup text and exact previous-generator recognition."""
 
-from pathlib import Path
 import re
 import string
+from pathlib import Path
 
-from .contract import BOM, EntryError, SOURCE_ROOT, decode_json, digest, text_bytes
-
+from .contract import BOM, SOURCE_ROOT, EntryError, decode_json, digest, text_bytes
 
 WORK_GUIDANCE = """## Governed Work
 

@@ -35,6 +35,7 @@ tmp_path = isolated_path
 def test_cli_repeatable_roots_dispatch_with_isolated_configuration(
     tmp_path, monkeypatch, command, root_count
 ):
+    """Resolve configuration independently for each Host command project root."""
     import pf_native_control
     from pf_cli.application import CliApplication
     from pf_cli.parsers.host import RuntimeHostCommandParser
@@ -118,6 +119,7 @@ def test_cli_repeatable_roots_dispatch_with_isolated_configuration(
 
 
 def test_retention_layers_and_last_valid_error(tmp_path):
+    """Keep the last valid retention policy when a source becomes invalid."""
     key = "runtime.temporary_files.retain_unused"
     device = write(
         tmp_path / "device.yaml",
@@ -144,6 +146,7 @@ def test_retention_layers_and_last_valid_error(tmp_path):
 
 
 def write(path, value):
+    """Write a UTF-8 configuration fixture and return its path."""
     staged = path.with_suffix(".staged")
     staged.write_text(json.dumps(value), encoding="utf-8")
     os.replace(staged, path)
@@ -225,6 +228,7 @@ def test_profile_presence_is_atomic_and_disjoint_merge(tmp_path):
 
 
 def test_missing_cold_and_pinned_no_io(tmp_path, monkeypatch):
+    """Use defaults for missing sources and serve pinned reads without filesystem access."""
     target = tmp_path / "absent" / "device.yaml"
 
     def forbidden(*args, **kwargs):
@@ -257,6 +261,7 @@ def test_missing_cold_and_pinned_no_io(tmp_path, monkeypatch):
 
 
 def test_same_read_presence_and_cache_refresh(tmp_path, monkeypatch):
+    """Read value and explicit presence together and refresh only on request."""
     device = write(tmp_path / "device.yaml", {"logging": {"events": False}})
     work = write(tmp_path / "work.yaml", {"logging": {"raw_hooks": False}})
     provider = ConfigurationProvider(device_path=device, workplace_path=work)
@@ -289,6 +294,7 @@ def test_same_read_presence_and_cache_refresh(tmp_path, monkeypatch):
 
 
 def test_first_invalid_and_merge_errors_propagate(tmp_path):
+    """Surface initial source and merge failures without substituting defaults."""
     invalid = write(
         tmp_path / "invalid.yaml", {"runtime": {"metrics": {"interval_seconds": 0}}}
     )
@@ -305,6 +311,7 @@ def test_first_invalid_and_merge_errors_propagate(tmp_path):
 
 
 def test_legacy_positional_resolver_builtin_and_standalone(tmp_path):
+    """Keep the positional resolver behavior for combined and standalone sources."""
     base = write(
         tmp_path / "base.yaml", {"runtime": {"metrics": {"interval_seconds": 40}}}
     )
@@ -320,6 +327,7 @@ def test_legacy_positional_resolver_builtin_and_standalone(tmp_path):
 
 
 def test_shared_resolver_two_workplaces_contexts_threads_and_pins(tmp_path):
+    """Isolate source selections and pinned values across concurrent requests."""
     device = write(
         tmp_path / "device.yaml",
         {
@@ -389,6 +397,7 @@ def test_selector_update_reset_preserves_profiles_and_absence(model):
 
 
 def test_device_default_path_policy_without_discovery(tmp_path, monkeypatch):
+    """Resolve the configured device path without opening configuration files."""
     key = "LOCALAPPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"
     monkeypatch.setenv(key, str(tmp_path))
     suffix = "ProcessForge" if os.name == "nt" else "processforge"
@@ -472,6 +481,7 @@ def test_errors_and_revisions_stay_with_exact_source_tuple(tmp_path):
 
 
 def test_pinned_roundtrip_for_native_worker_snapshot():
+    """Rehydrate a native worker's immutable configuration snapshot."""
     config = PFConfig.from_dict(
         {
             "runtime": {"metrics": {"interval_seconds": 49}},

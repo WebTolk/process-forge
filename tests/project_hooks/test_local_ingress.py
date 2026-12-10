@@ -98,11 +98,19 @@ class LocalIngressTests(HookFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_fresh_cli_identity_precedes_journal_and_survives_repeat(self):
-        from processforge_core.process_event_journal import ProcessEventJournal
+    def project_events(self, project, workplace):
+        """Read events through the storage owner selected by project initialization."""
+        from processforge_core.agents.process_events import ProcessEventRecorder
 
+        recorder = ProcessEventRecorder()
+        journal = recorder.event_journal_for_project(project, workplace)
+        logical, _outbox = recorder.inputs.event_runtime_paths(project)
+        records = list(journal.records(logical))
+        self.assertTrue(all(error is None for _, _, error in records))
+        return [row for _, row, _ in records]
+
+    def test_fresh_cli_identity_precedes_journal_and_survives_repeat(self):
         device = self.seed_real_workplace()
-        journal = ProcessEventJournal()
         expected = [
             "project.onboarding.started",
             "project.flow_root.created",
@@ -153,15 +161,11 @@ class LocalIngressTests(HookFixture):
                         self.workplace.resolve(),
                     )
                     binding_path = flow / "data/execution-storage.json"
-                    # Unsealed Source has no qualified native publication and
-                    # therefore does not initialize fresh SQL execution storage.
-                    self.assertFalse(binding_path.exists())
-                    records = list(
-                        journal.records(flow / "runtime/events/events.sqlite3")
-                    )
-                    self.assertTrue(records)
-                    self.assertTrue(all(error is None for _, _, error in records))
-                    events = [row for _, row, _ in records]
+                    binding = json.loads(binding_path.read_bytes())
+                    self.assertEqual(binding["project_id"], owner)
+                    self.assertTrue((flow / binding["target_relative_path"]).is_file())
+                    events = self.project_events(project, device)
+                    self.assertTrue(events)
                     self.assertEqual(events[: len(history)], history)
                     added = events[len(history) :]
                     self.assertEqual([row["event_type"] for row in added], expected)
@@ -208,13 +212,9 @@ class LocalIngressTests(HookFixture):
         from pf_runtime import codex_hooks, host, mcp_server
 
         from processforge_core.agents.presence import AgentPresenceReader
-        from processforge_core.process_event_journal import ProcessEventJournal
-
-        journal = ProcessEventJournal()
-        event_path = self.project / ".pf/runtime/events/events.sqlite3"
 
         def events():
-            return [row for _sequence, row, _error in journal.records(event_path)]
+            return self.project_events(self.project, device)
 
         matching = [
             row
@@ -331,14 +331,28 @@ class LocalIngressTests(HookFixture):
     def test_generated_command_delivers_on_materialized_core_template_fixture(self):
         """Prove native delivery separately from the OS-private entry transaction."""
         device = self.seed_real_workplace()
+        from processforge_core.composition import build_configuration_provider
+        from processforge_core.maintenance.fresh_project import (
+            create_project_storage_root,
+            initialize_project_storage,
+        )
         from processforge_core.project.file_templates import ProjectFileTemplateBuilder
 
+        self.assertTrue(create_project_storage_root(self.project))
         files = ProjectFileTemplateBuilder(ROOT).build_project_files(
             self.project, self.workplace, {"project": {"type": "generic"}}
         )
         for path, contents in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(contents, encoding="utf-8")
+        configuration = build_configuration_provider(
+            project_root=self.project, workplace_root=device
+        )
+        self.assertTrue(
+            initialize_project_storage(
+                self.project, device, configuration=configuration
+            )
+        )
         configured = self.service.apply(self.plan())
         self.assertEqual(configured["status"], "installed")
         session = "forge-hooks-template-proof"
@@ -362,13 +376,9 @@ class LocalIngressTests(HookFixture):
         from pf_runtime import codex_hooks, host, mcp_server
 
         from processforge_core.agents.presence import AgentPresenceReader
-        from processforge_core.process_event_journal import ProcessEventJournal
-
-        journal = ProcessEventJournal()
-        path = self.project / ".pf/runtime/events/events.sqlite3"
 
         def events():
-            return [row for _sequence, row, _error in journal.records(path)]
+            return self.project_events(self.project, device)
 
         matching = [
             row
@@ -422,7 +432,7 @@ class LocalIngressTests(HookFixture):
             evidence = {
                 "status": "pass",
                 "boundary": "materialized Core-template fixture plus real native handler/Host ingress",
-                "full_source_cli_init": "blocked_native_entry_private_acl",
+                "fixture_storage": "enrolled project database",
                 "native_handler_executed": True,
                 "envelope_contract": "codex-hooks.v1",
                 "events": ["SessionStart", "PostToolUse"],

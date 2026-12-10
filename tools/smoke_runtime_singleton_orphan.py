@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import json
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -15,14 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 # Direct Runtime imports need the local Core before the CLI bootstrap runs.
 sys.path.insert(1, str(ROOT / "src"))
 
-from pf_runtime import service  # noqa: E402
 import processforge as core  # noqa: E402
+from pf_runtime import service  # noqa: E402
 
 
 def child_process() -> subprocess.Popen[str]:
@@ -291,7 +290,7 @@ def publication_checks(root: Path) -> list[dict]:
 
     # Host JSON and text use this owner; the standalone integration installer
     # retains its backup and cleans only its unique failed staging file.
-    from pf_runtime import host, codex_integration
+    from pf_runtime import codex_integration, host
 
     for name, publish in (
         ("host-json", lambda p: host.write_json(p, payload)),

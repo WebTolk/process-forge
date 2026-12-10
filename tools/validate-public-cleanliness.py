@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import sys
-import argparse
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DIRS = [
@@ -323,7 +322,6 @@ def validate_releaseignore(root_path: Path) -> list[str]:
 
 def private_path_failures(path: Path, rel: str, text: str) -> list[str]:
     """Detect private paths without treating Python escape syntax as a path."""
-
     if path.suffix.lower() != ".py":
         return [
             f"{rel}: forbidden private/local path pattern {pattern.pattern!r}"

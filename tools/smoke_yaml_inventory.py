@@ -3,26 +3,28 @@ from __future__ import annotations
 
 import argparse
 import os
-from pathlib import Path
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import yaml
 import processforge as core
+import yaml
+
 from processforge_core.common import yaml_io
+from processforge_core.common.request_scope import request_scope
 from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.work.records import CurrentWorkService
 from processforge_core.process_catalog import service as catalog
 from processforge_core.process_catalog.models import ProcessCatalogContext
 from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.common.request_scope import request_scope
 from processforge_core.work.inventory import WorkInventory
+from processforge_core.work.records import CurrentWorkService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class YamlInventoryTests(unittest.TestCase):

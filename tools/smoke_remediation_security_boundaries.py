@@ -7,10 +7,11 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-import processforge
-from processforge_core.resources.identity import ResourceIdentityPolicy
+# Load the source distribution before importing its resource adapters.
+import processforge  # noqa: F401
 from specialization_smoke_helpers import read_yaml, run_pf, write_workspace, write_yaml
 
+from processforge_core.resources.identity import ResourceIdentityPolicy
 
 INVALID_RESOURCE_IDS = [
     "../escaped",

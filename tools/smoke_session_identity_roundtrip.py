@@ -11,18 +11,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-PF = ROOT / "tools" / "processforge.py"
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import processforge as core
-from processforge_core.chat.writer import ChatTranscriptWriter
 from pf_runtime.session_read import (
     SessionReadError,
     session_chat_payload,
     session_context_payload,
 )
+
+from processforge_core.chat.writer import ChatTranscriptWriter
+
+ROOT = Path(__file__).resolve().parents[1]
+PF = ROOT / "tools" / "processforge.py"
 
 
 def cli(*args: str, expect: int = 0) -> subprocess.CompletedProcess[str]:
@@ -155,9 +156,10 @@ print('PASS: copied Core presence reader without CLI or Host')
 
 
 def check_core_chat(workplace: Path, project: Path, root: Path) -> None:
+    from pf_runtime.host import _is_session_end_fallback_duplicate
+
     from processforge_core.chat.transcripts import ChatTranscriptReader
     from processforge_core.common.ndjson import NdjsonReader
-    from pf_runtime.host import _is_session_end_fallback_duplicate
 
     reader = ChatTranscriptReader(project)
     expected = reader.messages("Case-Session")

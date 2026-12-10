@@ -9,12 +9,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import processforge as core
 
+ROOT = Path(__file__).resolve().parents[1]
 
 PF = ROOT / "tools" / "processforge.py"
 

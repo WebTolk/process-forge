@@ -9,6 +9,7 @@ class NdjsonReader:
     """Read live NDJSON rows with the existing line and parse-error contract."""
 
     def read(self, path: Path) -> list[tuple[int, Any, str | None]]:
+        """Return each nonblank line's number and decoded value or parse error."""
         rows: list[tuple[int, Any, str | None]] = []
         if not path.is_file():
             return rows

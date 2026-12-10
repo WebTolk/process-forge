@@ -15,7 +15,6 @@ import yaml
 from process_execution_smoke_support import stage_evidence
 from work.test_complete_admission import final_stage, make_work
 
-from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import build_configuration_provider
 from processforge_core.process_execution import (
     ProcessExecutionService,
@@ -66,7 +65,7 @@ def pending_completion(
         else intent_path.parent / "run.yaml"
     )
     original_text = ProcessExecutionService._atomic_text
-    original_emit = ProcessEventRecorder.emit_process_event
+    original_emit = service._emit
     interrupted = False
 
     def atomic(owner: Any, path: Path, content: str) -> None:
@@ -83,21 +82,17 @@ def pending_completion(
             raise OSError("fixture terminal replay interrupted")
         original_text(owner, path, content)
 
-    def emit(owner: Any, project_root: Path, event_type: str, **parameters: Any) -> Any:
+    def emit(event_type: str, *args: Any, **parameters: Any) -> Any:
         nonlocal interrupted
-        result = original_emit(owner, project_root, event_type, **parameters)
-        if (
-            project_root == project
-            and event_type == "run.completed"
-            and not interrupted
-        ):
+        result = original_emit(event_type, *args, **parameters)
+        if event_type == "run.completed" and not interrupted:
             interrupted = True
             raise OSError("fixture terminal replay interrupted")
         return result
 
     with monkeypatch.context() as fault:
         if checkpoint == "event-after":
-            fault.setattr(ProcessEventRecorder, "emit_process_event", emit)
+            fault.setattr(service, "_emit", emit)
         else:
             fault.setattr(ProcessExecutionService, "_atomic_text", atomic)
         with pytest.raises(OSError, match="fixture terminal replay interrupted"):

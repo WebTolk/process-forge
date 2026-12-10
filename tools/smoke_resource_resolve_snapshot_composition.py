@@ -2,33 +2,34 @@
 """Resource resolve snapshot injection and retained-service compatibility."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import fields
+import copy
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-# Capture the trusted entry before Core imports in this adapter smoke.
-import processforge  # noqa: E402, F401
-from processforge_core import composition, garage
-from processforge_core.resources import access
-from processforge_core.common import request_scope
-
-BASELINE = None
-SCRATCH = None
-import copy
-from contextlib import ExitStack, chdir
+from contextlib import chdir
+from dataclasses import fields
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from processforge_core import garage
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Capture the trusted entry before Core imports in this adapter smoke.
+import processforge  # noqa: E402, F401
+
+from processforge_core import composition, garage
+from processforge_core.common import request_scope
+from processforge_core.resources import access
+
+ROOT = Path(__file__).resolve().parents[1]
+
+BASELINE = None
+SCRATCH = None
+
 
 RESOURCE_ID = "fixture.knowledge:root"
 DEFAULT_DOCUMENT = {
@@ -264,12 +265,6 @@ class ResolveSnapshotTests(unittest.TestCase):
         )
 
     def test_constructor_factory_without_io(self):
-        fail = lambda *a, **k: self.fail("Assembly must not call Core")
-        core = SimpleNamespace(
-            project_id=fail,
-            project_context_snapshot_paths=fail,
-            load_yaml_document=fail,
-        )
         memory = MemorySnapshots()
         old = composition.build_resource_resolve_service(Path("p"), Path("w"))
         built = composition.build_resource_resolve_service(
@@ -295,14 +290,6 @@ class ResolveSnapshotTests(unittest.TestCase):
             text = "local_search_resources:\n- id: fixture.knowledge:root\n  path: aa\n  application: {marker: aa}\n"
             path.write_text(text, encoding="utf-8")
 
-            def load(*args):
-                self.fail("Default reader must not call the legacy loader or paths")
-
-            core = SimpleNamespace(
-                project_id=lambda root: "fixture",
-                project_context_snapshot_paths=load,
-                load_yaml_document=load,
-            )
             service = composition.build_resource_resolve_service(
                 Path(directory), Path("w")
             )
@@ -438,7 +425,6 @@ class ResolveSnapshotTests(unittest.TestCase):
                 "path": "fixture-root",
             },
         )
-        factory = composition.build_resource_resolve_service
         injected = FixtureSnapshots(
             core.project_context_snapshot_paths, core.load_yaml_document
         )
@@ -464,9 +450,12 @@ class ResolveSnapshotTests(unittest.TestCase):
                 ),
             ),
         ):
-            call = lambda: pf_host.resolve_payload(
-                Path("w"), core, session="s", resource_id=RESOURCE_ID
-            )
+
+            def call():
+                return pf_host.resolve_payload(
+                    Path("w"), core, session="s", resource_id=RESOURCE_ID
+                )
+
             actual = call()
             self.assertEqual(
                 actual["resource"]["navigation"], "private_runtime_authorized"

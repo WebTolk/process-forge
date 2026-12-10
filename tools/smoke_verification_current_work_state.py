@@ -10,7 +10,6 @@ from pathlib import Path
 
 from processforge_subprocess import diagnostic_text, run_command
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
@@ -148,8 +147,8 @@ def main() -> int:
             str(event_path),
         )
         sys.path.insert(0, str(ROOT / "tools"))
-        from pf_runtime import host
         import processforge as core
+        from pf_runtime import host
 
         state = host.work_state_payload(
             workplace, core, session="verification-session"

@@ -2,34 +2,34 @@
 """Garage mode snapshot injection and retained-body behavior checks."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import MISSING, fields
+import copy
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import composition, garage
-from processforge_core.common import request_scope
-from processforge_core.project import mode, reports
-from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.process_catalog import summary
-from processforge_core.work import boundary_advisory
-
-BASELINE = None
-SCRATCH = None
-import copy
 from contextlib import ExitStack
+from dataclasses import MISSING, fields
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-from processforge_core import garage
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from processforge_core import composition, garage
+from processforge_core.common import request_scope
+from processforge_core.process_catalog import summary
+from processforge_core.project import mode, reports
+from processforge_core.project.metadata import ProjectMetadataReader
+from processforge_core.work import boundary_advisory
+
+ROOT = Path(__file__).resolve().parents[1]
+
+BASELINE = None
+SCRATCH = None
+
 
 UNSET = object()
 DEFAULT_DOCUMENT = {
@@ -138,13 +138,22 @@ def context_scenario(
         "CurrentWorkService": lambda *a: SimpleNamespace(summary=lambda: {}),
         "resource_selection_summary": lambda *a: {"selection": "same"},
     }
-    report_service = lambda *a, **k: SimpleNamespace(
-        status=lambda **kw: {"status": "ok"}
-    )
-    process_result = lambda *a, **kw: {"process": "same"}
-    process_service = lambda *a, **k: SimpleNamespace(summary=process_result)
-    boundary_result = lambda *a: None
-    boundary_service = lambda *a, **k: SimpleNamespace(read=boundary_result)
+
+    def report_service(*args, **kwargs):
+        return SimpleNamespace(status=lambda **kwargs: {"status": "ok"})
+
+    def process_result(*args, **kwargs):
+        return {"process": "same"}
+
+    def process_service(*args, **kwargs):
+        return SimpleNamespace(summary=process_result)
+
+    def boundary_result(*args):
+        return None
+
+    def boundary_service(*args, **kwargs):
+        return SimpleNamespace(read=boundary_result)
+
     with ExitStack() as stack:
         stack.enter_context(
             patch.object(
@@ -353,7 +362,9 @@ class ModeSnapshotTests(unittest.TestCase):
             self.assertEqual(bool(result[1]["blockers"]), blocked)
 
     def test_constructor_factory_no_io_and_default_substitution(self):
-        fail = lambda *a, **k: self.fail("Factory must not call Core")
+        def fail(*args, **kwargs):
+            self.fail("Factory must not call Core")
+
         core = SimpleNamespace(
             project_context_snapshot_paths=fail, load_yaml_document=fail
         )

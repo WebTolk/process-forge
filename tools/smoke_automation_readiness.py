@@ -1,15 +1,22 @@
 """Characterize existing automation projectors and live assignment-event selection."""
 
 from __future__ import annotations
-import argparse, ast, json, sys, tempfile, types
+
+import argparse
+import ast
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution as module
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.sqlite_storage import JournalError
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def retained(path):
@@ -87,7 +94,7 @@ def suite(cls, root):
     ]:
         core = SimpleNamespace(
             required_output_checks=lambda *a: [
-                SimpleNamespace(level=l, message=l) for l in levels
+                SimpleNamespace(level=level, message=level) for level in levels
             ]
         )
         r = project({"automation_bindings": [binding]}, core)

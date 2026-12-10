@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime.builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY
 from pf_runtime.codex_hooks import native_envelope
@@ -19,11 +17,13 @@ from pf_runtime.host import ingest_event
 from pf_runtime.provider_adapters import AdapterPolicy, AdapterRegistry
 from pf_runtime.session_replay import replay_session_raw_records
 from smoke_conversation_completeness import (
-    setup_basic_project,
     events,
     remove_event,
+    setup_basic_project,
     transcript,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FixturePolicy(AdapterPolicy):

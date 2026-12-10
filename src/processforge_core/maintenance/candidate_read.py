@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .documents import UpdateDocumentReader
 from ..common import clock as _canonical_clock
+from .documents import UpdateDocumentReader
 
 
 class UpdateCandidateReader:

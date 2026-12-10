@@ -10,6 +10,7 @@ _POSIX_TIMESTAMP_GUARD_NS = 50_000_000
 
 
 def settled_file_change_time(change_time: int, observed_ns: int) -> bool:
+    """Determine whether the native change time can support a cached read."""
     if sys.platform == "win32":
         # FILE_BASIC_INFO.ChangeTime can stay unchanged across in-place edits.
         return False

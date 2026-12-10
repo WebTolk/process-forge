@@ -1,7 +1,15 @@
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import types
 from dataclasses import replace
-import os, subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +19,7 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
 def retained(path):
@@ -41,6 +49,7 @@ def fixture(cls, root, **dependencies):
 
 def suite(cls, root):
     from unittest.mock import patch
+
     from processforge_core.work.continuation import ContinuationService
 
     rows = []

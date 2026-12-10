@@ -6,10 +6,10 @@ pass a root resolved under current authorization and a portable path reference.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import os
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
@@ -19,7 +19,6 @@ from ..resources.local_search import (
     TEXT_SUFFIXES,
     normalize_indexing_policy,
 )
-
 
 PREFIX = "sha256:"
 MAX_DESCRIPTOR_BYTES = 65536

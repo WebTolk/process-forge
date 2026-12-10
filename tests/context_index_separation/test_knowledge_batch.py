@@ -30,6 +30,7 @@ from processforge_core.authoring.plans import AuthoringPlan, AuthoringWrite
 from processforge_core.common.ids import safe_id
 from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.common.yaml_io import load_yaml_document
+from processforge_core.history.store import History
 from processforge_core.resources.knowledge_batch import (
     KnowledgeAddPlan,
     KnowledgeBatchService,
@@ -663,10 +664,17 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         with redirect_stdout(io.StringIO()):
             return self.service().run(envelope, package_id=PACKAGE_ID, **modes)
 
-    def journals(self) -> list[Path]:
-        return sorted(
-            (self.workplace / "runtime/authoring-transactions").glob("*/journal.yaml")
-        )
+    def journals(self) -> list[dict[str, Any]]:
+        """Read the latest snapshot of each transaction through the Workplace driver."""
+        with History(self.workplace, "workplace").connection() as con:
+            assert con is not None
+            return [
+                json.loads(record)
+                for (record,) in con.execute(
+                    "SELECT r.record FROM history_authoring_heads h "
+                    "JOIN history_records r ON r.seq=h.seq ORDER BY h.tx"
+                )
+            ]
 
     def private_record(self, resource_id: str) -> dict[str, Any]:
         directory = self.root / "private-docs" / resource_id
@@ -675,6 +683,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         return {"id": resource_id, "kind": "documentation", "path": str(directory)}
 
     def test_native_transactions_keep_all_manifest_index_registry_updates(self) -> None:
+        """Publish URL metadata and both private resources without fetching the URL."""
         records = [
             self.private_record("one"),
             self.private_record("two"),
@@ -683,10 +692,12 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
                 "source": {"type": "url", "url": "https://example.invalid/guide"},
             },
         ]
-        with patch.object(
-            self.main, "urlopen", side_effect=AssertionError("network forbidden")
-        ):
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=AssertionError("network forbidden"),
+        ) as open_url:
             report = self.run_batch(_batch(*records), apply=True)
+        open_url.assert_not_called()
         self.assertEqual(report["status"], "ok", report)
         manifest = load_yaml_document(self.manifest)
         self.assertEqual(
@@ -701,8 +712,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
             [row["id"] for row in registry["private_resource_paths"]], ["one", "two"]
         )
         self.assertEqual(len(self.journals()), 3)
-        for path in self.journals():
-            journal = load_yaml_document(path)
+        for journal in self.journals():
             self.assertEqual(journal["state"], "committed_audit_complete")
             self.assertTrue(journal["post_commit_completed"])
         self.index.assert_called_once_with(
@@ -733,7 +743,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         )
         manifest = load_yaml_document(self.manifest)
         self.assertEqual([row["id"] for row in manifest["resources"]], ["good"])
-        states = [load_yaml_document(path)["state"] for path in self.journals()]
+        states = [journal["state"] for journal in self.journals()]
         self.assertCountEqual(states, ["rolled_back", "committed_audit_complete"])
         registry = load_yaml_document(
             self.workplace / "registries/private-resource-paths.yaml"
@@ -760,13 +770,18 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         manifest = load_yaml_document(self.manifest)
         self.assertEqual([row["id"] for row in manifest["resources"]], ["one"])
         self.assertEqual(len(self.journals()), 1)
-        journal_path = self.journals()[0]
-        journal = load_yaml_document(journal_path)
+        journal = self.journals()[0]
         self.assertEqual(journal["state"], "committed_audit_pending")
         self.assertEqual(journal["post_commit_effects"][0]["state"], "failed")
         self.index.assert_not_called()
         self.assertNotIn(str(self.root), json.dumps(report))
         with redirect_stdout(io.StringIO()):
+            journal_path = (
+                self.workplace
+                / "runtime/authoring-transactions"
+                / journal["transaction_id"]
+                / "journal.yaml"
+            )
             state = self.main.recover_authoring_transaction(journal_path)
         self.assertEqual(state, "committed_audit_complete")
         self.index.assert_not_called()
@@ -795,7 +810,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         self.assertEqual(
             [row["id"] for row in manifest["resources"]], ["good", "broken"]
         )
-        states = [load_yaml_document(path)["state"] for path in self.journals()]
+        states = [journal["state"] for journal in self.journals()]
         self.assertCountEqual(states, ["committed_audit_complete", "committed"])
         self.assertEqual(report["successful_resource_ids"], ["docs.fixture:good"])
         self.index.assert_called_once_with(["docs.fixture:good"])

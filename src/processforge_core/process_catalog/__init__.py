@@ -1,3 +1,5 @@
+"""Discover available process definitions and resolve their identities."""
+
 from .models import ProcessCatalogContext, ProcessDefinitionRef
 from .service import (
     PROCESS_CATALOG_CLASSIFICATIONS,

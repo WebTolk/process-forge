@@ -4,27 +4,24 @@ from __future__ import annotations
 
 import argparse
 import copy
-from contextlib import contextmanager
-from dataclasses import replace
-import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tracemalloc
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from processforge_core.egress.contracts import (
-    EgressError,
     LIMITS,
+    EgressError,
     binding_for,
     bounded_json,
     digest,
@@ -34,9 +31,11 @@ from processforge_core.egress.contracts import (
 )
 from processforge_core.egress.engine import Session, TrustedTool
 from processforge_core.egress.policy import decide
-from processforge_core.egress.storage import Store, RETENTION_SECONDS
+from processforge_core.egress.storage import RETENTION_SECONDS, Store
 from processforge_core.egress.transport import JsonTransport, implementation_id
 from processforge_core.egress.windows import verify_private
+
+ROOT = Path(__file__).resolve().parents[1]
 
 CANARY = "PF_SYNTHETIC_SECRET_only_test_value_98471"
 

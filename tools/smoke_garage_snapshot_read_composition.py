@@ -4,30 +4,32 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
 import copy
-from dataclasses import fields
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import ExitStack
+from dataclasses import fields
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
+
 from processforge_core import composition, garage
 from processforge_core.common import request_scope
-from processforge_core.project import mode, reports, snapshot
 from processforge_core.process_catalog import summary
-from processforge_core.work import boundary_advisory
-from processforge_core.project.snapshot import ProjectSnapshotReadService
+from processforge_core.project import mode, reports, snapshot
 from processforge_core.project.metadata import ProjectMetadataReader
+from processforge_core.project.snapshot import ProjectSnapshotReadService
+from processforge_core.work import boundary_advisory
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
@@ -127,8 +129,8 @@ class GarageSnapshotTests(unittest.TestCase):
             )
 
     def test_default_parity_return_identity_and_errors(self):
-        from processforge_core.documents.reader import YamlDocumentReader
         from processforge_core.common.yaml_io import _parse_simple_yaml
+        from processforge_core.documents.reader import YamlDocumentReader
 
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
@@ -142,7 +144,10 @@ class GarageSnapshotTests(unittest.TestCase):
                 ),
                 load_yaml_document=loader.load,
             )
-            fail = lambda *a: self.fail("Default snapshot read must be owned by Core")
+
+            def fail(*args):
+                self.fail("Default snapshot read must be owned by Core")
+
             core = SimpleNamespace(
                 project_context_snapshot_paths=fail, load_yaml_document=fail
             )
@@ -304,26 +309,35 @@ class GarageSnapshotTests(unittest.TestCase):
                         },
                         "diagnostics_from_check": lambda *a: [],
                     }
-                    process_result = lambda snapshot, manifest, **k: {
-                        "snapshot": snapshot,
-                        "manifest": manifest,
-                    }
-                    process_service = lambda *a, **k: SimpleNamespace(
-                        summary=process_result
-                    )
-                    boundary_result = lambda *a: {"id": "continued"}
-                    boundary_service = lambda *a, **k: SimpleNamespace(
-                        read=boundary_result
-                    )
-                    mode_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {
-                            "mode": "garage",
-                            "session": {"id": k["session_id"]},
-                        }
-                    )
-                    report_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {"status": "same", "document": k["snapshot"]}
-                    )
+
+                    def process_result(snapshot, manifest, **kwargs):
+                        return {"snapshot": snapshot, "manifest": manifest}
+
+                    def process_service(*args, **kwargs):
+                        return SimpleNamespace(summary=process_result)
+
+                    def boundary_result(*args):
+                        return {"id": "continued"}
+
+                    def boundary_service(*args, **kwargs):
+                        return SimpleNamespace(read=boundary_result)
+
+                    def mode_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "mode": "garage",
+                                "session": {"id": kwargs["session_id"]},
+                            }
+                        )
+
+                    def report_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "status": "same",
+                                "document": kwargs["snapshot"],
+                            }
+                        )
+
                     with ExitStack() as stack:
                         stack.enter_context(
                             patch.object(

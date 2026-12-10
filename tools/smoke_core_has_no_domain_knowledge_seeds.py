@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Smoke that core knowledge seeds are fixture-only and domain-neutral."""
 
-from pathlib import Path
-
 from smoke_domain_neutral_core_helpers import ROOT
 
 

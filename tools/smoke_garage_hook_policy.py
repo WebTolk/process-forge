@@ -3,33 +3,35 @@
 
 from __future__ import annotations
 
-import contextlib
 import argparse
+import contextlib
 import io
 import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+from pf_runtime import codex_hooks
+from smoke_conversation_completeness import setup_basic_project, transcript
+from smoke_workplace_configuration import cli
 
 from processforge_core.agents.hook_admission import collect_hooks
 from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.configuration import (
+    InvalidConfiguration,
     PFConfig,
     ProjectPFConfig,
-    InvalidConfiguration,
 )
 from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.process_event_journal import ProcessEventJournal
-from pf_runtime import codex_hooks
-from smoke_conversation_completeness import setup_basic_project, transcript
-from smoke_workplace_configuration import cli
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class PolicyTests(unittest.TestCase):

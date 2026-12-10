@@ -56,6 +56,7 @@ class WorkplaceRepository(SQLiteAccountingRepository):
 
     @contextmanager
     def snapshot(self) -> Iterator[sqlite3.Connection]:
+        """Read accounting records from a verified workplace snapshot."""
         with self._database() as con:
             self._verify(con)
             yield con

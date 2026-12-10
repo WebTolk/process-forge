@@ -7,7 +7,6 @@ import tempfile
 from pathlib import Path
 
 import yaml
-
 from core_boundary_smoke_helpers import write_workplace
 from smoke_domain_neutral_core_helpers import load_processforge
 
