@@ -14,6 +14,8 @@ from .parameters import ParameterMergePolicy
 
 
 class ParameterSourceService:
+    """Collect parameter sources, trace their provenance and merge their values."""
+
     def record(
         self,
         source_id: str,
@@ -25,6 +27,7 @@ class ParameterSourceService:
         private: bool = False,
         display_path: str | None = None,
     ) -> dict[str, Any]:
+        """Record parameter keys and a source checksum with private path redaction."""
         record: dict[str, Any] = {
             "id": source_id,
             "layer": layer,
@@ -50,6 +53,7 @@ class ParameterSourceService:
         return record
 
     def workplace_paths(self, workplace_manifest: Path | None) -> list[Path]:
+        """Find workplace parameter documents declared by the selected manifest."""
         if not workplace_manifest or not workplace_manifest.is_file():
             return []
         workplace_root = workplace_manifest.parent
@@ -90,6 +94,7 @@ class ParameterSourceService:
         private: bool = False,
         display_path: str | None = None,
     ) -> None:
+        """Append a nonempty source and merge its values into the resolution."""
         if not parameters:
             return
         result["sources"].append(
@@ -113,6 +118,7 @@ class ParameterSourceService:
     def process_parameters(
         self, path: Path
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        """Read process-wide parameters and parameters keyed by stage ID."""
         data = ContextContractInputs().load_yaml_document(path)
         stages_value = data.get("stages")
         stages = stages_value if isinstance(stages_value, list) else []
@@ -128,6 +134,7 @@ class ParameterSourceService:
     def requirements_fingerprints(
         self, flow_root: Path, project_root: Path
     ) -> dict[str, str]:
+        """Fingerprint the project manifest documents or record their absence."""
         result: dict[str, str] = {}
         for key, path in {
             "process_forge_yaml": flow_root / "process-forge.yaml",

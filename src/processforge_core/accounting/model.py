@@ -49,6 +49,7 @@ class FactKey:
     record_id: str
 
     def __post_init__(self) -> None:
+        """Validate the origin, source and occurrence identifiers."""
         for name in ("origin_id", "source_id", "record_id"):
             identifier(getattr(self, name), name)
 
@@ -67,6 +68,7 @@ class Attribution:
     model: str | None = None
 
     def __post_init__(self) -> None:
+        """Check identifiers and the optional attempt number."""
         identifier(self.agent_instance_id, "agent_instance_id")
         for name in (
             "project_id",
@@ -100,6 +102,7 @@ class Provenance:
     adapter_version: str
 
     def __post_init__(self) -> None:
+        """Check that the source reference and hash are present and bounded."""
         for name in ("source_ref", "source_hash"):
             value = getattr(self, name)
             if (
@@ -123,6 +126,7 @@ class TokenCounts:
     reported_total: int | None = None
 
     def __post_init__(self) -> None:
+        """Check bounds, subsets and the consistency of reported token totals."""
         for name in METRICS:
             nonnegative(getattr(self, name), name)
         cache = (self.input_cache_read, self.input_cache_write)
@@ -176,6 +180,7 @@ class UsageRecord:
     valid: bool = True
 
     def __post_init__(self) -> None:
+        """Validate the revision, measurement quality and UTC occurrence time."""
         _fact(self.revision, self.quality, self.valid)
         utc(self.occurred_at, "occurred_at")
 
@@ -195,6 +200,7 @@ class ActivityInterval:
     valid: bool = True
 
     def __post_init__(self) -> None:
+        """Validate wall-clock bounds and separately measured elapsed time."""
         _fact(self.revision, self.quality, self.valid)
         utc(self.start, "start")
         elapsed = self.elapsed_seconds
@@ -251,6 +257,7 @@ class SourceCursor:
     updated_at: datetime
 
     def __post_init__(self) -> None:
+        """Check checkpoint identity, revision and bounded replay position."""
         identifier(self.origin_id, "origin_id")
         identifier(self.source_id, "source_id")
         _fact(self.revision, "measured", True)
@@ -275,6 +282,7 @@ class SourceCapability:
     status: SourceStatus = "available"
 
     def __post_init__(self) -> None:
+        """Validate source metadata, observation time and supported metrics."""
         for name in ("origin_id", "source_id", "project_id", "adapter_version"):
             identifier(getattr(self, name), name)
         utc(self.observed_at, "observed_at")
@@ -304,6 +312,7 @@ class QueryFilter:
     offset: int = 0
 
     def __post_init__(self) -> None:
+        """Validate filter identifiers, UTC time range and pagination bounds."""
         for name in ("project_id", "assignment_id", "run_id", "source_id", "model"):
             value = getattr(self, name)
             if value is not None:

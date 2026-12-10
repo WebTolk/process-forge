@@ -23,7 +23,10 @@ from .storage import (
 
 
 class WorkplaceRepository(SQLiteAccountingRepository):
-    def __init__(self, owner: History, origin_id: str, *, writable: bool):
+    """Keep workplace accounting records in the shared registry database."""
+
+    def __init__(self, owner: History, origin_id: str, *, writable: bool) -> None:
+        """Bind an origin to the existing registry and its permitted access."""
         self.owner = owner
         self.origin_id = origin_id
         self.writable = writable
@@ -56,6 +59,7 @@ class WorkplaceRepository(SQLiteAccountingRepository):
 
     @contextmanager
     def snapshot(self) -> Iterator[sqlite3.Connection]:
+        """Read accounting records from a verified workplace snapshot."""
         with self._database() as con:
             self._verify(con)
             yield con

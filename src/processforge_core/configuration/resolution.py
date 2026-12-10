@@ -44,6 +44,7 @@ class ConfigurationResolver:
     """
 
     def __init__(self, *, max_entries: int = 128):
+        """Initialize a bounded cache of source snapshots."""
         if max_entries < 2:
             raise ValueError("configuration_cache_too_small")
         self.max_entries = max_entries
@@ -182,6 +183,7 @@ class ConfigurationProvider:
         context_overrides: ProjectPFConfig | None = None,
         resolver: ConfigurationResolver | None = None,
     ):
+        """Bind the selected source paths and project context overrides."""
         if (
             context_overrides is not None
             and type(context_overrides) is not ProjectPFConfig
