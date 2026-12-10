@@ -1,7 +1,13 @@
 """Characterize existing automation projectors and live assignment-event selection."""
 
 from __future__ import annotations
-import argparse, ast, json, sys, tempfile, types
+
+import argparse
+import ast
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
 

@@ -17,6 +17,7 @@ for path in (SRC, TOOLS):
         sys.path.insert(0, str(path))
 
 import processforge
+
 from processforge_core.resources.local_search import (
     index_path,
     index_status,

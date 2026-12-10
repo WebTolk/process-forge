@@ -15,7 +15,6 @@ from urllib.parse import unquote
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 DOC_ROOTS = [ROOT / "docs", ROOT / "prompts", ROOT / "templates"]
 FENCE_LANGUAGES = {"", "bash", "sh", "shell", "console", "text", "powershell", "ps1"}

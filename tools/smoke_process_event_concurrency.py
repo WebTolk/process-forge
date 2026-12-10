@@ -5,15 +5,16 @@ from __future__ import annotations
 
 import json
 import multiprocessing
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import processforge as core
+
 from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.process_event_journal import ProcessEventJournal

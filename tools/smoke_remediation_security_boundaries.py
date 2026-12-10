@@ -8,9 +8,9 @@ import tempfile
 from pathlib import Path
 
 import processforge
-from processforge_core.resources.identity import ResourceIdentityPolicy
 from specialization_smoke_helpers import read_yaml, run_pf, write_workspace, write_yaml
 
+from processforge_core.resources.identity import ResourceIdentityPolicy
 
 INVALID_RESOURCE_IDS = [
     "../escaped",

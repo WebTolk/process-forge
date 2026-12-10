@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
 import stat
@@ -17,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,8 +31,8 @@ from processforge_core.agent_entry.contract import (
     load_contract,
 )
 from processforge_core.agent_entry.migration import (
-    TARGETS,
     JOURNALS,
+    TARGETS,
     apply_entry,
     check_entry,
     entry_lock,

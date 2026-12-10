@@ -98,77 +98,66 @@ def _bootstrap_repo_src() -> Path:
 
 ROOT = _bootstrap_repo_src()
 
-from processforge_core.resources.identity import (
-    ResourceIdentityPolicy,
-    RESOURCE_ID_PATTERN as _resource_id_pattern,
-    WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames,
-)
-from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
-from processforge_core.work.context_documents import (
-    PATH_CONSTANT_PATTERN as _path_constant_pattern,
-)
-from processforge_core.configuration.project_parameters import ProjectParameterResolver
-from processforge_core.project.overrides import (
-    PROJECT_OVERRIDE_MODES as _project_override_modes,
-)
-from processforge_core.configuration.assignment_parameters import (
-    AssignmentParameterResolver,
-)
-from processforge_core.resources.package_write import PackageManifestWriter
-from processforge_core.resources.private_paths import PrivateResourcePathWriter
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core.chat.writer import ChatTranscriptWriter
-from processforge_core.process_catalog.profile_packs import OfficialPackProfileReader
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.project.initialization_discovery import ProjectDiscoveryReader
-from processforge_core.project.file_templates import ProjectFileTemplateBuilder
-from processforge_core.project.initialization_discovery import ProjectResourceMatcher
-from processforge_core.project.runtime_launchers import ProjectRuntimeLauncherBuilder
-from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
-from processforge_core.maintenance.release_manifest import ReleaseManifestPolicy
-from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
-from processforge_core.project.workplace_templates import WorkplaceFileBuilder
-from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
 import processforge_core.common.markdown as _core_common_markdown
 import processforge_core.common.release_identity as _core_common_release_identity
+import processforge_core.maintenance.release_commands as _core_maintenance_release_commands
+import processforge_core.project.configuration_inputs as _core_project_configuration_inputs
+import processforge_core.project.initialization_discovery as _core_project_initialization_discovery
+from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
+from processforge_core.agents.presence import AgentPresenceReader
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.chat.transcripts import ChatTranscriptReader
+from processforge_core.chat.writer import ChatTranscriptWriter
+from processforge_core.common.checks import Check, check
+from processforge_core.common.digests import FileDigestReader
+from processforge_core.common.ids import safe_id, title_from_id
+from processforge_core.common.ndjson import NdjsonReader
+from processforge_core.common.paths import path_matches_pattern
 
 # These Core imports require the source/distribution path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
+from processforge_core.common.values import string_list
 from processforge_core.composition import (  # noqa: E402
     build_core_properties,
     build_journal_maintenance_service,
     execution_maintenance_scope,
 )
-import processforge_core.maintenance.release_commands as _core_maintenance_release_commands
-import processforge_core.project.configuration_inputs as _core_project_configuration_inputs
-import processforge_core.project.initialization_discovery as _core_project_initialization_discovery
-
-from processforge_core.agents.presence import AgentPresenceReader
-from processforge_core.chat.transcripts import ChatTranscriptReader
-from processforge_core.common.ndjson import NdjsonReader
-from processforge_core.common.paths import path_matches_pattern
+from processforge_core.configuration.assignment_parameters import (
+    AssignmentParameterResolver,
+)
+from processforge_core.configuration.parameters import ParameterMergePolicy
+from processforge_core.configuration.project_parameters import ProjectParameterResolver
+from processforge_core.configuration.resolution import ConfigurationResolver
+from processforge_core.maintenance.release_manifest import ReleaseManifestPolicy
+from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
+from processforge_core.maintenance.sites import (
+    UPDATE_SOURCE_LOCAL_KEYS,
+    UPDATE_SOURCE_PUBLIC_KEYS,
+    UpdateSitePolicy,
+)
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+from processforge_core.process_catalog.artifacts import ProcessArtifactDeclarationPolicy
+from processforge_core.process_catalog.authoring import (
+    ProcessAuthoringDefinitionBuilder,
+)
+from processforge_core.process_catalog.evolution import (
+    EVOLVE_CANDIDATE_TARGETS,
+    EVOLVE_MODES,
+    EVOLVE_SCOPES,
+    EVOLVE_TIMINGS,
+    ProcessEvolutionPolicy,
+)
+from processforge_core.process_catalog.official_read import (
+    OfficialProcessPackReader as _OfficialProcessPackReader,
+)
+from processforge_core.process_catalog.profile_packs import OfficialPackProfileReader
+from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.project.capability_registry import (
+    CapabilityRegistryReader as _CapabilityRegistryReader,
+)
 from processforge_core.project.classification import ProjectClassifierRulePolicy
-from processforge_core.work.context_documents import ContextContractInputs
-from processforge_core.work.scope_conflicts import ScopeConflictService
-from processforge_core.common.digests import FileDigestReader
-from processforge_core.project.metadata import (
-    ProjectMetadataReader as _ProjectMetadataReader,
-)
-from processforge_core.project.readiness import (
-    ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy,
-)
 from processforge_core.project.context_policy import (
     ProjectContextPolicy as _ProjectContextPolicy,
-)
-from processforge_core.project.resource_snapshot import (
-    ResourceSnapshotRules as _ResourceSnapshotRules,
-)
-from processforge_core.project.knowledge_selection import (
-    KnowledgeResourceSelector as _KnowledgeResourceSelector,
-)
-from processforge_core.project.snapshot_sources import (
-    ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader,
-    local_workplace_manifest_reference as _local_workplace_manifest_reference,
 )
 from processforge_core.project.context_read import (
     _diagnose_project_context_check,
@@ -180,64 +169,81 @@ from processforge_core.project.context_read import (
 from processforge_core.project.context_rules import (
     ProjectContextRules as _ProjectContextRules,
 )
+from processforge_core.project.context_sources import ProjectContextSourcesReader
+from processforge_core.project.file_templates import ProjectFileTemplateBuilder
+from processforge_core.project.initialization_discovery import (
+    ProjectDiscoveryReader,
+    ProjectResourceMatcher,
+)
+from processforge_core.project.knowledge_selection import (
+    KnowledgeResourceSelector as _KnowledgeResourceSelector,
+)
+from processforge_core.project.metadata import (
+    ProjectMetadataReader as _ProjectMetadataReader,
+)
+from processforge_core.project.overrides import (
+    PROJECT_OVERRIDE_MODES as _project_override_modes,
+)
+from processforge_core.project.readiness import (
+    ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy,
+)
+from processforge_core.project.resource_snapshot import (
+    ResourceSnapshotRules as _ResourceSnapshotRules,
+)
+from processforge_core.project.runtime_launchers import ProjectRuntimeLauncherBuilder
 from processforge_core.project.snapshot_rendering import (
     ProjectContextSnapshotRenderer as _ProjectContextSnapshotRenderer,
 )
-from processforge_core.project.capability_registry import (
-    CapabilityRegistryReader as _CapabilityRegistryReader,
+from processforge_core.project.snapshot_sources import (
+    ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader,
 )
-from processforge_core.project.context_sources import ProjectContextSourcesReader
-from processforge_core.process_catalog.official_read import (
-    OfficialProcessPackReader as _OfficialProcessPackReader,
+from processforge_core.project.snapshot_sources import (
+    local_workplace_manifest_reference as _local_workplace_manifest_reference,
 )
-from processforge_core.process_catalog.artifacts import ProcessArtifactDeclarationPolicy
-from processforge_core.process_event_journal import ProcessEventJournal
-from processforge_core.sqlite_storage import JournalError
-from processforge_core.configuration.parameters import ParameterMergePolicy
-from processforge_core.configuration.resolution import ConfigurationResolver
-
-from processforge_core.common.checks import Check, check
-from processforge_core.common.ids import safe_id, title_from_id
-from processforge_core.common.values import string_list
-from processforge_core.process_catalog.authoring import (
-    ProcessAuthoringDefinitionBuilder,
+from processforge_core.project.workplace_templates import WorkplaceFileBuilder
+from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
+from processforge_core.resources.identity import (
+    RESOURCE_ID_PATTERN as _resource_id_pattern,
 )
-from processforge_core.process_catalog.evolution import (
-    EVOLVE_MODES,
-    EVOLVE_TIMINGS,
-    EVOLVE_SCOPES,
-    EVOLVE_CANDIDATE_TARGETS,
-    ProcessEvolutionPolicy,
+from processforge_core.resources.identity import (
+    WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames,
 )
+from processforge_core.resources.identity import (
+    ResourceIdentityPolicy,
+)
+from processforge_core.resources.package_write import PackageManifestWriter
+from processforge_core.resources.private_paths import PrivateResourcePathWriter
+from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
 from processforge_core.runtime.drivers import (
     RESERVED_WORKER_ENV_KEYS,
     RUNTIME_DRIVER_PLACEHOLDERS,
     RuntimeDriverDefinitionPolicy,
 )
-from processforge_core.maintenance.sites import (
-    UPDATE_SOURCE_PUBLIC_KEYS,
-    UPDATE_SOURCE_LOCAL_KEYS,
-    UpdateSitePolicy,
+from processforge_core.sqlite_storage import JournalError
+from processforge_core.work.context_documents import (
+    PATH_CONSTANT_PATTERN as _path_constant_pattern,
 )
+from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.work.scope_conflicts import ScopeConflictService
 
 _process_evolution_policy = ProcessEvolutionPolicy()
 _process_authoring_definition_builder = ProcessAuthoringDefinitionBuilder()
 _runtime_driver_definition_policy = RuntimeDriverDefinitionPolicy()
 _update_site_policy = UpdateSitePolicy()
-from processforge_core.process_catalog.coordination import (
-    PROCESS_COORDINATION_MODES,
-    process_coordination_requirements,
-)
-from processforge_core.process_catalog.presentation import ProcessAuthoringRenderer
-from processforge_core.runtime.catalog import RuntimeDriverCatalogReader
 from processforge_core.evolution.candidates import (
     EVOLVE_APPLICABILITY_SCOPES,
     EVOLVE_GENERALIZATION_LEVELS,
     EVOLVE_PROMOTION_STATUSES,
     KnowledgeCandidateTargetingPolicy,
 )
-from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
 from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
+from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
+from processforge_core.process_catalog.coordination import (
+    PROCESS_COORDINATION_MODES,
+    process_coordination_requirements,
+)
+from processforge_core.process_catalog.presentation import ProcessAuthoringRenderer
+from processforge_core.runtime.catalog import RuntimeDriverCatalogReader
 
 _process_authoring_renderer = ProcessAuthoringRenderer()
 _runtime_driver_catalog_reader = RuntimeDriverCatalogReader(ROOT)
@@ -248,40 +254,40 @@ from processforge_core.common.privacy import (
     BACKSLASH,
     LOCAL_PATH_PATTERNS,
     SECRET_VALUE_PATTERNS,
-    is_public_path_safe,
     contains_secret_value,
-)
-from processforge_core.project.coordination import (
-    COORDINATION_PROJECT_MODES,
-    WORKPLACE_DEFAULT_PROJECT_MODES,
-    DIRECTOR_OFFICE_DEFAULTS,
-    ProjectCoordinationReader,
+    is_public_path_safe,
 )
 from processforge_core.evolution.privacy import EvolvePrivacyPolicy
 from processforge_core.maintenance.source_contracts import (
-    UPDATE_SUBJECT_TYPES,
     CONTROL_CHAR_RE,
     ENV_REFERENCE_RE,
+    UPDATE_SUBJECT_TYPES,
     UpdateSourceContractPolicy,
+)
+from processforge_core.project.coordination import (
+    COORDINATION_PROJECT_MODES,
+    DIRECTOR_OFFICE_DEFAULTS,
+    WORKPLACE_DEFAULT_PROJECT_MODES,
+    ProjectCoordinationReader,
 )
 
 _project_coordination_reader = ProjectCoordinationReader()
 _evolve_privacy_policy = EvolvePrivacyPolicy()
 _update_source_contract_policy = UpdateSourceContractPolicy()
 from processforge_core.common.values import list_value
-from processforge_core.work.outputs import WorkOutputPolicy
+from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
 from processforge_core.project.detection import ProjectDetectionService
 from processforge_core.runtime.environment import WorkerEnvironmentPolicy
-from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
+from processforge_core.work.outputs import WorkOutputPolicy
 
 _work_output_policy = WorkOutputPolicy()
 _project_detection_service = ProjectDetectionService()
 _worker_environment_policy = WorkerEnvironmentPolicy()
 _update_schema_checks = UpdateSchemaChecks(ROOT)
-from processforge_core.work.paths import WorkPaths
-from processforge_core.runtime.command import WorkerCommandBuilder
-from processforge_core.project.platforms import PlatformContractReader
 from processforge_core.maintenance.documents import UpdateDocumentReader
+from processforge_core.project.platforms import PlatformContractReader
+from processforge_core.runtime.command import WorkerCommandBuilder
+from processforge_core.work.paths import WorkPaths
 
 _work_paths = WorkPaths()
 _worker_command_builder = WorkerCommandBuilder(ROOT)
@@ -289,54 +295,54 @@ _platform_contract_reader = PlatformContractReader(ROOT)
 _update_document_reader = UpdateDocumentReader(ROOT)
 from processforge_core.common.json_io import json_read
 from processforge_core.common.privacy import public_yaml_has_private_path
-from processforge_core.runtime.selection import RuntimeDriverSelectionService
-from processforge_core.project.platform_policy import PlatformContractPolicy
 from processforge_core.process_catalog.validation import (
-    ProcessAuthoringValidationService,
-    ERROR_WORKFLOW_MODES,
     ERROR_WORKFLOW_FALLBACKS,
+    ERROR_WORKFLOW_MODES,
     ITERATION_KINDS,
+    ProcessAuthoringValidationService,
 )
+from processforge_core.project.platform_policy import PlatformContractPolicy
+from processforge_core.runtime.selection import RuntimeDriverSelectionService
 
 _runtime_driver_selection_service = RuntimeDriverSelectionService(ROOT)
 _platform_contract_policy = PlatformContractPolicy(_platform_contract_reader)
 _process_authoring_validation_service = ProcessAuthoringValidationService()
-from processforge_core.resources.project_packages import (
-    ProjectPackageCatalogReader,
-    PackageRootResolution,
-)
-from processforge_core.project.platform_resolution import PlatformContractResolver
-from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
-from processforge_core.presentation.process_parity import ProcessParityRenderer
-from processforge_core.runtime.worker_plans import WorkerPlanPolicy
 from processforge_core.common.values import parameter_payload
+from processforge_core.presentation.process_parity import ProcessParityRenderer
+from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
+from processforge_core.project.platform_resolution import PlatformContractResolver
+from processforge_core.resources.project_packages import (
+    PackageRootResolution,
+    ProjectPackageCatalogReader,
+)
+from processforge_core.runtime.worker_plans import WorkerPlanPolicy
 
 _project_package_catalog_reader = ProjectPackageCatalogReader(ROOT)
 _platform_contract_resolver = PlatformContractResolver(ROOT)
 _process_semantic_policy = ProcessSemanticPolicy()
 _process_parity_renderer = ProcessParityRenderer()
 _worker_plan_policy = WorkerPlanPolicy()
-from processforge_core.project.platform_selection import ProjectPlatformSelectionService
-from processforge_core.project.classification import normalize_hint, hint_matches
 from processforge_core.common.values import registry_ids
 from processforge_core.maintenance.registries import UpdateRegistryReader
 from processforge_core.process_catalog.contracts import (
+    HANDOFF_MODES,
     ProcessContractValidationService,
     ProcessRouteDocumentReader,
-    HANDOFF_MODES,
 )
 from processforge_core.process_catalog.service import process_is_public_stable
+from processforge_core.project.classification import hint_matches, normalize_hint
+from processforge_core.project.platform_selection import ProjectPlatformSelectionService
 
 _project_platform_selection_service = ProjectPlatformSelectionService(ROOT)
 _update_registry_reader = UpdateRegistryReader(ROOT)
 _process_contract_validation_service = ProcessContractValidationService(ROOT)
 _process_route_document_reader = ProcessRouteDocumentReader()
-from processforge_core.runtime.worker_validation import WorkerPlanValidationService
-from processforge_core.project.hooks import HookConfigurationReader
 from processforge_core.common.record_validation import RecordValidationPolicy
-from processforge_core.process_catalog.routes import ProcessRouteService
-from processforge_core.process_catalog.handoffs import HandoffDocumentReader
 from processforge_core.maintenance.validation import UpdateDocumentValidationService
+from processforge_core.process_catalog.handoffs import HandoffDocumentReader
+from processforge_core.process_catalog.routes import ProcessRouteService
+from processforge_core.project.hooks import HookConfigurationReader
+from processforge_core.runtime.worker_validation import WorkerPlanValidationService
 from processforge_core.work.context_documents import WORKSPACE_ACCESS_KEYS
 
 _worker_plan_validation_service = WorkerPlanValidationService(ROOT)
@@ -345,64 +351,70 @@ _record_validation_policy = RecordValidationPolicy()
 _process_route_service = ProcessRouteService(ROOT)
 _handoff_document_reader = HandoffDocumentReader()
 _update_document_validation_service = UpdateDocumentValidationService(ROOT)
+from processforge_core.common.text import check_with_hint, ensure_trailing_newline
+from processforge_core.common.yaml_dump import dump_yaml, format_scalar
+from processforge_core.process_catalog.audit import BuiltinProcessCatalogAuditService
+from processforge_core.process_catalog.service import process_catalog_contexts
 from processforge_core.project.platform_documents import PlatformDocumentBuilder
 from processforge_core.project.registry_checks import WorkplaceRegistryValidationService
-from processforge_core.process_catalog.audit import BuiltinProcessCatalogAuditService
 from processforge_core.project.setup import WorkplaceSetupProposalBuilder
-from processforge_core.common.text import ensure_trailing_newline, check_with_hint
-from processforge_core.common.yaml_dump import dump_yaml, format_scalar
-from processforge_core.process_catalog.service import process_catalog_contexts
 
 _platform_document_builder = PlatformDocumentBuilder()
 _workplace_registry_validation_service = WorkplaceRegistryValidationService(ROOT)
 _builtin_process_catalog_audit_service = BuiltinProcessCatalogAuditService(ROOT)
 _workplace_setup_proposal_builder = WorkplaceSetupProposalBuilder()
-from processforge_core.project.registry_write import WorkplaceRegistryWriter
-from processforge_core.project.templates import TemplateCatalogService
+from processforge_core.common.policies import policy_entries, policy_id_matches
+from processforge_core.common.values import upsert_resource
 from processforge_core.project.platform_validation import (
     PlatformContractValidationService,
 )
+from processforge_core.project.registry_write import WorkplaceRegistryWriter
 from processforge_core.project.requirements import PlatformDependencyPreflightService
-from processforge_core.common.values import upsert_resource
-from processforge_core.common.policies import policy_entries, policy_id_matches
+from processforge_core.project.templates import TemplateCatalogService
 
 _workplace_registry_writer = WorkplaceRegistryWriter(ROOT)
 _template_catalog_service = TemplateCatalogService(ROOT)
 _platform_contract_validation_service = PlatformContractValidationService(ROOT)
 _platform_dependency_preflight_service = PlatformDependencyPreflightService(ROOT)
-from processforge_core.resources.records import ResourceRecordService
-from processforge_core.resources.package_checks import KnowledgePackageValidationService
-from processforge_core.resources.index_checks import KnowledgeResourceIndexService
-from processforge_core.work.worker_assignment import WorkerAssignmentService
 from processforge_core.common.paths import path_is_relative_to
-from processforge_core.resources.records import HEAVY_RESOURCE_KINDS
+from processforge_core.resources.index_checks import KnowledgeResourceIndexService
+from processforge_core.resources.package_checks import KnowledgePackageValidationService
+from processforge_core.resources.records import (
+    HEAVY_RESOURCE_KINDS,
+    ResourceRecordService,
+)
+from processforge_core.work.worker_assignment import WorkerAssignmentService
 
 _resource_record_service = ResourceRecordService()
 _knowledge_package_validation_service = KnowledgePackageValidationService(ROOT)
 _knowledge_resource_index_service = KnowledgeResourceIndexService(ROOT)
 _worker_assignment_service = WorkerAssignmentService()
-from processforge_core.authoring.plans import AuthoringPlanRenderer
 from processforge_core.authoring.inputs import AuthoringInputService
-from processforge_core.process_catalog.examples import ProcessAuthoringExampleBuilder
-from processforge_core.maintenance.candidate_read import UpdateCandidateReader
 from processforge_core.authoring.plans import (
-    AuthoringWrite,
     AuthoringEffect,
     AuthoringPlan,
+    AuthoringPlanRenderer,
+    AuthoringWrite,
 )
-from processforge_core.process_catalog.examples import process_yaml_content
 from processforge_core.common.status import aggregate_status
+from processforge_core.maintenance.candidate_read import UpdateCandidateReader
+from processforge_core.process_catalog.examples import (
+    ProcessAuthoringExampleBuilder,
+    process_yaml_content,
+)
 
 _authoring_plan_renderer = AuthoringPlanRenderer()
 _authoring_input_service = AuthoringInputService()
 _process_authoring_example_builder = ProcessAuthoringExampleBuilder()
 _update_candidate_reader = UpdateCandidateReader(ROOT)
-from processforge_core.project.session_read import ProjectSessionReadService
-from processforge_core.configuration.specializations import SpecializationCatalogReader
-from processforge_core.evolution.validation import KnowledgeCandidateValidationService
-from processforge_core.maintenance.transfer import UpdateTransferService
 from processforge_core.common.text import COLON_WS
-from processforge_core.evolution.validation import EVOLVE_CANDIDATE_CATEGORIES
+from processforge_core.configuration.specializations import SpecializationCatalogReader
+from processforge_core.evolution.validation import (
+    EVOLVE_CANDIDATE_CATEGORIES,
+    KnowledgeCandidateValidationService,
+)
+from processforge_core.maintenance.transfer import UpdateTransferService
+from processforge_core.project.session_read import ProjectSessionReadService
 
 _project_session_read_service = ProjectSessionReadService()
 _specialization_catalog_reader = SpecializationCatalogReader(ROOT)
@@ -410,12 +422,12 @@ _knowledge_candidate_validation_service = KnowledgeCandidateValidationService()
 _update_transfer_service = UpdateTransferService(ROOT)
 from processforge_core.authoring.journals import AuthoringJournalStore
 from processforge_core.configuration.parameter_sources import ParameterSourceService
-from processforge_core.project.report_read import ReportProjectionReader
-from processforge_core.project.initialization_inputs import ProjectInitializationInputs
 from processforge_core.project.initialization_inputs import (
+    META_PROJECT_TYPES,
     PROCESSFORGE_CORE_PROJECT_TYPES,
+    ProjectInitializationInputs,
 )
-from processforge_core.project.initialization_inputs import META_PROJECT_TYPES
+from processforge_core.project.report_read import ReportProjectionReader
 
 _authoring_journal_store = AuthoringJournalStore()
 _parameter_source_service = ParameterSourceService()
@@ -426,144 +438,97 @@ _project_classifier_rule_policy = ProjectClassifierRulePolicy()
 _process_artifact_declaration_policy = ProcessArtifactDeclarationPolicy()
 _process_event_journal = ProcessEventJournal()
 _context_contract_inputs = ContextContractInputs()
-from processforge_core.process_catalog import (
-    ProcessCatalogContext,
-    ProcessDefinitionRef,
-    official_process_definition_refs as catalog_official_process_definition_refs,
-    process_catalog_metadata,
-    process_catalog_entries as catalog_process_catalog_entries,
-    process_catalog_role as catalog_process_catalog_role,
-    process_definition_exists as catalog_process_definition_exists,
-    process_root_candidates as catalog_process_root_candidates,
-    process_root_yaml_files as catalog_process_root_yaml_files,
-    require_official_process_active as catalog_require_official_process_active,
-    resolve_process_definition as catalog_resolve_process_definition,
-)
-from processforge_core.process_execution import (
-    ProcessExecutionService,
-    project_process_selection,
-    project_specialization_selection,
-)
-from processforge_core.project import initialization as project_initialization
-from processforge_core import build_configuration_provider, diagnostics
 from pf_cli.application import CliApplication, command_output
-from processforge_core.operations.result import CommandOutput, NativeResult  # noqa: E402
-from pf_cli.commands.agent_entry import AgentEntryCommand, AgentStartPromptCommand
 from pf_cli.commands.agent_actions import ActionsCommand
+from pf_cli.commands.agent_entry import AgentEntryCommand, AgentStartPromptCommand
 from pf_cli.commands.configuration import ConfigurationCommand
-from pf_cli.commands.usage import UsageCommand
 from pf_cli.commands.journal_maintenance import JournalMaintenanceCommand
-from processforge_core.resources.index_maintenance import (
-    WorkplaceIndexMaintenanceService,
-)
-from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
-from pf_cli.parsers.search_maintenance import register_search_index_maintenance
-from pf_cli.parsers.knowledge_batch import register_knowledge_add_batch
 from pf_cli.commands.search_index import (
-    SearchIndexStatusCommand,
-    SearchIndexRefreshCommand,
-    SearchIndexRebuildCommand,
     SearchIndexDoctorCommand,
+    SearchIndexRebuildCommand,
+    SearchIndexRefreshCommand,
+    SearchIndexStatusCommand,
     SearchIndexTickCommand,
 )
+from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
+from pf_cli.commands.usage import UsageCommand
 from pf_cli.commands.work import (
+    WorkResourceReadCommand,
     WorkStartCommand,
     WorkStateCommand,
-    WorkResourceReadCommand,
     WorkTransitionCommand,
 )
-from pf_cli.parsers.agent_entry import AgentEntryCommandParser
 from pf_cli.parsers.agent_actions import ActionsCommandParser
+from pf_cli.parsers.agent_entry import AgentEntryCommandParser
 from pf_cli.parsers.agents import (
-    AgentPresenceCommandParser,
     AgentLeaseCommandParser,
+    AgentPresenceCommandParser,
 )
 from pf_cli.parsers.authoring import ProcessAuthoringCommandParser
 from pf_cli.parsers.catalog import ProcessCatalogCommandParser
 from pf_cli.parsers.configuration import ConfigurationCommandParser
-from pf_cli.parsers.usage import UsageCommandParser
-from pf_cli.parsers.journal_maintenance import register_journal_maintenance
 from pf_cli.parsers.context import ProjectContextCommandParser
 from pf_cli.parsers.continuation import ContinuationCommandParser
 from pf_cli.parsers.coordination import (
     DirectorCommandParser,
-    OrchestrationCommandParser,
     HandoffCommandParser,
+    OrchestrationCommandParser,
 )
 from pf_cli.parsers.diagnostics import DiagnosticsCommandParser
 from pf_cli.parsers.distribution import (
-    DeliveryCommandParser,
     CoreUpdateCommandParser,
+    DeliveryCommandParser,
 )
 from pf_cli.parsers.egress import EgressCommandParser
 from pf_cli.parsers.events import (
-    HookCommandParser,
     ChatCommandParser,
+    HookCommandParser,
 )
 from pf_cli.parsers.evolution import EvolutionCommandParser
 from pf_cli.parsers.execution import (
+    ExecutionInspectorCommandParser,
     RuntimeDriverCommandParser,
     WorkerRunCommandParser,
-    ExecutionInspectorCommandParser,
 )
 from pf_cli.parsers.host import (
     CodexMcpCommandParser,
     RuntimeHostCommandParser,
 )
+from pf_cli.parsers.journal_maintenance import register_journal_maintenance
 from pf_cli.parsers.knowledge import KnowledgeCommandParser
+from pf_cli.parsers.knowledge_batch import register_knowledge_add_batch
 from pf_cli.parsers.lifecycle import (
+    IterationCommandParser,
     RunCommandParser,
     TaskCommandParser,
-    IterationCommandParser,
 )
 from pf_cli.parsers.monitor import MonitorCommandParser
 from pf_cli.parsers.navigation import ResourceIndexCommandParser
 from pf_cli.parsers.project import ProjectCommandParser
 from pf_cli.parsers.resources import (
-    TemplateCommandParser,
+    PlatformCommandParser,
+    ProjectOverrideCommandParser,
     ProviderCommandParser,
     SpecializationCommandParser,
-    ProjectOverrideCommandParser,
-    PlatformCommandParser,
+    TemplateCommandParser,
 )
 from pf_cli.parsers.runtime import RuntimeCommandParser
+from pf_cli.parsers.search_maintenance import register_search_index_maintenance
 from pf_cli.parsers.update import UpdateCommandParser
+from pf_cli.parsers.usage import UsageCommandParser
 from pf_cli.parsers.work import WorkCommandParser
 from pf_cli.parsers.workplace import WorkplaceCommandParser
-from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.documents.answers import (
-    AnswersDocumentReader as _AnswersDocumentReader,
-)
 from processforge_subprocess import (
     diagnostic_text,
-    format_command as format_subprocess_command,
     retain_command_output,
+)
+from processforge_subprocess import (
+    format_command as format_subprocess_command,
+)
+from processforge_subprocess import (
     run_command as run_subprocess_command,
 )
 
-from processforge_core.agents.registry import AgentWorkplaceRegistry
-from processforge_core.chat.export import ChatExportService
-from processforge_core.agents.hook_policy import HookDispatchPolicy
-from processforge_core.work.orchestration_config import OrchestrationConfigService
-from processforge_core.project.capability_resolution import ProjectCapabilityResolution
-from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
-from processforge_core.project.coordination_state import ProjectCoordinationStateService
-from processforge_core.project.overrides import ProjectOverrideReader
-from processforge_core.project.scan_policy import ProjectScanPolicy
-from processforge_core.maintenance.public_source_checks import PublicSourcePolicy
-from processforge_core.maintenance.release_provenance import ReleaseGitProvenance
-from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
-from processforge_core.work.consistency import RunTaskConsistencyService
-from processforge_core.work.consistency import RunTaskInputReader
-from processforge_core.agents.session_metadata import SessionMetadataWriter
-from processforge_core.runtime.supervisor_inputs import SupervisorInputService
-from processforge_core.runtime.supervisor_inputs import SupervisorStateInputs
-from processforge_core.agents.telemetry import TelemetryEventService
-from processforge_core.runtime.observation_inputs import WorkerObservationInputService
-from processforge_core.resources.registries import WorkplaceRegistryReader
-from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
-from processforge_core.project.setup_answers import WorkplaceSetupAnswers
-from processforge_core.work.workspace_refs import WorkspaceAccessReferenceService
 import processforge_core.common.clock as _core_common_clock
 import processforge_core.common.json_io as _core_common_json_io
 import processforge_core.common.yaml_io as _core_common_yaml_io
@@ -576,7 +541,77 @@ import processforge_core.resources.buckets as _core_resources_buckets
 import processforge_core.resources.registries as _core_resources_registries
 import processforge_core.runtime.observation_inputs as _core_runtime_observation_inputs
 import processforge_core.work.consistency as _core_work_consistency
-
+from processforge_core import build_configuration_provider, diagnostics
+from processforge_core.agents.hook_policy import HookDispatchPolicy
+from processforge_core.agents.registry import AgentWorkplaceRegistry
+from processforge_core.agents.session_metadata import SessionMetadataWriter
+from processforge_core.agents.telemetry import TelemetryEventService
+from processforge_core.chat.export import ChatExportService
+from processforge_core.documents.answers import (
+    AnswersDocumentReader as _AnswersDocumentReader,
+)
+from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.maintenance.public_source_checks import PublicSourcePolicy
+from processforge_core.maintenance.release_provenance import ReleaseGitProvenance
+from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
+from processforge_core.operations.result import CommandOutput, NativeResult  # noqa: E402
+from processforge_core.process_catalog import (
+    ProcessCatalogContext,
+    ProcessDefinitionRef,
+    process_catalog_metadata,
+)
+from processforge_core.process_catalog import (
+    official_process_definition_refs as catalog_official_process_definition_refs,
+)
+from processforge_core.process_catalog import (
+    process_catalog_entries as catalog_process_catalog_entries,
+)
+from processforge_core.process_catalog import (
+    process_catalog_role as catalog_process_catalog_role,
+)
+from processforge_core.process_catalog import (
+    process_definition_exists as catalog_process_definition_exists,
+)
+from processforge_core.process_catalog import (
+    process_root_candidates as catalog_process_root_candidates,
+)
+from processforge_core.process_catalog import (
+    process_root_yaml_files as catalog_process_root_yaml_files,
+)
+from processforge_core.process_catalog import (
+    require_official_process_active as catalog_require_official_process_active,
+)
+from processforge_core.process_catalog import (
+    resolve_process_definition as catalog_resolve_process_definition,
+)
+from processforge_core.process_execution import (
+    ProcessExecutionService,
+    project_process_selection,
+    project_specialization_selection,
+)
+from processforge_core.project import initialization as project_initialization
+from processforge_core.project.capability_resolution import ProjectCapabilityResolution
+from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
+from processforge_core.project.coordination_state import ProjectCoordinationStateService
+from processforge_core.project.overrides import ProjectOverrideReader
+from processforge_core.project.scan_policy import ProjectScanPolicy
+from processforge_core.project.setup_answers import WorkplaceSetupAnswers
+from processforge_core.resources.index_maintenance import (
+    WorkplaceIndexMaintenanceService,
+)
+from processforge_core.resources.registries import WorkplaceRegistryReader
+from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
+from processforge_core.runtime.observation_inputs import WorkerObservationInputService
+from processforge_core.runtime.supervisor_inputs import (
+    SupervisorInputService,
+    SupervisorStateInputs,
+)
+from processforge_core.work.consistency import (
+    RunTaskConsistencyService,
+    RunTaskInputReader,
+)
+from processforge_core.work.orchestration_config import OrchestrationConfigService
+from processforge_core.work.workspace_refs import WorkspaceAccessReferenceService
 
 PROJECT_FLOW_ROOT = ".pf"
 CORE_PROPERTIES = build_core_properties()
@@ -2037,7 +2072,7 @@ def command_workplace_setup_review(args: argparse.Namespace) -> int:
         session_id=session_id,
     )
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
-    review = f"""# Guided Workplace Setup Review
+    review = """# Guided Workplace Setup Review
 
 ## Result
 
@@ -6616,7 +6651,7 @@ def write_project_context_snapshot_outputs(
                 "# Project Context Refresh Report",
                 "",
                 f"- snapshot_id: {snapshot['snapshot']['id']}",
-                f"- status: fresh",
+                "- status: fresh",
                 f"- previous_status: {status}",
                 f"- generation: {rel(generation_path, project_root)}",
                 f"- current: {rel(snapshot_yaml, project_root)}",
@@ -9267,7 +9302,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-outbox:{event_type}",
-                destination=f".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
+                destination=".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hooks.yaml selects {event_type}",
@@ -9277,7 +9312,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-result:{event_type}",
-                destination=f".pf/runtime/hooks/results/<delivery-id>.json",
+                destination=".pf/runtime/hooks/results/<delivery-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hook delivery runs for {event_type}",
@@ -14454,12 +14489,12 @@ def prepare_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
     output = output or CommandOutput(sys.stdout)
     task = _worker_assignment_service.load(project_root, task_id)
+    from processforge_core.executions.model import ExecutionError
     from processforge_core.prepared.command import require_resolved_preparation
     from processforge_core.runtime.codex_catalog import (
         CodexLaunchProfile,
         is_codex_exec_driver,
     )
-    from processforge_core.executions.model import ExecutionError
 
     if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
         raise SystemExit("FAIL: work_is_terminal")
@@ -20219,7 +20254,7 @@ def command_self_update_check(args: argparse.Namespace) -> int:
             if isinstance(latest.get("migration"), dict)
             else {}
         )
-        print(f"UPDATE: available")
+        print("UPDATE: available")
         print(f"MIGRATION_REQUIRED: {bool(migration.get('required', False))}")
         if migration.get("guide"):
             print(f"GUIDE: {migration.get('guide')}")
@@ -21718,10 +21753,9 @@ def project_configuration_service(configuration_path: Path) -> ConfigService:
 def resource_search_index(
     project_root: Path, snapshot: dict[str, Any], workplace_root: Path
 ) -> ResourceSearchIndex:
-    from processforge_core.resources.local_search import ResourceSearchIndex
-
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration import ConfigurationProvider
+    from processforge_core.resources.local_search import ResourceSearchIndex
 
     selected_project = (
         None if snapshot.get("search_index_scope") == "workplace" else project_root
@@ -23295,7 +23329,7 @@ def command_template_create(args: argparse.Namespace) -> int:
     )
     write_authoring_text(
         target / "files" / f"{safe_id(template_id, 'template')}.md",
-        f"# {{{{ project }}}}\n\nTemplate scope: {{{{ scope }}}}",
+        "# {{ project }}\n\nTemplate scope: {{ scope }}",
     )
     write_authoring_text(
         target / "prompts" / "authoring-notes.md",

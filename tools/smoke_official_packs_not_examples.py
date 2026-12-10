@@ -7,7 +7,6 @@ from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
     "software-development": {"software-feature-development", "bug-fix"},

@@ -9,7 +9,6 @@ from ..common.checks import Check, check
 from .candidates import KnowledgeCandidateTargetingPolicy
 from .privacy import EvolvePrivacyPolicy
 
-
 EVOLVE_CANDIDATE_CATEGORIES = {
     "domain",
     "architecture",

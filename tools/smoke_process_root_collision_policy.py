@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge import process_catalog_entries  # noqa: E402
 
-
 PROCESS = """schema_version: 1
 id: duplicate-flow
 name: {name}

@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 import json
 import os
-from pathlib import Path
 import runpy
 import sys
 import tempfile
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+from smoke_workplace_configuration import cli, rejects
+
 from processforge_core.configuration import (
     ConfigService,
     PFConfig,
@@ -21,7 +23,6 @@ from processforge_core.configuration import (
 )
 from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.configuration.yaml_store import YamlConfigStore
-from smoke_workplace_configuration import cli, rejects
 
 MODE = "runtime.temporary_files.mode"
 AGE = "runtime.temporary_files.max_age_hours"

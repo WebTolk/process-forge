@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 def now_utc() -> str:
@@ -48,7 +48,7 @@ def main() -> int:
             [
                 "# Test Echo Worker Report",
                 "",
-                f"- status: `completed`",
+                "- status: `completed`",
                 f"- capsule_exists: `{str(capsule.is_file()).lower()}`",
                 f"- completed_at: `{now_utc()}`",
             ]

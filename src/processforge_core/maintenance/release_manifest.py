@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import processforge_core.maintenance.release_provenance as release_provenance
 from processforge_core.common.checks import Check, check
 from processforge_core.common.digests import FileDigestReader
 from processforge_core.common.release_identity import (
@@ -17,7 +18,6 @@ from processforge_core.common.release_identity import (
     RELEASE_NAME,
     release_key,
 )
-import processforge_core.maintenance.release_provenance as release_provenance
 
 
 class ReleaseManifestPolicy:

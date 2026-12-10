@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
-from copy import deepcopy
 import io
 import json
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +27,7 @@ from pf_runtime.action_catalog import (
     mcp_descriptors,
     work_facts,
 )
+
 from processforge_core.operations.catalogue import (
     ActionCatalog,
     ActionDescriptor,

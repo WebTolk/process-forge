@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,8 +16,9 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
-import yaml
 import processforge as core
+import yaml
+
 from processforge_core.common import request_scope as scope
 from processforge_core.documents.parse_cache import YamlParseCache
 from processforge_core.documents.reader import YamlDocumentReader

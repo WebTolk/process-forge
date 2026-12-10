@@ -6,7 +6,6 @@ import json
 import re
 from typing import Any
 
-
 BACKSLASH = chr(92)
 
 LOCAL_PATH_PATTERNS = [

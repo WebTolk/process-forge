@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from copy import deepcopy
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,8 +19,8 @@ from pf_runtime.action_tools import (
     ActionToolService,
 )
 from pf_runtime.session_read import SessionReadError
-from processforge_core.operations.result import NativeResult  # noqa: E402
 
+from processforge_core.operations.result import NativeResult  # noqa: E402
 
 IDENTITY = {"run_id": "run-a", "assignment_id": "task-a", "context_id": "capsule-a"}
 

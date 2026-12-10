@@ -6,10 +6,7 @@ import copy
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
-
-
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 
 class ResolvedDefinitionView(Protocol):

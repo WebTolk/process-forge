@@ -90,10 +90,10 @@ def check_marker_parity(pf, root: Path) -> None:
         marker.parent.mkdir(parents=True)
         marker.write_text("fixture\n", encoding="utf-8")
         flow = project / ".pf"
+        import processforge_core.common.yaml_io as _core_common_yaml_io
         from processforge_core.project.classifier_sources import (
             ProjectClassifierSourceReader,
         )
-        import processforge_core.common.yaml_io as _core_common_yaml_io
 
         _core_common_yaml_io.write_yaml_file(
             flow / "project-classifiers" / "fixture.yaml",

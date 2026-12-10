@@ -11,10 +11,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge_subprocess import diagnostic_text, run_command
 from pf_runtime.codex_hooks import normalized_event
-from smoke_hook_sqlite_support import raw_records as project_raw_records, remove_event
-
+from processforge_subprocess import diagnostic_text, run_command
+from smoke_hook_sqlite_support import raw_records as project_raw_records
+from smoke_hook_sqlite_support import remove_event
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"

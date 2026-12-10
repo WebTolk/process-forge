@@ -4,22 +4,22 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import fields
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-from types import ModuleType
 import unittest
+from dataclasses import fields
+from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from processforge_core.common import yaml_io
 from processforge_core.documents.reader import YamlDocumentReader
 from processforge_core.work.records import CurrentWorkService
-from processforge_core.common import yaml_io
 
 
 class FakeDocuments:

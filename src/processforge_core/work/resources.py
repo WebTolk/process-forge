@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from ..resources.local_search import LocalSearchError, pagination, search_material
 from ..process_execution import SAFE_ID_RE, canonical_fingerprint
+from ..resources.local_search import LocalSearchError, pagination, search_material
 from .resource_declarations import ResourceDeclarationPolicy
 from .resource_material import (
     DEFAULT_LIMITS,
@@ -19,7 +19,6 @@ from .resource_material import (
     capture_material,
     metadata_descriptor,
 )
-
 
 if TYPE_CHECKING:
     from .material_read import WorkMaterialReadService
@@ -53,8 +52,8 @@ def build_resource_bindings(
     project: Path, workplace: Path | None, core: Any, selected_ids: list[str]
 ) -> dict[str, Any]:
     """Pin new material only at capsule creation; never migrate a read request."""
-    from ..project.snapshot import load_snapshot
     from ..composition import build_resource_binding_builder
+    from ..project.snapshot import load_snapshot
 
     builder = build_resource_binding_builder(
         limits=lambda: DEFAULT_LIMITS,

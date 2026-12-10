@@ -3,28 +3,29 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from dataclasses import replace
 import json
 import os
-from pathlib import Path
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
-from processforge_core.configuration import PFConfig, TemporaryFilesConfig
-from processforge_core.maintenance import temporary_files as temporary
-from processforge_core.garage import diagnostics_from_check
-from processforge_core.agent_entry.contract import load_contract, block_span
-from pf_runtime import host, service
 import processforge as core
+from pf_runtime import host, service
+
+from processforge_core.agent_entry.contract import block_span, load_contract
+from processforge_core.configuration import PFConfig, TemporaryFilesConfig
+from processforge_core.garage import diagnostics_from_check
+from processforge_core.maintenance import temporary_files as temporary
 from processforge_core.project.configuration_inputs import ProjectConfigurationReader
 
 

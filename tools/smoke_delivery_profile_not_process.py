@@ -7,7 +7,6 @@ from pathlib import Path
 
 import yaml  # type: ignore
 
-
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN_PROCESS_IDS = {
     "joomla-plugin-delivery",

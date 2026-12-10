@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import os
-from pathlib import Path
 import re
 import secrets
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from .contracts import (
-    EgressError,
     PRIVATE_COMPONENT,
+    EgressError,
     bounded_json,
     encoded,
     fingerprint,

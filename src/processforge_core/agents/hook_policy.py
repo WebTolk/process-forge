@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
-import uuid
 
 from ..common.clock import now_utc
 from ..common.yaml_io import _parse_simple_yaml

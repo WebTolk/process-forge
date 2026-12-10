@@ -4,26 +4,26 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, redirect_stdout
-from datetime import datetime, timedelta, timezone
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from pf_runtime import monitor, service  # noqa: E402
 import processforge as core  # noqa: E402
+from pf_runtime import monitor, service  # noqa: E402
 
 
 class TTY(io.StringIO):

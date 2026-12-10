@@ -7,7 +7,6 @@ from urllib.parse import urlparse
 
 from processforge_core.common.paths import rel
 
-
 UPDATE_SOURCE_PUBLIC_KEYS = [
     "id",
     "type",

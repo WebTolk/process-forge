@@ -2,24 +2,25 @@
 """Garage mode snapshot injection and retained-body behavior checks."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import MISSING, fields
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import MISSING, fields
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import composition, garage
 from processforge_core.common import request_scope
+from processforge_core.process_catalog import summary
 from processforge_core.project import mode, reports
 from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.process_catalog import summary
 from processforge_core.work import boundary_advisory
 
 BASELINE = None
@@ -29,6 +30,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from processforge_core import garage
 
 UNSET = object()

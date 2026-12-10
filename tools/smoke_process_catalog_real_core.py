@@ -5,29 +5,29 @@ from __future__ import annotations
 
 import argparse
 import copy
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
 import importlib.util
 import json
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.process_catalog import definition_read, service
 from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
 from processforge_core.process_catalog.definition_read import (
     ProcessDefinitionReadService,
 )
-from processforge_core.process_catalog import definition_read, service
 from processforge_core.process_execution import canonical_fingerprint
 from processforge_core.work.context_documents import ContextContractInputs
 
