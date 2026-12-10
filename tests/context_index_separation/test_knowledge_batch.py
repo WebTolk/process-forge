@@ -683,6 +683,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         return {"id": resource_id, "kind": "documentation", "path": str(directory)}
 
     def test_native_transactions_keep_all_manifest_index_registry_updates(self) -> None:
+        """Publish URL metadata and both private resources without fetching the URL."""
         records = [
             self.private_record("one"),
             self.private_record("two"),
@@ -691,10 +692,12 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
                 "source": {"type": "url", "url": "https://example.invalid/guide"},
             },
         ]
-        with patch.object(
-            self.main, "urlopen", side_effect=AssertionError("network forbidden")
-        ):
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=AssertionError("network forbidden"),
+        ) as open_url:
             report = self.run_batch(_batch(*records), apply=True)
+        open_url.assert_not_called()
         self.assertEqual(report["status"], "ok", report)
         manifest = load_yaml_document(self.manifest)
         self.assertEqual(
