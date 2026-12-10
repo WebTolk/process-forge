@@ -18,6 +18,9 @@ from specialization_smoke_helpers import (
 def main() -> None:
     with tempfile.TemporaryDirectory(prefix="pf-spec-handoff-") as tmp:
         root = Path(tmp)
+        require_ok(
+            run_pf("workplace-init", "--workplace", str(root / "workplace"), "--apply")
+        )
         workplace = write_workspace(root)
         project = write_project(root, workplace)
         write_yaml(
