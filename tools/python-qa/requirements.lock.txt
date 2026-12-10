@@ -40,5 +40,6 @@ sortedcontainers==2.4.0
 stevedore==5.9.1
 tomli==2.5.0
 tomli_w==1.2.0
+types-PyYAML==6.0.12.20261206
 typing_extensions==4.16.0
 urllib3==2.8.0

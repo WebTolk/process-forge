@@ -6,3 +6,4 @@ coverage==7.16.2
 mypy==2.4.0
 bandit==1.9.4
 pip-audit==2.10.1
+types-PyYAML==6.0.12.20261206
