@@ -70,7 +70,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result.stdout + result.stderr if expected else result.stdout
 
-    def publish_release(self, version: str) -> None:
+    def publish_release(self, version: str, *, archive_name: str | None = None) -> None:
         document = {
             "schema_version": 1,
             "id": PROCESS_ID,
@@ -114,7 +114,7 @@ class OfficialProcessPacks(unittest.TestCase):
             "quality": {"tested": True, "release_smokes": ["native-install"]},
             "update_sites": [self.update_sources],
         }
-        archive_path = self.root / f"optional-{version}.zip"
+        archive_path = self.root / (archive_name or f"optional-{version}.zip")
         with zipfile.ZipFile(archive_path, "w") as archive:
             archive.writestr("package.yaml", yaml.safe_dump(manifest))
             archive.writestr(f"processes/{PROCESS_ID}.yaml", yaml.safe_dump(document))
@@ -229,7 +229,7 @@ class OfficialProcessPacks(unittest.TestCase):
         )
         self.assertEqual(start["action"], "created_new")
 
-        self.publish_release("1.1.0")
+        self.publish_release("1.1.0", archive_name="package-download")
         update = self.install()
         self.assertEqual(self.installed_version(), "1.1.0")
         self.assertIn(
