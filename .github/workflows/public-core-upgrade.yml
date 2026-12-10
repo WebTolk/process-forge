@@ -64,6 +64,10 @@ jobs:
                           "--tools-root", str(tools), "--python", sys.executable],
                          check=True)
           environment = dict(os.environ, PF_PYTHON_QA_ROOT=str(tools))
+          if os.name == "nt":
+              # Native hooks launch py -3 and need the runner's selected Python.
+              environment["PY_PYTHON3"] = sys.winver
+              environment["PYTHON_MANAGER_DEFAULT"] = sys.winver
           subprocess.run([sys.executable, "-B", "bin/pf.py", "release-test",
                           "--public", "--no-clean", "--only", "source-python-qa"],
                          env=environment, check=True)

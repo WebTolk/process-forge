@@ -128,8 +128,10 @@ class ProjectEventOwnerTests(unittest.TestCase):
 
     def initialize_storage(self) -> None:
         """Initialize the storage described by the fixture's current receipt."""
-        fresh_project.initialize_project_storage(
-            self.project, self.first.parent, configuration=self.configuration
+        self.assertTrue(
+            fresh_project.initialize_project_storage(
+                self.project, self.first.parent, configuration=self.configuration
+            )
         )
 
     def use_legacy_event_store(self) -> None:
@@ -141,7 +143,7 @@ class ProjectEventOwnerTests(unittest.TestCase):
         receipt.write_text(json.dumps(pending), encoding="utf-8")
         self.initialize_storage()
         receipt.unlink()
-        (self.flow / "data/storage-identities.json").unlink()
+        (self.flow / "data/storage-identities.json").unlink(missing_ok=True)
         legacy = self.scratch / "legacy-events.sqlite3"
         self.assertEqual(ProcessEventJournal().append_many(legacy, [EVENT]), 1)
         legacy.replace(self.db)

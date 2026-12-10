@@ -110,10 +110,7 @@ class LocalIngressTests(HookFixture):
         return [row for _, row, _ in records]
 
     def test_fresh_cli_identity_precedes_journal_and_survives_repeat(self):
-        from processforge_core.process_event_journal import ProcessEventJournal
-
         device = self.seed_real_workplace()
-        journal = ProcessEventJournal()
         expected = [
             "project.onboarding.started",
             "project.flow_root.created",
@@ -164,15 +161,11 @@ class LocalIngressTests(HookFixture):
                         self.workplace.resolve(),
                     )
                     binding_path = flow / "data/execution-storage.json"
-                    # Unsealed Source has no qualified native publication and
-                    # therefore does not initialize fresh SQL execution storage.
-                    self.assertFalse(binding_path.exists())
-                    records = list(
-                        journal.records(flow / "runtime/events/events.sqlite3")
-                    )
-                    self.assertTrue(records)
-                    self.assertTrue(all(error is None for _, _, error in records))
-                    events = [row for _, row, _ in records]
+                    binding = json.loads(binding_path.read_bytes())
+                    self.assertEqual(binding["project_id"], owner)
+                    self.assertTrue((flow / binding["target_relative_path"]).is_file())
+                    events = self.project_events(project, device)
+                    self.assertTrue(events)
                     self.assertEqual(events[: len(history)], history)
                     added = events[len(history) :]
                     self.assertEqual([row["event_type"] for row in added], expected)
