@@ -49,9 +49,13 @@ def test_project_journal_uuid(
     assert initialized_project.returncode == 0, initialized_project
     assert not initialized_project.stderr, initialized_project
 
-    journal = project / ".pf/runtime/events/events.sqlite3"
+    journal = contract_distribution.event_database(project, workplace)
     uri = journal.as_uri() + "?mode=ro"
-    store_id_sql = "SELECT store_id FROM pf_store_meta"
+    store_id_sql = (
+        "SELECT store_id FROM project_journal_domains WHERE kind='events'"
+        if contract_distribution.profile == "candidate"
+        else "SELECT store_id FROM pf_store_meta"
+    )
     event_sql = "SELECT event_id, event_type, subject FROM events WHERE event_type=? AND subject=?"
     run_id = "storage-" + uuid4().hex
     with closing(sqlite3.connect(uri, uri=True)) as db:
