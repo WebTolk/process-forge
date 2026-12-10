@@ -18,10 +18,12 @@ from processforge_core.composition import (
     build_journal_maintenance_service,
     build_storage_migration_host,
 )
+from processforge_core.database import SQLiteDriver
 from processforge_core.maintenance import fresh_project as fresh
 from processforge_core.maintenance import journal_scan, journals
 from processforge_core.maintenance import project_database as migration
-from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.backup import SQLiteBackupService
+from processforge_core.maintenance.contracts import JsonObject, MaintenanceError
 from processforge_core.maintenance.journals import JournalMaintenanceService
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
@@ -151,7 +153,8 @@ def test_resume_preserves_history_pending_dispatch_and_receipt_locations(project
     assert migration.consolidate(host, "resume")["state"] == "ready"
     assert migration.consolidate(host, "resume")["state"] == "ready"
     assert events.count(event_path) == 260 and raw.count(raw_path) == 1
-    assert events.latest(event_path)["event_id"] == "259"
+    latest = events.latest(event_path)
+    assert latest is not None and latest["event_id"] == "259"
     assert events.pending_dispatch(event_path)[0]["event_id"] == "259"
     assert events.verification_revision(event_path) == 260
     assert events.append(event_path, {"event_id": "new"})
@@ -319,7 +322,7 @@ def test_import_resumes_partly_published_lazy_raw_journal(project):
         pytest.fail("the ready binding was published")
     assert raw.target.is_file()
     before = _slot(project / ".pf", raw)
-    assert before["state"] == "pending"
+    assert before is not None and before["state"] == "pending"
 
     workplace = project.parent / "workplace"
     workplace.mkdir()
@@ -345,11 +348,12 @@ def test_import_resumes_partly_published_lazy_raw_journal(project):
 def test_imported_history_preserves_current_verification(
     project, record, current_outcome, historical_outcome, historical_time
 ):
+    """Keep live verification authoritative across historical timestamp variants."""
     host = released_project(project)
     assert migration.consolidate(host, "apply")["state"] == "ready"
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    current = {
+    current: JsonObject = {
         "event_id": "current",
         "event_type": f"task.doctor.{current_outcome}",
         "time": "2026-04-04T09:00:00.123400Z",
@@ -382,10 +386,11 @@ def test_imported_history_preserves_current_verification(
 
 
 def test_imported_verification_order_survives_consolidation(project):
+    """Preserve the order proved by the imported history after database consolidation."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    newest = {
+    newest: JsonObject = {
         "event_id": "legacy-pass",
         "event_type": "task.doctor.passed",
         "time": "2026-04-04T09:00:00.123400Z",
@@ -430,7 +435,7 @@ def test_current_verification_uses_admission_order_after_clock_moves_back(
 ):
     journal = ProcessEventJournal()
     events = tmp_path / "events.sqlite3"
-    passed = {
+    passed: JsonObject = {
         "event_id": "initial-pass",
         "event_type": "task.doctor.passed",
         "time": "2026-04-04T10:00:00Z",
@@ -454,10 +459,11 @@ def test_current_verification_uses_admission_order_after_clock_moves_back(
 
 
 def test_import_recovers_provenance_from_previous_verification_import(project):
+    """Reconstruct verification provenance from the previously verified receipts."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    passed = {
+    passed: JsonObject = {
         "event_id": "previous-import",
         "event_type": "task.doctor.passed",
         "time": "2026-04-04T09:00:00Z",
@@ -518,10 +524,11 @@ def test_import_recovers_provenance_from_previous_verification_import(project):
 def test_previous_import_requires_provenance_before_ordinary_read(
     project, evidence_mode
 ):
+    """Keep ordinary journal reads gated until prior import order is established."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    live = {
+    live: JsonObject = {
         "event_id": "current-failure",
         "event_type": "task.doctor.failed",
         "time": "2026-04-04T10:00:00Z",
@@ -630,10 +637,11 @@ def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(projec
 def test_previous_manifest_return_follows_verified_receipts(
     project, imports, elsewhere, needs_receipts, retries
 ):
+    """Reconstruct a repeated manifest through its verified import receipts."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    live = {
+    live: JsonObject = {
         "event_id": "current-failure",
         "event_type": "task.doctor.failed",
         "time": "2026-04-04T10:00:00Z",
@@ -736,10 +744,11 @@ def test_previous_manifest_return_follows_verified_receipts(
 
 
 def test_previous_receipts_cannot_publish_conflicting_history_after_restore(project):
+    """Keep verification history fenced while receipts describe a discarded branch."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    passed = {
+    passed: JsonObject = {
         "event_id": "older-pass",
         "event_type": "task.doctor.passed",
         "assignment": {"id": "verify"},
@@ -794,10 +803,11 @@ def test_previous_receipts_cannot_publish_conflicting_history_after_restore(proj
 
 @pytest.mark.parametrize("same_manifest", [True, False])
 def test_previous_imports_preserve_an_intervening_live_event(project, same_manifest):
+    """Keep an ordinary verification written between two imported snapshots."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    archived = {
+    archived: JsonObject = {
         "event_id": "archived-pass",
         "event_type": "task.doctor.passed",
         "time": "2026-04-04T09:00:00Z",
@@ -850,10 +860,11 @@ def test_previous_imports_preserve_an_intervening_live_event(project, same_manif
 
 @pytest.mark.parametrize("condition", ["with-source", "archived-source", "later-live"])
 def test_previous_import_preserves_unrecorded_verification(project, condition):
+    """Recover the ordering of unrecorded verification results."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
-    passed = {
+    passed: JsonObject = {
         "event_id": "older-pass",
         "event_type": "task.doctor.passed",
         "assignment": {"id": "verify"},
@@ -970,6 +981,7 @@ def test_previous_replay_must_fit_complete_event_batches(
 
 
 def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
+    """Bound receipt comparisons when several predecessors lead to the same state."""
     comparisons = 0
 
     class CountedManifest(list):
@@ -981,7 +993,7 @@ def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
             return super().__ne__(other)
 
     receipts = []
-    preceding = {}
+    preceding: dict[Path, list[object]] = {}
     for pair in range(12):
         for earlier, later in (("A", "B"), ("B", "A"), ("C", "B"), ("B", "C")):
             path = tmp_path / f"operation-{pair}-{earlier}-{later}" / "result.json"
@@ -991,15 +1003,21 @@ def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
                 )
             )
             preceding[path] = [earlier]
-    with patch.object(
-        journals,
-        "_snapshot_before_import",
-        side_effect=lambda receipt, *_: journals._ImportSnapshot(
-            receipt.result, (0, 0, 0, 0, 0), preceding[receipt.result], 2
-        ),
-    ) as verify:
+    driver = SQLiteDriver()
+    with (
+        closing(sqlite3.connect(":memory:")) as database,
+        patch.object(
+            journals,
+            "_snapshot_before_import",
+            side_effect=lambda receipt, *_: journals._ImportSnapshot(
+                receipt.result, (0, 0, 0, 0, 0), preceding[receipt.result], 2
+            ),
+        ) as verify,
+    ):
         with pytest.raises(MaintenanceError, match="migration_legacy_receipt_required"):
-            journals._previous_import_chain(receipts, ["B"], 2, None, None, None)
+            journals._previous_import_chain(
+                receipts, ["B"], 2, SQLiteBackupService(driver=driver), driver, database
+            )
     assert verify.call_count <= len(receipts)
 
 
