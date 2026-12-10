@@ -56,7 +56,9 @@ def seed(path, *records):
 
 
 @pytest.mark.parametrize("configured", [False, True], ids=["default", "workplace"])
-def test_chat_record_uses_selected_project_main(project, monkeypatch, configured):
+def test_chat_read_and_write_use_selected_project_main(
+    project, monkeypatch, configured
+):
     workplace = project.parent / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(
@@ -121,8 +123,32 @@ def test_chat_record_uses_selected_project_main(project, monkeypatch, configured
             "SELECT stream,record FROM history_records WHERE kind='chat'"
         ).fetchall()
     assert len(rows) == 1 and rows[0][0] == "chat-session"
-    assert json.loads(rows[0][1])["message"]["content"] == "stored in project_main"
+    expected = json.loads(rows[0][1])
+    assert expected["message"]["content"] == "stored in project_main"
     assert default_database.exists() is not configured
+
+    reader = ChatTranscriptReader(project, workplace=workplace)
+    assert reader.page("chat-session", set(), "", 10) == ([expected], None)
+    exported = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(ROOT / "bin/pf.py"),
+            "chat-export",
+            "--project-root",
+            str(project),
+            "--session-id",
+            "chat-session",
+            "--target",
+            "wtaicc",
+            "--outbox",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert exported.returncode == 0, exported.stdout + exported.stderr
 
 
 def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(project):
