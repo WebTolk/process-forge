@@ -8,14 +8,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 
 def load_journal(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Read the persisted snapshot through the authoring journal store."""
+    from processforge_core.authoring.journals import AuthoringJournalStore
+
+    return AuthoringJournalStore().read(path)
 
 
 def crash_after_publish_rolls_back(processforge: object, root: Path) -> None:
