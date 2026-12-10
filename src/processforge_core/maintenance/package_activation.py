@@ -237,6 +237,7 @@ class PackageActivation:
         file_mode: bool,
         extract: Callable[[Path, Path], Any],
         verified_sha256: str,
+        unpack_zip: bool = False,
     ) -> tuple[Path, SubjectMetadataBackup]:
         """Build the new generation and preimage before touching the installed path."""
         # Validate a retained history before deleting any earlier preparation.
@@ -276,7 +277,7 @@ class PackageActivation:
             incoming.mkdir()
             if os.name == "nt" and destination.is_dir():
                 _copy_security(destination, incoming)
-            if artifact.suffix.lower() == ".zip":
+            if unpack_zip or artifact.suffix.lower() == ".zip":
                 extract(source, incoming)
             else:
                 source.rename(incoming / artifact.name)
