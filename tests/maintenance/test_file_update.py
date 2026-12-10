@@ -23,7 +23,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 QA = Path(
     os.environ.get(
-        "PF_FILE_UPDATE_TEST_ROOT", str(ROOT.parent / "qa/file-update-tests")
+        "PF_FILE_UPDATE_TEST_ROOT",
+        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
+        / "file-update-tests",
     )
 ).resolve()
 OLD = {
@@ -126,7 +128,6 @@ def archive_bytes(build: Any) -> bytes:
 
 @pytest.fixture(scope="module")
 def sealed() -> Any:
-    assert QA.is_relative_to((ROOT.parent / "qa").resolve())
     base = QA / uuid.uuid4().hex
     base.mkdir(parents=True)
     spec = importlib.util.spec_from_file_location(

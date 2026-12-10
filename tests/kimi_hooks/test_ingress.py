@@ -82,8 +82,6 @@ def test_admitted_activity_refreshes_only_exact_existing_presence(
     hook: str,
     overrides: dict[str, Any],
 ) -> None:
-    if provider == "codex" and hook in {"PreToolUse", "PostToolUseFailure"}:
-        pytest.skip("Codex does not support this Kimi hook")
     workplace, project, core = source_ingress
     session = f"{provider}-presence-{hook}-{overrides.get('tool_name', 'default')}"
     other = session + "-other"
@@ -109,6 +107,14 @@ def test_admitted_activity_refreshes_only_exact_existing_presence(
     monkeypatch.setattr(clock, "now_utc", lambda: "2099-01-01T00:00:00Z")
     first = send(source_ingress, payload, provider)
     presence = ledger_session(session, workplace, core)
+    if provider == "codex" and hook in {"PreToolUse", "PostToolUseFailure"}:
+        assert first["normalized_event_ids"] == first["chat_message_ids"] == []
+        assert presence == original
+        assert ledger_session(other, workplace, core) == other_original
+        repeated = send(source_ingress, payload, provider)
+        assert repeated["normalized_event_ids"] == repeated["chat_message_ids"] == []
+        assert ledger_session(session, workplace, core) == original
+        return
     assert presence["last_seen_at"] == "2099-01-01T00:00:00Z"
     assert original["last_seen_at"] != presence["last_seen_at"]
     assert presence["started_at"] == original["started_at"]
@@ -562,6 +568,8 @@ def test_final_registration_rechecks_interleaved_project_binding(
     monkeypatch.setattr(host, "_conversation_messages", enroll_after_effects)
     assert not ledger_session(session, workplace, core)
     payload = native_payload(hook, session_id=session)
+    if provider == "codex" and hook == "UserPromptSubmit":
+        payload["prompt"] = "Review the project"
     if binding == "foreign":
         with pytest.raises(
             PermissionError,

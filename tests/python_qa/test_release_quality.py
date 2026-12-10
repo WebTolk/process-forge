@@ -43,8 +43,13 @@ class ReleaseQualityTests(unittest.TestCase):
             _root: Path,
             directory: Path,
             operation: str,
-            *_arguments: Any,
+            _arguments: tuple[str, ...],
+            environment: dict[str, str],
         ) -> dict[str, object]:
+            if operation == "test":
+                compact_root = Path(environment["PF_COMPACT_TEST_ROOT"])
+                self.assertTrue(compact_root.is_dir())
+                self.assertEqual(compact_root.parent, directory)
             if operation == "versions":
                 (directory / "versions.log").write_text(
                     '{"tools":{"ruff":"example"}}', encoding="utf-8"
@@ -131,9 +136,19 @@ class ReleaseQualityTests(unittest.TestCase):
             '{"meta":{"branch_coverage":true},"totals":{"num_branches":31}}',
             encoding="utf-8",
         )
+        (self.source / "pytest-native.xml").write_text(
+            '<testsuites><testsuite><testcase classname="tests.native_control.test_release_reports" '
+            'name="test_exact_outputs[fixture]"><error/></testcase></testsuite></testsuites>',
+            encoding="utf-8",
+        )
         with patch.object(release_quality, "system", return_value="Windows"):
             evidence = release_quality._test_evidence(self.source)
         self.assertEqual(evidence["passed"], 1)
+        self.assertEqual(evidence["errors"], 1)
+        self.assertEqual(
+            evidence["error_test_ids"],
+            ["tests.native_control.test_release_reports::test_exact_outputs"],
+        )
         self.assertEqual(evidence["inapplicable"], 1)
         self.assertEqual(evidence["unqualified_skips"], 1)
         self.assertEqual(

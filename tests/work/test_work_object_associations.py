@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -48,12 +49,15 @@ def test_real_directory_redirection_prepare_refused(h):
     root = h.db.target.path.parent
     target = root / "redirected"
     target.mkdir()
-    # Windows junction requires no symlink privilege and is an actual reparse point.
-    made = subprocess.run(
-        ["cmd", "/c", "mklink", "/J", str(root / ".pf"), str(target)],
-        capture_output=True,
-    )
-    assert made.returncode == 0
+    link = root / ".pf"
+    if os.name == "nt":
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        link.symlink_to(target, target_is_directory=True)
     with pytest.raises(CompactError, match="unsafe_object_path"):
         prepare(h)
     assert h.read("SELECT * FROM work_file_refs") == []
