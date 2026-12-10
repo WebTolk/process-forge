@@ -63,7 +63,6 @@ class RawReceipt:
 
 def canonical_json(value: Any) -> bytes:
     """Return deterministic UTF-8 JSON with NFC strings and sorted keys."""
-
     return json.dumps(
         _normalise_json(value),
         ensure_ascii=False,
@@ -79,14 +78,12 @@ def raw_payload_hash(payload: Mapping[str, Any]) -> str:
 
 def raw_event_id(event: NativeAgentEvent) -> str:
     """Derive the v1 raw identity, excluding receipt/transport metadata."""
-
     document = _identity_document(event, include_payload_hash=True)
     return "raw_" + hashlib.sha256(canonical_json(document)).hexdigest()
 
 
 def stable_native_identity_key(event: NativeAgentEvent) -> str | None:
     """Return the conflict-detection key, deliberately excluding payload hash."""
-
     if not _uses_stable_native_id(event):
         return None
     digest = hashlib.sha256(
@@ -103,7 +100,6 @@ def deterministic_derived_key(
     semantic_target: Any,
 ) -> str:
     """Return a deterministic idempotency key for a derived sink effect."""
-
     if not raw_id.startswith("raw_"):
         raise RawIngressError("raw_id must start with raw_")
     return hashlib.sha256(
@@ -122,7 +118,6 @@ def deterministic_derived_key(
 
 def _strip_windows_extended_prefix(value: str) -> str:
     """Return a normal spelling for an equivalent Win32 extended path."""
-
     if value.startswith("\\\\?\\UNC\\"):
         return "\\\\" + value[8:]
     if value.startswith("\\\\?\\"):
@@ -149,7 +144,6 @@ def contained_path(root: Path | str, *parts: str) -> Path:
 
 def atomic_write_json(path: Path, data: Mapping[str, Any], root: Path) -> None:
     """Atomically replace an index/checkpoint file confined to *root*."""
-
     target = contained_path(root, str(path.relative_to(root)))
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
@@ -215,7 +209,6 @@ def recover_stale_lock(
     older than the declared lease whose recorded PID is no longer alive on the
     same host, unless an operator passes ``force=True``.
     """
-
     if not path.is_file():
         return False
     try:

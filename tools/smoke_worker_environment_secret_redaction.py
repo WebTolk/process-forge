@@ -8,7 +8,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge as pf  # noqa: E402
+# Load the source distribution before importing the worker adapters.
+import processforge as pf  # noqa: E402, F401
 
 
 def main() -> int:

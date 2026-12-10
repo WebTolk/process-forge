@@ -35,9 +35,10 @@ def main():
         base = Path(temp)
         wp, project = base / "workplace", base / "project"
         now = datetime.now(timezone.utc).timestamp()
-        stamp = lambda seconds: datetime.fromtimestamp(
-            now + seconds, timezone.utc
-        ).isoformat()
+
+        def stamp(seconds):
+            return datetime.fromtimestamp(now + seconds, timezone.utc).isoformat()
+
         presence = dict(
             agent_id="test",
             session_id="opaque/private",
@@ -294,11 +295,11 @@ def main():
                     "registered_projects",
                     return_value=([], metrics.registrations({}), True),
                 ),
-                patch.object(runtime, "publish_metrics") as publish,
+                patch.object(runtime, "publish_metrics") as publish_mock,
                 patch.object(runtime, "save"),
             ):
                 runtime.metrics_loop()
-                assert publish.call_count == 1
+                assert publish_mock.call_count == 1
             assert runtime.stop_event.delay == (
                 period - elapsed if elapsed < period else period
             )

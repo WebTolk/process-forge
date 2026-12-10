@@ -186,7 +186,7 @@ def validate_line_ending_canonicalization(
 
 
 def validate_current_release_parity(root: Path, validator: ModuleType) -> None:
-    release = load_release_module(root)
+    load_release_module(root)
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
     patterns = ReleaseSourcePolicy().release_ignore_patterns(root)

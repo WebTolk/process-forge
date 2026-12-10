@@ -17,8 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
 from pf_runtime import host, service
 
@@ -27,6 +27,8 @@ from processforge_core.configuration import PFConfig, TemporaryFilesConfig
 from processforge_core.garage import diagnostics_from_check
 from processforge_core.maintenance import temporary_files as temporary
 from processforge_core.project.configuration_inputs import ProjectConfigurationReader
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def fixture(base, name):

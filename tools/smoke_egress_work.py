@@ -23,7 +23,6 @@ from smoke_egress_engine import candidate_store, denied, policy_for, recipient
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
 from processforge_core.egress.contracts import (
-    EgressError,
     binding_for,
     digest,
     encoded,

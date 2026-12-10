@@ -17,11 +17,13 @@ class ConfigService:
         self._defaults = defaults if defaults is not None else PFConfig()
 
     def read(self) -> ConfigSnapshot:
+        """Return the configuration, revision and explicitly stored keys."""
         return self._store.read()
 
     def create(
         self, config: PFConfig | ProjectPFConfig | None = None
     ) -> ConfigSnapshot:
+        """Store the supplied configuration or defaults at an unused path."""
         return self._store.write(
             config if config is not None else self._defaults, expected_revision=None
         )
@@ -45,6 +47,7 @@ class ConfigService:
     def reset(
         self, key: str, *, expected_revision: str | None = None
     ) -> ConfigSnapshot:
+        """Restore the configured default or clear the optional driver override."""
         return self.update(
             {key: None if key == "database.driver" else self._defaults.get(key)},
             expected_revision=expected_revision,

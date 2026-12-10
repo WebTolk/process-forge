@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-from process_execution_smoke_support import assignment, event_types, fixture, run, state
+from process_execution_smoke_support import assignment, event_types, fixture, run
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
 PROFILES = ("quiet", "normal", "diagnostic", "trace", "off")

@@ -522,10 +522,6 @@ class LiveReaderTests(unittest.TestCase):
             )
 
     def test_concurrent_projects_and_requests_do_not_share_results(self):
-        core = SimpleNamespace(
-            locate_flow_root=lambda root: root / ".pf",
-            load_yaml_document=self.document_reader.load,
-        )
         readers = []
         for index in range(2):
             root = self.root / ("project-" + str(index))

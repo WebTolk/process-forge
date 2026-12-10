@@ -22,9 +22,11 @@ from processforge_core.common.release_identity import (
 
 class ReleaseManifestPolicy:
     def __init__(self, file_digests: FileDigestReader) -> None:
+        """Store the file digest reader for archive verification."""
         self._file_digests = file_digests
 
     def release_manifest_path_error(self, name: str) -> str | None:
+        """Return the error for an unsafe archive path, or None for a valid path."""
         if not name or "\x00" in name or any(ord(char) < 32 for char in name):
             return "empty, NUL, or control-character archive path"
         normalized = name.replace("\\", "/")

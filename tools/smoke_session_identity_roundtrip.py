@@ -11,9 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-PF = ROOT / "tools" / "processforge.py"
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import processforge as core
 from pf_runtime.session_read import (
@@ -23,6 +21,9 @@ from pf_runtime.session_read import (
 )
 
 from processforge_core.chat.writer import ChatTranscriptWriter
+
+ROOT = Path(__file__).resolve().parents[1]
+PF = ROOT / "tools" / "processforge.py"
 
 
 def cli(*args: str, expect: int = 0) -> subprocess.CompletedProcess[str]:

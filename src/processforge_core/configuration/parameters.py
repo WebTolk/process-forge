@@ -17,6 +17,7 @@ class ParameterMergePolicy:
         path: str = "",
         provenance: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Merge parameter mappings recursively and record the source of each change."""
         provenance = provenance if provenance is not None else {}
         result = copy.deepcopy(base)
         for key, value in override.items():

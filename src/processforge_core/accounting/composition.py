@@ -116,6 +116,7 @@ class WorkplaceAccounting:
 
     @property
     def legacy_database(self) -> Path:
+        """Locate the original accounting store used before registry migration."""
         return self.directory / "accounting.sqlite3"
 
     def _safe_paths(self) -> None:

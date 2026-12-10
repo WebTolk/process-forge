@@ -143,6 +143,7 @@ def normalized_xml_payload(payload: bytes) -> bytes:
 
 
 def action_from_xml(payload: bytes) -> dict[str, str]:
+    """Parse the executable action exported by the Windows Task Scheduler."""
     root = ET.fromstring(normalized_xml_payload(payload))
     namespace = {"t": TASK_NS}
     return {

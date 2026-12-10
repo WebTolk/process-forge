@@ -15,7 +15,10 @@ from .specializations import SpecializationCatalogReader
 
 
 class ProjectParameterResolver:
+    """Build effective project parameters from the selected configuration layers."""
+
     def __init__(self, distribution_root: Path) -> None:
+        """Bind the process distribution and the catalog readers used for resolution."""
         self._inputs = ContextContractInputs()
         self._parameter_source_service = ParameterSourceService()
         self._specialization_catalog_reader = SpecializationCatalogReader(
@@ -37,6 +40,7 @@ class ProjectParameterResolver:
         process_id: str | None,
         process_paths: list[Path],
     ) -> dict[str, Any]:
+        """Merge applicable project parameters and retain their source provenance."""
         flow_root = self._inputs.locate_flow_root(project_root)
         result: dict[str, Any] = {
             "status": "resolved",

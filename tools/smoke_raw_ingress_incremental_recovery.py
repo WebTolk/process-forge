@@ -11,8 +11,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
 
-from processforge_core.sqlite_storage import transaction
-
 ROOT = Path(__file__).resolve().parents[1]
 
 

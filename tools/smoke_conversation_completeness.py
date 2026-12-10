@@ -26,6 +26,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the CLI against the smoke fixture and check its exit status."""
     result = run_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=120)
     if result.returncode != expect:
         raise AssertionError(
@@ -35,12 +36,14 @@ def pf(*args: str, expect: int = 0) -> str:
 
 
 def write(path: Path, value: dict[str, object]) -> Path:
+    """Write a synthetic event envelope in the fixture directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
     return path
 
 
 def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, object]:
+    """Deliver one fixture event through the public runtime host command."""
     return json.loads(
         pf(
             "runtime-host",
@@ -55,6 +58,7 @@ def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, 
 
 
 def transcript(project: Path, session: str) -> list[dict[str, object]]:
+    """Read the scoped conversation records from the fixture journal."""
     return history_records(event_path(project), "chat", session)
 
 
@@ -370,6 +374,7 @@ def assert_denied(result: dict[str, object], reason: str) -> None:
 def deliver_parallel(
     workplace: Path, payload: dict[str, object], first: Path, second: Path
 ) -> list[dict[str, object]]:
+    """Deliver independent copies of one envelope in parallel CLI processes."""
     write(first, payload)
     write(second, payload)
     commands = [
@@ -982,6 +987,7 @@ def smoke_worker_capture(root: Path) -> None:
 
 
 def main() -> int:
+    """Run both conversation scenarios in a disposable project fixture."""
     temporary = tempfile.TemporaryDirectory(prefix="pf-conversation-")
     root = Path(temporary.name)
     try:

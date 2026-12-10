@@ -1,3 +1,5 @@
+"""Core helpers for identifiers, paths, and YAML documents."""
+
 from .ids import safe_id
 from .paths import rel
 from .yaml_io import load_yaml_document, read_yaml_file, yaml_error

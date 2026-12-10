@@ -14,6 +14,7 @@ class UpdateVersionSelectionPolicy:
     """Select existing update records without fetching or applying updates."""
 
     def __init__(self) -> None:
+        """Use the update site policy to resolve manifest locations."""
         self._update_site_policy = UpdateSitePolicy()
 
     def latest(
@@ -184,6 +185,7 @@ class UpdateVersionSelectionPolicy:
     def select(
         self, versions: list[dict[str, Any]], installed: str | None
     ) -> tuple[dict[str, Any] | None, list[str]]:
+        """Return the preferred release and warnings in the legacy result format."""
         selected, warnings, conflict = self.select_admissible(versions, installed)
         if conflict and conflict not in warnings:
             warnings.append(conflict)
@@ -253,6 +255,7 @@ class UpdateVersionSelectionPolicy:
     def candidate_id(
         self, subject_type: str, subject_id: str, available_version: str, source_id: str
     ) -> str:
+        """Derive a stable identifier from the subject, offered version and source."""
         raw = f"{subject_type}:{subject_id}:{available_version}:{source_id}"
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
         return f"candidate-{safe_id(subject_type)}-{safe_id(subject_id)}-{safe_id(available_version)}-{digest}"

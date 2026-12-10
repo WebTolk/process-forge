@@ -3,14 +3,13 @@
 
 from __future__ import annotations
 
-import argparse
 import sys
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime import mcp_server
 from pf_runtime.action_tools import (
@@ -21,6 +20,8 @@ from pf_runtime.action_tools import (
 from pf_runtime.session_read import SessionReadError
 
 from processforge_core.operations.result import NativeResult  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
 
 IDENTITY = {"run_id": "run-a", "assignment_id": "task-a", "context_id": "capsule-a"}
 

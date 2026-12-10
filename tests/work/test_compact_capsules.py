@@ -40,6 +40,7 @@ from processforge_core.work.compact_objects import (
 
 
 def checksum(raw: bytes) -> str:
+    """Return a checksum in the format used by compact capsule references."""
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
@@ -324,6 +325,7 @@ def sandbox() -> Iterator[Path]:
 
 
 def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObjectStore:
+    """Construct a store with callable test authorities and synchronization probes."""
     # Test-only injected backends make no claim of real directory durability.
     return ProjectObjectStore(
         root,
@@ -333,6 +335,7 @@ def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObje
 
 
 def raw_ref(raw: bytes) -> ObjectRef:
+    """Describe arbitrary fixture bytes as a raw compact object."""
     return object_ref(raw, media_type="application/octet-stream", codec="raw.v1")
 
 

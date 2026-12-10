@@ -11,7 +11,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -20,10 +19,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from smoke_egress_engine import denied, fixture, recipient
 
-from processforge_core.egress.contracts import EgressError, binding_for, encoded
+from processforge_core.egress.contracts import EgressError, encoded
 from processforge_core.egress.engine import TrustedTool
-from processforge_core.egress.storage import Store
-from processforge_core.egress.transport import JsonTransport, windows_tls_context
+from processforge_core.egress.transport import windows_tls_context
 
 ROOT = Path(__file__).resolve().parents[1]
 

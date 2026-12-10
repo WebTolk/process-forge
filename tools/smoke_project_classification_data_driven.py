@@ -128,9 +128,6 @@ def check_marker_parity(pf, root: Path) -> None:
         receipt = flow / "artifacts" / "frontend" / "package.json"
         receipt.parent.mkdir(parents=True)
         receipt.write_text("{}\n", encoding="utf-8")
-        from processforge_core.project.classifier_sources import (
-            ProjectClassifierSourceReader,
-        )
         from processforge_core.project.initialization_discovery import (
             ProjectDiscoveryReader,
         )

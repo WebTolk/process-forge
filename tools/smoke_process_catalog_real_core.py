@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.process_catalog import definition_read, service
+from processforge_core.process_catalog import definition_read
 from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
 from processforge_core.process_catalog.definition_read import (
     ProcessDefinitionReadService,

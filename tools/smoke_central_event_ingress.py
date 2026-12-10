@@ -72,7 +72,6 @@ def derived(
 
 def existing_runtime_event_id(event_id: str) -> str:
     """The normalized Host has historically wrapped non-evt IDs this way."""
-
     return "evt_" + hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:32]
 
 

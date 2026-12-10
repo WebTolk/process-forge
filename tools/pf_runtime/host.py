@@ -1278,7 +1278,6 @@ def _runtime_native_envelope(
     raw: dict[str, Any], project_ref: str | None
 ) -> dict[str, Any]:
     """Wrap legacy normalized Runtime input without changing its derived ID."""
-
     source = raw["source"] if isinstance(raw.get("source"), dict) else {}
     return {
         "provider": "processforge",
@@ -2038,7 +2037,6 @@ def _ingest_event(
     ``derived_event``.  The Host remains provider-neutral: it only validates
     project scope and executes the existing normalized-event behavior.
     """
-
     envelope, malformed = _ingress_envelope(raw, project_ref)
     source_project_ref = str(envelope.get("source_project_ref") or project_ref or "")
     if not source_project_ref:

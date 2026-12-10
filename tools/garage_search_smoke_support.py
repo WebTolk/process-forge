@@ -36,7 +36,6 @@ def register_fixture_resource(
     title: str,
 ) -> str:
     """Register a package/resource through the public Workplace contract."""
-
     run_cli(
         "knowledge-package-create",
         "--workplace",
@@ -100,7 +99,6 @@ def select_fixture_resource(
     project: Path, workplace: Path, package_id: str, resource_id: str
 ) -> None:
     """Select a registered package/resource using normal project refresh."""
-
     manifest_path = project / ".pf" / "process-forge.yaml"
     manifest: dict[str, Any] = (
         yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
@@ -136,7 +134,6 @@ def select_fixture_resource(
 
 def empty_fixture_authorization(project: Path, workplace: Path) -> None:
     """Refresh a project whose manifest selects no searchable resources."""
-
     manifest_path = project / ".pf" / "process-forge.yaml"
     manifest: dict[str, Any] = (
         yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}

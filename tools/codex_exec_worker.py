@@ -203,7 +203,6 @@ def capture_worker_input(payload_text: str, output: Path) -> dict[str, Any]:
     The raw envelope is private.  The derived system message deliberately
     contains only stable ids, a digest and a repository-relative report ref.
     """
-
     import processforge as core
     from pf_runtime import host
     from pf_runtime.provider_adapters import worker_input_summary

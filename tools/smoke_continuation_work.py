@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import copy
-import hashlib
 import json
 import runpy
 import subprocess
@@ -14,8 +12,8 @@ from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
 from process_execution_smoke_support import fixture, stage_evidence
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
@@ -27,6 +25,8 @@ from processforge_core.presentation.work_summaries import WorkSummaryRenderer
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.continuation import ContinuationService
 from processforge_core.work.worker_assignment import WorkerAssignmentService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 _worker_assignment_service = WorkerAssignmentService()
 

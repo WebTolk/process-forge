@@ -205,13 +205,16 @@ def main():
             },
         }
         write(state)
-        collect = lambda: monitor.collect_snapshot(
-            workplace,
-            "1.1.0",
-            now=now,
-            alive=lambda pid: True,
-            probe=lambda url: (True, "ready"),
-        )
+
+        def collect():
+            return monitor.collect_snapshot(
+                workplace,
+                "1.1.0",
+                now=now,
+                alive=lambda pid: True,
+                probe=lambda url: (True, "ready"),
+            )
+
         before = hashes(root)
         snapshot = collect()
         assert (

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import os
 import runpy
 import subprocess
 import sys
@@ -149,7 +148,7 @@ def main():
             assert path.read_bytes() == before
         security = native_file_security()
         permissions = security.fingerprint(path)
-        latest = service.update({KEY: 1}, expected_revision=snapshot.revision)
+        service.update({KEY: 1}, expected_revision=snapshot.revision)
         assert security.fingerprint(path) == permissions
         rejects(
             lambda: service.update({KEY: 2}, expected_revision=snapshot.revision),

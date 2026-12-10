@@ -144,7 +144,10 @@ class GarageSnapshotTests(unittest.TestCase):
                 ),
                 load_yaml_document=loader.load,
             )
-            fail = lambda *a: self.fail("Default snapshot read must be owned by Core")
+
+            def fail(*args):
+                self.fail("Default snapshot read must be owned by Core")
+
             core = SimpleNamespace(
                 project_context_snapshot_paths=fail, load_yaml_document=fail
             )
@@ -306,26 +309,35 @@ class GarageSnapshotTests(unittest.TestCase):
                         },
                         "diagnostics_from_check": lambda *a: [],
                     }
-                    process_result = lambda snapshot, manifest, **k: {
-                        "snapshot": snapshot,
-                        "manifest": manifest,
-                    }
-                    process_service = lambda *a, **k: SimpleNamespace(
-                        summary=process_result
-                    )
-                    boundary_result = lambda *a: {"id": "continued"}
-                    boundary_service = lambda *a, **k: SimpleNamespace(
-                        read=boundary_result
-                    )
-                    mode_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {
-                            "mode": "garage",
-                            "session": {"id": k["session_id"]},
-                        }
-                    )
-                    report_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {"status": "same", "document": k["snapshot"]}
-                    )
+
+                    def process_result(snapshot, manifest, **kwargs):
+                        return {"snapshot": snapshot, "manifest": manifest}
+
+                    def process_service(*args, **kwargs):
+                        return SimpleNamespace(summary=process_result)
+
+                    def boundary_result(*args):
+                        return {"id": "continued"}
+
+                    def boundary_service(*args, **kwargs):
+                        return SimpleNamespace(read=boundary_result)
+
+                    def mode_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "mode": "garage",
+                                "session": {"id": kwargs["session_id"]},
+                            }
+                        )
+
+                    def report_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "status": "same",
+                                "document": kwargs["snapshot"],
+                            }
+                        )
+
                     with ExitStack() as stack:
                         stack.enter_context(
                             patch.object(

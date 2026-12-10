@@ -11,8 +11,8 @@ import tempfile
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from smoke_workplace_configuration import cli, rejects
 
 from processforge_core.configuration import (
@@ -23,6 +23,8 @@ from processforge_core.configuration import (
 )
 from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.configuration.yaml_store import YamlConfigStore
+
+ROOT = Path(__file__).resolve().parents[1]
 
 MODE = "runtime.temporary_files.mode"
 AGE = "runtime.temporary_files.max_age_hours"

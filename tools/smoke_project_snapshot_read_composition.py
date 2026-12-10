@@ -64,7 +64,9 @@ def outcome(call):
 
 class SnapshotTests(unittest.TestCase):
     def test_construction_and_forwarding_without_io(self):
-        fail = lambda *args: self.fail("Construction must not perform I/O")
+        def fail(*args):
+            self.fail("Construction must not perform I/O")
+
         core = SimpleNamespace(load_yaml_document=fail, locate_flow_root=fail)
         reader = build_project_snapshot_read_service(Path("p"))
         self.assertIsInstance(reader, ProjectSnapshotReadService)
@@ -262,9 +264,10 @@ class SnapshotTests(unittest.TestCase):
             path = root / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
             path.write_text("snapshot: {id: s}\n", encoding="utf-8")
-            fail = lambda *a: self.fail(
-                "Default snapshot reader must not call old Core"
-            )
+
+            def fail(*args):
+                self.fail("Default snapshot reader must not call old Core")
+
             core = SimpleNamespace(
                 load_yaml_document=fail, locate_flow_root=fail, sha256_file=fail
             )

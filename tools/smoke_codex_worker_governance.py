@@ -9,13 +9,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 import processforge as pf
-
-from processforge_core.work.worker_assignment import WorkerAssignmentService
-
-_worker_assignment_service = WorkerAssignmentService()
 from codex_exec_worker import codex_config_args, managed_hook_trust_args, prompt_payload
 
 from processforge_core.runtime.drivers import RuntimeDriverDefinitionPolicy
+from processforge_core.work.worker_assignment import WorkerAssignmentService
+
+_worker_assignment_service = WorkerAssignmentService()
 
 
 def task(*, writer: bool, code: bool, artifacts: bool) -> dict[str, object]:

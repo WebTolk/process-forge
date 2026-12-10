@@ -57,9 +57,11 @@ class UpdateSitePolicy:
         }
 
     def location(self, source: dict[str, Any], provider_key: str) -> str:
+        """Return the manifest location declared by the source."""
         return str(source.get("manifest_url") or "")
 
     def source_kind(self, source: dict[str, Any]) -> str:
+        """Classify a source from its manifest URL scheme."""
         manifest_url = self.location(source, "provider")
         parsed = urlparse(manifest_url)
         scheme = parsed.scheme.lower()
@@ -70,6 +72,7 @@ class UpdateSitePolicy:
         return scheme or "unknown"
 
     def source_id(self, source: dict[str, Any]) -> str:
+        """Use the declared source ID or derive one from its manifest location."""
         raw = source.get("id")
         if isinstance(raw, str) and raw.strip():
             return raw
@@ -82,6 +85,7 @@ class UpdateSitePolicy:
         return f"manifest-{digest}"
 
     def stable_key(self, subject_type: str, subject_id: str, source_id: str) -> str:
+        """Combine the subject type, subject ID and source ID into a site key."""
         return f"{subject_type}:{subject_id}:{source_id}"
 
     def record(
@@ -166,6 +170,7 @@ class UpdateSitePolicy:
     def policy(
         self, source: dict[str, Any], installed_subject: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Layer the installed subject's policy over the source defaults."""
         policy: dict[str, Any] = {}
         if isinstance(source.get("policy"), dict):
             policy.update(source["policy"])

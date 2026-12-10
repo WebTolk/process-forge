@@ -11,10 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
-SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import processforge as core
 import yaml
@@ -22,6 +20,9 @@ import yaml
 from processforge_core.common import request_scope as scope
 from processforge_core.documents.parse_cache import YamlParseCache
 from processforge_core.documents.reader import YamlDocumentReader
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
 
 class YamlCacheTests(unittest.TestCase):

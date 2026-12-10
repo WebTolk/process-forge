@@ -13,6 +13,7 @@ from pf_runtime import codex_mcp, windows_autostart
 
 
 def assert_true(value: bool, message: str) -> None:
+    """Report a smoke assertion with its diagnostic message."""
     if not value:
         raise AssertionError(message)
 
@@ -20,6 +21,7 @@ def assert_true(value: bool, message: str) -> None:
 def completed(
     argv: list[str], returncode: int = 0, stdout: bytes = b"", stderr: bytes = b""
 ) -> subprocess.CompletedProcess[bytes]:
+    """Build the response from a simulated native command."""
     return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr=stderr)
 
 

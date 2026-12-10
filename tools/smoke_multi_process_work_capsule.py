@@ -14,8 +14,6 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
-from processforge_core.process_execution import project_process_selection
-
 
 def write_process(
     project: Path, process_id: str, *, transitions: list[dict[str, str]] | None = None
