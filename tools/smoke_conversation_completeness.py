@@ -21,6 +21,8 @@ from smoke_hook_sqlite_support import event_path, history_records
 from smoke_hook_sqlite_support import events as sqlite_events
 from smoke_hook_sqlite_support import remove_event as sqlite_remove_event
 
+from processforge_core.common.values import as_dict
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 # public-cleanliness: allow-private-path-fixture
@@ -28,6 +30,7 @@ SYNTHETIC_USER_PATH = r"C:\Users\private"
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the CLI against the smoke fixture and check its exit status."""
     result = run_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=120)
     if result.returncode != expect:
         raise AssertionError(
@@ -37,12 +40,14 @@ def pf(*args: str, expect: int = 0) -> str:
 
 
 def write(path: Path, value: dict[str, object]) -> Path:
+    """Write a synthetic event envelope in the fixture directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
     return path
 
 
 def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, object]:
+    """Deliver one fixture event through the public runtime host command."""
     return json.loads(
         pf(
             "runtime-host",
@@ -57,7 +62,18 @@ def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, 
 
 
 def transcript(project: Path, session: str) -> list[dict[str, object]]:
+    """Read the scoped conversation records from the fixture journal."""
     return history_records(event_path(project), "chat", session)
+
+
+def captured_ids(response: dict[str, object]) -> list[str]:
+    """Require the delivery to report a list of string message IDs."""
+    identifiers = response.get("chat_message_ids")
+    if not isinstance(identifiers, list) or not all(
+        isinstance(identifier, str) for identifier in identifiers
+    ):
+        raise AssertionError("event delivery has an invalid chat_message_ids value")
+    return identifiers
 
 
 def events(project: Path) -> list[dict[str, object]]:
@@ -369,6 +385,7 @@ def assert_denied(result: dict[str, object], reason: str) -> None:
 def deliver_parallel(
     workplace: Path, payload: dict[str, object], first: Path, second: Path
 ) -> list[dict[str, object]]:
+    """Deliver independent copies of one envelope in parallel CLI processes."""
     write(first, payload)
     write(second, payload)
     commands = [
@@ -418,9 +435,10 @@ def deliver_parallel(
 
 
 def smoke_codex_user_prompt(root: Path) -> None:
+    """Verify capture and duplicate delivery across native session lifecycle events."""
     workplace, project = setup_basic_project(root, "codex-project")
     session = "conversation-session"
-    started = {
+    started: dict[str, object] = {
         "provider": "codex",
         "adapter": "codex-hooks",
         "native_event_type": "SessionStart",
@@ -459,12 +477,10 @@ def smoke_codex_user_prompt(root: Path) -> None:
     assert prompt is not None
     first = event(workplace, prompt, root / "prompt.json")
     repeated = event(workplace, prompt, root / "prompt-repeat.json")
-    assert (
-        len(first["chat_message_ids"]) == 1
-        and first["chat_message_ids"] == repeated["chat_message_ids"]
-    )
+    first_ids = captured_ids(first)
+    assert len(first_ids) == 1 and first_ids == captured_ids(repeated)
     rows = transcript(project, session)
-    assert len(rows) == 1 and rows[0]["message"]["role"] == "user"
+    assert len(rows) == 1 and as_dict(rows[0]["message"])["role"] == "user"
     assert "Hello, capture this." not in events_text(
         project
     ) and '"content_mode": "metadata_only"' in events_text(project)
@@ -482,7 +498,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
     assert race_prompt is not None
     first_prompt = event(workplace, race_prompt, root / "race-prompt.json")
     repeated_prompt = event(workplace, race_prompt, root / "race-prompt-repeat.json")
-    if len(first_prompt.get("chat_message_ids", [])) != 1:
+    if len(captured_ids(first_prompt)) != 1:
         raise AssertionError(
             "first allowed native prompt did not register and capture its session"
         )
@@ -509,7 +525,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
             "flushed prompt and duplicate replay used different chat ids"
         )
     race_rows = transcript(project, race_session)
-    assert len(race_rows) == 1 and race_rows[0]["message"]["role"] == "user"
+    assert len(race_rows) == 1 and as_dict(race_rows[0]["message"])["role"] == "user"
 
     unsafe = {
         **prompt,
@@ -540,12 +556,10 @@ def smoke_codex_user_prompt(root: Path) -> None:
     assert stop is not None
     first_stop = event(workplace, stop, root / "stop.json")
     repeated_stop = event(workplace, stop, root / "stop-repeat.json")
-    assert (
-        first_stop["chat_message_ids"] == repeated_stop["chat_message_ids"]
-        and len(first_stop["chat_message_ids"]) == 1
-    )
+    stop_ids = captured_ids(first_stop)
+    assert len(stop_ids) == 1 and stop_ids == captured_ids(repeated_stop)
     rows = transcript(project, session)
-    assert [row["message"]["role"] for row in rows] == ["user", "assistant"]
+    assert [as_dict(row["message"])["role"] for row in rows] == ["user", "assistant"]
 
     subagent_stop = native_envelope(
         {
@@ -559,9 +573,9 @@ def smoke_codex_user_prompt(root: Path) -> None:
     )
     assert subagent_stop is not None
     subagent_result = event(workplace, subagent_stop, root / "subagent-stop.json")
-    assert len(subagent_result["chat_message_ids"]) == 1
+    assert len(captured_ids(subagent_result)) == 1
     rows = transcript(project, session)
-    assert len(rows) == 3 and rows[-1]["participant"]["type"] == "subagent"
+    assert len(rows) == 3 and as_dict(rows[-1]["participant"])["type"] == "subagent"
     assert "Main assistant final." not in events_text(
         project
     ) and "Subagent final." not in events_text(project)
@@ -587,13 +601,14 @@ def smoke_codex_user_prompt(root: Path) -> None:
     )
     assert fallback_end is not None
     fallback_result = event(workplace, fallback_end, root / "fallback-end.json")
-    if len(fallback_result["chat_message_ids"]) != 1:
+    if len(captured_ids(fallback_result)) != 1:
         raise AssertionError(
             f"expected SessionEnd fallback to capture one assistant message, got {json.dumps(fallback_result, ensure_ascii=False, sort_keys=True)}"
         )
     fallback_rows = transcript(project, fallback_session)
     assert (
-        len(fallback_rows) == 1 and fallback_rows[0]["message"]["role"] == "assistant"
+        len(fallback_rows) == 1
+        and as_dict(fallback_rows[0]["message"])["role"] == "assistant"
     )
     fallback_repeat = event(workplace, fallback_end, root / "fallback-end-repeat.json")
     if len(transcript(project, fallback_session)) != 1 or fallback_repeat.get(
@@ -625,7 +640,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
     collision_stop_result = event(
         workplace, collision_stop, root / "collision-stop.json"
     )
-    if len(collision_stop_result["chat_message_ids"]) != 1:
+    if len(captured_ids(collision_stop_result)) != 1:
         raise AssertionError(
             f"expected Stop to capture primary assistant message, got {json.dumps(collision_stop_result, ensure_ascii=False, sort_keys=True)}"
         )
@@ -645,7 +660,10 @@ def smoke_codex_user_prompt(root: Path) -> None:
             f"expected SessionEnd fallback to skip already captured primary final, got {json.dumps(collision_end_result, ensure_ascii=False, sort_keys=True)}"
         )
     collision_rows = transcript(project, collision_session)
-    if len(collision_rows) != 1 or collision_rows[0]["message"]["role"] != "assistant":
+    if (
+        len(collision_rows) != 1
+        or as_dict(collision_rows[0]["message"])["role"] != "assistant"
+    ):
         raise AssertionError(
             "SessionEnd fallback duplicated the primary Stop assistant message"
         )
@@ -675,7 +693,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
     no_turn_stop_result = event(
         workplace, no_turn_stop, root / "no-turn-collision-stop.json"
     )
-    if len(no_turn_stop_result["chat_message_ids"]) != 1:
+    if len(captured_ids(no_turn_stop_result)) != 1:
         raise AssertionError(
             f"expected no-turn Stop to capture primary assistant message, got {json.dumps(no_turn_stop_result, ensure_ascii=False, sort_keys=True)}"
         )
@@ -698,7 +716,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
     no_turn_collision_rows = transcript(project, no_turn_collision_session)
     if (
         len(no_turn_collision_rows) != 1
-        or no_turn_collision_rows[0]["message"]["role"] != "assistant"
+        or as_dict(no_turn_collision_rows[0]["message"])["role"] != "assistant"
     ):
         raise AssertionError(
             "No-turn SessionEnd fallback duplicated the primary Stop assistant message"
@@ -727,14 +745,14 @@ def smoke_codex_user_prompt(root: Path) -> None:
     no_turn_fallback_result = event(
         workplace, no_turn_fallback_end, root / "no-turn-fallback-end.json"
     )
-    if len(no_turn_fallback_result["chat_message_ids"]) != 1:
+    if len(captured_ids(no_turn_fallback_result)) != 1:
         raise AssertionError(
             f"expected no-turn SessionEnd fallback to capture one assistant message, got {json.dumps(no_turn_fallback_result, ensure_ascii=False, sort_keys=True)}"
         )
     no_turn_fallback_rows = transcript(project, no_turn_fallback_session)
     if (
         len(no_turn_fallback_rows) != 1
-        or no_turn_fallback_rows[0]["message"]["role"] != "assistant"
+        or as_dict(no_turn_fallback_rows[0]["message"])["role"] != "assistant"
     ):
         raise AssertionError(
             "No-turn SessionEnd fallback without primary did not capture the assistant message"
@@ -751,6 +769,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
 
 
 def smoke_worker_capture(root: Path) -> None:
+    """Verify worker conversation capture, replay, and report collection."""
     workplace, project, second, run_id, task_id, attempt, report_rel = (
         setup_worker_project(root)
     )
@@ -758,13 +777,11 @@ def smoke_worker_capture(root: Path) -> None:
 
     input_result = worker_input_capture(project, run_id, task_id, attempt, report_rel)
     repeated_input = worker_input_capture(project, run_id, task_id, attempt, report_rel)
-    assert (
-        len(input_result["chat_message_ids"]) == 1
-        and input_result["chat_message_ids"] == repeated_input["chat_message_ids"]
-    )
+    input_ids = captured_ids(input_result)
+    assert len(input_ids) == 1 and input_ids == captured_ids(repeated_input)
     rows = transcript(project, session)
-    assert len(rows) == 1 and rows[0]["message"]["role"] == "system"
-    input_message = str(input_result["chat_message_ids"][0])
+    assert len(rows) == 1 and as_dict(rows[0]["message"])["role"] == "system"
+    input_message = input_ids[0]
     input_event = chat_event_id(input_message)
     assert event_count(project, input_event) == 1
     input_payload = prompt_payload(
@@ -786,7 +803,10 @@ def smoke_worker_capture(root: Path) -> None:
     input_summary = worker_input_summary(
         run_id, task_id, attempt, input_hash, report_rel
     )
-    input_raw = {"stdin_payload": input_payload, "stdin_payload_hash": input_hash}
+    input_raw: dict[str, object] = {
+        "stdin_payload": input_payload,
+        "stdin_payload_hash": input_hash,
+    }
 
     remove_event(project, input_event)
     recovered_input = worker_input_capture(
@@ -798,7 +818,7 @@ def smoke_worker_capture(root: Path) -> None:
         and event_count(project, input_event) == 1
     )
 
-    forged_source = {
+    forged_source: dict[str, object] = {
         "kind": "pf_codex_exec_input",
         "provider": "processforge",
         "adapter": "pf-codex-exec-worker",
@@ -924,9 +944,9 @@ def smoke_worker_capture(root: Path) -> None:
         root / "parallel-a.json",
         root / "parallel-b.json",
     )
-    ids = [item.get("chat_message_ids") for item in parallel]
-    assert len(ids[0]) == 1 and ids[0] == ids[1]
-    concurrent_message = str(ids[0][0])
+    ids = [captured_ids(item) for item in parallel]
+    assert len(ids) == 2 and len(ids[0]) == 1 and ids[0] == ids[1]
+    concurrent_message = ids[0][0]
     assert (
         sum(
             1
@@ -959,11 +979,9 @@ def smoke_worker_capture(root: Path) -> None:
         "worker-run", "collect", "--project-root", str(project), "--task", task_id
     )
     assert "DONE: worker-task" in collect
-    rows = transcript(project, session)
-    assistant = [
-        row for row in rows if row.get("message", {}).get("role") == "assistant"
-    ]
-    assert len(assistant) == 1 and assistant[0]["message"]["content"] == report_content
+    messages = [as_dict(row.get("message")) for row in transcript(project, session)]
+    assistant = [message for message in messages if message.get("role") == "assistant"]
+    assert len(assistant) == 1 and assistant[0]["content"] == report_content
     assert "Exact expected report content." not in events_text(project)
     assert_no_extra_content(
         project,
@@ -979,6 +997,7 @@ def smoke_worker_capture(root: Path) -> None:
 
 
 def main() -> int:
+    """Run both conversation scenarios in a disposable project fixture."""
     temporary = tempfile.TemporaryDirectory(prefix="pf-conversation-")
     root = Path(temporary.name)
     try:

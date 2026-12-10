@@ -1,3 +1,5 @@
+"""Verify Windows autorun and Codex MCP plans against simulated commands."""
+
 from __future__ import annotations
 
 import json
@@ -7,12 +9,21 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TypedDict
 from unittest.mock import patch
 
 from pf_runtime import codex_mcp, windows_autostart
 
 
+class _AutostartOptions(TypedDict):
+    python_executable: str
+    port: int
+    interval: float
+    platform_name: str
+
+
 def assert_true(value: bool, message: str) -> None:
+    """Report a smoke assertion with its diagnostic message."""
     if not value:
         raise AssertionError(message)
 
@@ -20,10 +31,12 @@ def assert_true(value: bool, message: str) -> None:
 def completed(
     argv: list[str], returncode: int = 0, stdout: bytes = b"", stderr: bytes = b""
 ) -> subprocess.CompletedProcess[bytes]:
+    """Build the response from a simulated native command."""
     return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr=stderr)
 
 
 def check_window_profile(distribution: Path, workplace: Path, root: Path) -> None:
+    """Verify interpreter selection, task settings, and drift handling."""
     interpreter_dir = root / "Python spaces \u03a9"
     interpreter_dir.mkdir()
     python = str(interpreter_dir / "python.exe")
@@ -96,7 +109,12 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
             node.findtext(path, namespaces=ns) == expected,
             f"scheduled task setting changed: {path}",
         )
-    common = dict(python_executable=python, port=9876, interval=3.5, platform_name="nt")
+    common: _AutostartOptions = {
+        "python_executable": python,
+        "port": 9876,
+        "interval": 3.5,
+        "platform_name": "nt",
+    }
     calls = []
 
     def query_only(argv):
@@ -173,11 +191,13 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
                 not planned["applied"] and planned["replace_required"],
                 "replacement preview changed scheduler",
             )
+        unsupported_options = common.copy()
+        unsupported_options["platform_name"] = "posix"
         unsupported = windows_autostart.status_payload(
             distribution,
             workplace,
             runner=query_only,
-            **{**common, "platform_name": "posix"},
+            **unsupported_options,
         )
         assert_true(
             unsupported["status"] == "unsupported",
@@ -225,6 +245,7 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
 
 
 def main() -> int:
+    """Exercise preview and matching behavior with a disposable installation."""
     with (
         patch.object(
             subprocess,
@@ -315,10 +336,11 @@ def main() -> int:
         expected = codex_mcp.expected_transport(
             distribution, workplace, python_executable="python.exe"
         )
+        transport = {**expected, "command": "python"}
         codex_payload = {
             "name": "processforge",
             "enabled": True,
-            "transport": {**expected, "command": "python"},
+            "transport": transport,
         }
 
         def codex_runner(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
@@ -351,7 +373,7 @@ def main() -> int:
         )
         pinned_payload = {
             **codex_payload,
-            "transport": {**codex_payload["transport"], "command": pinned_python},
+            "transport": {**transport, "command": pinned_python},
         }
         pinned_match = codex_mcp.status_payload(
             distribution,
@@ -369,7 +391,7 @@ def main() -> int:
         )
         wrong = dict(codex_payload)
         wrong["transport"] = {
-            **codex_payload["transport"],
+            **transport,
             "args": [expected["args"][0], "--workplace", str(root / "other")],
         }
         mcp_drift = codex_mcp.status_payload(
