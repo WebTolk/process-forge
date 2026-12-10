@@ -11,10 +11,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pf_runtime.codex_hooks import normalized_event
 from processforge_subprocess import diagnostic_text, run_command
-from smoke_hook_sqlite_support import raw_records as project_raw_records
-from smoke_hook_sqlite_support import remove_event
+from pf_runtime.codex_hooks import normalized_event
+from smoke_hook_sqlite_support import raw_records as project_raw_records, remove_event
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -72,6 +72,7 @@ def derived(
 
 def existing_runtime_event_id(event_id: str) -> str:
     """The normalized Host has historically wrapped non-evt IDs this way."""
+
     return "evt_" + hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:32]
 
 

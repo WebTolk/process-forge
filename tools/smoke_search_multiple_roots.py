@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Keep same-name documents from distinct authorized roots searchable and fresh."""
 
+from pathlib import Path
 import sys
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))

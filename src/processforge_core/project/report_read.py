@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
+import re
 
 from ..common.ids import safe_id
 from ..common.paths import rel

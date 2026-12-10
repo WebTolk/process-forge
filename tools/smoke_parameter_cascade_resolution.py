@@ -42,8 +42,7 @@ def main() -> None:
                                 "url": "http://stand1.local",
                                 "admin_url": "http://stand1.local/administrator",
                                 "user": "login1",
-                                # Synthetic credential in the Workplace fixture.
-                                "password": "password1",  # nosec B105
+                                "password": "password1",
                             },
                             {
                                 "id": "stand2",
@@ -89,8 +88,7 @@ def main() -> None:
                             {
                                 "id": "stand1",
                                 "user": "login2",
-                                # Synthetic project override used by the fixture.
-                                "password": "password2",  # nosec B105
+                                "password": "password2",
                             }
                         ]
                     }

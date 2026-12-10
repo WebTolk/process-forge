@@ -8,19 +8,20 @@ import sys
 import tempfile
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.project.knowledge_selection import (  # noqa: E402
-    KnowledgeResourceSelector as _KnowledgeResourceSelector,
-)
-from processforge_core.project.resource_snapshot import (  # noqa: E402
-    ResourceSnapshotRules as _ResourceSnapshotRules,
-)
-from processforge_core.resources.local_search import maintenance_tick, search  # noqa: E402
-from processforge_core.resources.snapshot import (  # noqa: E402
+from processforge_core.resources.snapshot import (
     resource_selection_summary,
     selected_resource,
+)
+from processforge_core.resources.local_search import maintenance_tick, search
+from processforge_core.project.resource_snapshot import (
+    ResourceSnapshotRules as _ResourceSnapshotRules,
+)
+from processforge_core.project.knowledge_selection import (
+    KnowledgeResourceSelector as _KnowledgeResourceSelector,
 )
 
 

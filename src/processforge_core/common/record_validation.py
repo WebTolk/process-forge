@@ -15,7 +15,6 @@ class RecordValidationPolicy:
     """Apply existing record checks without serialization error translation."""
 
     def event(self, event: Any, label: str) -> list[str]:
-        """Report invalid event shape, event types and secret-like entries."""
         errors: list[str] = []
         if not isinstance(event, dict):
             return [f"{label}: event is not an object"]
@@ -43,7 +42,6 @@ class RecordValidationPolicy:
         return errors
 
     def chat(self, message: Any, label: str) -> list[str]:
-        """Report invalid chat shape, missing body hashes and secret-like entries."""
         errors: list[str] = []
         if not isinstance(message, dict):
             return [f"{label}: chat message is not an object"]

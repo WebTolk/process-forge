@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+from pathlib import Path
 import runpy
 import shutil
 import stat
@@ -16,12 +17,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.agent_entry.contract import (  # noqa: E402
+from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
     block_span,
@@ -30,9 +30,9 @@ from processforge_core.agent_entry.contract import (  # noqa: E402
     encoded,
     load_contract,
 )
-from processforge_core.agent_entry.migration import (  # noqa: E402
-    JOURNALS,
+from processforge_core.agent_entry.migration import (
     TARGETS,
+    JOURNALS,
     apply_entry,
     check_entry,
     entry_lock,

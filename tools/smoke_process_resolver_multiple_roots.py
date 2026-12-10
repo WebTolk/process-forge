@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge import process_catalog_entries, resolve_process_definition  # noqa: E402
 
+
 PROCESS = """schema_version: 1
 id: {process_id}
 name: {name}

@@ -1,15 +1,16 @@
-"""Selection of Work records by identity, session binding, or objective."""
+"""Existing WorkSelectionService responsibilities with explicit operation dependencies."""
 
 from __future__ import annotations
 
+import copy
+import json
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkSelectionService:
-    """Load a run and assignment from selectors or the Work catalog."""
-
     bound_selection: Callable[[str], dict[str, Any] | None] = field(
         repr=False, compare=False
     )
@@ -24,7 +25,6 @@ class WorkSelectionService:
     def select(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> tuple[dict[str, Any], dict[str, Any]] | None:
-        """Load the selected run and assignment, or return None for an empty selection."""
         if not run_id and (not assignment_id) and session_id:
             binding = self.bound_selection(session_id)
             if binding:
@@ -95,7 +95,6 @@ class WorkSelectionService:
     def preferred_record(
         self, records: list[dict[str, Any]], session_id: str
     ) -> dict[str, Any] | None:
-        """Pick the latest record, preferring records bound to the session."""
         if session_id:
             bound = [item for item in records if item.get("session_id") == session_id]
             if bound:
@@ -114,7 +113,6 @@ class WorkSelectionService:
         )
 
     def find_by_objective(self, objective: str) -> dict[str, Any]:
-        """Find the preferred active record and historical matches for an objective."""
         normalized = " ".join(objective.casefold().split())
         matches = [
             item

@@ -12,7 +12,7 @@ jobs:
   storage:
     name: Storage recovery (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -92,13 +92,11 @@ jobs:
                   '--deselect=tests/maintenance_integration/test_acceptance.py::test_windows_junctions_are_refused_by_all_maintenance_operations',
               ]
           report = root / 'storage-recovery-results.xml'
-          # Shared Windows runners can take over 15 minutes for this suite.
-          timeout = 1500 if os.name == 'nt' else 900
           result = subprocess.run([
               sys.executable, '-B', '-m', 'pytest', '-q', '-ra',
               '-p', 'no:cacheprovider', '--basetemp=' + str(scratch / 'pytest'),
               '--junitxml=' + str(report), *selection,
-          ], env=environment, check=False, timeout=timeout)
+          ], env=environment, check=False, timeout=900)
           if report.exists():
               skipped = [case.get('name') for case in ET.parse(report).iter('testcase')
                          if case.find('skipped') is not None]
@@ -178,7 +176,7 @@ jobs:
               environment[name] = str(directory)
           selection = ['tests/maintenance/test_file_update.py']
           if os.name != 'nt':
-              # These fault seams exercise native Windows process observation.
+              # These fault seams exercise the Windows tasklist branch only.
               selection += ['-k', 'not test_uncertain_or_active_windows_pid_refuses_before_apply']
           else:
               # These scenarios require POSIX modes or Linux process namespaces.

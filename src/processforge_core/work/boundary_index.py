@@ -104,17 +104,18 @@ class BoundaryIndex:
             return None
         r, revision, timestamp, encounter, raw, obj, digest, size, path = row.values
         if (
-            type(r) is not str
-            or type(timestamp) is not str
-            or type(raw) is not str
-            or type(obj) is not str
-            or type(digest) is not str
-            or type(path) is not str
+            any(type(v) is not str for v in (r, timestamp, raw, obj, digest, path))
             or type(revision) is not int
             or type(encounter) is not int
             or type(size) is not int
         ):
             raise BoundaryIndexError("boundary_candidate_invalid")
+        # Narrow the detached SqlValue union without coercion of corrupt values.
+        assert isinstance(r, str) and isinstance(timestamp, str)
+        assert isinstance(raw, str) and isinstance(obj, str)
+        assert isinstance(digest, str) and isinstance(path, str)
+        assert isinstance(revision, int) and isinstance(encounter, int)
+        assert isinstance(size, int)
         if not raw.endswith("-handoff.md"):
             raise BoundaryIndexError("boundary_candidate_invalid")
         entity = sql.fetch_one(

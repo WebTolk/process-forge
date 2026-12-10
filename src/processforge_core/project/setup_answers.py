@@ -100,8 +100,7 @@ class WorkplaceSetupAnswers:
             "privacy_safety": {
                 "local_paths_private_only": True,
                 "public_manifests_use_path_ref": True,
-                # Configuration text describing the export policy.
-                "secret_handling": "store secret names only; never store secret values",  # nosec B105
+                "secret_handling": "store secret names only; never store secret values",
                 "update_trust_policy": {
                     "require_https": True,
                     "require_sha256_for_download": True,

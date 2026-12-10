@@ -4,31 +4,31 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import fields
 import hashlib
 import inspect
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
-from dataclasses import fields
-from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
+import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as execution  # noqa: E402
-from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
-from processforge_core.composition import (  # noqa: E402
+from processforge_core import process_execution as execution
+from processforge_core.bootstrap import RuntimeBootstrap
+from processforge_core.composition import (
     build_process_execution_service,
     build_project_snapshot_read_service,
 )
-from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
-from processforge_core.project.snapshot import ProjectSnapshotReadService  # noqa: E402
-from processforge_core.work.context import ContextContractError  # noqa: E402
+from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.project.snapshot import ProjectSnapshotReadService
+from processforge_core.work.context import ContextContractError
 
 BASELINE = None
 SCRATCH = None
@@ -63,9 +63,7 @@ def outcome(call):
 
 class SnapshotTests(unittest.TestCase):
     def test_construction_and_forwarding_without_io(self):
-        def fail(*args):
-            self.fail("Construction must not perform I/O")
-
+        fail = lambda *args: self.fail("Construction must not perform I/O")
         core = SimpleNamespace(load_yaml_document=fail, locate_flow_root=fail)
         reader = build_project_snapshot_read_service(Path("p"))
         self.assertIsInstance(reader, ProjectSnapshotReadService)
@@ -263,10 +261,9 @@ class SnapshotTests(unittest.TestCase):
             path = root / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
             path.write_text("snapshot: {id: s}\n", encoding="utf-8")
-
-            def fail(*args):
-                self.fail("Default snapshot reader must not call old Core")
-
+            fail = lambda *a: self.fail(
+                "Default snapshot reader must not call old Core"
+            )
             core = SimpleNamespace(
                 load_yaml_document=fail, locate_flow_root=fail, sha256_file=fail
             )
@@ -333,8 +330,8 @@ class SnapshotTests(unittest.TestCase):
     def test_original_method_differential(self):
         if BASELINE is None:
             self.skipTest("No retained baseline supplied")
-        from processforge_core.common.yaml_io import _parse_simple_yaml
         from processforge_core.documents.reader import YamlDocumentReader
+        from processforge_core.common.yaml_io import _parse_simple_yaml
 
         documents = [
             None,
@@ -406,7 +403,7 @@ def main():
         SCRATCH.mkdir(parents=True, exist_ok=True)
     if args.baseline:
         namespace = dict(vars(execution))
-        exec(  # nosec B102
+        exec(
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

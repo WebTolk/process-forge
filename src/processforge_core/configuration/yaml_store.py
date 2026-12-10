@@ -27,8 +27,6 @@ _Config = TypeVar("_Config", bound=PFConfig | ProjectPFConfig)
 
 
 class _Loader(yaml.SafeLoader):
-    """Load standard YAML data while rejecting duplicate mapping keys."""
-
     def construct_mapping(self, node, deep=False):
         result = {}
         for key_node, value_node in node.value:
@@ -59,7 +57,6 @@ class YamlConfigStore:
     def __init__(
         self, path: Path, *, model: type[PFConfig] | type[ProjectPFConfig] = PFConfig
     ):
-        """Bind an on-disk YAML path and a supported configuration model."""
         self.path = Path(path)
         if model not in (PFConfig, ProjectPFConfig):
             raise InvalidConfiguration("configuration_model_required")
@@ -121,15 +118,13 @@ class YamlConfigStore:
                 for token in yaml.scan(text)
             ):
                 raise InvalidConfiguration("configuration_alias_forbidden")
-            # The SafeLoader subclass preserves the safe constructor set.
-            value = yaml.load(text, Loader=_Loader)  # nosec B506
+            value = yaml.load(text, Loader=_Loader)
             config = cast(_Config, model.from_dict(value))
             return config, _presence(value)
         except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
             raise InvalidConfiguration("configuration_yaml_invalid") from exc
 
     def read(self) -> ConfigSnapshot:
-        """Read one YAML revision with the keys explicitly present in its bytes."""
         try:
             raw = self._raw()
             config, explicit_keys = self._decoded(raw, self.model)
@@ -182,7 +177,6 @@ class YamlConfigStore:
     def write(
         self, config: PFConfig | ProjectPFConfig, *, expected_revision: str | None
     ) -> ConfigSnapshot:
-        """Replace the YAML document only when its revision matches."""
         if type(config) is not self.model:
             raise InvalidConfiguration("configuration_model_required")
         raw = yaml.safe_dump(
@@ -230,7 +224,6 @@ class YamlConfigStore:
                 staged.unlink(missing_ok=True)
 
     def delete(self, *, expected_revision: str) -> ConfigSnapshot:
-        """Delete the matching YAML revision and return an absent snapshot."""
         if expected_revision is None:
             raise ConfigurationConflict("configuration_missing")
         try:

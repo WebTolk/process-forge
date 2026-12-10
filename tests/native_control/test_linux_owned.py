@@ -259,7 +259,7 @@ spawn_owned([sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]
 
 
 @pytest.mark.skipif(
-    sys.platform.startswith("linux") and platform.machine() != "x86_64",
+    platform.machine() != "x86_64",
     reason="Seccomp syscall fixture uses x86_64 unshare number",
 )
 def test_kernel_denied_namespace_refuses_before_target(tmp_path: Path) -> None:

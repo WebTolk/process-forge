@@ -2,27 +2,20 @@
 """Retained evidence collection rules and compatible facade callbacks."""
 
 from __future__ import annotations
-
 import argparse
-import copy
 import os
-import shutil
-import subprocess
-import sys
-import tempfile
-import unittest
 from pathlib import Path
-from types import SimpleNamespace
+import shutil, subprocess, sys, tempfile, unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-
-from processforge_core import process_execution  # noqa: E402
-from processforge_core.evidence.collection import EvidenceCollectionPolicy  # noqa: E402
-
 BASELINE = None
 SCRATCH = None
+import copy
+from pathlib import Path
+from types import SimpleNamespace
+from processforge_core import process_execution
 
 
 def outcome(call):
@@ -109,6 +102,9 @@ def cases():
 def run_case(service_type, method, args):
     service = service_type(Path("p"), Path("w"), SimpleNamespace())
     return outcome(lambda: getattr(service, method)(*copy.deepcopy(args)))
+
+
+from processforge_core.evidence.collection import EvidenceCollectionPolicy
 
 
 class CollectionTests(unittest.TestCase):
@@ -234,7 +230,7 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(vars(process_execution))
-        exec(  # nosec B102
+        exec(
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

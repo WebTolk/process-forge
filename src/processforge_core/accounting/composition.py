@@ -9,7 +9,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
@@ -116,7 +116,6 @@ class WorkplaceAccounting:
 
     @property
     def legacy_database(self) -> Path:
-        """Locate the original accounting store used before registry migration."""
         return self.directory / "accounting.sqlite3"
 
     def _safe_paths(self) -> None:
@@ -263,7 +262,7 @@ class WorkplaceAccounting:
                             "accounting_origin_missing_for_existing_store"
                         )
                 return None
-            origin = cast(str, read_json(origin_path).get("origin_id"))
+            origin = read_json(origin_path).get("origin_id")
             identifier(origin, "origin_id")
         with owner.connection(write=create) as con:
             ready = con is not None and accounting_owner(con, origin, create=create)

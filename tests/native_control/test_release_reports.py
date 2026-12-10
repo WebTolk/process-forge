@@ -546,7 +546,6 @@ def test_release_selection_public_notes(
             "1.3.0-beta2",
             "1.3.0-beta3",
             "1.3.0-beta4",
-            "1.3.0",
         )
         for name in ("notes.md", "notes.ru.md")
     }

@@ -8,13 +8,13 @@ import tempfile
 from pathlib import Path
 
 import yaml
+
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
-)
-from processforge_subprocess import (
     run_command as run_processforge_command,
 )
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -41,11 +41,6 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
             f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
         )
     return result
-
-
-def mapping(value: object) -> dict[str, object]:
-    """Read an optional YAML object without treating scalars as command settings."""
-    return value if isinstance(value, dict) else {}
 
 
 def read_yaml(path: Path) -> dict[str, object]:
@@ -120,8 +115,14 @@ def require(condition: bool, project: Path, message: str) -> None:
 
 
 def overlap_status(data: dict[str, object]) -> str:
-    non_overlap = mapping(data.get("non_overlap"))
-    check = mapping(non_overlap.get("overlap_check"))
+    non_overlap = (
+        data.get("non_overlap") if isinstance(data.get("non_overlap"), dict) else {}
+    )
+    check = (
+        non_overlap.get("overlap_check")
+        if isinstance(non_overlap.get("overlap_check"), dict)
+        else {}
+    )
     return str(check.get("status") or "")
 
 
@@ -205,13 +206,27 @@ def main() -> int:
             "apply did not write config-resolution-report.yaml",
         )
         resolution = read_yaml(run_root / "config-resolution-report.yaml")
-        resolved = mapping(resolution.get("resolved"))
-        overlap = mapping(resolved.get("allow_write_scope_overlap"))
+        resolved = (
+            resolution.get("resolved")
+            if isinstance(resolution.get("resolved"), dict)
+            else {}
+        )
+        overlap = (
+            resolved.get("allow_write_scope_overlap")
+            if isinstance(resolved.get("allow_write_scope_overlap"), dict)
+            else {}
+        )
         normalized = read_yaml(run_root / "orchestrator-shell-plan.normalized.yaml")
-        normalized_runtime = mapping(normalized.get("runtime"))
-        normalized_workers = normalized.get("workers")
-        if not isinstance(normalized_workers, list):
-            normalized_workers = []
+        normalized_runtime = (
+            normalized.get("runtime")
+            if isinstance(normalized.get("runtime"), dict)
+            else {}
+        )
+        normalized_workers = (
+            normalized.get("workers")
+            if isinstance(normalized.get("workers"), list)
+            else []
+        )
         require(
             overlap.get("value") is True,
             project,
@@ -283,10 +298,26 @@ def main() -> int:
         )
         docs_command = read_yaml(agent_runs / "docs-shell-agent" / "command.json")
         test_command = read_yaml(agent_runs / "test-shell-agent" / "command.json")
-        docs_command_block = mapping(docs_command.get("command"))
-        test_command_block = mapping(test_command.get("command"))
-        docs_env = mapping(docs_command_block.get("environment"))
-        test_env = mapping(test_command_block.get("environment"))
+        docs_command_block = (
+            docs_command.get("command")
+            if isinstance(docs_command.get("command"), dict)
+            else {}
+        )
+        test_command_block = (
+            test_command.get("command")
+            if isinstance(test_command.get("command"), dict)
+            else {}
+        )
+        docs_env = (
+            docs_command_block.get("environment")
+            if isinstance(docs_command_block.get("environment"), dict)
+            else {}
+        )
+        test_env = (
+            test_command_block.get("environment")
+            if isinstance(test_command_block.get("environment"), dict)
+            else {}
+        )
         require(
             docs_assignment.get("agent_model") == AGENT_MODEL,
             project,
@@ -318,16 +349,14 @@ def main() -> int:
             "test command state did not record selected model",
         )
         require(
-            isinstance(docs_argv := docs_command_block.get("argv"), list)
-            and "--model" in docs_argv
-            and AGENT_MODEL in docs_argv,
+            "--model" in docs_command_block.get("argv", [])
+            and AGENT_MODEL in docs_command_block.get("argv", []),
             project,
             "docs shell command argv did not include --model",
         )
         require(
-            isinstance(test_argv := test_command_block.get("argv"), list)
-            and "--model" in test_argv
-            and AGENT_MODEL in test_argv,
+            "--model" in test_command_block.get("argv", [])
+            and AGENT_MODEL in test_command_block.get("argv", []),
             project,
             "test shell command argv did not include --model",
         )
@@ -351,8 +380,16 @@ def main() -> int:
             project,
             "test assignment retained overlap_check fail despite allowed overlap",
         )
-        docs_capsule_scope = mapping(docs_capsule.get("scope"))
-        test_capsule_scope = mapping(test_capsule.get("scope"))
+        docs_capsule_scope = (
+            docs_capsule.get("scope")
+            if isinstance(docs_capsule.get("scope"), dict)
+            else {}
+        )
+        test_capsule_scope = (
+            test_capsule.get("scope")
+            if isinstance(test_capsule.get("scope"), dict)
+            else {}
+        )
         require(
             overlap_status({"non_overlap": docs_capsule_scope.get("non_overlap")})
             != "fail",
@@ -365,8 +402,16 @@ def main() -> int:
             project,
             "test capsule retained overlap_check fail despite allowed overlap",
         )
-        docs_policy = mapping(docs_capsule.get("subagent_policy"))
-        test_policy = mapping(test_capsule.get("subagent_policy"))
+        docs_policy = (
+            docs_capsule.get("subagent_policy")
+            if isinstance(docs_capsule.get("subagent_policy"), dict)
+            else {}
+        )
+        test_policy = (
+            test_capsule.get("subagent_policy")
+            if isinstance(test_capsule.get("subagent_policy"), dict)
+            else {}
+        )
         require(
             docs_policy.get("allow") is True
             and docs_policy.get("require_reports") is True,

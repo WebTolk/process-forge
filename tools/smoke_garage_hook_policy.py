@@ -3,55 +3,38 @@
 
 from __future__ import annotations
 
-import argparse
 import contextlib
+import argparse
 import io
 import json
+from pathlib import Path
 import sys
 import tempfile
 import unittest
 import uuid
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from pf_runtime import codex_hooks
-from smoke_conversation_completeness import setup_basic_project, transcript
-from smoke_workplace_configuration import cli
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge_core.agents.hook_admission import collect_hooks
 from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.configuration import (
-    InvalidConfiguration,
     PFConfig,
     ProjectPFConfig,
+    InvalidConfiguration,
 )
 from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.process_event_journal import ProcessEventJournal
-
-if TYPE_CHECKING:
-    from processforge_core.bootstrap import RuntimeBootstrap
-    from processforge_core.configuration import ConfigService
+from pf_runtime import codex_hooks
+from smoke_conversation_completeness import setup_basic_project, transcript
+from smoke_workplace_configuration import cli
 
 
 class PolicyTests(unittest.TestCase):
-    """Exercise mode and hook policy against an isolated consumer project."""
-
-    temporary: ClassVar[tempfile.TemporaryDirectory[str]]
-    workplace: ClassVar[Path]
-    project: ClassVar[Path]
-    runtime: ClassVar[RuntimeBootstrap]
-    core: ClassVar[Any]
-    host: ClassVar[Any]
-    device: ClassVar[ConfigService]
-    overrides: ClassVar[ConfigService]
-
     @classmethod
-    def setUpClass(cls) -> None:
-        """Create a workplace and bind the services used by the scenarios."""
+    def setUpClass(cls):
         cls.temporary = tempfile.TemporaryDirectory(prefix="pf-garage-policy-")
         cls.workplace, cls.project = setup_basic_project(
             Path(cls.temporary.name), "project", garage_hooks=False
@@ -66,8 +49,7 @@ class PolicyTests(unittest.TestCase):
         )
 
     @classmethod
-    def tearDownClass(cls) -> None:
-        """Release the temporary workplace after the suite has finished."""
+    def tearDownClass(cls):
         cls.temporary.cleanup()
 
     def setUp(self):
@@ -119,8 +101,7 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(
                     effective.runtime.metrics, global_config.runtime.metrics
                 )
-        invalid_values: tuple[object, ...] = (0, 1, "true", [], {}, None)
-        for invalid in invalid_values:
+        for invalid in (0, 1, "true", [], {}, None):
             with self.assertRaises(InvalidConfiguration):
                 PFConfig().with_changes({"runtime.garage_hooks": invalid})
             if invalid is not None:
@@ -389,8 +370,6 @@ class PolicyTests(unittest.TestCase):
         worker = DEFAULT_ADAPTER_REGISTRY.resolve(
             {"provider": "processforge", "adapter": "pf-codex-exec-worker"}
         )
-        if worker is None:
-            self.fail("The built-in worker adapter is unregistered.")
         self.assertFalse(worker.can_register_session(self.envelope()))
 
     def test_runtime_rechecks_live_policy_and_does_not_claim_a_bound_start(self):

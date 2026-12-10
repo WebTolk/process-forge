@@ -3,15 +3,15 @@
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import diagnostics as d  # noqa: E402
+from processforge_core import diagnostics as d
 
 
 def check_max_duration() -> None:

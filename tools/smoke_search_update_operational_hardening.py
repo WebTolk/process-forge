@@ -16,10 +16,8 @@ for path in (SRC, TOOLS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-# Activate the source distribution before loading its search adapters.
-import processforge  # noqa: E402, F401
-
-from processforge_core.resources.local_search import (  # noqa: E402
+import processforge
+from processforge_core.resources.local_search import (
     index_path,
     index_status,
     maintenance_tick,

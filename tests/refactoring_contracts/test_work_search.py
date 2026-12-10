@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 PACKAGE = "fixture.search-versions"
 RESOURCE = f"{PACKAGE}:guide"
@@ -193,7 +193,7 @@ def start(distribution: Any, workplace: Path, project: Path) -> dict[str, str]:
 
 
 def work_documents(
-    project: Path, selectors: dict[str, str], journal: Path
+    project: Path, selectors: dict[str, str]
 ) -> tuple[dict, dict, bytes, list[tuple[str, str]]]:
     flow = project / ".pf"
     assignment_id = selectors["assignment_id"]
@@ -206,7 +206,7 @@ def work_documents(
     capsule = (
         flow / "contexts/assignment-capsules" / f"{assignment_id}.capsule.yaml"
     ).read_bytes()
-    uri = journal.as_uri()
+    uri = (flow / "runtime/events/events.sqlite3").resolve().as_uri()
     with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as database:
         events = database.execute(
             "SELECT event_type, event_id FROM events ORDER BY seq"
@@ -242,10 +242,8 @@ def check_transition(
     sibling: Path,
     other: dict[str, str],
 ) -> None:
-    journal = distribution.event_database(project, workplace)
-    sibling_journal = distribution.event_database(sibling, workplace)
-    before = work_documents(project, selectors, journal)
-    sibling_before = work_documents(sibling, other, sibling_journal)
+    before = work_documents(project, selectors)
+    sibling_before = work_documents(sibling, other)
     (state,) = calls(distribution, workplace, project, ("pf.work.state", selectors))
     assert_work_state(state, selectors, "prepare")
     transition = transition_request(selectors, "brief", "prepare-ready")
@@ -263,8 +261,8 @@ def check_transition(
         assert denial["reason"] == "work_context_mismatch", denial
     assert denied_search["status"] == "blocked", denied_search
     assert denied_search["reason"] == "work_context_mismatch", denied_search
-    assert work_documents(project, selectors, journal) == before
-    assert work_documents(sibling, other, sibling_journal) == sibling_before
+    assert work_documents(project, selectors) == before
+    assert work_documents(sibling, other) == sibling_before
 
     (advanced,) = calls(
         distribution, workplace, project, ("pf.work.transition", transition)
@@ -274,7 +272,7 @@ def check_transition(
     assert advanced["next_stage_id"] == "build", advanced
     assert_work_state(advanced, selectors, "build")
 
-    assignment, _, capsule, events = work_documents(project, selectors, journal)
+    assignment, _, capsule, events = work_documents(project, selectors)
     (history,) = assignment["stage_history"]
     assert history["stage_id"] == "prepare" and history["next_stage_id"] == "build"
     assert len(history["evidence"]) == 2
@@ -302,7 +300,7 @@ def check_transition(
     )
     assert finished["action"] == "run_completed", finished
     assert_work_state(finished, selectors, "verify")
-    terminal = work_documents(project, selectors, journal)
+    terminal = work_documents(project, selectors)
     assert terminal[1]["status"] == "completed"
     assert [item["stage_id"] for item in terminal[0]["stage_history"]] == [
         "prepare",
@@ -325,8 +323,8 @@ def check_transition(
     assert replay["action"] == "blocked", replay
     assert replay["reason"] == "work_is_terminal", replay
     assert_work_state(state, selectors, "verify")
-    assert work_documents(project, selectors, journal) == terminal
-    assert work_documents(sibling, other, sibling_journal) == sibling_before
+    assert work_documents(project, selectors) == terminal
+    assert work_documents(sibling, other) == sibling_before
     (sibling_state,) = calls(distribution, workplace, sibling, ("pf.work.state", other))
     assert_work_state(sibling_state, other, "prepare")
 

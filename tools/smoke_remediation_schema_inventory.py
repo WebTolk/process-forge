@@ -10,6 +10,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 COMMON_ID_PATTERN = "^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$"
 

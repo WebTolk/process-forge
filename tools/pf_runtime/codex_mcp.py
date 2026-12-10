@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
-from pathlib import Path
 from typing import Any, Callable
+
 
 Runner = Callable[[list[str]], subprocess.CompletedProcess[bytes]]
 SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")

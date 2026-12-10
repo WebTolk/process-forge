@@ -1,5 +1,3 @@
-"""Read and write YAML mappings, including bootstrap without PyYAML."""
-
 from __future__ import annotations
 
 import re
@@ -60,7 +58,6 @@ def _parse_simple_yaml(text: str) -> dict[str, Any]:
 
 
 def load_yaml_document(path: Path) -> dict[str, Any]:
-    """Return a YAML mapping or record a parse error in the result."""
     if not path.is_file():
         return {}
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -76,14 +73,12 @@ def load_yaml_document(path: Path) -> dict[str, Any]:
 
 
 def yaml_error(data: Any) -> str | None:
-    """Return the parse error recorded by the YAML loader, if present."""
     if isinstance(data, dict) and isinstance(data.get("__yaml_error__"), str):
         return str(data["__yaml_error__"])
     return None
 
 
 def read_yaml_file(path: Path) -> dict[str, Any]:
-    """Read a YAML mapping and exit with a diagnostic on a parse error."""
     data = load_yaml_document(path)
     error = yaml_error(data)
     if error:
@@ -92,6 +87,5 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
 
 
 def write_yaml_file(path: Path, data: dict[str, Any]) -> None:
-    """Write a UTF-8 YAML mapping with a trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(ensure_trailing_newline(dump_yaml(data)), encoding="utf-8")

@@ -5,21 +5,20 @@ from __future__ import annotations
 import copy
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-import processforge as core  # noqa: E402
-
-from processforge_core.agent_entry import migration  # noqa: E402
-from processforge_core.agent_entry import start_prompt as startup  # noqa: E402
-from processforge_core.agent_entry.contract import BOM, EntryError, digest, encoded  # noqa: E402
-from processforge_core.project.context_sources import ProjectContextSourcesReader  # noqa: E402
-from processforge_core.project.snapshot_rendering import ProjectContextSnapshotRenderer  # noqa: E402
+import processforge as core
+from processforge_core.agent_entry import migration
+from processforge_core.project.context_sources import ProjectContextSourcesReader
+from processforge_core.project.snapshot_rendering import ProjectContextSnapshotRenderer
+from processforge_core.agent_entry import start_prompt as startup
+from processforge_core.agent_entry.contract import BOM, EntryError, digest, encoded
 
 
 def tree(root):

@@ -25,7 +25,6 @@ class DatabaseFactory:
         profile_id: str,
         authorized_target: DatabaseTarget,
     ) -> Database:
-        """Bind an authorized target to a compatible profile in the same scope."""
         driver = DatabaseFactory.resolve_driver(config)
         if config is None or (not config.profiles and not config.defaults):
             if profile_id != "project_main":

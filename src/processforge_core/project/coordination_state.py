@@ -90,7 +90,7 @@ class ProjectCoordinationStateService:
     def update_workplace_coordination(
         self, workplace_root: Path, updater: Any
     ) -> dict[str, Any]:
-        from ..runtime.execution_admission_v2 import ExecutionAdmission
+        from ..runtime.execution_admission import ExecutionAdmission
 
         manifest = workplace_root / "workplace.yaml"
         if not manifest.is_file():
@@ -109,7 +109,7 @@ class ProjectCoordinationStateService:
     ) -> Iterator[None]:
         """Serialize project mutations with writes to their coordination settings."""
         from ..executions.model import ExecutionError
-        from ..runtime.execution_admission_v2 import ExecutionAdmission
+        from ..runtime.execution_admission import ExecutionAdmission
 
         declared = self.resolve_project_workplace_manifest(project_root)
         manifest = (

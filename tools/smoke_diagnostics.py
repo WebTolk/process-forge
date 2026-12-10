@@ -8,6 +8,7 @@ import errno
 import io
 import json
 import os
+from pathlib import Path
 import statistics
 import subprocess
 import sys
@@ -16,18 +17,17 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import processforge as core
 from smoke_hook_sqlite_support import events as stored_events
 from smoke_sql_project import initialize_sql_project
 
-from processforge_core import diagnostics as d
+import processforge as core
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+from processforge_core import diagnostics as d
 from processforge_core.process_execution import ProcessExecutionService
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -520,8 +520,7 @@ def storage_export_performance(root):
                 "status": "stale",
                 "reason": "source changed",
                 "path": str(root / "private"),
-                # Synthetic value used to verify redaction.
-                "password": "synthetic-export-secret",  # nosec B105
+                "password": "synthetic-export-secret",
             },
         )
     output = root / "bundle.json"
@@ -679,8 +678,8 @@ def lock_admission_controls(root):
         return {"posix_file_lock": "passed", "windows": "not_applicable"}
 
     import ctypes
-    import msvcrt
     from ctypes import wintypes
+    import msvcrt
 
     native = d._windows_mutex_api()
     assert native.CreateMutexW.restype is wintypes.HANDLE
@@ -1618,8 +1617,7 @@ def mcp_project_binding(root):
     diagnostic_env.update(
         {
             "PF_DIAGNOSTICS": json.dumps({"profile": "normal", "sink": "jsonl"}),
-            # Synthetic value used to verify diagnostic boundaries.
-            "PF_DIAGNOSTIC_TEST_SECRET": "root",  # nosec B105
+            "PF_DIAGNOSTIC_TEST_SECRET": "root",
         }
     )
     cases = [

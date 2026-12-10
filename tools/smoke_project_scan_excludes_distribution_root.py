@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
 
 from core_boundary_smoke_helpers import write_pf_distribution, write_project
+import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 

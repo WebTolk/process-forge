@@ -29,16 +29,18 @@ def read_capsule_policy(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {"allow": False, "require_reports": False, "reports_dir": ""}
     try:
-        import yaml
+        import yaml  # type: ignore
 
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:
         data = {}
     if not isinstance(data, dict):
         return {"allow": False, "require_reports": False, "reports_dir": ""}
-    raw = data.get("subagent_policy")
-    if not isinstance(raw, dict):
-        raw = {}
+    raw = (
+        data.get("subagent_policy")
+        if isinstance(data.get("subagent_policy"), dict)
+        else {}
+    )
     return {
         "allow": bool(raw.get("allow", False)),
         "max_subagents": int(raw.get("max_subagents") or 0),
@@ -72,7 +74,7 @@ def write_simulated_subagent_reports(
                 [
                     "# Simulated Subagent Report",
                     "",
-                    "- simulated_subagents: `true`",
+                    f"- simulated_subagents: `true`",
                     f"- role: `{role}`",
                     f"- task_id: `{task_id}`",
                     f"- completed_at: `{now_utc()}`",

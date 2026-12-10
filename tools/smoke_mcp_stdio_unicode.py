@@ -99,7 +99,7 @@ def load_server(server: Path, expected_sha: str):
     module = ModuleType("unicode_stdio_fixture_server")
     module.__file__ = str(server)
     # Compile the sealed bytes themselves, avoiding a second loader read/race.
-    exec(compile(raw, str(server), "exec"), module.__dict__)  # nosec B102
+    exec(compile(raw, str(server), "exec"), module.__dict__)
     require(
         all(a is b for a, b in zip(streams, (sys.stdin, sys.stdout, sys.stderr))),
         "import replaced a borrowed stream",

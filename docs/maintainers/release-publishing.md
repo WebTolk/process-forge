@@ -16,10 +16,9 @@ select the destination for a deliverable archive.
 1. Finish product documentation and commit the release source candidate.
 2. Run source schema, cleanliness, checksum and the full public release tests
    on the final candidate. Select the registered Python QA bundle with
-   `PF_PYTHON_QA_ROOT`. Install the project dependencies, pytest and the
-   PyYAML typing stubs into the candidate interpreter. Use the versions
-   pinned in [the QA lock file](../../tools/python-qa/requirements.lock.txt)
-   so subprocess tests and mypy see the same environment as CI.
+   `PF_PYTHON_QA_ROOT`. Use a candidate interpreter with the project
+   dependencies and the pinned pytest version so subprocess test probes
+   can run `python -m pytest`.
 3. Push the checked source commit.
 4. Create `vX.Y.Z` on that exact source commit and push the tag.
 5. Build the archive from a clean checkout of that exact tag/commit.
@@ -50,19 +49,6 @@ Review the actual findings and keep the report
 with the release Work's code-quality and test evidence. A failed or unavailable
 check blocks source acceptance. Use the full plan for release qualification.
 Extracted-archive validation continues with its portable checks.
-
-Bandit findings from frozen migration transforms qualify only when their
-location, rule, severity and confidence match a reviewed false positive, and
-the source bytes match the hash in both the review and the published transform
-descriptor. The report retains the original Bandit totals, the individual
-approvals and the number of remaining findings. A scan error or any remaining
-finding blocks source acceptance. [Reviewed Bandit findings](../../tools/python-qa/frozen-transform-bandit.json)
-
-Ruff docstring findings in published migration transforms qualify when the rule
-and location match a reviewed entry and the file bytes match the SHA-256 in
-both the review and the published descriptor. The report retains the original
-Ruff totals and counts all unmatched findings against the release gate.
-[Reviewed Ruff findings](../../tools/python-qa/frozen-transform-docstrings.json)
 
 For a release mirrored across hosts, publish identical ZIP/sidecar bytes and
 the same tagged source commit on each required host. Verify remote asset hashes

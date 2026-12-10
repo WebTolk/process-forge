@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
+import csv
+import fnmatch
 import hashlib
 import importlib.util
 import io
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import signal
@@ -21,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import zipfile
 from collections.abc import Mapping
@@ -28,9 +33,10 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal
 from urllib.parse import urlparse
+from urllib.request import url2pathname, urlopen
 
 # Capture the stdlib-only native leaf before any Core/adapter import. Python's
 # -B flag does not prevent execution of an existing unchecked bytecode cache.
@@ -43,7 +49,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(  # nosec B102
+    exec(
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -92,17 +98,39 @@ def _bootstrap_repo_src() -> Path:
 
 ROOT = _bootstrap_repo_src()
 
-import processforge_core.common.release_identity as _core_common_release_identity
-import processforge_core.project.configuration_inputs as _core_project_configuration_inputs
-from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
-from processforge_core.agents.presence import AgentPresenceReader
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.chat.transcripts import ChatTranscriptReader
+from processforge_core.resources.identity import (
+    ResourceIdentityPolicy,
+    RESOURCE_ID_PATTERN as _resource_id_pattern,
+    WINDOWS_RESERVED_DEVICE_BASENAMES as _windows_reserved_device_basenames,
+)
+from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
+from processforge_core.work.context_documents import (
+    PATH_CONSTANT_PATTERN as _path_constant_pattern,
+)
+from processforge_core.configuration.project_parameters import ProjectParameterResolver
+from processforge_core.project.overrides import (
+    PROJECT_OVERRIDE_MODES as _project_override_modes,
+)
+from processforge_core.configuration.assignment_parameters import (
+    AssignmentParameterResolver,
+)
+from processforge_core.resources.package_write import PackageManifestWriter
+from processforge_core.resources.private_paths import PrivateResourcePathWriter
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
 from processforge_core.chat.writer import ChatTranscriptWriter
-from processforge_core.common.checks import Check, check
-from processforge_core.common.digests import FileDigestReader
-from processforge_core.common.ids import safe_id, title_from_id
-from processforge_core.common.ndjson import NdjsonReader
+from processforge_core.process_catalog.profile_packs import OfficialPackProfileReader
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.project.initialization_discovery import ProjectDiscoveryReader
+from processforge_core.project.file_templates import ProjectFileTemplateBuilder
+from processforge_core.project.initialization_discovery import ProjectResourceMatcher
+from processforge_core.project.runtime_launchers import ProjectRuntimeLauncherBuilder
+from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
+from processforge_core.maintenance.release_manifest import ReleaseManifestPolicy
+from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
+from processforge_core.project.workplace_templates import WorkplaceFileBuilder
+from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
+import processforge_core.common.markdown as _core_common_markdown
+import processforge_core.common.release_identity as _core_common_release_identity
 
 # These Core imports require the source/distribution path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
@@ -111,34 +139,36 @@ from processforge_core.composition import (  # noqa: E402
     build_journal_maintenance_service,
     execution_maintenance_scope,
 )
-from processforge_core.configuration.assignment_parameters import (
-    AssignmentParameterResolver,
-)
-from processforge_core.configuration.project_parameters import ProjectParameterResolver
-from processforge_core.maintenance.release_manifest import ReleaseManifestPolicy
-from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
-from processforge_core.maintenance.sites import (
-    UpdateSitePolicy,
-)
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core.process_catalog.artifacts import ProcessArtifactDeclarationPolicy
-from processforge_core.process_catalog.authoring import (
-    ProcessAuthoringDefinitionBuilder,
-)
-from processforge_core.process_catalog.evolution import (
-    ProcessEvolutionPolicy,
-)
-from processforge_core.process_catalog.official_read import (
-    OfficialProcessPackReader as _OfficialProcessPackReader,
-)
-from processforge_core.process_catalog.profile_packs import OfficialPackProfileReader
-from processforge_core.process_event_journal import ProcessEventJournal
-from processforge_core.project.capability_registry import (
-    CapabilityRegistryReader as _CapabilityRegistryReader,
-)
+import processforge_core.maintenance.release_commands as _core_maintenance_release_commands
+import processforge_core.project.configuration_inputs as _core_project_configuration_inputs
+import processforge_core.project.initialization_discovery as _core_project_initialization_discovery
+
+from processforge_core.agents.presence import AgentPresenceReader
+from processforge_core.chat.transcripts import ChatTranscriptReader
+from processforge_core.common.ndjson import NdjsonReader
+from processforge_core.common.paths import path_matches_pattern
 from processforge_core.project.classification import ProjectClassifierRulePolicy
+from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.work.scope_conflicts import ScopeConflictService
+from processforge_core.common.digests import FileDigestReader
+from processforge_core.project.metadata import (
+    ProjectMetadataReader as _ProjectMetadataReader,
+)
+from processforge_core.project.readiness import (
+    ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy,
+)
 from processforge_core.project.context_policy import (
     ProjectContextPolicy as _ProjectContextPolicy,
+)
+from processforge_core.project.resource_snapshot import (
+    ResourceSnapshotRules as _ResourceSnapshotRules,
+)
+from processforge_core.project.knowledge_selection import (
+    KnowledgeResourceSelector as _KnowledgeResourceSelector,
+)
+from processforge_core.project.snapshot_sources import (
+    ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader,
+    local_workplace_manifest_reference as _local_workplace_manifest_reference,
 )
 from processforge_core.project.context_read import (
     _diagnose_project_context_check,
@@ -150,65 +180,64 @@ from processforge_core.project.context_read import (
 from processforge_core.project.context_rules import (
     ProjectContextRules as _ProjectContextRules,
 )
-from processforge_core.project.context_sources import ProjectContextSourcesReader
-from processforge_core.project.file_templates import ProjectFileTemplateBuilder
-from processforge_core.project.initialization_discovery import (
-    ProjectDiscoveryReader,
-    ProjectResourceMatcher,
-)
-from processforge_core.project.knowledge_selection import (
-    KnowledgeResourceSelector as _KnowledgeResourceSelector,
-)
-from processforge_core.project.metadata import (
-    ProjectMetadataReader as _ProjectMetadataReader,
-)
-from processforge_core.project.overrides import (
-    PROJECT_OVERRIDE_MODES as _project_override_modes,
-)
-from processforge_core.project.readiness import (
-    ProjectContextReadinessPolicy as _ProjectContextReadinessPolicy,
-)
-from processforge_core.project.resource_snapshot import (
-    ResourceSnapshotRules as _ResourceSnapshotRules,
-)
-from processforge_core.project.runtime_launchers import ProjectRuntimeLauncherBuilder
 from processforge_core.project.snapshot_rendering import (
     ProjectContextSnapshotRenderer as _ProjectContextSnapshotRenderer,
 )
-from processforge_core.project.snapshot_sources import (
-    ProjectSnapshotSourcesReader as _ProjectSnapshotSourcesReader,
+from processforge_core.project.capability_registry import (
+    CapabilityRegistryReader as _CapabilityRegistryReader,
 )
-from processforge_core.project.snapshot_sources import (
-    local_workplace_manifest_reference as _local_workplace_manifest_reference,
+from processforge_core.project.context_sources import ProjectContextSourcesReader
+from processforge_core.process_catalog.official_read import (
+    OfficialProcessPackReader as _OfficialProcessPackReader,
 )
-from processforge_core.project.workplace_templates import WorkplaceFileBuilder
-from processforge_core.project.workplace_terms import WorkplaceTermsBuilder
-from processforge_core.resources.identity import (
-    ResourceIdentityPolicy,
+from processforge_core.process_catalog.artifacts import ProcessArtifactDeclarationPolicy
+from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.sqlite_storage import JournalError
+from processforge_core.configuration.parameters import ParameterMergePolicy
+from processforge_core.configuration.resolution import ConfigurationResolver
+
+from processforge_core.common.checks import Check, check
+from processforge_core.common.ids import safe_id, title_from_id
+from processforge_core.common.values import string_list
+from processforge_core.process_catalog.authoring import (
+    ProcessAuthoringDefinitionBuilder,
 )
-from processforge_core.resources.package_write import PackageManifestWriter
-from processforge_core.resources.private_paths import PrivateResourcePathWriter
-from processforge_core.resources.workplace_catalog import WorkplaceCatalogReader
+from processforge_core.process_catalog.evolution import (
+    EVOLVE_MODES,
+    EVOLVE_TIMINGS,
+    EVOLVE_SCOPES,
+    EVOLVE_CANDIDATE_TARGETS,
+    ProcessEvolutionPolicy,
+)
 from processforge_core.runtime.drivers import (
+    RESERVED_WORKER_ENV_KEYS,
+    RUNTIME_DRIVER_PLACEHOLDERS,
     RuntimeDriverDefinitionPolicy,
 )
-from processforge_core.work.context_documents import ContextContractInputs
-from processforge_core.work.scope_conflicts import ScopeConflictService
+from processforge_core.maintenance.sites import (
+    UPDATE_SOURCE_PUBLIC_KEYS,
+    UPDATE_SOURCE_LOCAL_KEYS,
+    UpdateSitePolicy,
+)
 
 _process_evolution_policy = ProcessEvolutionPolicy()
 _process_authoring_definition_builder = ProcessAuthoringDefinitionBuilder()
 _runtime_driver_definition_policy = RuntimeDriverDefinitionPolicy()
 _update_site_policy = UpdateSitePolicy()
-from processforge_core.evolution.candidates import (
-    KnowledgeCandidateTargetingPolicy,
-)
-from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
-from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
 from processforge_core.process_catalog.coordination import (
+    PROCESS_COORDINATION_MODES,
     process_coordination_requirements,
 )
 from processforge_core.process_catalog.presentation import ProcessAuthoringRenderer
 from processforge_core.runtime.catalog import RuntimeDriverCatalogReader
+from processforge_core.evolution.candidates import (
+    EVOLVE_APPLICABILITY_SCOPES,
+    EVOLVE_GENERALIZATION_LEVELS,
+    EVOLVE_PROMOTION_STATUSES,
+    KnowledgeCandidateTargetingPolicy,
+)
+from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
+from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
 
 _process_authoring_renderer = ProcessAuthoringRenderer()
 _runtime_driver_catalog_reader = RuntimeDriverCatalogReader(ROOT)
@@ -216,34 +245,43 @@ _knowledge_candidate_targeting_policy = KnowledgeCandidateTargetingPolicy()
 _update_version_selection_policy = UpdateVersionSelectionPolicy()
 _update_assessment_renderer = UpdateAssessmentRenderer()
 from processforge_core.common.privacy import (
-    contains_secret_value,
+    BACKSLASH,
+    LOCAL_PATH_PATTERNS,
+    SECRET_VALUE_PATTERNS,
     is_public_path_safe,
+    contains_secret_value,
+)
+from processforge_core.project.coordination import (
+    COORDINATION_PROJECT_MODES,
+    WORKPLACE_DEFAULT_PROJECT_MODES,
+    DIRECTOR_OFFICE_DEFAULTS,
+    ProjectCoordinationReader,
 )
 from processforge_core.evolution.privacy import EvolvePrivacyPolicy
 from processforge_core.maintenance.source_contracts import (
+    UPDATE_SUBJECT_TYPES,
+    CONTROL_CHAR_RE,
+    ENV_REFERENCE_RE,
     UpdateSourceContractPolicy,
-)
-from processforge_core.project.coordination import (
-    ProjectCoordinationReader,
 )
 
 _project_coordination_reader = ProjectCoordinationReader()
 _evolve_privacy_policy = EvolvePrivacyPolicy()
 _update_source_contract_policy = UpdateSourceContractPolicy()
-from processforge_core.common.values import as_dict, list_value
-from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
+from processforge_core.common.values import list_value
+from processforge_core.work.outputs import WorkOutputPolicy
 from processforge_core.project.detection import ProjectDetectionService
 from processforge_core.runtime.environment import WorkerEnvironmentPolicy
-from processforge_core.work.outputs import WorkOutputPolicy
+from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
 
 _work_output_policy = WorkOutputPolicy()
 _project_detection_service = ProjectDetectionService()
 _worker_environment_policy = WorkerEnvironmentPolicy()
 _update_schema_checks = UpdateSchemaChecks(ROOT)
-from processforge_core.maintenance.documents import UpdateDocumentReader
-from processforge_core.project.platforms import PlatformContractReader
-from processforge_core.runtime.command import WorkerCommandBuilder
 from processforge_core.work.paths import WorkPaths
+from processforge_core.runtime.command import WorkerCommandBuilder
+from processforge_core.project.platforms import PlatformContractReader
+from processforge_core.maintenance.documents import UpdateDocumentReader
 
 _work_paths = WorkPaths()
 _worker_command_builder = WorkerCommandBuilder(ROOT)
@@ -251,49 +289,54 @@ _platform_contract_reader = PlatformContractReader(ROOT)
 _update_document_reader = UpdateDocumentReader(ROOT)
 from processforge_core.common.json_io import json_read
 from processforge_core.common.privacy import public_yaml_has_private_path
-from processforge_core.process_catalog.validation import (
-    ERROR_WORKFLOW_FALLBACKS,
-    ERROR_WORKFLOW_MODES,
-    ITERATION_KINDS,
-    ProcessAuthoringValidationService,
-)
-from processforge_core.project.platform_policy import PlatformContractPolicy
 from processforge_core.runtime.selection import RuntimeDriverSelectionService
+from processforge_core.project.platform_policy import PlatformContractPolicy
+from processforge_core.process_catalog.validation import (
+    ProcessAuthoringValidationService,
+    ERROR_WORKFLOW_MODES,
+    ERROR_WORKFLOW_FALLBACKS,
+    ITERATION_KINDS,
+)
 
 _runtime_driver_selection_service = RuntimeDriverSelectionService(ROOT)
 _platform_contract_policy = PlatformContractPolicy(_platform_contract_reader)
 _process_authoring_validation_service = ProcessAuthoringValidationService()
-from processforge_core.presentation.process_parity import ProcessParityRenderer
-from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
-from processforge_core.project.platform_resolution import PlatformContractResolver
 from processforge_core.resources.project_packages import (
-    PackageRootResolution,
     ProjectPackageCatalogReader,
+    PackageRootResolution,
 )
+from processforge_core.project.platform_resolution import PlatformContractResolver
+from processforge_core.process_catalog.semantics import ProcessSemanticPolicy
+from processforge_core.presentation.process_parity import ProcessParityRenderer
 from processforge_core.runtime.worker_plans import WorkerPlanPolicy
+from processforge_core.common.values import parameter_payload
 
 _project_package_catalog_reader = ProjectPackageCatalogReader(ROOT)
 _platform_contract_resolver = PlatformContractResolver(ROOT)
 _process_semantic_policy = ProcessSemanticPolicy()
 _process_parity_renderer = ProcessParityRenderer()
 _worker_plan_policy = WorkerPlanPolicy()
+from processforge_core.project.platform_selection import ProjectPlatformSelectionService
+from processforge_core.project.classification import normalize_hint, hint_matches
+from processforge_core.common.values import registry_ids
 from processforge_core.maintenance.registries import UpdateRegistryReader
 from processforge_core.process_catalog.contracts import (
     ProcessContractValidationService,
     ProcessRouteDocumentReader,
+    HANDOFF_MODES,
 )
-from processforge_core.project.platform_selection import ProjectPlatformSelectionService
+from processforge_core.process_catalog.service import process_is_public_stable
 
 _project_platform_selection_service = ProjectPlatformSelectionService(ROOT)
 _update_registry_reader = UpdateRegistryReader(ROOT)
 _process_contract_validation_service = ProcessContractValidationService(ROOT)
 _process_route_document_reader = ProcessRouteDocumentReader()
-from processforge_core.common.record_validation import RecordValidationPolicy
-from processforge_core.maintenance.validation import UpdateDocumentValidationService
-from processforge_core.process_catalog.handoffs import HandoffDocumentReader
-from processforge_core.process_catalog.routes import ProcessRouteService
-from processforge_core.project.hooks import HookConfigurationReader
 from processforge_core.runtime.worker_validation import WorkerPlanValidationService
+from processforge_core.project.hooks import HookConfigurationReader
+from processforge_core.common.record_validation import RecordValidationPolicy
+from processforge_core.process_catalog.routes import ProcessRouteService
+from processforge_core.process_catalog.handoffs import HandoffDocumentReader
+from processforge_core.maintenance.validation import UpdateDocumentValidationService
 from processforge_core.work.context_documents import WORKSPACE_ACCESS_KEYS
 
 _worker_plan_validation_service = WorkerPlanValidationService(ROOT)
@@ -302,67 +345,64 @@ _record_validation_policy = RecordValidationPolicy()
 _process_route_service = ProcessRouteService(ROOT)
 _handoff_document_reader = HandoffDocumentReader()
 _update_document_validation_service = UpdateDocumentValidationService(ROOT)
-from processforge_core.common.text import check_with_hint, ensure_trailing_newline
-from processforge_core.common.yaml_dump import dump_yaml
-from processforge_core.process_catalog.audit import BuiltinProcessCatalogAuditService
 from processforge_core.project.platform_documents import PlatformDocumentBuilder
 from processforge_core.project.registry_checks import WorkplaceRegistryValidationService
+from processforge_core.process_catalog.audit import BuiltinProcessCatalogAuditService
 from processforge_core.project.setup import WorkplaceSetupProposalBuilder
+from processforge_core.common.text import ensure_trailing_newline, check_with_hint
+from processforge_core.common.yaml_dump import dump_yaml, format_scalar
+from processforge_core.process_catalog.service import process_catalog_contexts
 
 _platform_document_builder = PlatformDocumentBuilder()
 _workplace_registry_validation_service = WorkplaceRegistryValidationService(ROOT)
 _builtin_process_catalog_audit_service = BuiltinProcessCatalogAuditService(ROOT)
 _workplace_setup_proposal_builder = WorkplaceSetupProposalBuilder()
-from processforge_core.common.policies import policy_entries, policy_id_matches
-from processforge_core.common.values import upsert_resource
+from processforge_core.project.registry_write import WorkplaceRegistryWriter
+from processforge_core.project.templates import TemplateCatalogService
 from processforge_core.project.platform_validation import (
     PlatformContractValidationService,
 )
-from processforge_core.project.registry_write import WorkplaceRegistryWriter
 from processforge_core.project.requirements import PlatformDependencyPreflightService
-from processforge_core.project.templates import TemplateCatalogService
+from processforge_core.common.values import upsert_resource
+from processforge_core.common.policies import policy_entries, policy_id_matches
 
 _workplace_registry_writer = WorkplaceRegistryWriter(ROOT)
 _template_catalog_service = TemplateCatalogService(ROOT)
 _platform_contract_validation_service = PlatformContractValidationService(ROOT)
 _platform_dependency_preflight_service = PlatformDependencyPreflightService(ROOT)
-from processforge_core.common.paths import path_is_relative_to
-from processforge_core.resources.index_checks import KnowledgeResourceIndexService
+from processforge_core.resources.records import ResourceRecordService
 from processforge_core.resources.package_checks import KnowledgePackageValidationService
-from processforge_core.resources.records import (
-    ResourceRecordService,
-)
+from processforge_core.resources.index_checks import KnowledgeResourceIndexService
 from processforge_core.work.worker_assignment import WorkerAssignmentService
+from processforge_core.common.paths import path_is_relative_to
+from processforge_core.resources.records import HEAVY_RESOURCE_KINDS
 
 _resource_record_service = ResourceRecordService()
 _knowledge_package_validation_service = KnowledgePackageValidationService(ROOT)
 _knowledge_resource_index_service = KnowledgeResourceIndexService(ROOT)
 _worker_assignment_service = WorkerAssignmentService()
+from processforge_core.authoring.plans import AuthoringPlanRenderer
 from processforge_core.authoring.inputs import AuthoringInputService
+from processforge_core.process_catalog.examples import ProcessAuthoringExampleBuilder
+from processforge_core.maintenance.candidate_read import UpdateCandidateReader
 from processforge_core.authoring.plans import (
+    AuthoringWrite,
     AuthoringEffect,
     AuthoringPlan,
-    AuthoringPlanRenderer,
-    AuthoringWrite,
 )
+from processforge_core.process_catalog.examples import process_yaml_content
 from processforge_core.common.status import aggregate_status
-from processforge_core.maintenance.candidate_read import UpdateCandidateReader
-from processforge_core.process_catalog.examples import (
-    ProcessAuthoringExampleBuilder,
-    process_yaml_content,
-)
 
 _authoring_plan_renderer = AuthoringPlanRenderer()
 _authoring_input_service = AuthoringInputService()
 _process_authoring_example_builder = ProcessAuthoringExampleBuilder()
 _update_candidate_reader = UpdateCandidateReader(ROOT)
-from processforge_core.common.text import COLON_WS
-from processforge_core.configuration.specializations import SpecializationCatalogReader
-from processforge_core.evolution.validation import (
-    KnowledgeCandidateValidationService,
-)
-from processforge_core.maintenance.transfer import UpdateTransferService
 from processforge_core.project.session_read import ProjectSessionReadService
+from processforge_core.configuration.specializations import SpecializationCatalogReader
+from processforge_core.evolution.validation import KnowledgeCandidateValidationService
+from processforge_core.maintenance.transfer import UpdateTransferService
+from processforge_core.common.text import COLON_WS
+from processforge_core.evolution.validation import EVOLVE_CANDIDATE_CATEGORIES
 
 _project_session_read_service = ProjectSessionReadService()
 _specialization_catalog_reader = SpecializationCatalogReader(ROOT)
@@ -370,10 +410,12 @@ _knowledge_candidate_validation_service = KnowledgeCandidateValidationService()
 _update_transfer_service = UpdateTransferService(ROOT)
 from processforge_core.authoring.journals import AuthoringJournalStore
 from processforge_core.configuration.parameter_sources import ParameterSourceService
-from processforge_core.project.initialization_inputs import (
-    ProjectInitializationInputs,
-)
 from processforge_core.project.report_read import ReportProjectionReader
+from processforge_core.project.initialization_inputs import ProjectInitializationInputs
+from processforge_core.project.initialization_inputs import (
+    PROCESSFORGE_CORE_PROJECT_TYPES,
+)
+from processforge_core.project.initialization_inputs import META_PROJECT_TYPES
 
 _authoring_journal_store = AuthoringJournalStore()
 _parameter_source_service = ParameterSourceService()
@@ -384,140 +426,17 @@ _project_classifier_rule_policy = ProjectClassifierRulePolicy()
 _process_artifact_declaration_policy = ProcessArtifactDeclarationPolicy()
 _process_event_journal = ProcessEventJournal()
 _context_contract_inputs = ContextContractInputs()
-from pf_cli.application import CliApplication, command_output
-from pf_cli.commands.agent_actions import ActionsCommand
-from pf_cli.commands.agent_entry import AgentEntryCommand, AgentStartPromptCommand
-from pf_cli.commands.configuration import ConfigurationCommand
-from pf_cli.commands.journal_maintenance import JournalMaintenanceCommand
-from pf_cli.commands.search_index import (
-    SearchIndexDoctorCommand,
-    SearchIndexRebuildCommand,
-    SearchIndexRefreshCommand,
-    SearchIndexStatusCommand,
-    SearchIndexTickCommand,
-)
-from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
-from pf_cli.commands.usage import UsageCommand
-from pf_cli.commands.work import (
-    WorkResourceReadCommand,
-    WorkStartCommand,
-    WorkStateCommand,
-    WorkTransitionCommand,
-)
-from pf_cli.parsers.agent_actions import ActionsCommandParser
-from pf_cli.parsers.agent_entry import AgentEntryCommandParser
-from pf_cli.parsers.agents import (
-    AgentLeaseCommandParser,
-    AgentPresenceCommandParser,
-)
-from pf_cli.parsers.authoring import ProcessAuthoringCommandParser
-from pf_cli.parsers.catalog import ProcessCatalogCommandParser
-from pf_cli.parsers.configuration import ConfigurationCommandParser
-from pf_cli.parsers.context import ProjectContextCommandParser
-from pf_cli.parsers.continuation import ContinuationCommandParser
-from pf_cli.parsers.coordination import (
-    DirectorCommandParser,
-    HandoffCommandParser,
-    OrchestrationCommandParser,
-)
-from pf_cli.parsers.diagnostics import DiagnosticsCommandParser
-from pf_cli.parsers.distribution import (
-    CoreUpdateCommandParser,
-    DeliveryCommandParser,
-)
-from pf_cli.parsers.egress import EgressCommandParser
-from pf_cli.parsers.events import (
-    ChatCommandParser,
-    HookCommandParser,
-)
-from pf_cli.parsers.evolution import EvolutionCommandParser
-from pf_cli.parsers.execution import (
-    ExecutionInspectorCommandParser,
-    RuntimeDriverCommandParser,
-    WorkerRunCommandParser,
-)
-from pf_cli.parsers.host import (
-    CodexMcpCommandParser,
-    RuntimeHostCommandParser,
-)
-from pf_cli.parsers.journal_maintenance import register_journal_maintenance
-from pf_cli.parsers.knowledge import KnowledgeCommandParser
-from pf_cli.parsers.knowledge_batch import register_knowledge_add_batch
-from pf_cli.parsers.lifecycle import (
-    IterationCommandParser,
-    RunCommandParser,
-    TaskCommandParser,
-)
-from pf_cli.parsers.monitor import MonitorCommandParser
-from pf_cli.parsers.navigation import ResourceIndexCommandParser
-from pf_cli.parsers.project import ProjectCommandParser
-from pf_cli.parsers.resources import (
-    PlatformCommandParser,
-    ProjectOverrideCommandParser,
-    ProviderCommandParser,
-    SpecializationCommandParser,
-    TemplateCommandParser,
-)
-from pf_cli.parsers.runtime import RuntimeCommandParser
-from pf_cli.parsers.search_maintenance import register_search_index_maintenance
-from pf_cli.parsers.update import UpdateCommandParser
-from pf_cli.parsers.usage import UsageCommandParser
-from pf_cli.parsers.work import WorkCommandParser
-from pf_cli.parsers.workplace import WorkplaceCommandParser
-from processforge_subprocess import (
-    diagnostic_text,
-    retain_command_output,
-)
-from processforge_subprocess import (
-    format_command as format_subprocess_command,
-)
-from processforge_subprocess import (
-    run_command as run_subprocess_command,
-)
-
-import processforge_core.common.clock as _core_common_clock
-import processforge_core.common.json_io as _core_common_json_io
-import processforge_core.common.yaml_io as _core_common_yaml_io
-import processforge_core.project.overrides as _core_project_overrides
-import processforge_core.resources.buckets as _core_resources_buckets
-import processforge_core.runtime.observation_inputs as _core_runtime_observation_inputs
-import processforge_core.work.consistency as _core_work_consistency
-from processforge_core import build_configuration_provider, diagnostics
-from processforge_core.agents.hook_policy import HookDispatchPolicy
-from processforge_core.agents.registry import AgentWorkplaceRegistry
-from processforge_core.agents.session_metadata import SessionMetadataWriter
-from processforge_core.agents.telemetry import TelemetryEventService
-from processforge_core.chat.export import ChatExportService
-from processforge_core.documents.answers import (
-    AnswersDocumentReader as _AnswersDocumentReader,
-)
-from processforge_core.documents.reader import YamlDocumentReader
-from processforge_core.maintenance.public_source_checks import PublicSourcePolicy
-from processforge_core.maintenance.release_provenance import ReleaseGitProvenance
-from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
-from processforge_core.operations.result import CommandOutput, NativeResult  # noqa: E402
 from processforge_core.process_catalog import (
+    ProcessCatalogContext,
     ProcessDefinitionRef,
-)
-from processforge_core.process_catalog import (
     official_process_definition_refs as catalog_official_process_definition_refs,
-)
-from processforge_core.process_catalog import (
+    process_catalog_metadata,
     process_catalog_entries as catalog_process_catalog_entries,
-)
-from processforge_core.process_catalog import (
     process_catalog_role as catalog_process_catalog_role,
-)
-from processforge_core.process_catalog import (
+    process_definition_exists as catalog_process_definition_exists,
     process_root_candidates as catalog_process_root_candidates,
-)
-from processforge_core.process_catalog import (
     process_root_yaml_files as catalog_process_root_yaml_files,
-)
-from processforge_core.process_catalog import (
     require_official_process_active as catalog_require_official_process_active,
-)
-from processforge_core.process_catalog import (
     resolve_process_definition as catalog_resolve_process_definition,
 )
 from processforge_core.process_execution import (
@@ -526,28 +445,138 @@ from processforge_core.process_execution import (
     project_specialization_selection,
 )
 from processforge_core.project import initialization as project_initialization
+from processforge_core import build_configuration_provider, diagnostics
+from pf_cli.application import CliApplication, command_output
+from processforge_core.operations.result import CommandOutput, NativeResult  # noqa: E402
+from pf_cli.commands.agent_entry import AgentEntryCommand, AgentStartPromptCommand
+from pf_cli.commands.agent_actions import ActionsCommand
+from pf_cli.commands.configuration import ConfigurationCommand
+from pf_cli.commands.usage import UsageCommand
+from pf_cli.commands.journal_maintenance import JournalMaintenanceCommand
+from processforge_core.resources.index_maintenance import (
+    WorkplaceIndexMaintenanceService,
+)
+from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
+from pf_cli.parsers.search_maintenance import register_search_index_maintenance
+from pf_cli.parsers.knowledge_batch import register_knowledge_add_batch
+from pf_cli.commands.search_index import (
+    SearchIndexStatusCommand,
+    SearchIndexRefreshCommand,
+    SearchIndexRebuildCommand,
+    SearchIndexDoctorCommand,
+    SearchIndexTickCommand,
+)
+from pf_cli.commands.work import (
+    WorkStartCommand,
+    WorkStateCommand,
+    WorkResourceReadCommand,
+    WorkTransitionCommand,
+)
+from pf_cli.parsers.agent_entry import AgentEntryCommandParser
+from pf_cli.parsers.agent_actions import ActionsCommandParser
+from pf_cli.parsers.agents import (
+    AgentPresenceCommandParser,
+    AgentLeaseCommandParser,
+)
+from pf_cli.parsers.authoring import ProcessAuthoringCommandParser
+from pf_cli.parsers.catalog import ProcessCatalogCommandParser
+from pf_cli.parsers.configuration import ConfigurationCommandParser
+from pf_cli.parsers.usage import UsageCommandParser
+from pf_cli.parsers.journal_maintenance import register_journal_maintenance
+from pf_cli.parsers.context import ProjectContextCommandParser
+from pf_cli.parsers.continuation import ContinuationCommandParser
+from pf_cli.parsers.coordination import (
+    DirectorCommandParser,
+    OrchestrationCommandParser,
+    HandoffCommandParser,
+)
+from pf_cli.parsers.diagnostics import DiagnosticsCommandParser
+from pf_cli.parsers.distribution import (
+    DeliveryCommandParser,
+    CoreUpdateCommandParser,
+)
+from pf_cli.parsers.egress import EgressCommandParser
+from pf_cli.parsers.events import (
+    HookCommandParser,
+    ChatCommandParser,
+)
+from pf_cli.parsers.evolution import EvolutionCommandParser
+from pf_cli.parsers.execution import (
+    RuntimeDriverCommandParser,
+    WorkerRunCommandParser,
+    ExecutionInspectorCommandParser,
+)
+from pf_cli.parsers.host import (
+    CodexMcpCommandParser,
+    RuntimeHostCommandParser,
+)
+from pf_cli.parsers.knowledge import KnowledgeCommandParser
+from pf_cli.parsers.lifecycle import (
+    RunCommandParser,
+    TaskCommandParser,
+    IterationCommandParser,
+)
+from pf_cli.parsers.monitor import MonitorCommandParser
+from pf_cli.parsers.navigation import ResourceIndexCommandParser
+from pf_cli.parsers.project import ProjectCommandParser
+from pf_cli.parsers.resources import (
+    TemplateCommandParser,
+    ProviderCommandParser,
+    SpecializationCommandParser,
+    ProjectOverrideCommandParser,
+    PlatformCommandParser,
+)
+from pf_cli.parsers.runtime import RuntimeCommandParser
+from pf_cli.parsers.update import UpdateCommandParser
+from pf_cli.parsers.work import WorkCommandParser
+from pf_cli.parsers.workplace import WorkplaceCommandParser
+from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.documents.answers import (
+    AnswersDocumentReader as _AnswersDocumentReader,
+)
+from processforge_subprocess import (
+    diagnostic_text,
+    format_command as format_subprocess_command,
+    retain_command_output,
+    run_command as run_subprocess_command,
+)
+
+from processforge_core.agents.registry import AgentWorkplaceRegistry
+from processforge_core.chat.export import ChatExportService
+from processforge_core.agents.hook_policy import HookDispatchPolicy
+from processforge_core.work.orchestration_config import OrchestrationConfigService
 from processforge_core.project.capability_resolution import ProjectCapabilityResolution
 from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
 from processforge_core.project.coordination_state import ProjectCoordinationStateService
 from processforge_core.project.overrides import ProjectOverrideReader
 from processforge_core.project.scan_policy import ProjectScanPolicy
-from processforge_core.project.setup_answers import WorkplaceSetupAnswers
-from processforge_core.resources.index_maintenance import (
-    WorkplaceIndexMaintenanceService,
-)
+from processforge_core.maintenance.public_source_checks import PublicSourcePolicy
+from processforge_core.maintenance.release_provenance import ReleaseGitProvenance
+from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
+from processforge_core.work.consistency import RunTaskConsistencyService
+from processforge_core.work.consistency import RunTaskInputReader
+from processforge_core.agents.session_metadata import SessionMetadataWriter
+from processforge_core.runtime.supervisor_inputs import SupervisorInputService
+from processforge_core.runtime.supervisor_inputs import SupervisorStateInputs
+from processforge_core.agents.telemetry import TelemetryEventService
+from processforge_core.runtime.observation_inputs import WorkerObservationInputService
 from processforge_core.resources.registries import WorkplaceRegistryReader
 from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
-from processforge_core.runtime.observation_inputs import WorkerObservationInputService
-from processforge_core.runtime.supervisor_inputs import (
-    SupervisorInputService,
-    SupervisorStateInputs,
-)
-from processforge_core.work.consistency import (
-    RunTaskConsistencyService,
-    RunTaskInputReader,
-)
-from processforge_core.work.orchestration_config import OrchestrationConfigService
+from processforge_core.project.setup_answers import WorkplaceSetupAnswers
 from processforge_core.work.workspace_refs import WorkspaceAccessReferenceService
+import processforge_core.common.clock as _core_common_clock
+import processforge_core.common.json_io as _core_common_json_io
+import processforge_core.common.yaml_io as _core_common_yaml_io
+import processforge_core.maintenance.public_source_checks as _core_maintenance_public_source_checks
+import processforge_core.maintenance.release_provenance as _core_maintenance_release_provenance
+import processforge_core.maintenance.release_sources as _core_maintenance_release_sources
+import processforge_core.project.overrides as _core_project_overrides
+import processforge_core.project.scan_policy as _core_project_scan_policy
+import processforge_core.resources.buckets as _core_resources_buckets
+import processforge_core.resources.registries as _core_resources_registries
+import processforge_core.runtime.observation_inputs as _core_runtime_observation_inputs
+import processforge_core.work.consistency as _core_work_consistency
+
 
 PROJECT_FLOW_ROOT = ".pf"
 CORE_PROPERTIES = build_core_properties()
@@ -1116,9 +1145,7 @@ def execute_authoring_effect(
     record: dict[str, Any], plan: AuthoringPlan | None = None
 ) -> None:
     kind = str(record.get("kind") or "")
-    payload = record.get("payload")
-    if not isinstance(payload, dict):
-        payload = {}
+    payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
     effect_id = str(record.get("effect_id") or "")
     if kind == "callback" and plan is not None:
         for effect in plan.post_commit_effects:
@@ -1159,7 +1186,9 @@ def execute_authoring_effect(
             workplace_root,
             str(payload["command"]),
             str(payload["resource_id"]),
-            as_dict(payload.get("proposal_payload")),
+            payload.get("proposal_payload")
+            if isinstance(payload.get("proposal_payload"), dict)
+            else {},
             slug=slug,
         )
         for event in (
@@ -1173,7 +1202,9 @@ def execute_authoring_effect(
                     scope="workplace",
                     command=str(payload["command"]),
                     event_type=str(event["event_type"]),
-                    target=as_dict(event.get("target")),
+                    target=event.get("target")
+                    if isinstance(event.get("target"), dict)
+                    else {},
                     status=str(event["status"]),
                     message=str(event["message"]),
                     event_id=f"evt_{safe_id(effect_id + '-' + str(event['event_type']), 'event')}",
@@ -1199,7 +1230,9 @@ def execute_authoring_effect(
             workplace_root,
             str(payload["command"]),
             str(payload["contract_id"]),
-            as_dict(payload.get("proposal_payload")),
+            payload.get("proposal_payload")
+            if isinstance(payload.get("proposal_payload"), dict)
+            else {},
             slug=slug,
         )
         for event in (
@@ -1213,7 +1246,9 @@ def execute_authoring_effect(
                     scope="workplace",
                     command=str(payload["command"]),
                     event_type=str(event["event_type"]),
-                    target=as_dict(event.get("target")),
+                    target=event.get("target")
+                    if isinstance(event.get("target"), dict)
+                    else {},
                     status=str(event["status"]),
                     message=str(event["message"]),
                     event_id=f"evt_{safe_id(effect_id + '-' + str(event['event_type']), 'event')}",
@@ -1618,7 +1653,7 @@ def _codex_registered_events(
     config: dict[str, Any], adapter: Path, integration: Any
 ) -> list[str]:
     installed: list[str] = []
-    hooks = as_dict(config.get("hooks"))
+    hooks = config.get("hooks") if isinstance(config.get("hooks"), dict) else {}
     for event, groups in hooks.items():
         if not isinstance(groups, list):
             continue
@@ -2002,7 +2037,7 @@ def command_workplace_setup_review(args: argparse.Namespace) -> int:
         session_id=session_id,
     )
     proposal, proposal_md = _workplace_setup_proposal_builder.build(session_id, answers)
-    review = """# Guided Workplace Setup Review
+    review = f"""# Guided Workplace Setup Review
 
 ## Result
 
@@ -2088,9 +2123,11 @@ def command_workplace_setup_apply(args: argparse.Namespace) -> int:
             command="workplace-setup apply",
         ),
     )
-    machine = answers.get("machine_layout")
-    if not isinstance(machine, dict):
-        machine = {}
+    machine = (
+        answers.get("machine_layout")
+        if isinstance(answers.get("machine_layout"), dict)
+        else {}
+    )
     snippet = workplace_setup_agent_snippet(
         str(machine.get("processforge_root") or "${PROCESSFORGE_ROOT}"),
         str(machine.get("workplace_path") or workplace),
@@ -2639,7 +2676,7 @@ def command_project_mode_status(args: argparse.Namespace) -> int:
 
 
 def command_project_mode_set(args: argparse.Namespace) -> int:
-    from processforge_core.maintenance.project_event_admission import (
+    from processforge_core.maintenance.project_event_owner import (
         project_event_binding_writer_guard,
     )
 
@@ -2820,7 +2857,11 @@ def command_director_case_refresh(args: argparse.Namespace) -> int:
             if isinstance(project_data, dict)
             else snapshot_path.parents[3].name
         )
-        coordination = as_dict(snapshot.get("workplace_coordination"))
+        coordination = (
+            snapshot.get("workplace_coordination")
+            if isinstance(snapshot.get("workplace_coordination"), dict)
+            else {}
+        )
         effective_mode = str(coordination.get("effective_mode") or "simple")
         if (
             effective_mode != "organized"
@@ -2973,12 +3014,8 @@ def resolve_specialization_context(
         "mcp": set(platform_resolution.get("recommended_mcp", [])),
         "templates": set(platform_resolution.get("recommended_templates", [])),
     }
-    optional: dict[str, set[str]] = {
-        key: set() for key in _core_resources_buckets.RESOURCE_GROUP_KEYS
-    }
-    excluded: dict[str, set[str]] = {
-        key: set() for key in _core_resources_buckets.RESOURCE_GROUP_KEYS
-    }
+    optional = {key: set() for key in _core_resources_buckets.RESOURCE_GROUP_KEYS}
+    excluded = {key: set() for key in _core_resources_buckets.RESOURCE_GROUP_KEYS}
     reasons: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
     selected_specializations: list[dict[str, Any]] = []
@@ -2988,7 +3025,11 @@ def resolve_specialization_context(
         workplace_manifest
     ):
         pack_id = str(pack_manifest.get("id") or "")
-        provided = as_dict(pack_manifest.get("provides"))
+        provided = (
+            pack_manifest.get("provides")
+            if isinstance(pack_manifest.get("provides"), dict)
+            else {}
+        )
         knowledge_packages = {
             str(item)
             for item in as_list(provided.get("knowledge_packages"))
@@ -3096,7 +3137,6 @@ def resolve_specialization_context(
         )
         for capability in spec_capabilities:
             capability_providers.setdefault(capability, []).append(dict(provider))
-        specialization_path = spec.get("__manifest_path")
         selected_specializations.append(
             {
                 "id": specialization_id,
@@ -3105,9 +3145,9 @@ def resolve_specialization_context(
                 # input.  Its absolute manifest path must never escape into a
                 # public project-context snapshot; Runtime resolves it again
                 # through the authorized workplace registry when needed.
-                "path": rel(specialization_path, project_root)
-                if isinstance(specialization_path, Path)
-                and path_is_relative_to(specialization_path, project_root)
+                "path": rel(spec.get("__manifest_path"), project_root)
+                if isinstance(spec.get("__manifest_path"), Path)
+                and path_is_relative_to(spec["__manifest_path"], project_root)
                 else "<private-specialization-ref>",
                 "matched_bindings": [
                     {
@@ -3122,8 +3162,8 @@ def resolve_specialization_context(
                     list(spec_capabilities)
                 ),
                 "sha256": _project_override_reader.sha256_optional_file(
-                    specialization_path
-                    if isinstance(specialization_path, Path)
+                    spec.get("__manifest_path")
+                    if isinstance(spec.get("__manifest_path"), Path)
                     else None
                 ),
             }
@@ -3540,7 +3580,7 @@ def _execute_project_initialization(
     """Publish the deterministic files shared by onboarding and repair."""
     from processforge_core.agent_entry.migration import TARGETS as entry_targets
     from processforge_core.maintenance.contracts import MaintenanceError
-    from processforge_core.maintenance.project_event_admission import (
+    from processforge_core.maintenance.project_event_owner import (
         project_event_binding_writer_guard,
     )
 
@@ -3833,7 +3873,7 @@ def command_init_project(args: argparse.Namespace) -> int:
     if result.get("applied") is not True:
         print(dump_yaml(result), end="")
         return 1 if result.get("status") == "blocked" else 0
-    payload = as_dict(result.get("result"))
+    payload = result.get("result") if isinstance(result.get("result"), dict) else {}
     print(dump_yaml(payload), end="")
     return 0 if payload.get("doctor", {}).get("status") == "pass" else 1
 
@@ -3869,7 +3909,7 @@ def command_project_init_repair(args: argparse.Namespace) -> int:
     except project_initialization.ProjectInitializationError as exc:
         raise _project_initialization_error(exc) from exc
     print(dump_yaml(result), end="")
-    payload = as_dict(result.get("result"))
+    payload = result.get("result") if isinstance(result.get("result"), dict) else {}
     if result.get("applied") is not True:
         return 1 if result.get("status") == "blocked" else 0
     if payload.get("doctor") is None:
@@ -4083,6 +4123,7 @@ def release_checks(root: Path) -> list[Check]:
             continue
         if path.suffix.lower() in RELEASE_TEXT_SUFFIXES:
             text = path.read_text(encoding="utf-8", errors="replace")
+            lower = text.lower()
             release_text_group = archive_path.split("/", 1)[0]
             user_facing_text = release_text_group in {
                 "README.md",
@@ -4239,6 +4280,7 @@ def safe_remove_generated_path(path: Path, root: Path) -> bool:
         entire release cleanup even though the enclosing path has already
         passed this function's generated-path containment checks.
         """
+
         target_path = Path(target)
         target_path.chmod(target_path.stat().st_mode | stat.S_IWRITE)
         func(target)
@@ -5575,6 +5617,10 @@ def public_snapshot_path_checks(project_root: Path) -> list[Check]:
     return checks
 
 
+def sha256_file(path: Path) -> str:
+    return _file_digests.sha256_file(path)
+
+
 def resolve_flow_reference(project_root: Path, value: str) -> Path:
     return _ProjectMetadataReader(project_root).resolve_reference(value)
 
@@ -6570,7 +6616,7 @@ def write_project_context_snapshot_outputs(
                 "# Project Context Refresh Report",
                 "",
                 f"- snapshot_id: {snapshot['snapshot']['id']}",
-                "- status: fresh",
+                f"- status: fresh",
                 f"- previous_status: {status}",
                 f"- generation: {rel(generation_path, project_root)}",
                 f"- current: {rel(snapshot_yaml, project_root)}",
@@ -7602,7 +7648,11 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
     if maintenance:
         print_search_index_maintenance_summary(maintenance)
     print(f"TELEMETRY: {rel(telemetry_path, project_root)}")
-    resource_readiness = as_dict(snapshot.get("resource_readiness"))
+    resource_readiness = (
+        snapshot.get("resource_readiness")
+        if isinstance(snapshot.get("resource_readiness"), dict)
+        else {}
+    )
     return 1 if resource_readiness.get("status") == "blocked" else 0
 
 
@@ -7772,7 +7822,6 @@ def command_project_context_mark_stale(args: argparse.Namespace) -> int:
 
 
 def extract_assignment_front_matter(path: Path) -> dict[str, Any]:
-    """Read an assignment from YAML or Markdown front matter."""
     if not path.is_file():
         raise SystemExit(f"FAIL: assignment not found: {path}")
     if path.suffix.lower() in {".yaml", ".yml"}:
@@ -7783,9 +7832,10 @@ def extract_assignment_front_matter(path: Path) -> dict[str, Any]:
         return {}
     front_matter = match.group(1).strip()
     try:
-        import yaml
+        import yaml  # type: ignore
 
-        return as_dict(yaml.safe_load(front_matter))
+        data = yaml.safe_load(front_matter)
+        return data if isinstance(data, dict) else {}
     except ModuleNotFoundError:
         return parse_simple_yaml(front_matter)
 
@@ -7801,6 +7851,14 @@ ACTIVE_ASSIGNMENT_STATUSES = {
     "review",
     "ready_for_review",
 }
+
+
+def as_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    return [value]
 
 
 def normalize_context_artifacts(value: Any) -> list[dict[str, Any]]:
@@ -7979,16 +8037,21 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
     )
 
     try:
-        workplace_manifest = (
-            _project_coordination_state.resolve_project_workplace_manifest(project_root)
-        )
         fields = build_context_fields(
             project_root,
             assignment,
             metadata,
             snapshot,
             sys.modules[__name__],
-            workplace=workplace_manifest.parent if workplace_manifest else None,
+            workplace=(
+                _project_coordination_state.resolve_project_workplace_manifest(
+                    project_root
+                ).parent
+                if _project_coordination_state.resolve_project_workplace_manifest(
+                    project_root
+                )
+                else None
+            ),
         )
     except ContextContractError as exc:
         prefix = (
@@ -8201,8 +8264,12 @@ def command_capsule_doctor(args: argparse.Namespace) -> int:
         return print_checks(
             [check("FAIL", f"capsule missing or invalid: {capsule_path}")]
         )
-    context_snapshot = as_dict(capsule.get("context_snapshot"))
-    context = as_dict(capsule.get("context"))
+    context_snapshot = (
+        capsule.get("context_snapshot")
+        if isinstance(capsule.get("context_snapshot"), dict)
+        else {}
+    )
+    context = capsule.get("context") if isinstance(capsule.get("context"), dict) else {}
     snapshot_id = str(context_snapshot.get("id") or context.get("snapshot_id") or "")
     snapshot_sha = str(context_snapshot.get("sha256") or "")
     snapshot_file = (
@@ -8237,7 +8304,11 @@ def command_capsule_doctor(args: argparse.Namespace) -> int:
                 "pinned snapshot generation checksum matches",
             )
         )
-    resources = as_list(capsule.get("resolved_resources"))
+    resources = (
+        capsule.get("resolved_resources")
+        if isinstance(capsule.get("resolved_resources"), list)
+        else []
+    )
     for item in resources:
         if not isinstance(item, dict):
             continue
@@ -8245,7 +8316,11 @@ def command_capsule_doctor(args: argparse.Namespace) -> int:
             str(item.get(key) or "").lower() == "latest"
             for key in ["instance_id", "resolved_version", "resolved_generation"]
         )
-        reproducibility = as_dict(item.get("reproducibility"))
+        reproducibility = (
+            item.get("reproducibility")
+            if isinstance(item.get("reproducibility"), dict)
+            else {}
+        )
         allowed_live = (
             bool(item.get("non_reproducible_live_resource"))
             or reproducibility.get("level") == "non_reproducible"
@@ -8323,8 +8398,9 @@ def write_text_file_atomic(path: Path, text: str) -> None:
 
 def _registry_lock_try_os_lock(fd: int) -> bool:
     """Take a non-blocking advisory lock on an open registry lock file."""
+
     try:
-        if sys.platform == "win32":
+        if os.name == "nt":
             import msvcrt
 
             os.lseek(fd, 0, os.SEEK_SET)
@@ -8340,6 +8416,7 @@ def _registry_lock_try_os_lock(fd: int) -> bool:
 
 def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
     """Return liveness, or None when ownership cannot be safely assessed."""
+
     owner_host = str(owner.get("host") or "")
     if owner_host and owner_host != socket.gethostname():
         return None
@@ -8349,12 +8426,61 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
         return None
     if pid <= 0:
         return None
-    if sys.platform == "win32":
-        from processforge_core.runtime.execution_admission_v2 import (
-            registry_owner_alive,
-        )
+    if os.name == "nt":
+        try:
+            import ctypes
 
-        return registry_owner_alive(owner)
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            from ctypes import wintypes
+
+            kernel32.OpenProcess.argtypes = [
+                wintypes.DWORD,
+                wintypes.BOOL,
+                wintypes.DWORD,
+            ]
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.GetExitCodeProcess.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.CloseHandle.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(
+                0x1000, False, pid
+            )  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                # ERROR_INVALID_PARAMETER means that the PID is gone. Other
+                # failures (notably access denied) remain conservatively live.
+                return ctypes.get_last_error() != 87
+            exit_code = ctypes.c_ulong()
+            try:
+                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return True
+                return exit_code.value == 259  # STILL_ACTIVE
+            finally:
+                kernel32.CloseHandle(handle)
+        except (AttributeError, OSError, TypeError, ValueError):
+            pass
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                shell=False,
+                timeout=5,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        output = result.stdout or ""
+        if str(pid) in output:
+            return True
+        # A failed or access-denied tasklist query is not proof of death.
+        # Only the explicit no-match response permits stale recovery.
+        if result.returncode == 0 and "no tasks are running" in output.lower():
+            return False
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -8394,7 +8520,7 @@ def registry_file_lock(
     path: Path, *, timeout_seconds: float = 30.0, stale_after_seconds: float = 300.0
 ) -> Any:
     """Reexport the shared Core permanent-guard primitive with the old facade."""
-    from processforge_core.runtime.execution_admission_v2 import (
+    from processforge_core.runtime.execution_admission import (
         registry_file_lock as shared_lock,
     )
 
@@ -8514,7 +8640,11 @@ def validate_process_against_project_mode(
             )
         ]
     if mode == "simple_allowed":
-        inbox = as_dict(requirements.get("director_inbox"))
+        inbox = (
+            requirements.get("director_inbox")
+            if isinstance(requirements.get("director_inbox"), dict)
+            else {}
+        )
         if bool(inbox.get("required")):
             return [
                 check("FAIL", "simple_allowed process must not require Director inbox")
@@ -8534,9 +8664,11 @@ def process_catalog_role(process: dict[str, Any]) -> str:
 def process_override_declared(
     process: dict[str, Any], overridden_process_id: str
 ) -> bool:
-    override = process.get("process_override")
-    if not isinstance(override, dict):
-        override = {}
+    override = (
+        process.get("process_override")
+        if isinstance(process.get("process_override"), dict)
+        else {}
+    )
     return str(override.get("overrides") or "") == overridden_process_id and bool(
         str(override.get("reason") or "").strip()
     )
@@ -9135,7 +9267,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-outbox:{event_type}",
-                destination=".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
+                destination=f".pf/runtime/hooks/outbox/<event-id>.<hook-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hooks.yaml selects {event_type}",
@@ -9145,7 +9277,7 @@ def build_process_create_plan(
         effects.append(
             AuthoringEffect(
                 label=f"hook-result:{event_type}",
-                destination=".pf/runtime/hooks/results/<delivery-id>.json",
+                destination=f".pf/runtime/hooks/results/<delivery-id>.json",
                 role="conditional_hook",
                 operation="create",
                 condition=f"after_commit when hook delivery runs for {event_type}",
@@ -9178,7 +9310,7 @@ def command_process_authoring_apply(args: argparse.Namespace) -> int:
     if not paths["draft"].is_file():
         raise SystemExit(f"FAIL: draft not found: {rel(paths['draft'], project_root)}")
     answers = read_yaml_file(paths["answers"]) if paths["answers"].is_file() else {}
-    output = as_dict(answers.get("output"))
+    output = answers.get("output") if isinstance(answers.get("output"), dict) else {}
     output_root = safe_id(
         str(getattr(args, "output_root", "") or output.get("process_root") or "user"),
         "user",
@@ -9222,7 +9354,8 @@ def command_process_create(args: argparse.Namespace) -> int:
     answers = _process_authoring_definition_builder.normalize(
         raw_answers, fallback_id, args.title or ""
     )
-    output = as_dict(answers.get("output"))
+    process_id = safe_id(str(answers["process"]["id"]), "new-process")
+    output = answers.get("output") if isinstance(answers.get("output"), dict) else {}
     output_root = safe_id(
         str(getattr(args, "output_root", "") or output.get("process_root") or "user"),
         "user",
@@ -9485,7 +9618,11 @@ def command_pack_list(args: argparse.Namespace) -> int:
     )
     for path, manifest in records:
         pack_id = str(manifest.get("id") or "")
-        activation = as_dict(manifest.get("activation"))
+        activation = (
+            manifest.get("activation")
+            if isinstance(manifest.get("activation"), dict)
+            else {}
+        )
         print(
             f"{pack_id}\t{manifest.get('origin', '')}\t{manifest.get('tier', '')}\t"
             f"{manifest.get('status', '')}\t{str(pack_id in active_ids).lower()}\t"
@@ -9702,7 +9839,7 @@ def queue_candidate(workplace: Path, source: Path, *, status: str = "queued") ->
         raise SystemExit("FAIL: invalid knowledge candidate: " + "; ".join(failures))
     candidate_id = _knowledge_candidate_targeting_policy.id_from_data(data, source.stem)
     data["id"] = candidate_id
-    state = as_dict(data.get("status"))
+    state = data.get("status") if isinstance(data.get("status"), dict) else {}
     state["local"] = status
     data["status"] = state
     target = root / "inbox" / f"{candidate_id}.yaml"
@@ -9775,11 +9912,11 @@ def command_evolve_candidate_sanitize(args: argparse.Namespace) -> int:
 
 
 def load_yaml_document_from_text(text: str) -> dict[str, Any]:
-    """Read a YAML mapping from text with the bootstrap parser as a fallback."""
     try:
-        import yaml
+        import yaml  # type: ignore
 
-        return as_dict(yaml.safe_load(text))
+        data = yaml.safe_load(text)
+        return data if isinstance(data, dict) else {}
     except ModuleNotFoundError:
         return parse_simple_yaml(text)
 
@@ -9856,7 +9993,7 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
         )
         for path, data in selected:
             data = dict(data)
-            state = as_dict(data.get("status"))
+            state = data.get("status") if isinstance(data.get("status"), dict) else {}
             state["local"] = "exported"
             state.setdefault("hub", None)
             data["status"] = state
@@ -9884,12 +10021,11 @@ def command_evolve_candidate_export(args: argparse.Namespace) -> int:
 
 
 def command_evolve_run(args: argparse.Namespace) -> int:
-    """Write evolution reports for the declared process and candidate files."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     process_id = str(getattr(args, "process", None) or "task-batch-execution")
     process = read_yaml_file(process_definition_path(project_root, process_id))
-    evolve = as_dict(process.get("evolve"))
+    evolve = process.get("evolve") if isinstance(process.get("evolve"), dict) else {}
     checks = _process_evolution_policy.validate_block(process_id, evolve, hard=True)
     failures = [item.message for item in checks if item.level == "FAIL"]
     if failures:
@@ -9900,8 +10036,7 @@ def command_evolve_run(args: argparse.Namespace) -> int:
     (root / "knowledge-candidates").mkdir(parents=True, exist_ok=True)
     (root / "instruction-update-proposals").mkdir(parents=True, exist_ok=True)
     (root / "process-improvement-proposals").mkdir(parents=True, exist_ok=True)
-    candidate_ids: list[str] = []
-    report: dict[str, Any] = {
+    report = {
         "schema_version": 1,
         "kind": "processforge.evolution_report",
         "id": safe_id(
@@ -9912,13 +10047,13 @@ def command_evolve_run(args: argparse.Namespace) -> int:
         "generated_at": _core_common_clock.now_utc(),
         "status": "created",
         "evolve": evolve,
-        "candidates": candidate_ids,
+        "candidates": [],
     }
     for candidate in getattr(args, "candidate_file", []) or []:
         source = Path(candidate).expanduser()
         if not source.is_absolute():
             source = project_root / source
-        candidate_ids.append(
+        report["candidates"].append(
             _knowledge_candidate_targeting_policy.id_from_data(
                 read_yaml_file(source), source.stem
             )
@@ -9934,7 +10069,7 @@ def command_evolve_run(args: argparse.Namespace) -> int:
                 f"- run_id: `{report['run_id']}`",
                 f"- mode: `{evolve.get('mode')}`",
                 f"- timing: `{evolve.get('timing')}`",
-                f"- candidates: `{len(candidate_ids)}`",
+                f"- candidates: `{len(report['candidates'])}`",
                 "",
             ]
         ),
@@ -10135,7 +10270,9 @@ def command_knowledge_package_build_from_candidates(args: argparse.Namespace) ->
             "",
         ]
         for item in incoming_candidates:
-            promotion = as_dict(item.get("promotion"))
+            promotion = (
+                item.get("promotion") if isinstance(item.get("promotion"), dict) else {}
+            )
             incoming.append(
                 f"- `{_knowledge_candidate_targeting_policy.id_from_data(item)}`: {item.get('summary', '')} (promotion: {promotion.get('status', 'not_requested')})"
             )
@@ -11671,10 +11808,18 @@ def command_handoff_create(args: argparse.Namespace) -> int:
             ],
         },
         "input_artifacts": as_list(
-            as_dict(route.get("input_contract")).get("required_artifacts")
+            (
+                route.get("input_contract")
+                if isinstance(route.get("input_contract"), dict)
+                else {}
+            ).get("required_artifacts")
         ),
         "expected_results": as_list(
-            as_dict(route.get("output_contract")).get("expected_artifacts")
+            (
+                route.get("output_contract")
+                if isinstance(route.get("output_contract"), dict)
+                else {}
+            ).get("expected_artifacts")
         ),
         "return_to": route.get("return")
         if isinstance(route.get("return"), dict)
@@ -11729,12 +11874,15 @@ def command_handoff_create(args: argparse.Namespace) -> int:
 def handoff_available_agents(
     args: argparse.Namespace, handoff: dict[str, Any], project_root: Path
 ) -> list[dict[str, Any]]:
-    """Find checked-in agents that match the handoff recipient requirements."""
     workplace = getattr(args, "workplace", None)
     if not workplace:
         return []
-    recipient = as_dict(handoff.get("to"))
-    role = str(recipient.get("required_role") or "")
+    role = str(
+        (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+            "required_role"
+        )
+        or ""
+    )
     project_id = getattr(args, "project_id", None)
     agents = checked_in_agents(
         resolve_workplace_root(workplace, project_root=project_root),
@@ -11742,7 +11890,12 @@ def handoff_available_agents(
         project_id=project_id,
     )
     required_capabilities = set(
-        str(item) for item in as_list(recipient.get("required_capabilities"))
+        str(item)
+        for item in as_list(
+            (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                "required_capabilities"
+            )
+        )
     )
     if required_capabilities:
         agents = [
@@ -11752,7 +11905,13 @@ def handoff_available_agents(
                 {str(item) for item in as_list(agent.get("capabilities"))}
             )
         ]
-    required = set(as_list(recipient.get("required_specializations")))
+    required = set(
+        as_list(
+            (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                "required_specializations"
+            )
+        )
+    )
     if required:
         agents = [
             agent
@@ -11775,10 +11934,12 @@ def command_handoff_status(args: argparse.Namespace) -> int:
     payload = {
         "handoff": handoff.get("id"),
         "status": handoff.get("status"),
-        "required_role": as_dict(handoff.get("to")).get("required_role", ""),
-        "required_capabilities": as_dict(handoff.get("to")).get(
-            "required_capabilities", []
-        ),
+        "required_role": (
+            handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+        ).get("required_role", ""),
+        "required_capabilities": (
+            handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+        ).get("required_capabilities", []),
         "available_agents": [
             {"agent_id": item.get("agent_id"), "session_id": item.get("session_id")}
             for item in agents
@@ -11814,7 +11975,10 @@ def command_handoff_start_target_run(args: argparse.Namespace) -> int:
     handoff = _handoff_document_reader.read(project_root, args.handoff)
     run_id = safe_id(args.run or f"{handoff.get('id')}-target", "run")
     process_id = str(
-        as_dict(handoff.get("to")).get("process") or "task-batch-execution"
+        (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+            "process"
+        )
+        or "task-batch-execution"
     )
     if not _work_paths.run_document(project_root, run_id).is_file():
         status = command_run_create(
@@ -11964,7 +12128,6 @@ def _director_presence_current(
 
 
 def command_agent_director_tick(args: argparse.Namespace) -> int:
-    """Expire old leases and match pending handoffs to available agents."""
     output = command_output(args)
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
@@ -11976,15 +12139,24 @@ def command_agent_director_tick(args: argparse.Namespace) -> int:
         handoff = load_yaml_document(root / "handoff.yaml")
         if handoff.get("status") != "waiting_for_agent":
             continue
-        recipient = as_dict(handoff.get("to"))
-        role = str(recipient.get("required_role") or "")
+        role = str(
+            (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                "required_role"
+            )
+            or ""
+        )
         agents = checked_in_agents(
             workplace_root,
             role=role or None,
             project_id=getattr(args, "project_id", None),
         )
         required_capabilities = set(
-            str(item) for item in as_list(recipient.get("required_capabilities"))
+            str(item)
+            for item in as_list(
+                (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                    "required_capabilities"
+                )
+            )
         )
         if required_capabilities:
             agents = [
@@ -11995,7 +12167,11 @@ def command_agent_director_tick(args: argparse.Namespace) -> int:
                 )
             ]
         required_specializations = set(
-            as_list(recipient.get("required_specializations"))
+            as_list(
+                (handoff.get("to") if isinstance(handoff.get("to"), dict) else {}).get(
+                    "required_specializations"
+                )
+            )
         )
         if required_specializations:
             agents = [
@@ -12053,8 +12229,22 @@ def command_agent_director_tick(args: argparse.Namespace) -> int:
                     _command_output=output,
                     project_id=getattr(args, "project_id", "")
                     or str(agent.get("project_id") or ""),
-                    process=str(recipient.get("process") or ""),
-                    run=str(as_dict(handoff.get("target")).get("run_id") or ""),
+                    process=str(
+                        (
+                            handoff.get("to")
+                            if isinstance(handoff.get("to"), dict)
+                            else {}
+                        ).get("process")
+                        or ""
+                    ),
+                    run=str(
+                        (
+                            handoff.get("target")
+                            if isinstance(handoff.get("target"), dict)
+                            else {}
+                        ).get("run_id")
+                        or ""
+                    ),
                     task="",
                     capsule="",
                     allowed_file=[],
@@ -12099,7 +12289,9 @@ def command_agent_director_status(args: argparse.Namespace) -> int:
             {
                 "id": handoff.get("id"),
                 "status": handoff.get("status"),
-                "required_role": as_dict(handoff.get("to")).get("required_role", ""),
+                "required_role": (
+                    handoff.get("to") if isinstance(handoff.get("to"), dict) else {}
+                ).get("required_role", ""),
             }
         )
     if getattr(args, "json", False):
@@ -12353,7 +12545,7 @@ def _launch_codex_catalog(
         "stderr": subprocess.DEVNULL,
     }
     try:
-        if sys.platform == "win32":
+        if os.name == "nt":
             process = spawn_owned(
                 argv, creationflags=subprocess.CREATE_NO_WINDOW, **options
             )
@@ -12365,7 +12557,7 @@ def _launch_codex_catalog(
         yield process
     finally:
         try:
-            if sys.platform == "win32":
+            if os.name == "nt":
                 from prepared_executor import _terminate_and_wait
 
                 _terminate_and_wait(process)
@@ -12445,7 +12637,7 @@ def _worker_observation_admission(
     *,
     deadline: float | None = None,
 ) -> contextlib.AbstractContextManager[None]:
-    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     manifest = _ProjectMetadataReader(project_root).workplace_manifest()
     return ExecutionAdmission().start(
@@ -14262,12 +14454,12 @@ def prepare_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
     output = output or CommandOutput(sys.stdout)
     task = _worker_assignment_service.load(project_root, task_id)
-    from processforge_core.executions.model import ExecutionError
     from processforge_core.prepared.command import require_resolved_preparation
     from processforge_core.runtime.codex_catalog import (
         CodexLaunchProfile,
         is_codex_exec_driver,
     )
+    from processforge_core.executions.model import ExecutionError
 
     if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
         raise SystemExit("FAIL: work_is_terminal")
@@ -14285,10 +14477,8 @@ def prepare_worker_run(
         if codex:
             if _publication is not None or locked:
                 raise ExecutionError("execution_identity_conflict")
-            recovery_snapshot = _probe_codex_worker(
-                project_root, task, options, start=False
-            )
-            if recovery_snapshot is None:
+            before = _probe_codex_worker(project_root, task, options, start=False)
+            if before is None:
                 raise ExecutionError("execution_identity_conflict")
             with _worker_planning_phase(
                 project_root, task["run_id"], task_id
@@ -14298,11 +14488,7 @@ def prepare_worker_run(
                 def guarded_publish(expected):
                     with publish(expected):
                         _check_codex_worker_snapshot(
-                            project_root,
-                            task_id,
-                            options,
-                            recovery_snapshot,
-                            start=False,
+                            project_root, task_id, options, before, start=False
                         )
                         yield
 
@@ -15506,7 +15692,7 @@ def _observe_sql_locked(
                 if name == "exit":
                     exit_receipt = final_receipt
         process = record.process or process
-        proof: dict[str, object] = {
+        proof = {
             "kind": "controller-timeout" if timed_out else "owned-tree-absence",
             "process": asdict(process),
             "launch_token": token,
@@ -16929,12 +17115,12 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     historical_observed: list[str] = []
     recovery_required: list[dict[str, str]] = []
     blocked_overlap: list[str] = []
-    scheduling = profile.get("scheduling")
-    if not isinstance(scheduling, dict):
-        scheduling = {}
-    defaults = profile.get("defaults")
-    if not isinstance(defaults, dict):
-        defaults = {}
+    scheduling = (
+        profile.get("scheduling") if isinstance(profile.get("scheduling"), dict) else {}
+    )
+    defaults = (
+        profile.get("defaults") if isinstance(profile.get("defaults"), dict) else {}
+    )
     max_parallel = int(
         scheduling.get("max_parallel_workers")
         or defaults.get("max_parallel_workers")
@@ -16946,9 +17132,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     for run_id in run_ids:
         run = load_run(project_root, run_id)
         plan = _supervisor_state_inputs.load_run_plan_if_present(project_root, run_id)
-        runtime = plan.get("runtime")
-        if not isinstance(runtime, dict):
-            runtime = {}
+        runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
         workers = _worker_plan_policy.worker_map(plan)
         run_max_parallel = int(runtime.get("max_parallel_workers") or max_parallel)
         allow_write_scope_overlap = _worker_plan_policy.allows_write_scope_overlap(plan)
@@ -17174,7 +17358,7 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
     profile = _supervisor_input_service.load_supervisor_profile(
         project_root, getattr(args, "profile", None)
     )
-    loop = as_dict(profile.get("loop"))
+    loop = profile.get("loop") if isinstance(profile.get("loop"), dict) else {}
     interval_arg = getattr(args, "interval", None)
     max_ticks_arg = getattr(args, "max_ticks", None)
     interval = float(
@@ -17472,9 +17656,9 @@ def command_runtime_host_projection_doctor(args: argparse.Namespace) -> int:
 
 
 def write_orchestration_summary(project_root: Path, plan: dict[str, Any]) -> None:
-    run = as_dict(plan.get("run"))
+    run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
     run_id = safe_id(str(run.get("id") or "run"), "run")
-    workers = as_list(plan.get("workers"))
+    workers = plan.get("workers") if isinstance(plan.get("workers"), list) else []
     summary = _work_paths.run_root(project_root, run_id) / "orchestration-summary.md"
     task_index = (
         _work_paths.run_root(project_root, run_id) / "orchestration-task-index.md"
@@ -17568,7 +17752,9 @@ def materialize_plan_overlap_policy(project_root: Path, plan: dict[str, Any]) ->
             ),
             "plan.allow_write_scope_overlap",
         )
-        non_overlap = as_dict(task.get("non_overlap"))
+        non_overlap = (
+            task.get("non_overlap") if isinstance(task.get("non_overlap"), dict) else {}
+        )
         non_overlap.update(
             {
                 "policy": "allow_write_scope_overlap",
@@ -17638,7 +17824,7 @@ def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
             ),
         )
         print(f"WROTE: {rel(output, project_root)}")
-    run = as_dict(plan.get("run"))
+    run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
     _process_event_recorder.emit_process_event(
         project_root,
         "orchestrator.plan.reviewed",
@@ -17697,10 +17883,10 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     if any(item.level == "FAIL" for item in checks):
         print_checks(checks)
         return 1
-    run = as_dict(plan.get("run"))
+    run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
     run_id = safe_id(str(run.get("id") or "run"), "run")
     title = str(run.get("title") or run_id)
-    runtime = as_dict(plan.get("runtime"))
+    runtime = plan.get("runtime") if isinstance(plan.get("runtime"), dict) else {}
     default_driver = str(runtime.get("default_driver") or "manual")
     default_model = _context_contract_inputs.normalize_agent_model(
         runtime.get("model") or ""
@@ -17710,7 +17896,7 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
             runtime.get("reasoning_effort") or ""
         )
     )
-    workers = as_list(plan.get("workers"))
+    workers = plan.get("workers") if isinstance(plan.get("workers"), list) else []
     planned = [
         _work_paths.run_document(project_root, run_id),
         _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
@@ -17998,7 +18184,7 @@ def command_orchestrator_plan_status(args: argparse.Namespace) -> int:
     plan = _orchestration_config_service.load_orchestrator_plan(
         project_root, args.plan, getattr(args, "run", None)
     )
-    run = as_dict(plan.get("run"))
+    run = plan.get("run") if isinstance(plan.get("run"), dict) else {}
     run_id = safe_id(str(run.get("id") or "run"), "run")
     print(f"RUN: {run_id}")
     print(
@@ -18329,7 +18515,7 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
     path = _work_paths.assignment_document(project_root, task_id)
     if path.exists():
         raise SystemExit(f"FAIL: task already exists: {rel(path, project_root)}")
-    tasks = as_list(run.get("tasks"))
+    tasks = run.get("tasks") if isinstance(run.get("tasks"), list) else []
     if any(isinstance(item, dict) and item.get("id") == task_id for item in tasks):
         raise SystemExit(f"FAIL: run already contains task id: {task_id}")
     order = args.order or (len(tasks) + 1)
@@ -18689,7 +18875,9 @@ def command_iteration_add(args: argparse.Namespace) -> int:
         if args.id
         else _run_task_inputs.next_iteration_id(task)
     )
-    iterations = as_list(task.get("iterations"))
+    iterations = (
+        task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    )
     if any(isinstance(item, dict) and item.get("id") == iter_id for item in iterations):
         raise SystemExit(f"FAIL: duplicate iteration id: {iter_id}")
     artifact_kind = "debug-log.md" if kind == "debug" else "work-log.md"
@@ -18748,7 +18936,9 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
-    iterations = as_list(task.get("iterations"))
+    iterations = (
+        task.get("iterations") if isinstance(task.get("iterations"), list) else []
+    )
     found = False
     for item in iterations:
         if isinstance(item, dict) and item.get("id") == args.iteration:
@@ -19822,7 +20012,11 @@ def build_installed_update_sites(
             for resource in resources:
                 if not isinstance(resource, dict) or not resource.get("id"):
                     continue
-                update_policy = as_dict(resource.get("update_policy"))
+                update_policy = (
+                    resource.get("update_policy")
+                    if isinstance(resource.get("update_policy"), dict)
+                    else {}
+                )
                 resource_sites = resource.get("update_sites") or update_policy.get(
                     "update_sites"
                 )
@@ -19881,7 +20075,7 @@ def build_installed_update_sites(
 def print_derived_update_sites(
     data: dict[str, Any], *, subject_type: str = "all", json_output: bool = False
 ) -> int:
-    sites = as_list(data.get("sites"))
+    sites = data.get("sites") if isinstance(data.get("sites"), list) else []
     if subject_type != "all":
         sites = [
             site
@@ -19903,8 +20097,8 @@ def print_derived_update_sites(
     for site in sites:
         if not isinstance(site, dict):
             continue
-        subject = as_dict(site.get("subject"))
-        source = as_dict(site.get("source"))
+        subject = site.get("subject") if isinstance(site.get("subject"), dict) else {}
+        source = site.get("source") if isinstance(site.get("source"), dict) else {}
         print(
             "\t".join(
                 [
@@ -20025,7 +20219,7 @@ def command_self_update_check(args: argparse.Namespace) -> int:
             if isinstance(latest.get("migration"), dict)
             else {}
         )
-        print("UPDATE: available")
+        print(f"UPDATE: available")
         print(f"MIGRATION_REQUIRED: {bool(migration.get('required', False))}")
         if migration.get("guide"):
             print(f"GUIDE: {migration.get('guide')}")
@@ -20112,7 +20306,6 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     selected_core = getattr(args, "core_root", None)
     target = Path(selected_core).expanduser() if selected_core else None
     pack_id = getattr(args, "install_pack", None)
-    checks: list[Check]
     if pack_id is not None:
         if target is not None and target.resolve() != ROOT.resolve():
             print(
@@ -20149,14 +20342,10 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     ):
         if not isinstance(site, dict) or not bool(site.get("enabled", False)):
             continue
-        subject = site.get("subject")
-        if not isinstance(subject, dict):
-            subject = {}
+        subject = site.get("subject") if isinstance(site.get("subject"), dict) else {}
         if subject.get("type") == "project_pf":
             continue
-        source = site.get("source")
-        if not isinstance(source, dict):
-            source = {}
+        source = site.get("source") if isinstance(site.get("source"), dict) else {}
         effective_channel = str(source.get("channel") or channel)
         raw_manifest, warnings = _update_transfer_service.manifest(
             source, workplace_root
@@ -20219,9 +20408,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
                 }
             )
             continue
-        trust = source.get("trust")
-        if not isinstance(trust, dict):
-            trust = {}
+        trust = source.get("trust") if isinstance(source.get("trust"), dict) else {}
         if managed_pack and (
             trust.get("require_signature_for_install")
             or trust.get("signature_required")
@@ -20309,7 +20496,9 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
 def command_update_candidates_list(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     data = _update_candidate_reader.read(workplace_root)
-    candidates = as_list(data.get("candidates"))
+    candidates = (
+        data.get("candidates") if isinstance(data.get("candidates"), list) else []
+    )
     if args.json:
         print(
             json.dumps(
@@ -20324,9 +20513,7 @@ def command_update_candidates_list(args: argparse.Namespace) -> int:
     for item in candidates:
         if not isinstance(item, dict):
             continue
-        subject = item.get("subject")
-        if not isinstance(subject, dict):
-            subject = {}
+        subject = item.get("subject") if isinstance(item.get("subject"), dict) else {}
         print(
             "\t".join(
                 [
@@ -20395,7 +20582,11 @@ def create_update_notifications_from_candidates(
     for candidate in candidates:
         if candidate.get("status") != "available":
             continue
-        subject = as_dict(candidate.get("subject"))
+        subject = (
+            candidate.get("subject")
+            if isinstance(candidate.get("subject"), dict)
+            else {}
+        )
         notification_id = f"notification-{candidate.get('id')}"
         previous = existing.get(notification_id, {})
         if previous.get("status") == "acknowledged":
@@ -20460,7 +20651,9 @@ def mirror_update_notifications_to_director(
 def command_update_notifications_create(args: argparse.Namespace) -> int:
     workplace_root = update_workplace_root(args.workplace)
     data = _update_candidate_reader.read(workplace_root)
-    candidates = as_list(data.get("candidates"))
+    candidates = (
+        data.get("candidates") if isinstance(data.get("candidates"), list) else []
+    )
     notifications = create_update_notifications_from_candidates(
         workplace_root, [item for item in candidates if isinstance(item, dict)]
     )
@@ -20477,7 +20670,9 @@ def command_update_notifications_list(args: argparse.Namespace) -> int:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             data = {}
-    notifications = as_list(data.get("notifications"))
+    notifications = (
+        data.get("notifications") if isinstance(data.get("notifications"), list) else []
+    )
     if args.json:
         print(
             json.dumps(
@@ -20492,7 +20687,7 @@ def command_update_notifications_list(args: argparse.Namespace) -> int:
     for item in notifications:
         if not isinstance(item, dict):
             continue
-        subject = as_dict(item.get("subject"))
+        subject = item.get("subject") if isinstance(item.get("subject"), dict) else {}
         print(
             "\t".join(
                 [
@@ -20892,9 +21087,9 @@ def project_roots_under_workplace(workplace_root: Path) -> list[Path]:
 def mark_impacted_project_contexts_after_update(
     workplace_root: Path, candidate: dict[str, Any], *, reason: str
 ) -> list[Path]:
-    subject = candidate.get("subject")
-    if not isinstance(subject, dict):
-        subject = {}
+    subject = (
+        candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
+    )
     subject_type = str(subject.get("type") or "")
     subject_id = str(subject.get("id") or "")
     if subject_type not in SNAPSHOT_IMPACTING_UPDATE_SUBJECT_TYPES:
@@ -20905,10 +21100,16 @@ def mark_impacted_project_contexts_after_update(
         if not snapshot_path.is_file():
             continue
         snapshot = load_yaml_document(snapshot_path)
-        resolved = snapshot.get("resolved")
-        if not isinstance(resolved, dict):
-            resolved = {}
-        resources = as_list(resolved.get("knowledge_resources"))
+        resolved = (
+            snapshot.get("resolved")
+            if isinstance(snapshot.get("resolved"), dict)
+            else {}
+        )
+        resources = (
+            resolved.get("knowledge_resources")
+            if isinstance(resolved.get("knowledge_resources"), list)
+            else []
+        )
         impacted = subject_type != "knowledge_resource"
         for resource in resources:
             if not isinstance(resource, dict):
@@ -21003,7 +21204,9 @@ def _command_update_apply_locked(
     if not candidate or not record:
         print(f"FAIL: staged candidate not found: {args.candidate}")
         return 1
-    subject = as_dict(candidate.get("subject"))
+    subject = (
+        candidate.get("subject") if isinstance(candidate.get("subject"), dict) else {}
+    )
     core_candidate = _update_site_policy.core_subject(
         subject
     ) or _update_site_policy.core_candidate_site(candidate)
@@ -21023,7 +21226,11 @@ def _command_update_apply_locked(
         )
         if verify_status != 0:
             return verify_status
-    policy = as_dict(candidate.get("update_policy"))
+    policy = (
+        candidate.get("update_policy")
+        if isinstance(candidate.get("update_policy"), dict)
+        else {}
+    )
     if (
         policy.get("mode") == "custom_command_requires_confirmation"
         and not args.allow_custom_command
@@ -21469,7 +21676,7 @@ def print_search_index_maintenance_summary(payload: dict[str, Any]) -> None:
     print(f"SEARCH_INDEX_SCOPE: {payload.get('scope') or 'workplace'}")
     if payload.get("report"):
         print(f"SEARCH_INDEX_REPORT: {payload.get('report')}")
-    results = as_list(payload.get("results"))
+    results = payload.get("results") if isinstance(payload.get("results"), list) else []
     for row in results:
         if not isinstance(row, dict):
             continue
@@ -21510,9 +21717,10 @@ def project_configuration_service(configuration_path: Path) -> ConfigService:
 def resource_search_index(
     project_root: Path, snapshot: dict[str, Any], workplace_root: Path
 ) -> ResourceSearchIndex:
+    from processforge_core.resources.local_search import ResourceSearchIndex
+
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration import ConfigurationProvider
-    from processforge_core.resources.local_search import ResourceSearchIndex
 
     selected_project = (
         None if snapshot.get("search_index_scope") == "workplace" else project_root
@@ -21534,7 +21742,7 @@ def resource_search_index(
 
 
 def search_index_doctor_result(status: dict[str, Any], context: dict[str, Any]) -> int:
-    sqlite_info = as_dict(status.get("sqlite"))
+    sqlite_info = status.get("sqlite") if isinstance(status.get("sqlite"), dict) else {}
     checks = [
         check(
             "PASS" if sqlite_info.get("fts5_available") else "FAIL",
@@ -21719,8 +21927,7 @@ def write_resource_proposal(
         "payload": payload,
         "privacy": {
             "public_project_files_must_not_contain_absolute_paths": True,
-            # Boolean recording the proposal's storage policy.
-            "secret_values_stored": False,  # nosec B105
+            "secret_values_stored": False,
         },
     }
     path = write_resource_management_artifact(
@@ -22100,7 +22307,9 @@ def build_knowledge_resource_add_plan(
     ]
     registry_writes: list[AuthoringWrite] = []
     raw_path = str(raw_resource.get("path") or "")
-    path_ref = as_dict(resource.get("path_ref"))
+    path_ref = (
+        resource.get("path_ref") if isinstance(resource.get("path_ref"), dict) else {}
+    )
     if raw_path and path_ref.get("registry") == "private_resource_paths":
         private_registry = workplace_root / "registries" / "private-resource-paths.yaml"
         registry_bytes, _private_result, _private_data = planned_registry_upsert(
@@ -22632,9 +22841,11 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                 )
         hints = data.get("project_type_hints")
         if not isinstance(hints, list):
-            applies_to = data.get("applies_to")
-            if not isinstance(applies_to, dict):
-                applies_to = {}
+            applies_to = (
+                data.get("applies_to")
+                if isinstance(data.get("applies_to"), dict)
+                else {}
+            )
             hints = (
                 applies_to.get("project_type_hints")
                 if isinstance(applies_to.get("project_type_hints"), list)
@@ -22646,9 +22857,9 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
                 "project_type_hints configured",
             )
         )
-        requires = data.get("requires")
-        if not isinstance(requires, dict):
-            requires = {}
+        requires = (
+            data.get("requires") if isinstance(data.get("requires"), dict) else {}
+        )
         checks.append(
             check(
                 "PASS" if requires.get("capabilities") else "WARN",
@@ -23083,7 +23294,7 @@ def command_template_create(args: argparse.Namespace) -> int:
     )
     write_authoring_text(
         target / "files" / f"{safe_id(template_id, 'template')}.md",
-        "# {{ project }}\n\nTemplate scope: {{ scope }}",
+        f"# {{{{ project }}}}\n\nTemplate scope: {{{{ scope }}}}",
     )
     write_authoring_text(
         target / "prompts" / "authoring-notes.md",
@@ -23369,20 +23580,18 @@ def command_specialization_list(args: argparse.Namespace) -> int:
     index = _specialization_catalog_reader.manifest_index(
         workplace_root / "workplace.yaml", project_root
     )
-    rows = []
-    for item in index.values():
-        manifest_path = item.get("__manifest_path")
-        rows.append(
-            {
-                "id": item.get("id"),
-                "name": item.get("name") or item.get("title") or item.get("id"),
-                "status": item.get("status", "active"),
-                "source": item.get("__source", "workplace"),
-                "path": rel(manifest_path, project_root or workplace_root)
-                if isinstance(manifest_path, Path)
-                else "",
-            }
-        )
+    rows = [
+        {
+            "id": item.get("id"),
+            "name": item.get("name") or item.get("title") or item.get("id"),
+            "status": item.get("status", "active"),
+            "source": item.get("__source", "workplace"),
+            "path": rel(item.get("__manifest_path"), project_root or workplace_root)
+            if isinstance(item.get("__manifest_path"), Path)
+            else "",
+        }
+        for item in index.values()
+    ]
     if getattr(args, "json", False):
         print(
             json.dumps(
@@ -23480,7 +23689,11 @@ def specialization_doctor_checks(
                 if all(isinstance(item, str) for item in values)
                 else check("FAIL", f"resources.{bucket}.{key} valid list")
             )
-    bindings = as_list(data.get("platform_bindings"))
+    bindings = (
+        data.get("platform_bindings")
+        if isinstance(data.get("platform_bindings"), list)
+        else []
+    )
     for index, binding in enumerate(bindings):
         if not isinstance(binding, dict):
             checks.append(check("FAIL", f"platform_bindings[{index}] is object"))
@@ -23550,7 +23763,7 @@ def command_specialization_create(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"FAIL: specialization already exists: {rel(target, workplace_root)}"
         )
-    document: dict[str, Any] = {
+    document = {
         "schema_version": 1,
         "kind": "processforge.specialization",
         "id": specialization_id,
@@ -23607,7 +23820,6 @@ def command_specialization_bind_platform(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"FAIL: specialization YAML invalid: {rel(path, workplace_root)}"
         )
-    resources = _core_resources_buckets.default_resource_buckets()
     binding = {
         "platforms": [_platform_contract_reader.contract_id(str(args.platform))],
         "platform_stack_includes": [
@@ -23618,7 +23830,7 @@ def command_specialization_bind_platform(args: argparse.Namespace) -> int:
             str(item) for item in getattr(args, "project_type", [])
         ],
         "tags": [],
-        "resources": resources,
+        "resources": _core_resources_buckets.default_resource_buckets(),
         "provides_capabilities": [
             str(item) for item in getattr(args, "provides_capability", [])
         ],
@@ -23626,15 +23838,14 @@ def command_specialization_bind_platform(args: argparse.Namespace) -> int:
     legacy_process_filters = [str(item) for item in getattr(args, "process", [])]
     if legacy_process_filters:
         binding["applies_to_processes"] = legacy_process_filters
-    required = resources["requires"]
     for value in getattr(args, "requires_knowledge", []):
-        required["knowledge_packages"].append(str(value))
+        binding["resources"]["requires"]["knowledge_packages"].append(str(value))
     for value in getattr(args, "requires_tool", []):
-        required["tools"].append(str(value))
+        binding["resources"]["requires"]["tools"].append(str(value))
     for value in getattr(args, "requires_mcp", []):
-        required["mcp"].append(str(value))
+        binding["resources"]["requires"]["mcp"].append(str(value))
     for value in getattr(args, "requires_template", []):
-        required["templates"].append(str(value))
+        binding["resources"]["requires"]["templates"].append(str(value))
     if not getattr(args, "apply", False):
         print(dump_yaml(binding), end="")
         return 0
@@ -23706,11 +23917,7 @@ def command_project_override_add(args: argparse.Namespace) -> int:
     if not isinstance(entries, list):
         entries = []
         overrides[kind] = entries
-    entry: dict[str, str | dict[str, Any]] = {
-        "target": str(args.target),
-        "mode": mode,
-        "reason": str(args.reason),
-    }
+    entry = {"target": str(args.target), "mode": mode, "reason": str(args.reason)}
     if getattr(args, "path", None):
         entry["path"] = str(args.path)
     if getattr(args, "project_package", None):
@@ -23872,7 +24079,11 @@ def build_platform_authoring_plan(
     contract_path = target / "platform-contract.yaml"
     legacy_path = workplace_root / "platforms" / values["platform_id"] / "platform.yaml"
     registry_data = load_yaml_document(workplace_root / "registries" / "platforms.yaml")
-    registry_entries = as_list(registry_data.get("platforms"))
+    registry_entries = (
+        registry_data.get("platforms")
+        if isinstance(registry_data.get("platforms"), list)
+        else []
+    )
     existing_entry = next(
         (
             item
@@ -24231,7 +24442,7 @@ def command_diagnostics_export(args: argparse.Namespace) -> int:
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     check = project_context_check_result(project)
-    metadata: dict[str, object] = {
+    metadata = {
         "context_check": {
             k: check.get(k)
             for k in (

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Smoke test for duplicate prevention in pf.work.start."""
 
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
+
 import tempfile
 from pathlib import Path
-
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
 
 def main() -> int:

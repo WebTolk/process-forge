@@ -2,29 +2,17 @@
 """Existing evidence validation behavior and explicit facade dependencies."""
 
 from __future__ import annotations
-
-import argparse
-import copy
-import hashlib
-import os
-import subprocess
-import sys
-import tempfile
-import unittest
-from dataclasses import FrozenInstanceError
+import argparse, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-
-from processforge_core import process_execution  # noqa: E402
-from processforge_core.composition import build_evidence_validation_service  # noqa: E402
-from processforge_core.evidence.validation import EvidenceValidationService  # noqa: E402
-
 BASELINE = None
 SCRATCH = None
+import copy, hashlib
+from pathlib import Path
+from types import SimpleNamespace
+from processforge_core import process_execution
 
 
 def outcome(call):
@@ -127,8 +115,14 @@ def run_case(service_type, root, method, args):
 
 def retained(path):
     ns = dict(vars(process_execution))
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
     return ns["ProcessExecutionService"]
+
+
+from processforge_core.evidence.validation import EvidenceValidationService
+from processforge_core.composition import build_evidence_validation_service
+from dataclasses import FrozenInstanceError
+from unittest.mock import patch
 
 
 class ValidationTests(unittest.TestCase):

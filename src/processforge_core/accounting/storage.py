@@ -352,7 +352,7 @@ class SQLiteAccountingRepository:
                 raise RevisionConflict("accounting_revision_conflict")
             return 0
         connection.execute(
-            f"INSERT INTO revisions({_KEY}, revision, payload) VALUES (?,?,?,?,?,?)",  # nosec B608
+            f"INSERT INTO revisions({_KEY}, revision, payload) VALUES (?,?,?,?,?,?)",
             (*key, fact.revision, payload),
         )
         attribution = fact.attribution
@@ -363,7 +363,7 @@ class SQLiteAccountingRepository:
         if end is not None:
             start, end = min(start, end), max(start, end)
         connection.execute(
-            f"INSERT INTO current_facts({_KEY}, revision, project_id, assignment_id, "  # nosec B608
+            f"INSERT INTO current_facts({_KEY}, revision, project_id, assignment_id, "
             "run_id, attempt, model, agent_instance_id, started_at, ended_at, valid) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             f"ON CONFLICT({_KEY}) DO UPDATE SET "
@@ -523,7 +523,7 @@ class SQLiteAccountingRepository:
             "agent": "c.origin_id,c.agent_instance_id,c.started_at,c.project_id,c.source_id,c.record_id",
         }
         sql = (
-            "SELECT r.payload FROM current_facts c JOIN revisions r "  # nosec B608
+            "SELECT r.payload FROM current_facts c JOIN revisions r "
             "USING(kind,origin_id,source_id,record_id,revision) "
             f"WHERE {predicate} ORDER BY {orders[order]}"
         )

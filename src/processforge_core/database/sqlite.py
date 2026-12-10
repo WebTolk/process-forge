@@ -324,7 +324,6 @@ class SQLiteDriver:
         timeout_ms: int,
         deadline: float | None = None,
     ) -> Iterator[SqlSession]:
-        """Use a read snapshot or write transaction on the existing SQLite store."""
         if mode not in ("ro", "rw"):
             raise DatabaseError("database_capability_unsupported")
         if target.identity.store_id is None:

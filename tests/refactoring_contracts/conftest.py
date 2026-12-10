@@ -40,31 +40,6 @@ class ContractDistribution:
         env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
         return env
 
-    def event_database(self, project: Path, workplace: Path) -> Path:
-        """Locate the native event journal selected by this public distribution."""
-        flow = project / ".pf"
-        if self.profile in {"published-1.3.0", "post-119-120"}:
-            return flow / "runtime/events/events.sqlite3"
-        inspection = self.run(
-            "--project-root",
-            project,
-            "--workplace-root",
-            workplace,
-            "--project-database",
-            "--inspect",
-            "--json",
-            entry="tools/migrate-storage.py",
-        )
-        assert inspection.returncode == 0, (inspection.stdout, inspection.stderr)
-        report = json.loads(inspection.stdout)
-        assert (
-            report["operation"] == "project-database-inspect"
-            and report["state"] == "ready"
-        ), report
-        path = (flow / report["target_relative_path"]).resolve()
-        assert path.is_relative_to(flow.resolve()) and path.is_file(), report
-        return path
-
     def run(
         self,
         *args: str | Path,

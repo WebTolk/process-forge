@@ -4,31 +4,30 @@
 from __future__ import annotations
 
 import argparse
-import io
-import json
-import subprocess
-import sys
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import io
+import json
 from pathlib import Path
+import subprocess
+import sys
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge as pf  # noqa: E402
-from pf_cli.commands.agent_actions import ActionsCommand  # noqa: E402
-from pf_cli.parsers.agent_actions import ActionsCommandParser  # noqa: E402
-from pf_runtime import mcp_server  # noqa: E402
-from pf_runtime.action_catalog import (  # noqa: E402
+import processforge as pf
+from pf_cli.commands.agent_actions import ActionsCommand
+from pf_cli.parsers.agent_actions import ActionsCommandParser
+from pf_runtime import mcp_server
+from pf_runtime.action_catalog import (
     catalog_payload,
     cli_descriptors,
     mcp_descriptors,
     work_facts,
 )
-
-from processforge_core.operations.catalogue import (  # noqa: E402
+from processforge_core.operations.catalogue import (
     ActionCatalog,
     ActionDescriptor,
     WorkFacts,

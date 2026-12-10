@@ -346,8 +346,7 @@ def release_scratch(
         raise ValueError("scratch_still_needed")
     project = Path(document["project_root"])
     resource = read_attempt_resources(project, document)
-    if resource is None:
-        raise ValueError("scratch_record_invalid")
+    assert resource is not None
     path = _attempt(project, document["identity"]).with_name("scratch-release.json")
     payload = {
         "schema_version": 1,

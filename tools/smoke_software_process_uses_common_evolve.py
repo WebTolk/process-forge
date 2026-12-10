@@ -35,10 +35,13 @@ def main() -> int:
     )
     if "regression_check" not in testing_targets:
         raise AssertionError("testing process must route test gaps to regression_check")
-    targeting = evolve.get("candidate_targeting")
+    targeting = (
+        evolve.get("candidate_targeting")
+        if isinstance(evolve.get("candidate_targeting"), dict)
+        else {}
+    )
     if (
-        not isinstance(targeting, dict)
-        or targeting.get("require_target") is not True
+        targeting.get("require_target") is not True
         or targeting.get("default_to_narrowest_scope") is not True
     ):
         raise AssertionError(

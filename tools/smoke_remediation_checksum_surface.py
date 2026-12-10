@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 from types import ModuleType
 
+
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_ROOT_PATHS = {
     ".gitignore",
@@ -186,7 +187,7 @@ def validate_line_ending_canonicalization(
 
 
 def validate_current_release_parity(root: Path, validator: ModuleType) -> None:
-    load_release_module(root)
+    release = load_release_module(root)
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
     patterns = ReleaseSourcePolicy().release_ignore_patterns(root)

@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import copy
 
-import yaml
+import yaml  # type: ignore
+
 from specialization_smoke_helpers import ROOT
 
 

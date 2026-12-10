@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from specialization_smoke_helpers import ROOT
 
+
 FORBIDDEN = [
     "docs." + "php",
     "docs." + "joomla",

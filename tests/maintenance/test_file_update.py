@@ -23,9 +23,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 QA = Path(
     os.environ.get(
-        "PF_FILE_UPDATE_TEST_ROOT",
-        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
-        / "file-update-tests",
+        "PF_FILE_UPDATE_TEST_ROOT", str(ROOT.parent / "qa/file-update-tests")
     )
 ).resolve()
 OLD = {
@@ -128,6 +126,7 @@ def archive_bytes(build: Any) -> bytes:
 
 @pytest.fixture(scope="module")
 def sealed() -> Any:
+    assert QA.is_relative_to((ROOT.parent / "qa").resolve())
     base = QA / uuid.uuid4().hex
     base.mkdir(parents=True)
     spec = importlib.util.spec_from_file_location(
@@ -2479,22 +2478,20 @@ def test_update_does_not_lock_a_foreign_runtime_path(
     assert (foreign / "keep").read_bytes() == b"foreign bytes"
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Windows native process observation")
+@pytest.mark.skipif(os.name != "nt", reason="Windows tasklist observation seam")
 @pytest.mark.parametrize(
-    "observation",
-    ["present", "identity_unknown", "access_denied", "api_unavailable", "invalid_pid"],
+    "observation", ["present", "nonzero", "launch_denied", "launch_missing", "timeout"]
 )
 @pytest.mark.parametrize("owner_record", ["state", "matching_lock", "lock_only"])
 def test_uncertain_or_active_windows_pid_refuses_before_apply(
     fixture: Harness, observation: str, owner_record: str
 ) -> None:
-    """Keep the original Core when Windows reports a live or uncertain owner."""
     prepare_workplace(fixture)
     before = fixture.snapshot()
     result = fixture.run(
         """
+import subprocess
 import pf_runtime.service as service
-from processforge_core.executions.model import ExecutionError
 from processforge_core.runtime import observation_inputs
 workplace=case/'workplace'
 from processforge_core.maintenance.update import build_plan
@@ -2505,26 +2502,24 @@ record={'pid':os.getpid(),'status':'stopped','instance_id':'fixture','endpoint':
 state.write_text(json.dumps(record))
 if OWNER_RECORD!='state':service.lock_path(workplace).write_text(json.dumps(record))
 if OWNER_RECORD=='lock_only':state.unlink()
-original=observation_inputs.capture_process
+original=observation_inputs.subprocess.run
 calls=[]
-def observe(pid,**kwargs):
-    if pid!=record['pid']:return original(pid,**kwargs)
-    assert kwargs['require_running']
-    calls.append(pid)
-    if OBSERVATION=='identity_unknown':raise ExecutionError('execution_activity_unknown')
-    if OBSERVATION=='access_denied':raise PermissionError(13,'controlled observation denial')
-    if OBSERVATION=='api_unavailable':raise AttributeError('controlled missing process API')
-    if OBSERVATION=='invalid_pid':raise ValueError('controlled invalid PID')
-    live=original(pid,**kwargs)
-    assert live is not None
-    return live
+def observe(command,**kwargs):
+    if command[0]!='tasklist':return original(command,**kwargs)
+    assert kwargs['timeout']==5
+    calls.append(command)
+    if OBSERVATION=='launch_denied':raise PermissionError(13,'controlled observation denial')
+    if OBSERVATION=='launch_missing':raise FileNotFoundError(2,'controlled missing tasklist')
+    if OBSERVATION=='timeout':raise subprocess.TimeoutExpired(command,kwargs['timeout'])
+    if OBSERVATION=='nonzero':return subprocess.CompletedProcess(command,1,b'',b'ERROR: Access denied')
+    return subprocess.CompletedProcess(command,0,('"python.exe","%s","Console","1","100 K"\\n'%os.getpid()).encode())
 def forbidden(*args,**kwargs):raise AssertionError('endpoint contact during offline refusal')
 service.http_json=forbidden
-observation_inputs.capture_process=observe
+observation_inputs.subprocess.run=observe
 try:
     result=invoke(workplace_root=workplace)
 finally:
-    observation_inputs.capture_process=original
+    observation_inputs.subprocess.run=original
 assert calls
 emit(result)
 """.replace("OBSERVATION", repr(observation)).replace(
@@ -2550,15 +2545,28 @@ workplace=case/'workplace'
 state=service.service_path(workplace)
 state.parent.mkdir(parents=True)
 record={'status':'stopped','instance_id':'fixture','endpoint':'http://127.0.0.1:1'}
+calls=[]
+original=observation_inputs.subprocess.run
 if KNOWN_ABSENT:
     child=subprocess.Popen([sys.executable,'-I','-B','-c','pass'])
     assert child.wait(timeout=10)==0
     record['pid']=child.pid
-    assert not observation_inputs.WorkerObservationInputService().process_pid_running(child.pid)
+    if os.name=='nt':
+        # Algorithm control: restricted native tasklist may deny even a dead PID.
+        def absent(command,**kwargs):
+            if command[0]!='tasklist':return original(command,**kwargs)
+            calls.append(command)
+            return subprocess.CompletedProcess(command,0,b'INFO: No tasks are running which match the specified criteria.\\r\\n')
+        observation_inputs.subprocess.run=absent
 state.write_text(json.dumps(record))
 def forbidden(*args,**kwargs):raise AssertionError('endpoint contact during offline update')
 service.http_json=forbidden
-emit(invoke(workplace_root=workplace))
+try:
+    result=invoke(workplace_root=workplace)
+finally:
+    observation_inputs.subprocess.run=original
+if KNOWN_ABSENT and os.name=='nt':assert calls
+emit(result)
 """.replace("KNOWN_ABSENT", repr(known_absent_pid))
     )
     assert result["ok"], result

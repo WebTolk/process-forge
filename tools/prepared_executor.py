@@ -29,7 +29,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(  # nosec B102
+    exec(
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )

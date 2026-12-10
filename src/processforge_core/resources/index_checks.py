@@ -11,9 +11,9 @@ from ..common.text import check_with_hint
 from ..common.yaml_io import yaml_error
 from ..project.requirements import PlatformDependencyPreflightService
 from ..work.context_documents import ContextContractInputs
-from .identity import ResourceIdentityPolicy
 from .project_packages import ProjectPackageCatalogReader
 from .records import HEAVY_RESOURCE_KINDS, ResourceRecordService
+from .identity import ResourceIdentityPolicy
 
 
 class KnowledgeResourceIndexService:

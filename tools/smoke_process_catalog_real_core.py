@@ -5,31 +5,31 @@ from __future__ import annotations
 
 import argparse
 import copy
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 import importlib.util
 import json
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import unittest
-import uuid
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
-from pathlib import Path
 from unittest.mock import patch
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.common.yaml_io import _parse_simple_yaml  # noqa: E402
-from processforge_core.documents.reader import YamlDocumentReader  # noqa: E402
-from processforge_core.process_catalog import definition_read  # noqa: E402
-from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService  # noqa: E402
-from processforge_core.process_catalog.definition_read import (  # noqa: E402
+from processforge_core.common.yaml_io import _parse_simple_yaml
+from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
+from processforge_core.process_catalog.definition_read import (
     ProcessDefinitionReadService,
 )
-from processforge_core.process_execution import canonical_fingerprint  # noqa: E402
-from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
+from processforge_core.process_catalog import definition_read, service
+from processforge_core.process_execution import canonical_fingerprint
+from processforge_core.work.context_documents import ContextContractInputs
 
 SCRATCH = None
 BASELINE = None
@@ -414,10 +414,10 @@ print('copied Core default passed without monolith/Host')
             "as_list": original_service._as_list,
             "path_string_is_absolute": ContextContractInputs().path_string_is_absolute,
         }
-        exec((BASELINE / "legacy-constants.py").read_text(), namespace)  # nosec B102
+        exec((BASELINE / "legacy-constants.py").read_text(), namespace)
         functions = json.loads((BASELINE / "legacy-functions.json").read_text())
         for source in functions.values():
-            exec(source, namespace)  # nosec B102
+            exec(source, namespace)
         namespace["resolve_registry_relative_path"] = lambda base, raw, manifest: (
             namespace["path_resolution_to_path"](
                 namespace["resolve_path_with_constants"](

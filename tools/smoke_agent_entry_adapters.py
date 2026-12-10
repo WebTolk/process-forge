@@ -5,27 +5,28 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.agent_entry.adapters import (  # noqa: E402
-    adapter_guide,
-    apply_adapter,
-    plan_adapter,
-)
-from processforge_core.agent_entry.contract import (  # noqa: E402
+from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
     digest,
     encoded,
     load_contract,
 )
-from processforge_core.agent_entry.migration import manifest, pending, rollback_entry  # noqa: E402
-from processforge_core.agent_entry.profiles import adapter_spec, load_profiles  # noqa: E402
+from processforge_core.agent_entry.adapters import (
+    adapter_guide,
+    apply_adapter,
+    plan_adapter,
+)
+from processforge_core.agent_entry.migration import manifest, pending, rollback_entry
+from processforge_core.agent_entry.profiles import adapter_spec, load_profiles
 
 spec = importlib.util.spec_from_file_location(
     "schema_check", ROOT / "tools/validate-process-forge-schemas.py"

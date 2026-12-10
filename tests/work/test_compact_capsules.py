@@ -11,11 +11,10 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping, MutableMapping
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Iterator, cast
+from typing import Any, Iterator
 
 import pytest
 
@@ -31,7 +30,6 @@ from processforge_core.work.compact_model import (
     MAX_BYTES,
     CapsuleIdentity,
     CompactError,
-    JsonValue,
     ObjectRef,
     VerifiedCapsule,
 )
@@ -42,12 +40,10 @@ from processforge_core.work.compact_objects import (
 
 
 def checksum(raw: bytes) -> str:
-    """Return a checksum in the format used by compact capsule references."""
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 def test_schema_parsed_once_and_cache_deeply_immutable(monkeypatch):
-    """Share one decoded schema across loads and protect its nested definitions."""
     import importlib
 
     original = compact_codec.json.loads
@@ -66,15 +62,10 @@ def test_schema_parsed_once_and_cache_deeply_immutable(monkeypatch):
         load(plan())
     assert count == 1
     assert compact_codec._SEMANTIC_SCHEMA is cached
-    assert isinstance(cached, Mapping)
-    definitions = cached["$defs"]
-    assert isinstance(definitions, Mapping)
-    execution_contract = definitions["execution_contract"]
-    assert isinstance(execution_contract, Mapping)
     with pytest.raises(TypeError):
-        cast(MutableMapping[str, JsonValue], cached)["type"] = "null"
+        cached["type"] = "null"
     with pytest.raises(TypeError):
-        cast(MutableMapping[str, JsonValue], execution_contract)["type"] = "null"
+        cached["$defs"]["execution_contract"]["type"] = "null"
     assert isinstance(cached["required"], tuple)
     assert (
         hashlib.sha256(compact_codec._SEMANTIC_SCHEMA_JSON.encode()).hexdigest()
@@ -184,7 +175,7 @@ def document(selected: CapsuleIdentity) -> dict[str, Any]:
         "ownership": {},
         "non_overlap": {},
     }
-    outputs: dict[str, Any] = {"required_outputs": [], "expected_report": {}}
+    outputs = {"required_outputs": [], "expected_report": {}}
     intent = {
         "objective": "shared",
         "scope": copy.deepcopy(scope),
@@ -322,8 +313,7 @@ def rewrite_manifest(prepared: Any, mutate: Any) -> tuple[bytes, dict[str, bytes
 
 @pytest.fixture
 def sandbox() -> Iterator[Path]:
-    """Use a fresh directory within the QA Work's configured scratch root."""
-    configured = os.environ.get("PF_COMPACT_TEST_ROOT", "")
+    configured = os.environ.get("PF_COMPACT_TEST_ROOT")
     if not configured:
         pytest.fail("PF_COMPACT_TEST_ROOT must name the QA Work's authorized scratch")
     root = Path(configured)
@@ -334,7 +324,6 @@ def sandbox() -> Iterator[Path]:
 
 
 def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObjectStore:
-    """Construct a store with callable test authorities and synchronization probes."""
     # Test-only injected backends make no claim of real directory durability.
     return ProjectObjectStore(
         root,
@@ -344,18 +333,13 @@ def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObje
 
 
 def raw_ref(raw: bytes) -> ObjectRef:
-    """Describe arbitrary fixture bytes as a raw compact object."""
     return object_ref(raw, media_type="application/octet-stream", codec="raw.v1")
 
 
 def test_cj1_exact_bytes_and_unicode_order() -> None:
-    """Keep canonical ordering, UTF-8 spelling, and signed integer bounds exact."""
-    data: dict[str, Any] = {
-        "z": [None, True, False, -(2**63), 2**63 - 1],
-        "é": "e\u0301",
-        "a": "é",
-    }
-    raw = canonical_bytes(data)
+    raw = canonical_bytes(
+        {"z": [None, True, False, -(2**63), 2**63 - 1], "é": "e\u0301", "a": "é"}
+    )
     assert (
         raw
         == '{"a":"é","z":[null,true,false,-9223372036854775808,9223372036854775807],"é":"é"}'.encode()
@@ -411,28 +395,18 @@ def test_cj1_depth_and_size_checked_before_json_allocation() -> None:
 
 
 def test_deep_immutable_dtos_detach_mutable_aliases() -> None:
-    """Detach nested mutable JSON inputs when constructing a verified capsule."""
     value = {"x": {"list": [1]}}
     material = [{"nested": ["one"]}]
-    verified = VerifiedCapsule(
-        2,
-        identity(),
-        checksum(b"{}"),
-        cast(Mapping[str, JsonValue], value),
-        cast(tuple[Mapping[str, JsonValue], ...], material),
-    )
+    verified = VerifiedCapsule(2, identity(), checksum(b"{}"), value, material)
     value["x"]["list"].append(2)
     material[0]["nested"].append("two")
-    nested_document = verified.document["x"]
-    assert isinstance(nested_document, Mapping)
-    assert nested_document["list"] == (1,)
+    assert verified.document["x"]["list"] == (1,)
     assert verified.material[0]["nested"] == ("one",)
     with pytest.raises(TypeError):
-        cast(MutableMapping[str, JsonValue], nested_document)["new"] = 1
+        verified.document["x"]["new"] = 1
 
 
 def test_deterministic_roundtrip_shared_bytes_and_distinct_work() -> None:
-    """Share equal object bytes across Work while keeping distinct envelope identities."""
     first, again, other = plan(), plan(), plan(identity("assignment-two"))
     assert first == again
     assert first.envelope_bytes != other.envelope_bytes
@@ -448,14 +422,11 @@ def test_deterministic_roundtrip_shared_bytes_and_distinct_work() -> None:
     assert list(ref.digest for ref, _ in first.objects) == sorted(
         ref.digest for ref, _ in first.objects
     )
-    loaded = load(first).document
-    assert canonical_bytes(loaded) == canonical_bytes(document(identity()))
-    context = loaded["context"]
-    assert isinstance(context, Mapping)
-    escaped_path = context["a/b"]
-    numeric_key = context["numeric"]
-    assert isinstance(escaped_path, Mapping) and escaped_path["~"] == (1, True, None)
-    assert isinstance(numeric_key, Mapping) and numeric_key["0"] == "object key"
+    assert canonical_bytes(load(first).document) == canonical_bytes(
+        document(identity())
+    )
+    assert load(first).document["context"]["a/b"]["~"] == (1, True, None)
+    assert load(first).document["context"]["numeric"]["0"] == "object key"
     with pytest.raises(CompactError, match="identity_mismatch"):
         load(first, selected=identity("assignment-two"))
 
@@ -780,8 +751,6 @@ def test_metadata_material_never_fetches_hidden_body() -> None:
 def test_constructor_has_no_io_or_callback_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Validate required capabilities during construction before touching storage."""
-
     def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("construction performed I/O or invoked a capability")
 
@@ -790,14 +759,10 @@ def test_constructor_has_no_io_or_callback_calls(
     monkeypatch.setattr(Path, "mkdir", forbidden)
     monkeypatch.setattr(os, "open", forbidden)
     ProjectObjectStore(root, authorize=forbidden, sync_directory=forbidden)
-    for missing in ("authorize", "sync_directory"):
-        capabilities: dict[str, Any] = {
-            "authorize": forbidden,
-            "sync_directory": forbidden,
-            missing: None,
-        }
-        with pytest.raises(CompactError, match="capability_unavailable"):
-            ProjectObjectStore(root, **capabilities)
+    with pytest.raises(CompactError, match="capability_unavailable"):
+        ProjectObjectStore(root, authorize=None, sync_directory=forbidden)
+    with pytest.raises(CompactError, match="capability_unavailable"):
+        ProjectObjectStore(root, authorize=forbidden, sync_directory=None)
 
 
 def test_exact_authorization_denial_precedes_disclosure(
@@ -833,10 +798,9 @@ def test_exact_authorization_denial_precedes_disclosure(
 
 
 def test_streaming_publication_reuse_and_read_budget(sandbox: Path) -> None:
-    """Reuse a published object and enforce the reader's byte limit."""
     raw = b"portable\x00binary" * 20000
     ref = raw_ref(raw)
-    syncs: list[Path] = []
+    syncs = []
     objects = store(sandbox, sync=syncs.append)
     objects.publish(
         ref, (raw[index : index + 4096] for index in range(0, len(raw), 4096))

@@ -130,8 +130,7 @@ class WorkplaceFileBuilder:
                 "shell_is_fallback": bool(
                     policies_answers.get("shell_is_fallback", True)
                 ),
-                # Boolean preference for references to credentials.
-                "prefer_secret_refs": True,  # nosec B105
+                "prefer_secret_refs": True,
                 "public_exports_must_sanitize_secrets": True,
                 "require_public_cleanliness_check": True,
             },
@@ -220,7 +219,7 @@ class WorkplaceFileBuilder:
             self.profile_packs.official_pack_registry_entries_for_profile(profile)
         )
 
-        agents = """# ProcessForge Workplace Layer
+        agents = f"""# ProcessForge Workplace Layer
 
 This directory is a ProcessForge workplace layer.
 

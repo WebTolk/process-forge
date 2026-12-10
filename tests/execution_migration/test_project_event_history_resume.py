@@ -20,7 +20,6 @@ from unittest.mock import patch
 
 from processforge_core.configuration import ConfigurationProvider, PFConfig
 from processforge_core.maintenance import project_event_coordinator as online
-from processforge_core.maintenance import project_event_coordinator_v3 as versioned
 from processforge_core.maintenance import storage_migration as v1
 from processforge_core.maintenance.contracts import JsonObject, StoreTarget
 from processforge_core.maintenance.execution_migration import _hash
@@ -178,11 +177,8 @@ class CoordinatorTest(unittest.TestCase):
         *,
         configuration: ConfigurationProvider | None = None,
         deadline: float | None = None,
-        version: Literal[2, 3] = 2,
     ) -> JsonObject:
-        """Run the selected online coordinator against the same journal."""
-        coordinator = online if version == 2 else versioned
-        return coordinator.run_online_project_event_migration(
+        return online.run_online_project_event_migration(
             project_root=self.project,
             workplace_root=self.workplace,
             device_config_path=self.device,
@@ -279,38 +275,6 @@ class CoordinatorTest(unittest.TestCase):
         )
         self.assertEqual(result["selected_target"]["owner_id"], owner)
 
-    def test_versioned_admission_creates_a_v3_plan(self) -> None:
-        """Apply a new migration with the current descriptor and publication guard."""
-        with patch.object(
-            online, "_publication_guards", side_effect=AssertionError("released guard")
-        ):
-            result = self.operation("apply", version=3)
-        data = self.selector.read_bytes()
-        plan = json.loads(data)
-        self.assertEqual(plan["migration_id"], versioned.MIGRATION_ID)
-        self.assertEqual(
-            plan["descriptor_checksum"], _hash(versioned.online_descriptor(SOURCE))
-        )
-        self.ready(result, plan, data)
-        self.assertEqual(self.events(), [_ORIGINAL])
-
-    def test_versioned_admission_resumes_a_v2_plan(self) -> None:
-        """Complete a pending v2 record with its original bytes and store identity."""
-        with patch.object(
-            online._Coordinator, "apply_identity", side_effect=Interrupted
-        ):
-            with self.assertRaises(Interrupted):
-                self.operation("apply")
-        data = self.selector.read_bytes()
-        plan = json.loads(data)
-        self.assertEqual(plan["migration_id"], online.MIGRATION_ID)
-        self.assertEqual(self.slot()["state"], "pending")
-        with patch.object(
-            versioned, "_new_plan", side_effect=AssertionError("new plan")
-        ):
-            self.ready(self.operation(version=3), plan, data)
-        self.assertEqual(self.events(), [_ORIGINAL])
-
     def test_released_full_target_pending_resumes_online(self) -> None:
         plan = self.produce_v1("released", "pending")
         original = self.selector.read_bytes()
@@ -332,7 +296,6 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.backup_bytes(plan), backup)
         self.assertEqual(self.checkpoint(plan)["backup_manifest_checksum"], before)
         self.assertEqual(self.events(), [_ORIGINAL])
-        self.ready(self.operation(version=3), plan, data)
 
     def test_persisted_digest_alone_cannot_supply_historical_authority(self) -> None:
         plan = self.produce_v1("released", "pending")
@@ -631,16 +594,12 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(
-            path: Path, *, deadline: float, stale_after_seconds: float
-        ) -> Iterator[None]:
+        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
             if path == binding_gate:
                 self.assertFalse(ExecutionAdmission.held(self.project, None))
                 self.assertFalse(ExecutionAdmission.held(None, self.workplace))
                 contested.set()
-            with real_wait(
-                path, deadline=deadline, stale_after_seconds=stale_after_seconds
-            ):
+            with real_wait(path, **kwargs):
                 yield
 
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -685,17 +644,13 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(
-            path: Path, *, deadline: float, stale_after_seconds: float
-        ) -> Iterator[None]:
+        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
             if attempt.is_set() and not waited.is_set():
                 self.assertEqual(path, target)
                 self.assertFalse(ExecutionAdmission.held(self.project, None))
                 self.assertFalse(ExecutionAdmission.held(None, self.workplace))
                 waited.set()
-            with real_wait(
-                path, deadline=deadline, stale_after_seconds=stale_after_seconds
-            ):
+            with real_wait(path, **kwargs):
                 yield
 
         with ThreadPoolExecutor(max_workers=2) as pool:

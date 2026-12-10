@@ -6,30 +6,30 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
-import uuid
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Callable, Protocol
+import unittest
+import uuid
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.common import request_scope  # noqa: E402
-from processforge_core.ports import ProjectSnapshotReadPort  # noqa: E402
-from processforge_core.project.snapshot import load_snapshot  # noqa: E402
-from processforge_core.resources import access  # noqa: E402
-from processforge_core.resources.snapshot import selected_resource  # noqa: E402
-from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
+from processforge_core.resources import access
+from processforge_core.resources.snapshot import selected_resource
+from processforge_core.common import request_scope
+from processforge_core.ports import ProjectSnapshotReadPort
+from processforge_core.project.snapshot import load_snapshot
+from processforge_core.work.context_documents import ContextContractInputs
 
 BASELINE = None
 SCRATCH = None
@@ -136,7 +136,7 @@ def original(directory):
             )
             if names & wanted:
                 nodes.append(node)
-        exec(  # nosec B102
+        exec(
             compile(
                 ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                 name,

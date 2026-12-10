@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
+import contextlib
 import os
 import subprocess
 import sys
@@ -15,13 +15,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 # Direct Runtime imports need the local Core before the CLI bootstrap runs.
 sys.path.insert(1, str(ROOT / "src"))
 
-import processforge as core  # noqa: E402
 from pf_runtime import service  # noqa: E402
+import processforge as core  # noqa: E402
 
 
 def child_process() -> subprocess.Popen[str]:
@@ -290,7 +291,7 @@ def publication_checks(root: Path) -> list[dict]:
 
     # Host JSON and text use this owner; the standalone integration installer
     # retains its backup and cleans only its unique failed staging file.
-    from pf_runtime import codex_integration, host
+    from pf_runtime import host, codex_integration
 
     for name, publish in (
         ("host-json", lambda p: host.write_json(p, payload)),
@@ -316,8 +317,7 @@ def publication_checks(root: Path) -> list[dict]:
         now_utc=lambda: "fixed", process_pid_running=lambda pid: pid == os.getpid()
     )
     runtime.instance_id = "failed-publication-owner"
-    # Synthetic token on the isolated Runtime instance.
-    runtime.token = "scratch-token"  # nosec B105
+    runtime.token = "scratch-token"
     runtime.state_lock = threading.RLock()
     failure = windows_error(5)
     with (

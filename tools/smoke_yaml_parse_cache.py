@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import os
+from pathlib import Path
 import sys
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,12 +16,11 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
-import processforge as core  # noqa: E402
-import yaml  # noqa: E402
-
-from processforge_core.common import request_scope as scope  # noqa: E402
-from processforge_core.documents.parse_cache import YamlParseCache  # noqa: E402
-from processforge_core.documents.reader import YamlDocumentReader  # noqa: E402
+import yaml
+import processforge as core
+from processforge_core.common import request_scope as scope
+from processforge_core.documents.parse_cache import YamlParseCache
+from processforge_core.documents.reader import YamlDocumentReader
 
 
 class YamlCacheTests(unittest.TestCase):
@@ -95,7 +94,7 @@ class YamlCacheTests(unittest.TestCase):
     def test_safe_scalar_collection_and_timestamp_types_match_native(self):
         text = "date: 2026-10-17\ntime: 2026-10-17T07:00:00Z\nbytes: !!binary aGVsbG8=\nset: !!set {one: null, two: null}\nordered: !!omap [{a: 1}, {b: 2}]\n"
         loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        expected = yaml.load(text, Loader=loader)  # nosec B506
+        expected = yaml.load(text, Loader=loader)
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope._PARSE_CACHE.info()["parses"], 1)
@@ -105,7 +104,7 @@ class YamlCacheTests(unittest.TestCase):
             scope._PARSE_CACHE.clear()
             loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
             try:
-                yaml.load(text, Loader=loader)  # nosec B506
+                yaml.load(text, Loader=loader)
             except Exception as expected:
                 for _ in range(2):
                     with self.assertRaises(type(expected)) as caught:

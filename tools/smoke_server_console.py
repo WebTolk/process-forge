@@ -8,15 +8,15 @@ The server-operator smoke invokes this suite as part of the existing smoke gate.
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import io
 import os
+from pathlib import Path
 import stat
 import subprocess
 import sys
-import unittest
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
-from pathlib import Path
 from types import SimpleNamespace
+import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))

@@ -214,7 +214,7 @@ def build_storage_migration_host(
         validate_storage_context,
     )
     from .project.metadata import ProjectMetadataReader
-    from .runtime.execution_admission_v2 import ExecutionAdmission, registry_file_lock
+    from .runtime.execution_admission import ExecutionAdmission, registry_file_lock
 
     def resolve_context() -> StorageMigrationContext:
         # These are the already selected roots, never an installation/device scan.

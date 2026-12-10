@@ -16,6 +16,7 @@ from pathlib import Path
 
 from processforge_subprocess import diagnostic_text, run_command
 
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
@@ -441,7 +442,7 @@ def main() -> int:
         else:
             raise AssertionError("Runtime did not publish an endpoint")
         try:
-            urllib.request.urlopen(  # nosec B310
+            urllib.request.urlopen(
                 urllib.request.Request(
                     str(state["endpoint"]).rstrip("/") + "/shutdown",
                     data=b"{}",

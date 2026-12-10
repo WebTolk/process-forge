@@ -23,10 +23,7 @@ from .storage import (
 
 
 class WorkplaceRepository(SQLiteAccountingRepository):
-    """Keep workplace accounting records in the shared registry database."""
-
-    def __init__(self, owner: History, origin_id: str, *, writable: bool) -> None:
-        """Bind an origin to the existing registry and its permitted access."""
+    def __init__(self, owner: History, origin_id: str, *, writable: bool):
         self.owner = owner
         self.origin_id = origin_id
         self.writable = writable
@@ -59,7 +56,6 @@ class WorkplaceRepository(SQLiteAccountingRepository):
 
     @contextmanager
     def snapshot(self) -> Iterator[sqlite3.Connection]:
-        """Read accounting records from a verified workplace snapshot."""
         with self._database() as con:
             self._verify(con)
             yield con
@@ -82,9 +78,9 @@ class WorkplaceRepository(SQLiteAccountingRepository):
                 for ddl in _SCHEMA:
                     dst.execute(ddl)
                 for table in _COLUMNS:
-                    rows = source.execute(f'SELECT * FROM "{table}"')  # nosec B608
+                    rows = source.execute(f'SELECT * FROM "{table}"')
                     params = ",".join("?" for _ in rows.description)
-                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)  # nosec B608
+                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)
         except BaseException:
             destination.unlink(missing_ok=True)
             raise

@@ -1747,7 +1747,7 @@ finally:
 
 def _portable_candidate() -> Any:
     root = Path(__file__).resolve().parents[2]
-    source = Path(os.environ.get("W332_SOURCE", root))
+    source = Path(os.environ["W332_SOURCE"])
     assert Path(p.__file__).resolve() == root / p.LEAF
     return build(
         {

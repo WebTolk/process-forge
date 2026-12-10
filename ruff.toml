@@ -1,6 +1,2 @@
 extend = "tools/python-qa/config/ruff.toml"
 target-version = "py311"
-
-[lint.per-file-ignores]
-# The CLI activates the trusted code image and configures paths before importing Core.
-"tools/processforge.py" = ["E402"]

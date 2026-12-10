@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes as w
 import hashlib
 import os
-from ctypes import wintypes as w
 from pathlib import Path
 
 from .file_security import FileReplacementError
+
 
 OWNER_GROUP_DACL = 0x0007
 SE_DACL_AUTO_INHERIT_REQ = 0x0100

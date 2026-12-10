@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ..work.context_documents import PATH_CONSTANT_PATTERN, ContextContractInputs
+from ..work.context_documents import ContextContractInputs, PATH_CONSTANT_PATTERN
 
 DEFAULT_PATH_CONSTANTS = {
     "PF_WORKPLACE": ".",

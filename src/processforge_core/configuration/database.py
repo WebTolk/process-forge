@@ -26,7 +26,6 @@ class DatabaseProfile:
     timeout_ms: int = 100
 
     def __post_init__(self) -> None:
-        """Check scope, SQLite selection, path and timeout for a database profile."""
         if (
             self.scope not in ("project", "workplace")
             or self.driver != "sqlite"
@@ -49,7 +48,6 @@ class DatabaseProfile:
             raise _invalid()
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the profile to its supported configuration fields."""
         return {
             "scope": self.scope,
             "driver": self.driver,
@@ -67,7 +65,6 @@ class DatabaseConfig:
     driver: Literal["sqlite"] | None = None
 
     def __post_init__(self) -> None:
-        """Validate and freeze profiles, default references and the optional driver."""
         if self.driver is not None and (
             type(self.driver) is not str or self.driver != "sqlite"
         ):
@@ -96,7 +93,6 @@ class DatabaseConfig:
 
     @classmethod
     def from_dict(cls, value: Any, *, project: bool = False) -> DatabaseConfig:
-        """Build a database configuration from declared profiles and defaults."""
         if not isinstance(value, dict) or set(value) - {
             "profiles",
             "defaults",
@@ -122,7 +118,6 @@ class DatabaseConfig:
         return result
 
     def require_project(self) -> None:
-        """Reject workplace profiles and defaults from a project declaration."""
         if (
             any(profile.scope != "project" for profile in self.profiles.values())
             or "workplace_main" in self.defaults
@@ -130,7 +125,6 @@ class DatabaseConfig:
             raise _invalid()
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize the profiles, defaults and any explicit driver selection."""
         value: dict[str, Any] = {
             "profiles": {
                 key: profile.to_dict() for key, profile in self.profiles.items()
@@ -142,7 +136,6 @@ class DatabaseConfig:
         return value
 
     def for_project(self, overrides: DatabaseConfig | None) -> DatabaseConfig:
-        """Merge project profiles without replacing an existing profile ID."""
         if overrides is None:
             return self
         overrides.require_project()

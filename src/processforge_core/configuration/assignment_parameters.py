@@ -12,10 +12,7 @@ from .parameter_sources import ParameterSourceService
 
 
 class AssignmentParameterResolver:
-    """Resolve effective parameters for a Work assignment and its active stage."""
-
     def __init__(self, distribution_root: Path) -> None:
-        """Bind the distribution that supplies process definitions."""
         self.distribution_root = distribution_root
         self._parameter_source_service = ParameterSourceService()
 
@@ -25,7 +22,6 @@ class AssignmentParameterResolver:
         snapshot: dict[str, Any],
         assignment_metadata: dict[str, Any],
     ) -> dict[str, Any]:
-        """Apply assignment and stage parameters over the captured project snapshot."""
         base = (
             snapshot.get("resolved_parameters")
             if isinstance(snapshot.get("resolved_parameters"), dict)

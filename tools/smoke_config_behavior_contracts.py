@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
-)
-from processforge_subprocess import (
     run_command as run_processforge_command,
 )
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -85,11 +85,17 @@ def bootstrap(root: Path) -> tuple[Path, Path]:
 
 def overlap_status(project: Path, task_id: str) -> str:
     assignment = load_yaml(project / ".pf" / "assignments" / f"{task_id}.yaml")
-    non_overlap = assignment.get("non_overlap")
-    if not isinstance(non_overlap, dict):
-        return ""
-    check = non_overlap.get("overlap_check")
-    return str(check.get("status") or "") if isinstance(check, dict) else ""
+    non_overlap = (
+        assignment.get("non_overlap")
+        if isinstance(assignment.get("non_overlap"), dict)
+        else {}
+    )
+    check = (
+        non_overlap.get("overlap_check")
+        if isinstance(non_overlap.get("overlap_check"), dict)
+        else {}
+    )
+    return str(check.get("status") or "")
 
 
 def assert_true(condition: bool, message: str) -> None:

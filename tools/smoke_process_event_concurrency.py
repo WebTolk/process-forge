@@ -5,20 +5,19 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+from pathlib import Path
 import sys
 import tempfile
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import processforge as core  # noqa: E402
-
-from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher  # noqa: E402
-from processforge_core.agents.process_events import ProcessEventRecorder  # noqa: E402
-from processforge_core.process_event_journal import ProcessEventJournal  # noqa: E402
-from processforge_core.sqlite_storage import JournalError  # noqa: E402
+import processforge as core
+from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.sqlite_storage import JournalError
 
 
 def worker(project, index, barrier):

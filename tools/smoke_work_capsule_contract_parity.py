@@ -4,10 +4,10 @@ import argparse
 import copy
 import hashlib
 import json
+from pathlib import Path
 import shutil
 import sys
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 import yaml
@@ -16,17 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "src"))
 
-import process_execution_smoke_support as support  # noqa: E402
-import processforge as core  # noqa: E402
-
-from processforge_core.agents.process_events import ProcessEventRecorder  # noqa: E402
-from processforge_core.composition import bind_process_events, bind_work_summaries  # noqa: E402
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer  # noqa: E402
-from processforge_core.process_execution import (  # noqa: E402
+import processforge as core
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.composition import bind_process_events, bind_work_summaries
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+import process_execution_smoke_support as support
+from processforge_core.process_execution import (
     ProcessExecutionService,
     canonical_fingerprint,
 )
-from processforge_core.work.context import (  # noqa: E402
+from processforge_core.work.context import (
     SOURCE_LIMITS,
     ContextContractError,
     _capture_sources,

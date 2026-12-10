@@ -9,6 +9,7 @@ import json
 
 from specialization_smoke_helpers import ROOT, specialization_doc
 
+
 SCHEMA = json.loads(
     (ROOT / "schemas" / "specialization.schema.json").read_text(encoding="utf-8")
 )

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import sys
 import tempfile
 from pathlib import Path
 
+import sys
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder  # noqa: E402
+from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
 
 
 def labels(root: Path) -> set[str]:

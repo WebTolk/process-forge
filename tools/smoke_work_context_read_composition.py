@@ -5,43 +5,42 @@ from __future__ import annotations
 
 import argparse
 import copy
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields
+from datetime import datetime, timedelta, timezone
 import hashlib
 import itertools
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import SimpleNamespace
+import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-import yaml  # noqa: E402
-
-from processforge_core import diagnostics as d  # noqa: E402
-from processforge_core import process_execution as execution  # noqa: E402
-from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
-from processforge_core.common.request_scope import request_scope  # noqa: E402
-from processforge_core.composition import (  # noqa: E402
+import yaml
+from processforge_core import diagnostics as d
+from processforge_core import process_execution as execution
+from processforge_core.bootstrap import RuntimeBootstrap
+from processforge_core.composition import (
     build_process_execution_service,
     build_work_context_read_service,
 )
-from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
-from processforge_core.work.context import (  # noqa: E402
-    SOURCE_LIMITS,
+from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.common.request_scope import request_scope
+from processforge_core.work.context import (
     ContextContractError,
+    SOURCE_LIMITS,
     assignment_intent,
     fingerprint,
 )
-from processforge_core.work.context_documents import ContextContractInputs  # noqa: E402
-from processforge_core.work.context_read import WorkContextReadService  # noqa: E402
+from processforge_core.work.context_read import WorkContextReadService
+from processforge_core.work.context_documents import ContextContractInputs
 
 BASELINE = None
 SCRATCH = None
@@ -254,7 +253,7 @@ class InjectedContextTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original state proof")
         namespace = dict(vars(execution))
-        exec(  # nosec B102
+        exec(
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -431,14 +430,14 @@ class CapsuleTests(unittest.TestCase):
                 self.assertEqual(
                     self.validate()["reason"], "execution_contract_invalid"
                 )
-        for unexpected in (KeyError("not caught"), RuntimeError("not caught")):
+        for failure in (KeyError("not caught"), RuntimeError("not caught")):
             with patch(
                 "processforge_core.work.context.validate_execution_contract",
-                side_effect=unexpected,
+                side_effect=failure,
             ):
-                with self.assertRaises(type(unexpected)) as caught:
+                with self.assertRaises(type(failure)) as caught:
                     self.validate()
-            self.assertIs(caught.exception, unexpected)
+            self.assertIs(caught.exception, failure)
 
     def test_live_changes_same_metadata_creation_deletion_and_result_isolation(self):
         self.assertEqual(self.validate()["status"], "legacy")
@@ -503,7 +502,7 @@ class CapsuleTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original validation proof")
         namespace = dict(vars(execution))
-        exec(  # nosec B102
+        exec(
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

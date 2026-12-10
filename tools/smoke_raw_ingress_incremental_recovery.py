@@ -3,14 +3,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 import sys
 import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel  # noqa: E402
+from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
+from processforge_core.sqlite_storage import transaction
 
 
 def main():

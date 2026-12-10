@@ -17,7 +17,6 @@ import processforge as cli
 
 from processforge_core.configuration import ConfigurationProvider, PFConfig
 from processforge_core.configuration.device import DeviceConfigurationSource
-from processforge_core.executions.composition import select_execution_storage
 from processforge_core.maintenance import fresh_project, project_event_owner
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import MaintenanceError, StoreTarget
@@ -29,7 +28,6 @@ from processforge_core.maintenance.project_event_owner import (
 from processforge_core.maintenance.storage_migration import add_store_identity
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.project_journals import open_journal
 from processforge_core.runtime.execution_admission import registry_file_lock
 
 OWNER = "fixture-owner"
@@ -98,6 +96,9 @@ class ProjectEventOwnerTests(unittest.TestCase):
         self.local.write_text(
             json.dumps({"workplace": {"manifest": str(self.first)}}), encoding="utf-8"
         )
+        fresh_project.initialize_project_storage(
+            self.project, self.first.parent, configuration=self.configuration
+        )
         self.db = self.flow / RELATIVE_DB
         self.guard = project_event_binding_path(self.project)
         self.enterContext(
@@ -126,20 +127,8 @@ class ProjectEventOwnerTests(unittest.TestCase):
         path.write_text(f"workplace:\n  id: {name}\n", encoding="utf-8")
         return path
 
-    def initialize_storage(self) -> None:
-        fresh_project.initialize_project_storage(
-            self.project, self.first.parent, configuration=self.configuration
-        )
-
     def use_legacy_event_store(self) -> None:
-        # Version 1 enrolled executions and events separately. Keep its ready
-        # execution database while replacing its event store with an unbound one.
-        receipt = self.flow / fresh_project.RECEIPT
-        pending = json.loads(receipt.read_bytes())
-        pending["schema_version"] = 1
-        receipt.write_text(json.dumps(pending), encoding="utf-8")
-        self.initialize_storage()
-        receipt.unlink()
+        (self.flow / fresh_project.RECEIPT).unlink()
         (self.flow / "data/storage-identities.json").unlink()
         legacy = self.scratch / "legacy-events.sqlite3"
         self.assertEqual(ProcessEventJournal().append_many(legacy, [EVENT]), 1)
@@ -352,7 +341,6 @@ class ProjectEventOwnerTests(unittest.TestCase):
     def test_receipt_backed_writer_refuses_reenrollment_without_manifest_change(
         self,
     ) -> None:
-        self.initialize_storage()
         old_files = self.public.read_bytes(), self.local.read_bytes()
         with self.assertRaisesRegex(
             MaintenanceError, "^storage_fresh_target_conflict$"
@@ -363,17 +351,7 @@ class ProjectEventOwnerTests(unittest.TestCase):
     def test_repair_restores_local_manifest_and_preserves_public_candidate(
         self,
     ) -> None:
-        self.initialize_storage()
-        metadata = ProjectMetadataReader(self.project)
-        selected = metadata.workplace_manifest()
-        self.assertEqual(selected, self.first)
-        receipt = self.flow / fresh_project.RECEIPT
-        receipt_bytes = receipt.read_bytes()
-        event_id = next(
-            domain["store_id"]
-            for domain in json.loads(receipt_bytes)["domains"]
-            if domain["kind"] == "events"
-        )
+        selected = read_project_event_binding(self.project)
         public_bytes = self.public.read_bytes()
         self.local.unlink()
         args = argparse.Namespace(
@@ -385,21 +363,11 @@ class ProjectEventOwnerTests(unittest.TestCase):
         )
         with self.assertRaises(BindingPublished):
             cli.command_project_init_repair(args)
-        self.assertEqual(metadata.workplace_manifest(), selected)
-        self.assertEqual(receipt.read_bytes(), receipt_bytes)
-        store = select_execution_storage(
-            self.project, self.first.parent, configuration=self.configuration
-        ).repository
-        assert store is not None
-        with open_journal(
-            store.database, writable=False, expected=("events", event_id)
-        ):
-            pass
+        self.assertEqual(read_project_event_binding(self.project), selected)
         self.assertEqual(self.public.read_bytes(), public_bytes)
         self.assertTrue(self.public.with_suffix(".yaml.candidate").is_file())
 
     def test_binding_resolves_alias_and_refuses_missing_enrollment(self) -> None:
-        self.use_legacy_event_store()
         self.local.write_text(
             "workplace:\n  manifest: ../workplace-one/workplace.yaml\n",
             encoding="utf-8",

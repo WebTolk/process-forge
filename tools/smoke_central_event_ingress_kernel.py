@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import json
 import multiprocessing
+import shutil
 import socket
-import sys
 import tempfile
 import time
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from pf_runtime.raw_ingress_kernel import (
     contained_path,
     recover_stale_lock,
 )
+
 
 FIXED_TIME = datetime(2026, 8, 15, 12, tzinfo=timezone.utc)
 

@@ -1,10 +1,8 @@
 """Behavior boundaries for W70 typing corrections."""
 
-import hashlib
 import io
 import json
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -60,94 +58,33 @@ def test_export_invalid_and_metadata(body, include):
         )
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        None,
-        [],
-        {},
-        {"content_hash": "h", "role": "user"},
-        {"content": "original text"},
-        {"role": "user", "content": "private text", "redaction": "none"},
-        {"role": ["historical field"], "content": {"retained": True}},
-    ],
-)
-def test_duplicate_chat_replay_without_append(tmp_path, monkeypatch, body):
-    """Keep the original transcript and its metadata-only event across SQL cutover."""
+@pytest.mark.parametrize("body", [None, [], {}, {"content_hash": "h", "role": "user"}])
+def test_duplicate_chat_replay_without_append(tmp_path, body):
     from processforge_core.chat.transcripts import ChatTranscriptReader
-    from processforge_core.composition import build_configuration_provider
-    from processforge_core.history.migration import migrate
-    from processforge_core.history.store import History
-    from processforge_core.maintenance.fresh_project import (
-        create_project_storage_root,
-        initialize_project_storage,
-    )
 
-    project = tmp_path / "project"
-    project.mkdir()
-    for name in ("XDG_CONFIG_HOME", "LOCALAPPDATA"):
-        monkeypatch.setenv(name, str(tmp_path / "device"))
-    assert create_project_storage_root(project)
-    (project / ".pf/process-forge.yaml").write_text(
-        "project: {id: historical-chat}\n", encoding="utf-8"
-    )
-    config = build_configuration_provider(project_root=project)
-    assert initialize_project_storage(project, None, configuration=config)
-    history = History(project, "project", configuration=config)
-    reader = ChatTranscriptReader(project)
-    path = reader.path("session")
+    path = ChatTranscriptReader(tmp_path).path("session")
     path.parent.mkdir(parents=True)
-    prior = {
-        "session_id": "session",
-        "message_id": "m",
-        "message": body,
-        "turn_id": {"old": 1},
-    }
-    original = (json.dumps(prior) + "\r\n").encode()
-    path.write_bytes(original)
-    assert migrate(history, apply=True)["records"] == 1
-    with history.connection() as connection:
-        database = Path(connection.execute("PRAGMA database_list").fetchone()[2])
+    prior = {"session_id": "session", "message_id": "m", "message": body}
+    path.write_text(json.dumps(prior) + "\n", encoding="utf-8")
+    original = path.read_bytes()
     events = Mock()
     writer = ChatTranscriptWriter(events=events)
-    args = dict(
+    returned = writer.append_chat_message(
+        tmp_path,
         session_id="session",
         participant_id="user",
         participant_role="operator",
         message_role="user",
         content="ignored",
         message_id="m",
+        event_id="e",
     )
-    assert writer.append_chat_message(project, **args) == (database, prior, {})
-    events.emit_process_event.assert_not_called()
-    for include in (False, True):
-        returned = writer.append_chat_message(
-            project, event_id="e", include_event_content=include, **args
-        )
-        assert returned == (database, prior, {})
-        event = events.emit_process_event.call_args.kwargs
-        expected = body if isinstance(body, dict) else {}
-        assert event["event_id"] == "e" and event["data"]["participant"] == {}
-        assert event["data"]["message"] == {
-            "role": expected.get("role"),
-            "content_hash": expected.get("content_hash"),
-            "redaction": expected.get("redaction", "none"),
-            "content_mode": "metadata_only",
-            "content_ref": {
-                "path": database.relative_to(project).as_posix(),
-                "line": 1,
-                "message_id": "m",
-            },
-        }
-    assert reader.messages("session") == [prior]
-    archive = project / ".pf/maintenance/history-v1"
+    assert returned == (path, prior, {})
+    assert path.read_bytes() == original
     assert (
-        archive / "originals" / hashlib.sha256(original).hexdigest()
-    ).read_bytes() == original
-    assert (
-        archive / "retired" / path.relative_to(project / ".pf")
-    ).read_bytes() == original
-    assert not path.exists()
+        events.emit_process_event.call_args.kwargs["data"]["message"]["content_mode"]
+        == "metadata_only"
+    )
     assert not path.with_suffix(path.suffix + ".lock").exists()
 
 

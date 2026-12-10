@@ -7,7 +7,6 @@ from typing import Any
 
 
 def format_scalar(value: Any) -> str:
-    """Render a standalone YAML scalar, quoting special text as needed."""
     if value is True:
         return "true"
     if value is False:
@@ -46,7 +45,6 @@ def format_scalar(value: Any) -> str:
 
 
 def dump_yaml(data: Any, indent: int = 0) -> str:
-    """Render nested mappings and sequences starting at the requested indentation."""
     lines: list[str] = []
     prefix = " " * indent
     if isinstance(data, dict):

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Guard Garage-first agent instructions against manual infrastructure work."""
 
-import re
 from pathlib import Path
+import re
+
 
 ROOT = Path(__file__).resolve().parents[1]
 

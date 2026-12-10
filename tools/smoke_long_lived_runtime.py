@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import http.client
+from io import StringIO
 import json
 import os
-import shutil
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,25 +18,22 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from io import StringIO
 from pathlib import Path
 from threading import Barrier
 from typing import Any
 
-# Capture before raw_ingress_kernel imports Core.
-import processforge  # noqa: E402, F401
-import smoke_worker_run_shell as worker
-from pf_runtime import host
-from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
-)
-from processforge_subprocess import (
     run_command as run_processforge_command,
 )
+
+# Capture before raw_ingress_kernel imports Core.
+import processforge  # noqa: E402, F401
+from pf_runtime import host
+from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
+import smoke_worker_run_shell as worker
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -90,7 +90,7 @@ def http_json(
     if bearer:
         request.add_header("Authorization", f"Bearer {bearer}")
     try:
-        with urllib.request.urlopen(request, timeout=5.0) as response:  # nosec B310
+        with urllib.request.urlopen(request, timeout=5.0) as response:
             text = response.read().decode("utf-8")
             return response.status, json.loads(text) if text.strip() else {}
     except urllib.error.HTTPError as exc:
@@ -347,10 +347,7 @@ def declared_oversized_request(
     while the server is already returning the rejection.
     """
     parsed = urllib.parse.urlsplit(endpoint)
-    hostname = parsed.hostname
-    if not hostname:
-        raise AssertionError("Runtime endpoint has no hostname")
-    connection = http.client.HTTPConnection(hostname, parsed.port, timeout=5.0)
+    connection = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5.0)
     try:
         connection.putrequest("POST", "/event")
         connection.putheader("Authorization", f"Bearer {bearer}")
@@ -365,14 +362,7 @@ def declared_oversized_request(
 
 
 def kill_pid(pid: int) -> None:
-    """Crash the fixture process and wait for its exit."""
-    from processforge_core.runtime.observation_inputs import (
-        WorkerObservationInputService,
-    )
-
-    observation = None
-    if sys.platform == "win32":
-        observation = WorkerObservationInputService()
+    if os.name == "nt":
         subprocess.run(
             ["taskkill", "/PID", str(pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,
@@ -383,8 +373,15 @@ def kill_pid(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if observation is not None:
-            if not observation.process_pid_running(pid):
+        if os.name == "nt":
+            probe = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                check=False,
+            )
+            if str(pid) not in probe.stdout:
                 return
         else:
             try:
@@ -486,34 +483,56 @@ def assert_runtime_ready(workplace: Path) -> dict[str, object]:
 
 
 def pid_liveness_checks() -> None:
-    """Check that the process probes preserve uncertain owner states."""
+    from types import SimpleNamespace
     from unittest.mock import patch
+    import processforge as core
 
-    from processforge_core.executions.model import ExecutionError
-    from processforge_core.runtime import observation_inputs
-
-    observer = observation_inputs.WorkerObservationInputService()
-    cases = (
-        (object(), None, True),
-        (None, None, False),
-        (None, ExecutionError("execution_activity_unknown"), True),
-        (None, PermissionError(), True),
-        (None, AttributeError(), True),
-        (None, ValueError(), True),
+    missing = (
+        "ИНФОРМАЦИЯ: Задачи, отвечающие заданным критериям, отсутствуют.\r\n".encode(
+            "cp866"
+        )
     )
-    with patch.object(os, "name", "nt"):
-        for observed, error, expected in cases:
+    cases = [
+        (missing, False, "localized no-task message"),
+        (
+            '"агент,служба.exe","4321","Console","1","7 000 K"\r\n'.encode("cp866"),
+            True,
+            "localized CSV image name",
+        ),
+        (
+            b'"4321.exe","9321","Console","1","4321 K"\r\n',
+            False,
+            "PID text only in image and memory",
+        ),
+        (b'"agent.exe","14321","Console","1","70 K"\r\n', False, "PID substring"),
+        (b'"agent.exe","4321","Console","1","70 K"\r\n', True, "exact ASCII PID"),
+        (b"", False, "empty result"),
+    ]
+    with patch.object(core.os, "name", "nt"):
+        for output, expected, label in cases:
             with patch.object(
-                observation_inputs,
-                "capture_process",
-                return_value=observed,
-                side_effect=error,
+                core.subprocess,
+                "run",
+                return_value=SimpleNamespace(stdout=output, returncode=0),
             ) as probe:
-                if observer.process_pid_running(4321) is not expected:
-                    raise AssertionError(f"Windows process probe mismatch: {error!r}")
-                probe.assert_called_once_with(4321, require_running=True)
+                from processforge_core.runtime.observation_inputs import (
+                    WorkerObservationInputService,
+                )
+
+                if (
+                    WorkerObservationInputService().process_pid_running(4321)
+                    is not expected
+                ):
+                    raise AssertionError(f"PID liveness mismatch: {label}")
+                argv = probe.call_args.args[0]
+                if argv != ["tasklist", "/FI", "PID eq 4321", "/FO", "CSV", "/NH"]:
+                    raise AssertionError(f"PID filter missing: {argv}")
+                if probe.call_args.kwargs.get("text"):
+                    raise AssertionError(
+                        "tasklist must not use the interpreter's locale decoder"
+                    )
     with (
-        patch.object(os, "name", "posix"),
+        patch.object(core.os, "name", "posix"),
         patch.object(sys, "platform", "darwin"),
     ):
         for outcome, expected in (
@@ -521,14 +540,25 @@ def pid_liveness_checks() -> None:
             (ProcessLookupError(), False),
             (PermissionError(), True),
         ):
-            with patch.object(os, "kill", side_effect=outcome):
-                if observer.process_pid_running(4321) is not expected:
+            with patch.object(core.os, "kill", side_effect=outcome):
+                from processforge_core.runtime.observation_inputs import (
+                    WorkerObservationInputService,
+                )
+
+                if (
+                    WorkerObservationInputService().process_pid_running(4321)
+                    is not expected
+                ):
                     raise AssertionError("POSIX process probe behavior changed")
-    print("PASS: native Windows liveness and portable signal probe")
+    print("PASS: localized tasklist PID and portable signal probe")
     if sys.platform.startswith("linux") and hasattr(os, "pidfd_open"):
+        from processforge_core.runtime.observation_inputs import (
+            WorkerObservationInputService,
+        )
+
         with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
             os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
-            if observer.process_pid_running(child.pid):
+            if WorkerObservationInputService().process_pid_running(child.pid):
                 raise AssertionError(
                     "exited Linux child still counted as running before wait"
                 )
@@ -795,8 +825,7 @@ def main() -> int:
             worker_attempted = True
             worker.start_task(worker_task, project_a, driver=driver)
             worker.wait_status(project_a, worker_task, "running")
-            active_workers = assert_runtime_ready(workplace).get("active_workers")
-            if type(active_workers) is not int or active_workers < 1:
+            if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
                 raise AssertionError(
                     "runtime status did not report active worker state"
                 )
@@ -989,9 +1018,7 @@ def main() -> int:
                     f"runtime did not recover after unverifiable owner exited: {recovered}"
                 )
 
-            pid = service_state(workplace).get("pid")
-            if type(pid) is not int or pid <= 0:
-                raise AssertionError("Runtime state has no positive process ID")
+            pid = int(service_state(workplace)["pid"])
             kill_pid(pid)
             runtime_started = False
             restarted = start_runtime(workplace)
@@ -1000,8 +1027,7 @@ def main() -> int:
                 raise AssertionError(
                     f"runtime did not restart after crash: {restarted}"
                 )
-            active_workers = assert_runtime_ready(workplace).get("active_workers")
-            if type(active_workers) is not int or active_workers < 1:
+            if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
                 raise AssertionError(
                     "active worker state was lost across runtime crash/restart"
                 )

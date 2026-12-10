@@ -48,6 +48,7 @@ class ResourceBindingBuilder:
         self, project: Path, workplace: Path | None, selected_ids: list[str]
     ) -> dict[str, Any]:
         """Pin new material only at capsule creation; never migrate a read request."""
+
         result: dict[str, Any] = {
             "schema_version": 1,
             "resources": [],

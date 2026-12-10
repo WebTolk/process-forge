@@ -295,11 +295,7 @@ def assert_forge_recovery(
 
 
 def assert_forge_stage_receipt(
-    client: Any,
-    bridge_support: ModuleType,
-    project: Path,
-    selectors: dict[str, Any],
-    journal: Path,
+    client: Any, bridge_support: ModuleType, project: Path, selectors: dict[str, Any]
 ) -> None:
     flow = project / ".pf"
     outbox_path = "runtime/hooks/contract-stage"
@@ -334,6 +330,7 @@ def assert_forge_stage_receipt(
         )
     )
     assert transitioned["action"] == "stage_transitioned", transitioned
+    journal = flow / "runtime/events/events.sqlite3"
     events = bridge_support.StdioBridgeTest().work_events(journal, selectors["run_id"])
     (event_id,) = [key for kind, key in events if kind == "process.stage.completed"]
     (receipt,) = (flow / outbox_path).glob("*.json")
@@ -462,13 +459,7 @@ def test_work_stdio_contract(
                 assert_forge_recovery(
                     client, distribution, workplace, runtime, selectors
                 )
-                assert_forge_stage_receipt(
-                    client,
-                    bridge_support,
-                    project,
-                    selectors,
-                    distribution.event_database(project, workplace),
-                )
+                assert_forge_stage_receipt(client, bridge_support, project, selectors)
     finally:
         if mode == "forge":
             stop_runtime(distribution, workplace)

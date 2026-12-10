@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import os
 import subprocess
 import sys
@@ -13,9 +14,7 @@ from ..common.ids import safe_id
 from ..common.json_io import json_read
 from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
-from ..executions.model import ExecutionError
 from ..work.paths import WorkPaths
-from .process_identity import capture_process
 
 DETACHED_WORKER_PROCESSES: dict[tuple[str, str, str], subprocess.Popen[bytes]] = {}
 
@@ -112,9 +111,23 @@ class WorkerObservationInputService:
         """Return False only for confirmed absence; uncertainty may still be live."""
         if os.name == "nt":
             try:
-                return capture_process(pid, require_running=True) is not None
-            except (ExecutionError, OSError, AttributeError, ValueError):
+                result = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    shell=False,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
                 return True
+            if result.returncode != 0:
+                return True
+            # tasklist uses a Windows console code page even when Python uses UTF-8.
+            # Only the CSV PID column is relevant; localized names/messages are not.
+            rows = csv.reader(
+                (result.stdout or b"").decode("ascii", errors="replace").splitlines()
+            )
+            return any(len(row) > 1 and row[1].strip() == str(pid) for row in rows)
         if sys.platform.startswith("linux") and pid > 0:
             from processforge_platforms.linux_process_identity import pid_exited
 

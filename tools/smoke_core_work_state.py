@@ -5,19 +5,19 @@ from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import fields
+from datetime import datetime, timedelta, timezone
 import io
 import itertools
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
+import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,14 +26,13 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
-
-from processforge_core import diagnostics as d  # noqa: E402
-from processforge_core import process_execution as execution  # noqa: E402
-from processforge_core.bootstrap import RuntimeBootstrap  # noqa: E402
-from processforge_core.common.yaml_dump import dump_yaml as _canonical_dump_yaml  # noqa: E402
-from processforge_core.composition import build_process_execution_service  # noqa: E402
-from processforge_core.process_execution import ProcessExecutionService  # noqa: E402
-from processforge_core.work.state import WorkStatePolicy  # noqa: E402
+from processforge_core import diagnostics as d
+from processforge_core import process_execution as execution
+from processforge_core.bootstrap import RuntimeBootstrap
+from processforge_core.composition import build_process_execution_service
+from processforge_core.common.yaml_dump import dump_yaml as _canonical_dump_yaml
+from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.work.state import WorkStatePolicy
 
 BASELINE = None
 SCRATCH = None
@@ -219,7 +218,7 @@ class FixtureTests(NormalizedTests):
         if BASELINE is None:
             self.skipTest("pass --baseline for differential characterization")
         namespace = dict(vars(execution))
-        exec(  # nosec B102
+        exec(
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

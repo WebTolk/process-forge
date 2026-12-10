@@ -35,7 +35,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(  # nosec B102
+    exec(
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -846,7 +846,7 @@ class RuntimeProcess:
         """
         from processforge_core.executions.model import ExecutionError
         from processforge_core.project.metadata import ProjectMetadataReader
-        from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
+        from processforge_core.runtime.execution_admission import ExecutionAdmission
         from processforge_core.runtime_service_state import SERVICE_STATE_MAX_BYTES
 
         if (guarded or expected_instance_id is not None) and (

@@ -8,11 +8,17 @@ extracted distribution without repository-private evidence.
 
 from __future__ import annotations
 
+from pathlib import Path
 from copy import deepcopy
 from unittest.mock import patch
 
-import processforge as core
 import yaml
+import processforge as core
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.composition import bind_process_events, bind_work_summaries
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+
+from processforge_core.process_execution import ProcessExecutionService
 from process_execution_smoke_support import (
     PROCESS,
     assignment,
@@ -22,11 +28,6 @@ from process_execution_smoke_support import (
     state,
     transition,
 )
-
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core.process_execution import ProcessExecutionService
 
 
 def require(condition: bool, payload: object) -> None:

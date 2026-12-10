@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from processforge_core.common.clock import now_utc
-from processforge_core.common.json_io import json_write
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.common.json_io import json_write
 from processforge_core.work.context_documents import ContextContractInputs
 from processforge_core.work.paths import WorkPaths
 

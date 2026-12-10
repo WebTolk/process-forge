@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Smoke test for session-bound pf.work.start telemetry linkage."""
 
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
+
 import tempfile
 from pathlib import Path
 
 import yaml
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
 
 def main() -> int:

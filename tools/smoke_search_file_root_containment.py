@@ -7,10 +7,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.resources.local_search import build_index, search  # noqa: E402
+from processforge_core.resources.local_search import build_index, search
 
 
 def _resource(

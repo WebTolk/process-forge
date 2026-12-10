@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import processforge_core.maintenance.release_provenance as release_provenance
 from processforge_core.common.checks import Check, check
 from processforge_core.common.digests import FileDigestReader
 from processforge_core.common.release_identity import (
@@ -18,17 +17,14 @@ from processforge_core.common.release_identity import (
     RELEASE_NAME,
     release_key,
 )
+import processforge_core.maintenance.release_provenance as release_provenance
 
 
 class ReleaseManifestPolicy:
-    """Validate a release sidecar against its archive and provenance."""
-
     def __init__(self, file_digests: FileDigestReader) -> None:
-        """Store the file digest reader for archive verification."""
         self._file_digests = file_digests
 
     def release_manifest_path_error(self, name: str) -> str | None:
-        """Return the error for an unsafe archive path, or None for a valid path."""
         if not name or "\x00" in name or any(ord(char) < 32 for char in name):
             return "empty, NUL, or control-character archive path"
         normalized = name.replace("\\", "/")
@@ -53,7 +49,6 @@ class ReleaseManifestPolicy:
         archive_path: Path,
         infos: list[zipfile.ZipInfo],
     ) -> list[Check]:
-        """Check manifest fields, archive paths and payload hashes."""
         checks: list[Check] = []
         actual_size = archive_path.stat().st_size
         actual_sha = self._file_digests.sha256_file(archive_path)
@@ -114,9 +109,7 @@ class ReleaseManifestPolicy:
             )
         )
 
-        build = data.get("build")
-        if not isinstance(build, dict):
-            build = {}
+        build = data.get("build") if isinstance(data.get("build"), dict) else {}
         source_epoch = build.get("source_date_epoch")
         generated_at = build.get("generated_at")
         expected_generated_at = None
@@ -152,9 +145,7 @@ class ReleaseManifestPolicy:
             )
         )
 
-        source = data.get("source")
-        if not isinstance(source, dict):
-            source = {}
+        source = data.get("source") if isinstance(data.get("source"), dict) else {}
         checks.append(
             check(
                 "PASS" if source.get("vcs") == "git" else "FAIL",
@@ -186,9 +177,9 @@ class ReleaseManifestPolicy:
             )
         )
 
-        archive_data = data.get("archive")
-        if not isinstance(archive_data, dict):
-            archive_data = {}
+        archive_data = (
+            data.get("archive") if isinstance(data.get("archive"), dict) else {}
+        )
         checks.append(
             check(
                 "PASS" if archive_data.get("filename") == archive_path.name else "FAIL",
@@ -286,17 +277,16 @@ class ReleaseManifestPolicy:
         with zipfile.ZipFile(archive_path) as archive:
             mismatches: list[str] = []
             for info in infos:
-                file_entry = file_map.get(info.filename)
-                if not isinstance(file_entry, dict):
+                item = file_map.get(info.filename)
+                if not isinstance(item, dict):
                     continue
                 content = archive.read(info)
-                if file_entry.get("size") != len(content):
+                if item.get("size") != len(content):
                     mismatches.append(f"{info.filename}: size")
-                declared_sha256 = file_entry.get("sha256")
-                if declared_sha256 != hashlib.sha256(content).hexdigest():
+                if item.get("sha256") != hashlib.sha256(content).hexdigest():
                     mismatches.append(f"{info.filename}: sha256")
-                if not isinstance(declared_sha256, str) or not HEX64_RE.fullmatch(
-                    str(declared_sha256)
+                if not isinstance(item.get("sha256"), str) or not HEX64_RE.fullmatch(
+                    str(item.get("sha256"))
                 ):
                     mismatches.append(f"{info.filename}: sha256 format")
         checks.append(

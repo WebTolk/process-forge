@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "pf.py"
 DOMAIN_CORE_PROCESS_IDS = {

@@ -183,6 +183,10 @@ def _entry(source: Source, line: bytes) -> tuple[str, str | None, dict[str, Any]
             "session-" + opaque_identity_digest(session),
         }:
             raise ValueError("chat source identity mismatch")
+        if not isinstance(record.get("message"), dict) or not isinstance(
+            record["message"].get("content"), str
+        ):
+            raise ValueError("missing chat body")
         return session, key, record
     key = record.get("event_id") if source.kind == "resource" else None
     if key is not None and not isinstance(key, str):
@@ -310,7 +314,7 @@ def _prepare_workplace_registry(
     verified_journal_backup: Path | None,
 ) -> dict[str, str]:
     from ..project.metadata import declared_workplace_id
-    from ..runtime.execution_admission_v2 import ExecutionAdmission
+    from ..runtime.execution_admission import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
     from . import registry_checkpoint, source_checkpoint
 

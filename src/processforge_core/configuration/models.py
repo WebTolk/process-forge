@@ -18,12 +18,9 @@ def _section(value: Any, fields: set[str]) -> dict:
 
 @dataclass(frozen=True)
 class MetricsConfig:
-    """Set the collection interval for runtime metrics."""
-
     interval_seconds: float = 10.0
 
     def __post_init__(self) -> None:
-        """Require a finite metrics interval between one and sixty seconds."""
         value = self.interval_seconds
         if (
             type(value) not in (int, float)
@@ -35,14 +32,11 @@ class MetricsConfig:
 
 @dataclass(frozen=True)
 class TemporaryFilesConfig:
-    """Describe the effective temporary-file disposal and retention policy."""
-
     mode: str = "notify"
     max_age_hours: float = 168
     retain_unused: bool = False
 
     def __post_init__(self) -> None:
-        """Check the mode, age threshold and retention flag together."""
         _temporary_mode(self.mode)
         _temporary_age(self.max_age_hours)
         _temporary_retention(self.retain_unused)
@@ -69,14 +63,11 @@ def _temporary_retention(value: Any) -> None:
 
 @dataclass(frozen=True)
 class TemporaryFilesOverrides:
-    """Represent project overrides for the temporary-file policy."""
-
     mode: str | None = None
     max_age_hours: float | None = None
     retain_unused: bool | None = None
 
     def __post_init__(self) -> None:
-        """Validate the temporary-file fields that the project supplied."""
         if self.mode is not None:
             _temporary_mode(self.mode)
         if self.max_age_hours is not None:
@@ -87,14 +78,11 @@ class TemporaryFilesOverrides:
 
 @dataclass(frozen=True)
 class RuntimeConfig:
-    """Hold device runtime metrics, hook settings and temporary-file policy."""
-
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     garage_hooks: bool = False
     temporary_files: TemporaryFilesConfig = field(default_factory=TemporaryFilesConfig)
 
     def __post_init__(self) -> None:
-        """Require complete runtime sections and an explicit boolean hook setting."""
         if type(self.metrics) is not MetricsConfig:
             raise InvalidConfiguration("configuration_metrics_invalid")
         if type(self.garage_hooks) is not bool:
@@ -105,15 +93,12 @@ class RuntimeConfig:
 
 @dataclass(frozen=True)
 class RuntimeOverrides:
-    """Represent project runtime overrides for hooks and temporary files."""
-
     garage_hooks: bool | None = None
     temporary_files: TemporaryFilesOverrides = field(
         default_factory=TemporaryFilesOverrides
     )
 
     def __post_init__(self) -> None:
-        """Check that the project runtime overrides have their expected types."""
         if self.garage_hooks is not None and type(self.garage_hooks) is not bool:
             raise InvalidConfiguration("configuration_garage_hooks_invalid")
         if type(self.temporary_files) is not TemporaryFilesOverrides:
@@ -122,26 +107,20 @@ class RuntimeOverrides:
 
 @dataclass(frozen=True)
 class LoggingConfig:
-    """Control persistence for raw hooks and normalized events."""
-
     raw_hooks: bool = True
     events: bool = True
 
     def __post_init__(self) -> None:
-        """Require boolean values for both logging settings."""
         if type(self.raw_hooks) is not bool or type(self.events) is not bool:
             raise InvalidConfiguration("configuration_logging_invalid")
 
 
 @dataclass(frozen=True)
 class LoggingOverrides:
-    """Represent logging settings explicitly supplied by a project."""
-
     raw_hooks: bool | None = None
     events: bool | None = None
 
     def __post_init__(self) -> None:
-        """Require each supplied logging switch to be a boolean."""
         for value in (self.raw_hooks, self.events):
             if value is not None and type(value) is not bool:
                 raise InvalidConfiguration("configuration_logging_invalid")
@@ -195,15 +174,12 @@ def _with_changes(value: dict, changes: dict[str, Any], allowed: set[str]) -> di
 
 @dataclass(frozen=True)
 class PFConfig:
-    """Represent a complete configuration with runtime and logging defaults."""
-
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     schema_version: int = 1
     logging: LoggingConfig = field(default_factory=LoggingConfig)
     database: DatabaseConfig | None = None
 
     def __post_init__(self) -> None:
-        """Reject unsupported versions and incompatible complete configuration fields."""
         if type(self.schema_version) is not int or self.schema_version != 1:
             raise InvalidConfiguration("configuration_version_unsupported")
         if type(self.runtime) is not RuntimeConfig:
@@ -215,7 +191,6 @@ class PFConfig:
 
     @classmethod
     def from_dict(cls, value: dict) -> PFConfig:
-        """Parse supported device and workplace keys and apply omitted defaults."""
         root = _section(value, {"schema_version", "runtime", "logging", "database"})
         runtime = _section(
             root.get("runtime", {}), {"metrics", "garage_hooks", "temporary_files"}
@@ -240,7 +215,6 @@ class PFConfig:
         )
 
     def to_dict(self) -> dict:
-        """Serialize complete settings and any explicitly configured database section."""
         value = {
             "runtime": asdict(self.runtime),
             "schema_version": self.schema_version,
@@ -251,7 +225,6 @@ class PFConfig:
         return value
 
     def get(self, key: str) -> Any:
-        """Look up a dotted key and use SQLite as the default database driver."""
         if key == "database.driver":
             return (
                 self.database.driver if self.database is not None else None
@@ -259,7 +232,6 @@ class PFConfig:
         return _get(self.to_dict(), key)
 
     def with_changes(self, changes: dict[str, Any]) -> PFConfig:
-        """Apply supported changes and validate the resulting configuration."""
         return self.from_dict(
             _with_changes(
                 self.to_dict(),
@@ -317,7 +289,6 @@ class PFConfig:
         return result
 
     def for_project(self, overrides: ProjectPFConfig) -> PFConfig:
-        """Resolve project overrides against the complete settings for a request."""
         if type(overrides) is not ProjectPFConfig:
             raise InvalidConfiguration("configuration_project_model_required")
         values = {
@@ -355,7 +326,6 @@ class ProjectPFConfig:
     database: DatabaseConfig | None = None
 
     def __post_init__(self) -> None:
-        """Validate the project schema and restrict database profiles to project scope."""
         if type(self.schema_version) is not int or self.schema_version != 1:
             raise InvalidConfiguration("configuration_version_unsupported")
         if type(self.logging) is not LoggingOverrides:
@@ -369,7 +339,6 @@ class ProjectPFConfig:
 
     @classmethod
     def from_dict(cls, value: dict) -> ProjectPFConfig:
-        """Parse project overrides and preserve the absence of optional fields."""
         root = _section(value, {"schema_version", "logging", "runtime", "database"})
         logging = _section(root.get("logging", {}), {"raw_hooks", "events"})
         runtime = _section(root.get("runtime", {}), {"garage_hooks", "temporary_files"})
@@ -389,7 +358,6 @@ class ProjectPFConfig:
         )
 
     def to_dict(self) -> dict:
-        """Serialize project overrides and include the database section when present."""
         value = {
             "logging": asdict(self.logging),
             "schema_version": self.schema_version,
@@ -400,13 +368,11 @@ class ProjectPFConfig:
         return value
 
     def get(self, key: str) -> Any:
-        """Look up a dotted project key and preserve an absent driver override."""
         if key == "database.driver":
             return self.database.driver if self.database is not None else None
         return _get(self.to_dict(), key)
 
     def with_changes(self, changes: dict[str, Any]) -> ProjectPFConfig:
-        """Apply supported project changes and validate their scope."""
         return self.from_dict(
             _with_changes(
                 self.to_dict(),

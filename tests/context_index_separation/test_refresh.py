@@ -13,8 +13,6 @@ from typing import Any
 
 import pytest
 
-from processforge_core.common.values import as_dict
-
 
 def _refresh_command(namespace: dict[str, Any]) -> Any:
     """Load only the real command, isolating unrelated legacy assembly effects."""
@@ -78,7 +76,6 @@ def _scenario(
         "argparse": argparse,
         "Path": Path,
         "Any": Any,
-        "as_dict": as_dict,
         "_run_task_inputs": SimpleNamespace(require_flow_root=no_effect),
         "build_project_context_snapshot": lambda *_a, **_k: snapshot,
         "project_context_check_result": lambda *_a, **_k: {

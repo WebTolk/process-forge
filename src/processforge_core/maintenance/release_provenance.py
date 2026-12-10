@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import os
+from pathlib import Path
 import re
 import subprocess
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from processforge_core.maintenance.release_sources import ReleaseSourcePolicy

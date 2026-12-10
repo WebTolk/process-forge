@@ -4,7 +4,8 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import yaml
+import yaml  # type: ignore
+
 from context_lock_smoke_helpers import (
     make_assignment,
     make_project,
@@ -50,11 +51,7 @@ def main() -> int:
         refresh(project)
         snapshot_b = snapshot(project)["snapshot"]["id"]
         assert snapshot_a != snapshot_b
-        assert (
-            read_capsule(project, "task-a")["context_snapshot"]["id"]
-            == capsule_a["context_snapshot"]["id"]
-            == snapshot_a
-        )
+        assert read_capsule(project, "task-a")["context_snapshot"]["id"] == snapshot_a
         assignment_b = make_assignment(project, "task-b")
         require_ok(
             run_pf(

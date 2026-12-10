@@ -2,16 +2,12 @@
 """Exercise interrupted terminal writes and fresh-service recovery in real PF fixtures."""
 
 from __future__ import annotations
-
-import json
 from copy import deepcopy
+import json
 from pathlib import Path
 from unittest.mock import patch
-
-import processforge as core
 import yaml
-from process_execution_smoke_support import fixture, stage_evidence
-
+import processforge as core
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
@@ -19,6 +15,7 @@ from processforge_core.process_execution import (
     ProcessExecutionService,
     canonical_fingerprint,
 )
+from process_execution_smoke_support import fixture, stage_evidence
 
 
 def require(condition, detail):

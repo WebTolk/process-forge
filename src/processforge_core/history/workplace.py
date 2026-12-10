@@ -12,7 +12,7 @@ from ..accounting.storage import _SCHEMA as ACCOUNTING_DDL
 from ..database import SchemaDefinition
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
-from ..maintenance.storage_migration import _quote, _safe
+from ..maintenance.storage_migration import _safe
 from ..raw_hook_journal import SCHEMA as RAW_DDL
 
 if TYPE_CHECKING:
@@ -165,14 +165,13 @@ def import_databases(con, history, host) -> int:
             ):
                 raise MaintenanceError("storage_identity_conflict")
             for table in _TABLES["raw"] if kind == "raw" else tuple(_COLUMNS):
-                table_name = _quote(table)
                 columns = [
-                    row[1] for row in src.execute(f"PRAGMA table_info({table_name})")
+                    row[1] for row in src.execute(f'PRAGMA table_info("{table}")')
                 ]
                 # Preserve rowids, foreign keys, cursor floors and immutable revisions.
-                names = ",".join(["rowid", *(_quote(name) for name in columns)])
+                names = ",".join(["rowid", *(f'"{name}"' for name in columns)])
                 sql = (
-                    f"INSERT INTO {table_name} ({names}) VALUES ("  # nosec B608
+                    f'INSERT INTO "{table}" ({names}) VALUES ('
                     + ",".join("?" for _ in range(len(columns) + 1))
                     + ")"
                 )

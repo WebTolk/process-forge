@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import errno
 import importlib.util
-import json
 import os
 import subprocess
 import sys
@@ -13,7 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import mock_open
 
@@ -21,7 +20,6 @@ import pytest
 
 from processforge_core.executions.model import ExecutionError
 from processforge_core.runtime import execution_admission as admission_module
-from processforge_core.runtime import execution_admission_v2
 from processforge_core.runtime.execution_admission import ExecutionAdmission
 
 from .test_repository import isolated_path as isolated_path
@@ -47,48 +45,6 @@ def real_registry_lock() -> LockFactory:
     finally:
         sys.path.remove(str(_CLI.parent))
     return cast(LockFactory, module.registry_file_lock)
-
-
-def test_versioned_windows_registry_lock_requires_native_absence(
-    isolated_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep unknown owners and reclaim a marker only after native absence."""
-    pid = os.getpid()
-    assert execution_admission_v2.registry_owner_alive({"pid": pid}) is True
-    lock = isolated_path / "admission"
-    marker = lock.with_name(f".{lock.name}.lock")
-    former_owner = json.dumps({"pid": pid, "created_at": "2000-01-01T00:00:00Z"})
-    marker.write_text(former_owner, encoding="utf-8")
-
-    def unknown(observed_pid: int, *, require_running: bool) -> None:
-        assert observed_pid == pid and require_running
-        raise ExecutionError("execution_activity_unknown")
-
-    def absent(observed_pid: int, *, require_running: bool) -> None:
-        assert observed_pid == pid and require_running
-        return None
-
-    def previous_probe(_owner: dict[str, Any]) -> bool:
-        raise AssertionError(
-            "A Windows admission used the previous registry owner probe."
-        )
-
-    monkeypatch.setattr(
-        execution_admission_v2, "sys", SimpleNamespace(platform="win32")
-    )
-    monkeypatch.setattr(admission_module, "_registry_lock_owner_alive", previous_probe)
-    monkeypatch.setattr(execution_admission_v2, "capture_process", unknown)
-    with pytest.raises(SystemExit, match="registry is locked"):
-        with execution_admission_v2.registry_file_lock(
-            lock, timeout_seconds=0.01, stale_after_seconds=0
-        ):
-            pytest.fail("The registry lock reclaimed an indeterminate owner.")
-    assert marker.read_text(encoding="utf-8") == former_owner
-
-    monkeypatch.setattr(execution_admission_v2, "capture_process", absent)
-    with execution_admission_v2.registry_file_lock(lock, stale_after_seconds=0):
-        assert "token" in json.loads(marker.read_text(encoding="utf-8"))
-    assert not marker.exists()
 
 
 def test_gate_order_and_remaining_budget(isolated_path: Path) -> None:

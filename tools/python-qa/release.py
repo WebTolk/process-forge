@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
 import subprocess  # nosec B404
 import sys
 from collections import Counter
-from collections.abc import Iterator
-from itertools import chain
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from platform import release, system
 from tempfile import mkdtemp
 from typing import Any
@@ -45,70 +42,10 @@ _PLATFORM_SKIPS = {
         "Windows lifetime only",
         "Windows native handle regression",
         "Windows private DACL creation",
-        "Windows native process observation",
+        "Windows tasklist observation seam",
         "native Windows Job proof",
         "real Windows handle identity",
         "real Windows sharing boundary",
-    },
-}
-_PLATFORM_CASE_SKIPS = {
-    "Windows": {
-        (
-            "tests.maintenance.test_file_update::"
-            "test_channel_apply_timeout_stops_writer_before_resume[previous-boot]",
-            "Linux boot identity",
-        ),
-        (
-            "tests.maintenance.test_file_update::"
-            "test_linux_channel_installer_preserves_filesystem_permissions",
-            "requires Linux namespaces and DAC",
-        ),
-        (
-            "tests.maintenance.test_file_update::"
-            "test_unreadable_staged_payload_preserves_preimage_and_can_resume",
-            "requires POSIX staging mode preservation",
-        ),
-        (
-            "tests.refactoring_contracts.test_cli_runtime::test_posix_direct_invocation",
-            "Linux wrapper mode scenario",
-        ),
-        (
-            "tests.runtime.test_project_event_admission_ownership."
-            "ProjectEventAdmissionTests::test_linux_unknown_state_and_unreaped_runtime",
-            "native Linux required",
-        ),
-    },
-    "Linux": {
-        (
-            "tests.execution_migration.test_project_event_publication::"
-            "test_windows_consumed_staging_name_is_never_unlinked",
-            "Windows move consumes the staging name",
-        ),
-        (
-            "tests.runtime.test_project_event_admission_ownership."
-            "ProjectEventAdmissionTests::test_windows_exited_runtime_with_handle_retained",
-            "native Windows required",
-        ),
-        (
-            "tests.runtime.test_windows_batch_entrypoints."
-            "WindowsBatchLauncherTests::test_batch_launchers_fall_back_for_broken_python_cmd",
-            "native Windows required",
-        ),
-        (
-            "tests.runtime.test_windows_batch_entrypoints."
-            "WindowsBatchLauncherTests::test_batch_launchers_use_python_cmd_from_path",
-            "native Windows required",
-        ),
-        (
-            "tests.runtime.test_windows_batch_entrypoints."
-            "WindowsBatchLauncherTests::test_batch_launchers_use_python_from_path",
-            "native Windows required",
-        ),
-        (
-            "tests.runtime.test_windows_batch_entrypoints."
-            "WindowsBatchLauncherTests::test_batch_launchers_use_real_exit_code",
-            "native Windows required",
-        ),
     },
 }
 _PARAMETER_SKIPS = {
@@ -125,7 +62,6 @@ _PARAMETER_SKIPS = {
 _PRIVATE_SCRATCH_VARIABLES = (
     "W3_FIXTURE_ROOT",
     "PF_TEST_SCRATCH_ROOT",
-    "PF_COMPACT_TEST_ROOT",
     "PF_PRIVATE_PROCESS_TEST_ROOT",
     "PF_W4_TEST_ROOT",
     "PF_RELEASE_REPORT_TEST_ROOT",
@@ -133,12 +69,6 @@ _PRIVATE_SCRATCH_VARIABLES = (
     "TMPDIR",
     "TEMP",
     "TMP",
-)
-
-# These suites activate the captured image before the first Core import.
-_COLD_START_SUITES = (
-    "tests/native_control/test_private_processes.py",
-    "tests/native_control/test_release_reports.py",
 )
 
 
@@ -174,6 +104,8 @@ def _checks(directory: Path) -> dict[str, tuple[str, ...]]:
             "--import-mode=importlib",
             "-p",
             "no:cacheprovider",
+            "--basetemp=" + str(directory / "pytest"),
+            "--junitxml=" + str(directory / "pytest.xml"),
             "--cov=processforge_core",
             "--cov=pf_cli",
             "--cov=pf_runtime",
@@ -181,31 +113,7 @@ def _checks(directory: Path) -> dict[str, tuple[str, ...]]:
             "--cov-branch",
             "--cov-report=term",
             "--cov-report=json:" + str(directory / "coverage.json"),
-        ),
-    }
-
-
-def _batches(
-    directory: Path, operation: str, arguments: tuple[str, ...]
-) -> dict[str, tuple[str, ...]]:
-    """Run cold-start suites before their interpreter has imported Core."""
-    if operation != "test":
-        return {operation: arguments}
-    ignored = tuple(f"--ignore={suite}" for suite in _COLD_START_SUITES)
-    return {
-        "test": (
-            *arguments,
-            f"--basetemp={directory / 'pytest'}",
-            f"--junitxml={directory / 'pytest.xml'}",
-            *ignored,
             "tests",
-        ),
-        "test-native": (
-            *arguments,
-            f"--basetemp={directory / 'pytest-native'}",
-            f"--junitxml={directory / 'pytest-native.xml'}",
-            "--cov-append",
-            *_COLD_START_SUITES,
         ),
     }
 
@@ -245,251 +153,37 @@ def _distribution_name(name: str) -> str:
 
 def _test_evidence(directory: Path) -> dict[str, Any]:
     # This JUnit file is generated by the local test process.
-    reports = (
-        ElementTree.parse(directory / name)  # nosec B314
-        for name in ("pytest.xml", "pytest-native.xml")
-    )
+    report = ElementTree.parse(directory / "pytest.xml")  # nosec B314
     counts: dict[str, int] = dict.fromkeys(
         ("passed", "failures", "errors", "inapplicable", "unqualified_skips"), 0
     )
     skipped: list[str] = []
-    failed: dict[str, list[int]] = {}
-    errors: dict[str, list[int]] = {}
-    case_numbers: Counter[str] = Counter()
-    platform = system()
-    allowed = _PLATFORM_SKIPS.get(platform, set())
-    allowed_cases = _PLATFORM_CASE_SKIPS.get(platform, set())
-    for case in chain.from_iterable(report.iter("testcase") for report in reports):
+    allowed = _PLATFORM_SKIPS.get(system(), set())
+    for case in report.iter("testcase"):
         skip = case.find("skipped")
-        # Parameter representations and tracebacks can contain private fixture data.
-        classname = case.get("classname", "")
-        name = case.get("name", "")
-        function = re.match(r"[^\W\d]\w*", name)
-        test_id = (
-            classname + "::" + function[0]
-            if function and re.fullmatch(r"\w+(?:\.\w+)*", classname)
-            else "unknown_test"
-        )
-        # Keep a numeric position for each case within its sanitized test ID.
-        case_numbers[test_id] += 1
         if case.find("failure") is not None:
             counts["failures"] += 1
-            failed.setdefault(test_id, []).append(case_numbers[test_id])
         elif case.find("error") is not None:
             counts["errors"] += 1
-            errors.setdefault(test_id, []).append(case_numbers[test_id])
         elif skip is not None:
             reason = skip.get("message", "")
+            classname = case.get("classname", "")
             if skip.get("type") == "pytest.skip" and (
-                reason in allowed
-                or (f"{classname}::{name}", reason) in allowed_cases
-                or (classname, reason) in _PARAMETER_SKIPS
+                reason in allowed or (classname, reason) in _PARAMETER_SKIPS
             ):
                 counts["inapplicable"] += 1
             else:
                 counts["unqualified_skips"] += 1
-                skipped.append(test_id)
+                # Strip parameter representations, which may contain test data.
+                skipped.append(classname + "::" + case.get("name", "").split("[", 1)[0])
         else:
             counts["passed"] += 1
     coverage = json.loads((directory / "coverage.json").read_text(encoding="utf-8"))
     return {
         **counts,
-        "failed_test_ids": sorted(failed),
-        "error_test_ids": sorted(errors),
-        "failed_case_numbers": failed,
-        "error_case_numbers": errors,
         "unqualified_test_ids": sorted(set(skipped)),
         "branch_coverage": coverage["meta"]["branch_coverage"],
         "coverage": coverage["totals"],
-    }
-
-
-_BanditKey = tuple[str, str, int, int, str, str]
-_DocstringKey = tuple[str, str, int, int]
-
-
-def _reviewed_transform_files(
-    root: Path, review_name: str, *descriptors: str
-) -> Iterator[tuple[str, dict[str, str], list[dict[str, Any]]]]:
-    review_path = root / "tools/python-qa" / review_name
-    if not review_path.exists():
-        return
-    review = json.loads(review_path.read_bytes())
-    if (
-        not isinstance(review, dict)
-        or review.get("schema_version") != 1
-        or not isinstance(review.get("files"), list)
-    ):
-        raise ValueError("Invalid frozen transform reviews")
-    published: dict[str, str] = {}
-    for descriptor in descriptors:
-        manifest = json.loads((root / "schemas" / descriptor).read_bytes())
-        for item in manifest["transform_files"]:
-            relative, digest = item["relative_path"], item["sha256"]
-            if published.setdefault(relative, digest) != digest:
-                raise ValueError("Conflicting published transform hashes")
-    repository = root.resolve()
-    for item in review["files"]:
-        relative, digest, reason = item["path"], item["sha256"], item["reason"]
-        path = PurePosixPath(relative)
-        if (
-            path.is_absolute()
-            or ".." in path.parts
-            or path.as_posix() != relative
-            or published.get(relative) != digest
-            or not isinstance(reason, str)
-            or not reason.strip()
-            or not isinstance(item["findings"], list)
-            or not item["findings"]
-        ):
-            raise ValueError("Invalid frozen transform reference")
-        transform = (root / relative).resolve()
-        if (
-            not transform.is_relative_to(repository)
-            or "sha256:" + hashlib.sha256(transform.read_bytes()).hexdigest() != digest
-        ):
-            raise ValueError("Frozen transform differs from its reviewed bytes")
-        yield relative, {"sha256": digest, "reason": reason}, item["findings"]
-
-
-def _frozen_bandit_reviews(root: Path) -> dict[_BanditKey, dict[str, str]]:
-    approved: dict[_BanditKey, dict[str, str]] = {}
-    for relative, review, findings in _reviewed_transform_files(
-        root, "frozen-transform-bandit.json", "storage-migration-v1.json"
-    ):
-        for finding in findings:
-            rule, line, column = finding["rule"], finding["line"], finding["column"]
-            severity, confidence = finding["severity"], finding["confidence"]
-            if (
-                rule != "B608"
-                or severity != "MEDIUM"
-                or confidence not in {"LOW", "MEDIUM", "HIGH"}
-                or type(line) is not int
-                or line < 1
-                or type(column) is not int
-                or column < 0
-            ):
-                raise ValueError("Invalid frozen Bandit finding")
-            key = (relative, rule, line, column, severity, confidence)
-            if key in approved:
-                raise ValueError("Duplicate frozen Bandit finding")
-            approved[key] = review
-    return approved
-
-
-def _security_evidence(root: Path, log: Path) -> dict[str, Any]:
-    output = log.read_text(encoding="utf-8")
-    summary = json.loads(output[output.index("{") :])
-    results, errors = summary["results"], summary["errors"]
-    if not isinstance(results, list) or not isinstance(errors, list):
-        raise ValueError("Invalid Bandit results")
-    reviews = _frozen_bandit_reviews(root)
-    findings = []
-    for item in results:
-        filename, column, line = (
-            item["filename"],
-            item["col_offset"],
-            item["line_number"],
-        )
-        if (
-            not isinstance(filename, str)
-            or type(line) is not int
-            or type(column) is not int
-        ):
-            raise ValueError("Invalid Bandit finding location")
-        path = filename.replace("\\", "/").removeprefix("./")
-        rule, severity, confidence = (
-            item["test_id"],
-            item["issue_severity"],
-            item["issue_confidence"],
-        )
-        review = reviews.pop((path, rule, line, column, severity, confidence), None)
-        if review is not None:
-            findings.append(
-                {
-                    "path": path,
-                    "rule": rule,
-                    "line": line,
-                    "column": column,
-                    "severity": severity,
-                    "confidence": confidence,
-                    **review,
-                }
-            )
-    return {
-        "severity": summary["metrics"]["_totals"],
-        "findings": len(results),
-        "approved_findings": findings,
-        "remaining_findings": len(results) - len(findings),
-        "scan_errors": len(errors),
-    }
-
-
-def _frozen_docstring_reviews(root: Path) -> dict[_DocstringKey, dict[str, str]]:
-    approved: dict[_DocstringKey, dict[str, str]] = {}
-    for relative, review, findings in _reviewed_transform_files(
-        root,
-        "frozen-transform-docstrings.json",
-        "execution-migration-v1.json",
-        "project-event-migration-v2.json",
-        "storage-migration-v1.json",
-    ):
-        for finding in findings:
-            rule, line, column = finding["rule"], finding["line"], finding["column"]
-            if (
-                rule not in {"D102", "D103", "D107", "D202"}
-                or type(line) is not int
-                or line < 1
-                or type(column) is not int
-                or column < 1
-            ):
-                raise ValueError("Invalid frozen Ruff finding")
-            key = (relative, rule, line, column)
-            if key in approved:
-                raise ValueError("Duplicate frozen Ruff finding")
-            approved[key] = review
-    return approved
-
-
-def _ruff_summary(findings: list[dict[str, Any]]) -> dict[str, Any]:
-    if not isinstance(findings, list):
-        raise ValueError("Invalid Ruff findings")
-    return {
-        "findings": len(findings),
-        "rules": dict(Counter(item["code"] for item in findings)),
-    }
-
-
-def _docstring_evidence(root: Path, log: Path) -> dict[str, Any]:
-    findings = json.loads(log.read_text(encoding="utf-8"))
-    summary = _ruff_summary(findings)
-    reviews = _frozen_docstring_reviews(root)
-    approved = []
-    repository = root.resolve()
-    for item in findings:
-        path = (root / item["filename"]).resolve()
-        if not path.is_relative_to(repository):
-            continue
-        location = item["location"]
-        rule, line, column = item["code"], location["row"], location["column"]
-        if type(line) is not int or type(column) is not int:
-            raise ValueError("Invalid Ruff finding location")
-        relative = path.relative_to(repository).as_posix()
-        review = reviews.pop((relative, rule, line, column), None)
-        if review is not None:
-            approved.append(
-                {
-                    "path": relative,
-                    "rule": rule,
-                    "line": line,
-                    "column": column,
-                    **review,
-                }
-            )
-    return {
-        **summary,
-        "approved_findings": approved,
-        "remaining_findings": len(findings) - len(approved),
     }
 
 
@@ -499,8 +193,15 @@ def _evidence(
     if operation == "test":
         return _test_evidence(directory)
     output = log.read_text(encoding="utf-8")
-    if operation == "lint":
-        return _ruff_summary(json.loads(output))
+    if operation in {"lint", "docstrings"}:
+        findings = json.loads(output)
+        return {
+            "findings": len(findings),
+            "rules": dict(Counter(item["code"] for item in findings)),
+        }
+    if operation == "security":
+        summary = json.loads(output[output.index("{") :])
+        return {"severity": summary["metrics"]["_totals"]}
     if operation == "audit":
         summary = json.loads(output[output.index("{") :])
         found = summary["dependencies"]
@@ -540,44 +241,34 @@ def _check(
     environment: dict[str, str],
 ) -> dict[str, Any]:
     log = directory / f"{operation}.log"
+    command_file = directory / f"{operation}.argv.json"
     expected_audit: dict[str, str] = {}
     try:
         if operation == "audit":
             paths, expected_audit = _audit_inventory(runner, root, environment)
             arguments += paths
-        exit_code = 0
+        plan = runner.plan(root, operation, arguments, python=sys.executable)
+        command_file.write_text(json.dumps(plan.command) + "\n", encoding="utf-8")
         with log.open("wb") as output:
-            for name, batch in _batches(directory, operation, arguments).items():
-                plan = runner.plan(root, operation, batch, python=sys.executable)
-                (directory / f"{name}.argv.json").write_text(
-                    json.dumps(plan.command) + "\n", encoding="utf-8"
-                )
-                completed = subprocess.run(  # nosec B603
-                    plan.command,
-                    cwd=plan.directory,
-                    env=plan.environment | environment,
-                    stdout=output,
-                    stderr=subprocess.STDOUT,
-                    check=False,
-                )
-                exit_code = exit_code or completed.returncode
+            completed = subprocess.run(  # nosec B603
+                plan.command,
+                cwd=plan.directory,
+                env=plan.environment | environment,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=False,
+            )
     except (QualityError, OSError, subprocess.CalledProcessError, ValueError) as exc:
-        with log.open("a", encoding="utf-8") as output_error:
-            output_error.write(str(exc) + "\n")
+        log.write_text(str(exc) + "\n", encoding="utf-8")
         return {"status": "unavailable", "exit_code": None, "log": log.name}
-    status = "passed" if exit_code == 0 else "failed"
+    status = "passed" if completed.returncode == 0 else "failed"
     result: dict[str, Any] = {
         "status": status,
-        "exit_code": exit_code,
+        "exit_code": completed.returncode,
         "log": log.name,
     }
     try:
-        if operation == "security":
-            evidence = _security_evidence(root, log)
-        elif operation == "docstrings":
-            evidence = _docstring_evidence(root, log)
-        else:
-            evidence = _evidence(operation, directory, log, expected_audit)
+        evidence = _evidence(operation, directory, log, expected_audit)
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError):
         result["evidence"] = {"status": "unavailable"}
         if status == "passed":
@@ -585,13 +276,6 @@ def _check(
         return result
     if evidence:
         result["evidence"] = evidence
-    if operation == "security" and evidence["scan_errors"]:
-        result["status"] = "incomplete"
-    elif operation in {"docstrings", "security"}:
-        if evidence["remaining_findings"]:
-            result["status"] = "failed"
-        elif exit_code == 1 and evidence["approved_findings"]:
-            result["status"] = "passed"
     if (
         status == "passed"
         and operation == "test"
@@ -626,17 +310,23 @@ def run(root: Path, tools_root: Path) -> int:
     destination = root / ".pf" / "tmp" / "release-source-quality"
     destination.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix="source-", dir=destination))
-    # These suites have unqualified imports from their own directories.
-    test_roots = ("tests", "tests/project_hooks", "tests/refactoring_contracts")
     environment = {
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPATH": os.pathsep.join(
-            str(root / part) for part in (".", "src", "tools", *test_roots)
+            str(root / part)
+            for part in (
+                ".",
+                "src",
+                "tools",
+                "tests",
+                # Unqualified imports in these suites still need their own directories.
+                "tests/project_hooks",
+                "tests/refactoring_contracts",
+            )
         ),
         "MYPYPATH": os.pathsep.join(
-            str(root / part)
-            for part in ("src", "tools", "tools/python-qa", *test_roots)
+            str(root / part) for part in ("src", "tools", "tools/python-qa")
         ),
         "COVERAGE_FILE": str(directory / "coverage.data"),
         "PF_CONTRACT_PROFILE": "candidate",

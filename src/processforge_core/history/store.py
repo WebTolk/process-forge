@@ -19,7 +19,7 @@ from ..database import Database, SchemaDefinition, SchemaManager
 from ..database.schema import _status
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
-from ..runtime.execution_admission_v2 import ExecutionAdmission
+from ..runtime.execution_admission import ExecutionAdmission
 from ..sqlite_storage import transaction
 
 Scope = Literal["project", "workplace"]
@@ -247,7 +247,6 @@ class History:
     ) -> int:
         message = record.get("message") if kind == "chat" else None
         role = message.get("role") if isinstance(message, dict) else None
-        turn = record.get("turn_id") if kind == "chat" else None
         content = message.get("content") if isinstance(message, dict) else None
         digest = opaque_identity_digest(content) if isinstance(content, str) else None
         row = con.execute(
@@ -259,8 +258,8 @@ class History:
                 if position is not None
                 else cls.next_position(con, kind, stream),
                 item_id,
-                role if isinstance(role, str) else None,
-                turn if isinstance(turn, str) else None,
+                role,
+                record.get("turn_id") if kind == "chat" else None,
                 digest,
                 encode(record),
             ),

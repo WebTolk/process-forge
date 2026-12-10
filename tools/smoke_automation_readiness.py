@@ -1,21 +1,15 @@
 """Characterize existing automation projectors and live assignment-event selection."""
 
 from __future__ import annotations
-
-import argparse
-import ast
-import json
-import sys
-import tempfile
-import types
+import argparse, ast, json, sys, tempfile, types
 from pathlib import Path
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module  # noqa: E402
-from processforge_core.process_event_journal import ProcessEventJournal  # noqa: E402
-from processforge_core.sqlite_storage import JournalError  # noqa: E402
+from processforge_core import process_execution as module
+from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.sqlite_storage import JournalError
 
 
 def retained(path):
@@ -30,7 +24,7 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)  # nosec B102
+    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
     return old.ProcessExecutionService
 
 
@@ -93,7 +87,7 @@ def suite(cls, root):
     ]:
         core = SimpleNamespace(
             required_output_checks=lambda *a: [
-                SimpleNamespace(level=level, message=level) for level in levels
+                SimpleNamespace(level=l, message=l) for l in levels
             ]
         )
         r = project({"automation_bindings": [binding]}, core)

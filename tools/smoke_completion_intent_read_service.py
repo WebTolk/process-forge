@@ -1,12 +1,5 @@
 from __future__ import annotations
-
-import argparse
-import ast
-import copy
-import json
-import sys
-import tempfile
-import types
+import argparse, ast, copy, json, sys, tempfile, types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,7 +9,7 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module  # noqa: E402
+from processforge_core import process_execution as module
 
 
 def retained(path):
@@ -31,7 +24,7 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)  # nosec B102
+    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
     return old.ProcessExecutionService
 
 

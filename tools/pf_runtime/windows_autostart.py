@@ -7,13 +7,14 @@ import hashlib
 import json
 import locale
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
-from pathlib import Path
 from typing import Any, Callable
+import xml.etree.ElementTree as ET
+
 
 TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 TASK_PREFIX = "ProcessForge Runtime"
@@ -143,8 +144,7 @@ def normalized_xml_payload(payload: bytes) -> bytes:
 
 
 def action_from_xml(payload: bytes) -> dict[str, str]:
-    """Parse the executable action exported by the Windows Task Scheduler."""
-    root = ET.fromstring(normalized_xml_payload(payload))  # nosec B314
+    root = ET.fromstring(normalized_xml_payload(payload))
     namespace = {"t": TASK_NS}
     return {
         "command": root.findtext(

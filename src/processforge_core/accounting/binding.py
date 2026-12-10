@@ -40,7 +40,6 @@ class CollectionBinding:
     observed_at: datetime
 
     def __post_init__(self) -> None:
-        """Validate explicit attribution and its required source profile."""
         identifier(self.origin_id, "origin_id")
         identifier(self.source_id, "source_id")
         if self.profile not in PROFILES:

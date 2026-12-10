@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from ..process_execution import SAFE_ID_RE, canonical_fingerprint
 from ..resources.local_search import LocalSearchError, pagination, search_material
+from ..process_execution import SAFE_ID_RE, canonical_fingerprint
 from .resource_declarations import ResourceDeclarationPolicy
 from .resource_material import (
     DEFAULT_LIMITS,
@@ -18,6 +19,7 @@ from .resource_material import (
     capture_material,
     metadata_descriptor,
 )
+
 
 if TYPE_CHECKING:
     from .material_read import WorkMaterialReadService
@@ -28,10 +30,7 @@ MAX_STATE_BYTES = 2 * 1024 * 1024
 
 
 class WorkResourceError(Exception):
-    """Report a Work resource failure with a reason code and response fields."""
-
     def __init__(self, code: str, **details: Any):
-        """Store the reason and any fields for the blocked response."""
         super().__init__(code)
         self.code, self.details = code, details
 
@@ -53,9 +52,9 @@ def _root(
 def build_resource_bindings(
     project: Path, workplace: Path | None, core: Any, selected_ids: list[str]
 ) -> dict[str, Any]:
-    """Pin selected material only when creating an assignment capsule."""
-    from ..composition import build_resource_binding_builder
+    """Pin new material only at capsule creation; never migrate a read request."""
     from ..project.snapshot import load_snapshot
+    from ..composition import build_resource_binding_builder
 
     builder = build_resource_binding_builder(
         limits=lambda: DEFAULT_LIMITS,
@@ -73,10 +72,7 @@ def build_resource_bindings(
 
 
 class WorkResourceService:
-    """Read immutable resource bindings granted to the selected Work stage."""
-
     def __init__(self, project_root: Path, workplace_root: Path | None, core: Any):
-        """Resolve the project root and store the workplace and Core dependencies."""
         self.project_root, self.workplace_root, self.core = (
             project_root.resolve(),
             workplace_root,
@@ -176,7 +172,6 @@ class WorkResourceService:
         limitstart: Any = None,
         offset: Any = None,
     ) -> dict[str, Any]:
-        """Resolve or search verified material for an explicit Work context."""
         from .. import diagnostics
         from ..project.snapshot import load_snapshot
 

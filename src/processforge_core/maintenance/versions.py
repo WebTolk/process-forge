@@ -14,25 +14,29 @@ class UpdateVersionSelectionPolicy:
     """Select existing update records without fetching or applying updates."""
 
     def __init__(self) -> None:
-        """Use the update site policy to resolve manifest locations."""
         self._update_site_policy = UpdateSitePolicy()
 
     def latest(
         self, update_index: dict[str, Any], channel: str
     ) -> dict[str, Any] | None:
-        """Find the record named by a legacy channel's latest version."""
-        channels = update_index.get("channels")
+        channels = (
+            update_index.get("channels", {})
+            if isinstance(update_index.get("channels"), dict)
+            else {}
+        )
         latest = None
-        channel_data = channels.get(channel) if isinstance(channels, dict) else None
+        channel_data = channels.get(channel)
         if isinstance(channel_data, dict):
             latest = channel_data.get("latest")
         elif isinstance(channel_data, str):
             latest = channel_data
+        versions = (
+            update_index.get("versions")
+            if isinstance(update_index.get("versions"), list)
+            else []
+        )
         if latest is not None and release_key(latest) is None:
             raise ValueError("channel latest version is not valid SemVer 2.0.0")
-        versions = update_index.get("versions")
-        if not isinstance(versions, list):
-            return None
         for item in versions:
             if (
                 latest is not None
@@ -45,28 +49,26 @@ class UpdateVersionSelectionPolicy:
     def normalize(
         self, raw: dict[str, Any], site: dict[str, Any], channel: str
     ) -> list[dict[str, Any]]:
-        """Normalize channel and subject entries to records for version selection."""
-        subject = site.get("subject")
-        if not isinstance(subject, dict):
-            subject = {}
-        manifest_subject = raw.get("subject")
-        if not isinstance(manifest_subject, dict):
-            manifest_subject = {}
+        subject = site.get("subject") if isinstance(site.get("subject"), dict) else {}
+        manifest_subject = (
+            raw.get("subject") if isinstance(raw.get("subject"), dict) else {}
+        )
         subject_type = str(manifest_subject.get("type") or subject.get("type") or "")
         subject_id = str(manifest_subject.get("id") or subject.get("id") or "")
-        source = site.get("source")
-        if not isinstance(source, dict):
-            source = site
+        source = site.get("source") if isinstance(site.get("source"), dict) else site
         source_id = str(source.get("id") or site.get("site_id") or "update-site")
         manifest_url = self._update_site_policy.location(source, "provider")
         site_changelog = str(source.get("changelog_url") or "")
         versions: list[dict[str, Any]] = []
 
-        channels = raw.get("channels")
-        channel_data = channels.get(channel) if isinstance(channels, dict) else None
+        channels = raw.get("channels") if isinstance(raw.get("channels"), dict) else {}
+        channel_data = channels.get(channel)
         if isinstance(channel_data, dict):
-            channel_versions = channel_data.get("versions")
-            for item in channel_versions if isinstance(channel_versions, list) else []:
+            for item in (
+                channel_data.get("versions", [])
+                if isinstance(channel_data.get("versions"), list)
+                else []
+            ):
                 if not isinstance(item, dict):
                     continue
                 versions.append(
@@ -101,10 +103,9 @@ class UpdateVersionSelectionPolicy:
                     }
                 )
 
-        subjects = raw.get("subjects")
-        if not isinstance(subjects, list):
-            return versions
-        for manifest_subject_item in subjects:
+        for manifest_subject_item in (
+            raw.get("subjects", []) if isinstance(raw.get("subjects"), list) else []
+        ):
             if not isinstance(manifest_subject_item, dict):
                 continue
             normalized_subject = {
@@ -122,27 +123,32 @@ class UpdateVersionSelectionPolicy:
                 and normalized_subject["id"] != subject_id
             ):
                 continue
-            subject_versions = manifest_subject_item.get("versions")
-            if not isinstance(subject_versions, list):
-                continue
-            for item in subject_versions:
+            for item in (
+                manifest_subject_item.get("versions", [])
+                if isinstance(manifest_subject_item.get("versions"), list)
+                else []
+            ):
                 if not isinstance(item, dict):
                     continue
                 item_channels = item.get("channels")
                 if isinstance(item_channels, list) and channel not in item_channels:
                     continue
-                artifacts = item.get("artifacts")
-                if not isinstance(artifacts, list):
-                    artifacts = []
+                artifacts = (
+                    item.get("artifacts")
+                    if isinstance(item.get("artifacts"), list)
+                    else []
+                )
                 artifact = next(
                     (entry for entry in artifacts if isinstance(entry, dict)), {}
                 )
-                migration = item.get("migration")
-                if not isinstance(migration, dict):
-                    migration = {}
-                release = item.get("release")
-                if not isinstance(release, dict):
-                    release = {}
+                migration = (
+                    item.get("migration")
+                    if isinstance(item.get("migration"), dict)
+                    else {}
+                )
+                release = (
+                    item.get("release") if isinstance(item.get("release"), dict) else {}
+                )
                 versions.append(
                     {
                         "subject": normalized_subject,
@@ -178,7 +184,6 @@ class UpdateVersionSelectionPolicy:
     def select(
         self, versions: list[dict[str, Any]], installed: str | None
     ) -> tuple[dict[str, Any] | None, list[str]]:
-        """Return the preferred release and warnings in the legacy result format."""
         selected, warnings, conflict = self.select_admissible(versions, installed)
         if conflict and conflict not in warnings:
             warnings.append(conflict)
@@ -248,7 +253,6 @@ class UpdateVersionSelectionPolicy:
     def candidate_id(
         self, subject_type: str, subject_id: str, available_version: str, source_id: str
     ) -> str:
-        """Derive a stable identifier from the subject, offered version and source."""
         raw = f"{subject_type}:{subject_id}:{available_version}:{source_id}"
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
         return f"candidate-{safe_id(subject_type)}-{safe_id(subject_id)}-{safe_id(available_version)}-{digest}"

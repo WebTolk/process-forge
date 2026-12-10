@@ -36,7 +36,6 @@ class SqlStatement:
     dialect: Literal["sqlite"] = "sqlite"
 
     def __post_init__(self) -> None:
-        """Validate the dialect, SQL text and bound values."""
         if self.dialect != "sqlite":
             raise DatabaseError("database_dialect_unsupported")
         if type(self.text) is not str or not self.text.strip() or "\x00" in self.text:
@@ -52,7 +51,6 @@ class SqlRow:
     values: tuple[SqlValue, ...]
 
     def __post_init__(self) -> None:
-        """Require one value per uniquely named column."""
         _values(self.values)
         if (
             type(self.columns) is not tuple
@@ -63,7 +61,6 @@ class SqlRow:
             raise DatabaseError("database_constraint_failed")
 
     def __getitem__(self, key: int | str) -> SqlValue:
-        """Look up a value by its ordinal or column name."""
         if isinstance(key, str):
             try:
                 return self.values[self.columns.index(key)]
@@ -89,7 +86,6 @@ class DatabaseIdentity:
     owner_id: str
 
     def __post_init__(self) -> None:
-        """Validate the scope, owner and optional store identifier."""
         if (
             (
                 self.store_id is not None
@@ -114,7 +110,6 @@ class DatabaseTarget:
     identity: DatabaseIdentity
 
     def __post_init__(self) -> None:
-        """Require an absolute filesystem path and a validated identity."""
         if (
             not isinstance(self.path, Path)
             or not self.path.is_absolute()
@@ -137,34 +132,24 @@ class DatabaseCapabilities:
 class SqlSession(Protocol):
     """Operation/thread-bound repository DML and query access."""
 
-    def fetch_one(self, statement: SqlStatement) -> SqlRow | None:
-        """Return the first detached row or None when the query yields no rows."""
-        ...
+    def fetch_one(self, statement: SqlStatement) -> SqlRow | None: ...
 
     def stream(
         self, statement: SqlStatement, *, batch_size: int = 256
-    ) -> AbstractContextManager[Iterator[SqlRow]]:
-        """Keep the batched row iterator open for the duration of the context."""
-        ...
+    ) -> AbstractContextManager[Iterator[SqlRow]]: ...
 
-    def execute(self, statement: SqlStatement) -> WriteResult:
-        """Execute one statement and return detached write metadata."""
-        ...
+    def execute(self, statement: SqlStatement) -> WriteResult: ...
 
     def execute_many(
         self, statement: SqlStatement, rows: Sequence[tuple[SqlValue, ...]]
-    ) -> WriteResult:
-        """Execute the same statement with a sequence of bound value tuples."""
-        ...
+    ) -> WriteResult: ...
 
 
 class DatabaseDriver(Protocol):
     """Driver owns connection, transaction, identity and cleanup boundaries."""
 
     @property
-    def capabilities(self) -> DatabaseCapabilities:
-        """Describe the transaction and backup operations supported by the driver."""
-        ...
+    def capabilities(self) -> DatabaseCapabilities: ...
 
     def open(
         self,
@@ -173,9 +158,7 @@ class DatabaseDriver(Protocol):
         mode: Literal["ro", "rw", "create"],
         timeout_ms: int,
         deadline: float | None = None,
-    ) -> AbstractContextManager[SqlSession]:
-        """Open an operation-scoped session and close it on context exit."""
-        ...
+    ) -> AbstractContextManager[SqlSession]: ...
 
 
 class Database:
@@ -184,7 +167,6 @@ class Database:
     def __init__(
         self, driver: DatabaseDriver, target: DatabaseTarget, *, timeout_ms: int = 100
     ) -> None:
-        """Bind the driver, authorized target and bounded wait time."""
         if type(timeout_ms) is not int or not 0 <= timeout_ms <= 30000:
             raise DatabaseError("database_profile_invalid")
         self.driver = driver
@@ -194,7 +176,6 @@ class Database:
     def read(
         self, *, deadline: float | None = None
     ) -> AbstractContextManager[SqlSession]:
-        """Open a read-only session for the pinned store identity."""
         self._concrete()
         return self.driver.open(
             self.target, mode="ro", timeout_ms=self.timeout_ms, deadline=deadline
@@ -203,7 +184,6 @@ class Database:
     def transaction(
         self, *, deadline: float | None = None
     ) -> AbstractContextManager[SqlSession]:
-        """Open a write transaction against the existing pinned store."""
         self._concrete()
         return self.driver.open(
             self.target, mode="rw", timeout_ms=self.timeout_ms, deadline=deadline

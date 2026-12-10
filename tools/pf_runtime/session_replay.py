@@ -55,6 +55,7 @@ def replay_session_raw_records(
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
     """Replay accepted raw Codex records for one session and one project."""
+
     if not session_id:
         raise ValueError("session_id is required")
     if limit is not None and limit <= 0:

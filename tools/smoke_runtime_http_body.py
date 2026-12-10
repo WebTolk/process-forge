@@ -16,7 +16,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
 
-from pf_runtime import service  # noqa: E402
+from pf_runtime import service
 
 
 class TrackedReader(io.BytesIO):
@@ -37,8 +37,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
         self.runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
         self.runtime.workplace_root = ROOT
         self.runtime.core = object()
-        # Synthetic token for the isolated HTTP handler.
-        self.runtime.token = "http-fixture-token"  # nosec B105
+        self.runtime.token = "http-fixture-token"
         self.runtime.state = {"status": "ready"}
         self.runtime.state_lock = threading.RLock()
         self.runtime.shutdown_check = False

@@ -3,25 +3,24 @@
 
 from __future__ import annotations
 
-import sys
-import tempfile
 from itertools import product
 from pathlib import Path
+import sys
+import tempfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from smoke_workplace_configuration import cli  # noqa: E402
-
-from processforge_core.configuration import (  # noqa: E402
+from processforge_core.configuration import (
     ConfigService,
-    ConfigurationError,
     PFConfig,
     ProjectPFConfig,
+    ConfigurationError,
 )
-from processforge_core.configuration.resolution import ConfigurationResolver  # noqa: E402
-from processforge_core.configuration.yaml_store import YamlConfigStore  # noqa: E402
-from processforge_core.process_event_journal import ProcessEventJournal  # noqa: E402
+from processforge_core.configuration.resolution import ConfigurationResolver
+from processforge_core.configuration.yaml_store import YamlConfigStore
+from processforge_core.process_event_journal import ProcessEventJournal
+from smoke_workplace_configuration import cli
 
 
 def main():

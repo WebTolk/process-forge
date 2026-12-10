@@ -8,16 +8,27 @@ import copy
 import io
 import json
 import os
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
-from pathlib import Path
 from unittest.mock import Mock, patch
 
-import processforge as core
 import yaml
+
+import processforge as core
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.runtime.command import WorkerCommandBuilder
+from processforge_core.runtime.selection import RuntimeDriverSelectionService
+import processforge_core.prepared.input as prepared_input
 from process_execution_smoke_support import fixture
+from processforge_core.prepared.input import private_file
+from processforge_core.prepared.collection import (
+    CapturedAttemptReader,
+    CollectionRecoveryStore,
+)
+from processforge_core.process_execution import ProcessExecutionService
 from smoke_garage_mode_not_promoted_by_session import call_mcp
 from smoke_hook_sqlite_support import events as event_rows
 from smoke_prepared_execution_context import (
@@ -31,16 +42,6 @@ from smoke_prepared_execution_context import (
     setup_basic_project,
 )
 
-import processforge_core.prepared.input as prepared_input
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.prepared.collection import (
-    CapturedAttemptReader,
-    CollectionRecoveryStore,
-)
-from processforge_core.prepared.input import private_file
-from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.runtime.command import WorkerCommandBuilder
-from processforge_core.runtime.selection import RuntimeDriverSelectionService
 from processforge_core.work.worker_assignment import WorkerAssignmentService
 
 _worker_assignment_service = WorkerAssignmentService()

@@ -6,10 +6,11 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
 from typing import Any
 
 import yaml
@@ -19,34 +20,33 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
-import processforge as core  # noqa: E402
-from garage_search_smoke_support import (  # noqa: E402
-    register_fixture_resource,
-    run_cli,
-    select_fixture_resource,
-)
-from process_execution_smoke_support import assignment, fixture, run  # noqa: E402
-from smoke_garage_mode_not_promoted_by_session import call_mcp  # noqa: E402
-
-from processforge_core.agents.process_events import ProcessEventRecorder  # noqa: E402
-from processforge_core.composition import bind_process_events, bind_work_summaries  # noqa: E402
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer  # noqa: E402
-from processforge_core.process_execution import (  # noqa: E402
-    ProcessExecutionService,
-    canonical_fingerprint,
-)
-from processforge_core.resources.local_search import (  # noqa: E402
+import processforge as core
+from processforge_core.resources.local_search import (
     authorized_coverage,
     build_index,
     index_status,
 )
-from processforge_core.work.resource_material import (  # noqa: E402
+from processforge_core.process_execution import (
+    ProcessExecutionService,
+    canonical_fingerprint,
+)
+from processforge_core.work.resource_material import (
     DEFAULT_LIMITS,
     MaterialBudget,
     MaterialError,
     capture_material,
 )
-from processforge_core.work.resources import WorkResourceService  # noqa: E402
+from processforge_core.work.resources import WorkResourceService
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.composition import bind_process_events, bind_work_summaries
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+from process_execution_smoke_support import assignment, fixture, run
+from garage_search_smoke_support import (
+    register_fixture_resource,
+    run_cli,
+    select_fixture_resource,
+)
+from smoke_garage_mode_not_promoted_by_session import call_mcp
 
 
 def require(ok: bool, detail: Any) -> None:

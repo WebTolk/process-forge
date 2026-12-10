@@ -27,7 +27,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(  # nosec B102
+    exec(
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -128,6 +128,7 @@ def normalized_event(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 def native_envelope(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Build a raw Codex envelope; mapping stays in this thin adapter."""
+
     cwd = str(payload.get("cwd") or "")
     hook = str(payload.get("hook_event_name") or "Unknown")
     if not cwd:

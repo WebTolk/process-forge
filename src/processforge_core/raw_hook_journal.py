@@ -340,7 +340,7 @@ class RawHookJournal:
                     path, driver=self.driver, storage_host=self.storage_host
                 ) as connection:
                     rows = connection.execute(
-                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "  # nosec B608
+                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "
                         "LEFT JOIN raw_events h ON h.raw_event_id = r.raw_event_id WHERE "
                         + where
                         + "r.seq > ? ORDER BY r.seq LIMIT 1000",

@@ -12,11 +12,10 @@ from pathlib import Path
 
 from ..database import DatabaseError
 from ..project.metadata import ProjectMetadataReader
-from ..runtime.execution_admission import _GateLease
-from ..runtime.execution_admission_v2 import ExecutionAdmission
+from ..runtime.execution_admission import ExecutionAdmission, _GateLease
 from .contracts import MaintenanceError
 from .fresh_project import event_main_snapshot
-from .project_event_admission import ordinary_storage_lock
+from .project_event_maintenance import ordinary_storage_lock
 from .storage_migration import StorageMigrationHost, storage_identity_gate
 
 _JOURNAL_GATE: ContextVar[_GateLease | None] = ContextVar(

@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from processforge_subprocess import diagnostic_text, run_command
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -197,8 +199,8 @@ def main() -> int:
             str(input_path),
         )
         sys.path.insert(0, str(ROOT / "tools"))
-        import processforge as core
         from pf_runtime import host  # Imported only after the CLI proof above.
+        import processforge as core
 
         work_state = host.work_state_payload(
             workplace, core, session="projection-smoke-session"

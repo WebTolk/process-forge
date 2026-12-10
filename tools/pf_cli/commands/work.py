@@ -68,8 +68,8 @@ class WorkStartCommand:
                 return 1
         scope_intent = None
         if getattr(args, "scope_file", None):
-            from processforge_core.work.context import ContextContractError
             from processforge_core.work.creation_scope import CreationScopeService
+            from processforge_core.work.context import ContextContractError
 
             try:
                 with Path(args.scope_file).open("rb") as stream:

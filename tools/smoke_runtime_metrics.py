@@ -2,26 +2,24 @@
 """Real record semantics, budget/invalid truth and publisher/viewer contract."""
 
 from __future__ import annotations
-
 import copy
 import json
 import os
+from pathlib import Path
 import sys
 import tempfile
-import threading
 import time
-from datetime import datetime, timezone
-from pathlib import Path
+import threading
 from unittest.mock import patch
+from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import processforge as core  # noqa: E402
-from pf_runtime import monitor, service  # noqa: E402
-
-import processforge_core.runtime.metrics as metrics  # noqa: E402
-from processforge_core.configuration import ConfigService, ConfigurationError, PFConfig  # noqa: E402
-from processforge_core.configuration.yaml_store import YamlConfigStore  # noqa: E402
+import processforge as core
+import processforge_core.runtime.metrics as metrics
+from pf_runtime import service, monitor
+from processforge_core.configuration import ConfigService, ConfigurationError, PFConfig
+from processforge_core.configuration.yaml_store import YamlConfigStore
 
 
 def put(path, value):
@@ -34,10 +32,9 @@ def main():
         base = Path(temp)
         wp, project = base / "workplace", base / "project"
         now = datetime.now(timezone.utc).timestamp()
-
-        def stamp(seconds):
-            return datetime.fromtimestamp(now + seconds, timezone.utc).isoformat()
-
+        stamp = lambda seconds: datetime.fromtimestamp(
+            now + seconds, timezone.utc
+        ).isoformat()
         presence = dict(
             agent_id="test",
             session_id="opaque/private",
@@ -223,43 +220,27 @@ def main():
         )
         runtime = service.RuntimeProcess(wp, core, interval=2, configuration=settings)
         assert runtime.metrics_interval == 1
-        first_cycle = threading.Event()
-        configuration_updated = threading.Event()
-        second_sample = threading.Event()
+        first, second = threading.Event(), threading.Event()
         periods = []
         publish = runtime.publish_metrics
-        observer_wait = runtime.stop_event.wait
 
         def record_sample(*args, **kwargs):
             publish(*args, **kwargs)
             periods.append(runtime.state["metrics"]["interval_seconds"])
-            if len(periods) == 2:
-                second_sample.set()
+            (first if len(periods) == 1 else second).set()
 
-        def wait_between_cycles(delay: float) -> bool:
-            if len(periods) == 1:
-                # The observer has released its operation lease before waiting.
-                first_cycle.set()
-                configuration_updated.wait()
-            return observer_wait(delay)
-
-        with (
-            patch.object(runtime, "publish_metrics", side_effect=record_sample),
-            patch.object(runtime.stop_event, "wait", side_effect=wait_between_cycles),
-        ):
+        with patch.object(runtime, "publish_metrics", side_effect=record_sample):
             observer = threading.Thread(target=runtime.metrics_loop)
             observer.start()
             try:
-                assert first_cycle.wait(5), "one-second observer failed to publish"
+                assert first.wait(5), "one-second observer failed to publish"
                 settings.update({"runtime.metrics.interval_seconds": 2})
-                configuration_updated.set()
-                assert second_sample.wait(5), (
+                assert second.wait(5), (
                     "observer failed to reload configuration on its next cycle"
                 )
                 assert periods[:2] == [1, 2], periods
             finally:
                 runtime.stop_event.set()
-                configuration_updated.set()
                 observer.join(5)
                 assert not observer.is_alive()
         settings.update({"runtime.metrics.interval_seconds": 2})
@@ -310,11 +291,11 @@ def main():
                     "registered_projects",
                     return_value=([], metrics.registrations({}), True),
                 ),
-                patch.object(runtime, "publish_metrics") as publish_mock,
+                patch.object(runtime, "publish_metrics") as publish,
                 patch.object(runtime, "save"),
             ):
                 runtime.metrics_loop()
-                assert publish_mock.call_count == 1
+                assert publish.call_count == 1
             assert runtime.stop_event.delay == (
                 period - elapsed if elapsed < period else period
             )

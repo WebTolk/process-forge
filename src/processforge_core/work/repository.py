@@ -263,7 +263,7 @@ class SqlWorkRepository:
             if (
                 one(
                     sql,
-                    f"SELECT 1 AS present FROM {table} WHERE {column}=? LIMIT 1",  # nosec B608
+                    f"SELECT 1 AS present FROM {table} WHERE {column}=? LIMIT 1",
                     (p,),
                 )
                 is not None
@@ -385,7 +385,7 @@ class SqlWorkRepository:
             else:
                 write(
                     sql,
-                    "UPDATE work_entities SET "  # nosec B608
+                    "UPDATE work_entities SET "
                     + ",".join(k + "=?" for k in values)
                     + " WHERE project_id=? AND kind=? AND entity_id=? AND revision=? AND generation=?",
                     (
@@ -710,6 +710,7 @@ class SqlWorkRepository:
             if len(matches) != 1:
                 raise MutationError("mutation_history_corrupt")
             desc = matches[0]
+            assert isinstance(desc, Mapping)
             use = EntityFileUse(
                 self._binding,
                 key,

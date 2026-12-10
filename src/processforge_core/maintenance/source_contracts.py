@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from processforge_core.common.checks import Check, check
 
+
 UPDATE_SUBJECT_TYPES = {
     "*",
     "processforge_distribution",

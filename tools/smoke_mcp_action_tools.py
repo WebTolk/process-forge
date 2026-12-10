@@ -3,23 +3,24 @@
 
 from __future__ import annotations
 
-import sys
+import argparse
 from copy import deepcopy
 from pathlib import Path
+import sys
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
 
-from pf_runtime import mcp_server  # noqa: E402
-from pf_runtime.action_tools import (  # noqa: E402
+from pf_runtime import mcp_server
+from pf_runtime.action_tools import (
     ActionToolDependencies,
     ActionToolError,
     ActionToolService,
 )
-from pf_runtime.session_read import SessionReadError  # noqa: E402
-
+from pf_runtime.session_read import SessionReadError
 from processforge_core.operations.result import NativeResult  # noqa: E402
+
 
 IDENTITY = {"run_id": "run-a", "assignment_id": "task-a", "context_id": "capsule-a"}
 
@@ -65,8 +66,7 @@ class Fixture:
                 value={
                     "id": "codex-exec",
                     "kind": "shell",
-                    # Synthetic token supplied by the test double.
-                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},  # nosec B105
+                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},
                     **catalog,
                 },
             )

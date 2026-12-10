@@ -8,14 +8,14 @@ They complement the normal Work capsule and context-readiness integration smokes
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 import importlib.abc
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
-from contextlib import ExitStack
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,9 +268,8 @@ def consumer_failures(scratch):
     # No Runtime, MCP, registration, Work start, or capsule write is performed.
     sys.path.insert(0, str(ROOT / "tools"))
     import processforge as core
-
-    from processforge_core.project.capability_registry import CapabilityRegistryReader
     from processforge_core.work import context as work_context
+    from processforge_core.project.capability_registry import CapabilityRegistryReader
 
     project = scratch / "consumer-fixture"
     flow = project / ".pf"

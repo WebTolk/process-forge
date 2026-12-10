@@ -4,26 +4,26 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, redirect_stdout
+from datetime import datetime, timedelta, timezone
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager, redirect_stdout
-from datetime import datetime, timedelta, timezone
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import processforge as core  # noqa: E402
 from pf_runtime import monitor, service  # noqa: E402
+import processforge as core  # noqa: E402
 
 
 class TTY(io.StringIO):
@@ -47,11 +47,9 @@ class Terminal:
     def feed(self, text):
         tokens = re.split(r"(\x1b\[[0-9;]*[HJK])", text)
         for token in tokens:
-            # ANSI sequence that clears the simulated screen.
-            if token == "\x1b[2J":  # nosec B105
+            if token == "\x1b[2J":
                 self.cells = [[" "] * self.columns for _ in range(self.lines)]
-            # ANSI sequence that clears the simulated line.
-            elif token == "\x1b[2K":  # nosec B105
+            elif token == "\x1b[2K":
                 self.cells[self.row] = [" "] * self.columns
             elif token.startswith("\x1b["):
                 match = re.fullmatch(r"\x1b\[(\d+);(\d+)H", token)
@@ -200,24 +198,20 @@ def main():
             "endpoint": "http://127.0.0.1:1",
             "updated_at": now.isoformat(),
             "runtime_version": "1.0.0-poc",
-            # Synthetic token used to verify diagnostic redaction.
-            "token": "PRIVATE_CANARY",  # nosec B105
+            "token": "PRIVATE_CANARY",
             "last_scheduler_error": "PRIVATE_CANARY",
             "scheduler": {
                 "jobs": {"worker": {"last_result": "ok", "last_run": now.isoformat()}}
             },
         }
         write(state)
-
-        def collect():
-            return monitor.collect_snapshot(
-                workplace,
-                "1.1.0",
-                now=now,
-                alive=lambda pid: True,
-                probe=lambda url: (True, "ready"),
-            )
-
+        collect = lambda: monitor.collect_snapshot(
+            workplace,
+            "1.1.0",
+            now=now,
+            alive=lambda pid: True,
+            probe=lambda url: (True, "ready"),
+        )
         before = hashes(root)
         snapshot = collect()
         assert (

@@ -300,8 +300,8 @@ def file_maintenance(
     from ..runtime.execution_admission import (
         _open_registry_guard,
         _registry_lock_try_os_lock,
+        registry_file_lock,
     )
-    from ..runtime.execution_admission_v2 import registry_file_lock
 
     try:
         receipt = _update_target(root, _WRITER_RECEIPT)
@@ -385,7 +385,7 @@ def apply_file_update(
         _update_target,
     )
 
-    from ..runtime.execution_admission_v2 import registry_file_lock
+    from ..runtime.execution_admission import registry_file_lock
 
     if not file_update_candidate(core_root):
         raise CoreUpdateError(

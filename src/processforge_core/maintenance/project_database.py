@@ -35,7 +35,6 @@ from .storage_migration import (
     _descriptor,
     _legacy_facts,
     _publish_pin,
-    _quote,
     _safe,
     _slot,
     _uuid,
@@ -274,11 +273,10 @@ def _freeze(host, target, entry, evidence, stamp):
 
 
 def _records(con, table, after=None):
-    table_name = _quote(table)
-    columns = [row[1] for row in con.execute(f"PRAGMA table_info({table_name})")]
+    columns = [row[1] for row in con.execute(f'PRAGMA table_info("{table}")')]
     if not columns:
         raise MaintenanceError("project_journal_schema_unsupported")
-    select = f"SELECT rowid,* FROM {table_name}"  # nosec B608
+    select = f'SELECT rowid,* FROM "{table}"'
     return con.execute(
         select + (" WHERE rowid>?" if after is not None else "") + " ORDER BY rowid",
         (after,) if after is not None else (),
@@ -304,17 +302,15 @@ def _copy_table(src, dst, kind, table, source, stamp):
     ).fetchone()
     if checkpoint is not None and checkpoint[0] != stamp:
         raise MaintenanceError("project_journal_plan_conflict")
-    table_name = _quote(table)
-    columns = [row[1] for row in src.execute(f"PRAGMA table_info({table_name})")]
-    names = ",".join(_quote(name) for name in ("rowid", *columns))
+    columns = [row[1] for row in src.execute(f'PRAGMA table_info("{table}")')]
+    names = ",".join('"' + name + '"' for name in ["rowid", *columns])
     params = ",".join("?" for _ in range(len(columns) + 1))
     with closing(_records(src, table, checkpoint[1] if checkpoint else None)) as rows:
         while batch := rows.fetchmany(128):
             payloads = [_payload(row, table, source, exporting=True) for row in batch]
             with transaction(dst):
                 dst.executemany(
-                    f"INSERT INTO {table_name} ({names}) VALUES ({params})",  # nosec B608
-                    payloads,
+                    f'INSERT INTO "{table}" ({names}) VALUES ({params})', payloads
                 )
                 dst.execute(
                     "INSERT INTO project_journal_imports VALUES(?,?,?) ON CONFLICT(table_name) DO UPDATE SET last_rowid=excluded.last_rowid",

@@ -6,7 +6,6 @@ from pathlib import Path
 
 from core_boundary_smoke_helpers import write_project
 from processforge import build_project_context_snapshot
-
 from processforge_core.resources.index_checks import KnowledgeResourceIndexService
 
 _knowledge_resource_index_service = KnowledgeResourceIndexService(

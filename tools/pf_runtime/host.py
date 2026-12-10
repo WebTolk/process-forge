@@ -696,7 +696,7 @@ def load_state(
 def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
     from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
-    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     properties = build_core_properties()
     state.update(
@@ -816,7 +816,7 @@ def registration_admission(
     from contextlib import ExitStack, contextmanager
 
     from processforge_core.project.metadata import ProjectMetadataReader
-    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     @contextmanager
     def admitted() -> Iterator[None]:
@@ -1278,6 +1278,7 @@ def _runtime_native_envelope(
     raw: dict[str, Any], project_ref: str | None
 ) -> dict[str, Any]:
     """Wrap legacy normalized Runtime input without changing its derived ID."""
+
     source = raw["source"] if isinstance(raw.get("source"), dict) else {}
     return {
         "provider": "processforge",
@@ -2037,6 +2038,7 @@ def _ingest_event(
     ``derived_event``.  The Host remains provider-neutral: it only validates
     project scope and executes the existing normalized-event behavior.
     """
+
     envelope, malformed = _ingress_envelope(raw, project_ref)
     source_project_ref = str(envelope.get("source_project_ref") or project_ref or "")
     if not source_project_ref:
