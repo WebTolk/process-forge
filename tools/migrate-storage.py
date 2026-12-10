@@ -313,7 +313,7 @@ def _main_in_operation(
                     host, operation=operation, offline_confirmed=False
                 )
             else:
-                from processforge_core.maintenance.project_event_coordinator import (
+                from processforge_core.maintenance.project_event_coordinator_v3 import (
                     run_online_project_event_migration,
                 )
                 from processforge_core.maintenance.project_event_maintenance import (

@@ -42,7 +42,7 @@ from pathlib import Path
 
 tool, held, release, *arguments = sys.argv[1:]
 entry = runpy.run_path(tool)
-from processforge_core.maintenance import project_event_coordinator as coordinator
+from processforge_core.maintenance import project_event_coordinator_v3 as coordinator
 from processforge_core.maintenance.backup import SQLiteBackupService
 
 # This child waits for unrelated CLI probes while intentionally paused.

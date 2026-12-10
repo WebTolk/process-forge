@@ -386,7 +386,7 @@ def _run_installer(
             stop_runtime_for_update,
         )
 
-        from ..runtime.execution_admission import registry_file_lock
+        from ..runtime.execution_admission_v2 import registry_file_lock
 
         runtime = SimpleNamespace(
             resolve_workplace_root=lambda _: workplace,

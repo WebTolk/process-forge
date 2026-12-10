@@ -2639,7 +2639,7 @@ def command_project_mode_status(args: argparse.Namespace) -> int:
 
 
 def command_project_mode_set(args: argparse.Namespace) -> int:
-    from processforge_core.maintenance.project_event_owner import (
+    from processforge_core.maintenance.project_event_admission import (
         project_event_binding_writer_guard,
     )
 
@@ -3540,7 +3540,7 @@ def _execute_project_initialization(
     """Publish the deterministic files shared by onboarding and repair."""
     from processforge_core.agent_entry.migration import TARGETS as entry_targets
     from processforge_core.maintenance.contracts import MaintenanceError
-    from processforge_core.maintenance.project_event_owner import (
+    from processforge_core.maintenance.project_event_admission import (
         project_event_binding_writer_guard,
     )
 
@@ -8350,60 +8350,11 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
     if pid <= 0:
         return None
     if sys.platform == "win32":
-        try:
-            import ctypes
+        from processforge_core.runtime.execution_admission_v2 import (
+            registry_owner_alive,
+        )
 
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            from ctypes import wintypes
-
-            kernel32.OpenProcess.argtypes = [
-                wintypes.DWORD,
-                wintypes.BOOL,
-                wintypes.DWORD,
-            ]
-            kernel32.OpenProcess.restype = wintypes.HANDLE
-            kernel32.GetExitCodeProcess.argtypes = [
-                wintypes.HANDLE,
-                ctypes.POINTER(wintypes.DWORD),
-            ]
-            kernel32.GetExitCodeProcess.restype = wintypes.BOOL
-            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-            kernel32.CloseHandle.restype = wintypes.BOOL
-            handle = kernel32.OpenProcess(
-                0x1000, False, pid
-            )  # PROCESS_QUERY_LIMITED_INFORMATION
-            if not handle:
-                # ERROR_INVALID_PARAMETER means that the PID is gone. Other
-                # failures (notably access denied) remain conservatively live.
-                return ctypes.get_last_error() != 87
-            exit_code = ctypes.c_ulong()
-            try:
-                if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
-                    return True
-                return exit_code.value == 259  # STILL_ACTIVE
-            finally:
-                kernel32.CloseHandle(handle)
-        except (AttributeError, OSError, TypeError, ValueError):
-            pass
-        try:
-            result = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                shell=False,
-                timeout=5,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return True
-        output = result.stdout or ""
-        if str(pid) in output:
-            return True
-        # A failed or access-denied tasklist query is not proof of death.
-        # Only the explicit no-match response permits stale recovery.
-        if result.returncode == 0 and "no tasks are running" in output.lower():
-            return False
-        return True
+        return registry_owner_alive(owner)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -8443,7 +8394,7 @@ def registry_file_lock(
     path: Path, *, timeout_seconds: float = 30.0, stale_after_seconds: float = 300.0
 ) -> Any:
     """Reexport the shared Core permanent-guard primitive with the old facade."""
-    from processforge_core.runtime.execution_admission import (
+    from processforge_core.runtime.execution_admission_v2 import (
         registry_file_lock as shared_lock,
     )
 
@@ -12494,7 +12445,7 @@ def _worker_observation_admission(
     *,
     deadline: float | None = None,
 ) -> contextlib.AbstractContextManager[None]:
-    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
 
     manifest = _ProjectMetadataReader(project_root).workplace_manifest()
     return ExecutionAdmission().start(

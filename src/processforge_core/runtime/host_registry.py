@@ -201,7 +201,7 @@ class HostRegistry:
 
     def initialize_new_workplace(self) -> None:
         """Establish empty routing before independent Ledger use on a new workplace."""
-        from .execution_admission import ExecutionAdmission
+        from .execution_admission_v2 import ExecutionAdmission
 
         manifest = self._safe(self.workplace / "workplace.yaml")
         if manifest.exists() or self._safe(self.directory).exists():

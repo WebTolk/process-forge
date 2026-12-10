@@ -696,7 +696,7 @@ def load_state(
 def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
     from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
-    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
 
     properties = build_core_properties()
     state.update(
@@ -816,7 +816,7 @@ def registration_admission(
     from contextlib import ExitStack, contextmanager
 
     from processforge_core.project.metadata import ProjectMetadataReader
-    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.runtime.execution_admission_v2 import ExecutionAdmission
 
     @contextmanager
     def admitted() -> Iterator[None]:

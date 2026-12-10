@@ -310,7 +310,7 @@ def _prepare_workplace_registry(
     verified_journal_backup: Path | None,
 ) -> dict[str, str]:
     from ..project.metadata import declared_workplace_id
-    from ..runtime.execution_admission import ExecutionAdmission
+    from ..runtime.execution_admission_v2 import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
     from . import registry_checkpoint, source_checkpoint
 

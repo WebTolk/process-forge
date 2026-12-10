@@ -299,7 +299,7 @@ def _repair_fresh_execution_storage(
         _atomic,
         _read,
     )
-    from ..runtime.execution_admission import ExecutionAdmission
+    from ..runtime.execution_admission_v2 import ExecutionAdmission
 
     flow = ProjectMetadataReader(project_root).flow_root()
     marker = _contained(flow, "maintenance/execution-initialization.json")

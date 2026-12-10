@@ -13,6 +13,7 @@ from typing import Any
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_EVENT_MIGRATION_DESCRIPTOR = "project-event-migration-v2.json"
+PROJECT_EVENT_MIGRATION_V3_DESCRIPTOR = "project-event-migration-v3.json"
 
 REQUIRED_FILES = [
     "AGENTS.md",
@@ -913,7 +914,10 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
             "target_schema_checksum": EXECUTION_SCHEMA.checksum,
         }
         paths = common
-    elif path.name == PROJECT_EVENT_MIGRATION_DESCRIPTOR:
+    elif path.name in (
+        PROJECT_EVENT_MIGRATION_DESCRIPTOR,
+        PROJECT_EVENT_MIGRATION_V3_DESCRIPTOR,
+    ):
         expected = {
             "migration_id": "r02-project-events-v2",
             "descriptor_version": 2,
@@ -933,6 +937,21 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
             "src/processforge_core/runtime_service_state.py",
             "src/processforge_platforms/linux_process_identity.py",
         ]
+        if path.name == PROJECT_EVENT_MIGRATION_V3_DESCRIPTOR:
+            expected.update(
+                migration_id="r02-project-events-v3",
+                descriptor_version=3,
+                previous_descriptor_checksum=(
+                    "sha256:464bde026590a3ce20cec8f4af66a7ae34f0f4a7597f9a5a25be9d678842273a"
+                ),
+            )
+            paths.extend(
+                (
+                    "schemas/project-event-migration-v2.json",
+                    "src/processforge_core/runtime/execution_admission_v2.py",
+                    "src/processforge_core/maintenance/project_event_coordinator_v3.py",
+                )
+            )
     else:
         expected = {
             "migration_id": "r02-storage-v1",
@@ -1009,7 +1028,11 @@ def validate_json_schemas(root: Path) -> None:
     for path in sorted((root / "schemas").glob("*.json")):
         strict_keys = (
             unique_json_object
-            if path.name == PROJECT_EVENT_MIGRATION_DESCRIPTOR
+            if path.name
+            in {
+                PROJECT_EVENT_MIGRATION_DESCRIPTOR,
+                PROJECT_EVENT_MIGRATION_V3_DESCRIPTOR,
+            }
             else None
         )
         try:
@@ -1019,6 +1042,7 @@ def validate_json_schemas(root: Path) -> None:
         if path.name in {
             "execution-migration-v1.json",
             PROJECT_EVENT_MIGRATION_DESCRIPTOR,
+            PROJECT_EVENT_MIGRATION_V3_DESCRIPTOR,
             "storage-migration-v1.json",
         }:
             validate_migration_descriptor(root, path, data)

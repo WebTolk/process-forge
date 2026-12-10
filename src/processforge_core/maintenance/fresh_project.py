@@ -19,7 +19,7 @@ from ..configuration import ConfigurationProvider
 from ..database import DatabaseError, SchemaManager
 from ..database.sqlite import _failure
 from ..project.metadata import ProjectMetadataReader
-from ..runtime.execution_admission import ExecutionAdmission
+from ..runtime.execution_admission_v2 import ExecutionAdmission
 from .contracts import MaintenanceError, StoreTarget
 from .execution_migration import _atomic, _hash, _read
 from .journal_scan import _exclusive_bytes

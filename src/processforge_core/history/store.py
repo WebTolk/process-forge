@@ -19,7 +19,7 @@ from ..database import Database, SchemaDefinition, SchemaManager
 from ..database.schema import _status
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
-from ..runtime.execution_admission import ExecutionAdmission
+from ..runtime.execution_admission_v2 import ExecutionAdmission
 from ..sqlite_storage import transaction
 
 Scope = Literal["project", "workplace"]
