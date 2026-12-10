@@ -16,9 +16,10 @@ select the destination for a deliverable archive.
 1. Finish product documentation and commit the release source candidate.
 2. Run source schema, cleanliness, checksum and the full public release tests
    on the final candidate. Select the registered Python QA bundle with
-   `PF_PYTHON_QA_ROOT`. Use a candidate interpreter with the project
-   dependencies and the pinned pytest version so subprocess test probes
-   can run `python -m pytest`.
+   `PF_PYTHON_QA_ROOT`. Install the project dependencies, pytest and the
+   PyYAML typing stubs into the candidate interpreter. Use the versions
+   pinned in [the QA lock file](../../tools/python-qa/requirements.lock.txt)
+   so subprocess tests and mypy see the same environment as CI.
 3. Push the checked source commit.
 4. Create `vX.Y.Z` on that exact source commit and push the tag.
 5. Build the archive from a clean checkout of that exact tag/commit.

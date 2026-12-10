@@ -431,14 +431,14 @@ class CapsuleTests(unittest.TestCase):
                 self.assertEqual(
                     self.validate()["reason"], "execution_contract_invalid"
                 )
-        for failure in (KeyError("not caught"), RuntimeError("not caught")):
+        for unexpected in (KeyError("not caught"), RuntimeError("not caught")):
             with patch(
                 "processforge_core.work.context.validate_execution_contract",
-                side_effect=failure,
+                side_effect=unexpected,
             ):
-                with self.assertRaises(type(failure)) as caught:
+                with self.assertRaises(type(unexpected)) as caught:
                     self.validate()
-            self.assertIs(caught.exception, failure)
+            self.assertIs(caught.exception, unexpected)
 
     def test_live_changes_same_metadata_creation_deletion_and_result_isolation(self):
         self.assertEqual(self.validate()["status"], "legacy")

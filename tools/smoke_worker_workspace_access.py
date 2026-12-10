@@ -18,7 +18,7 @@ from smoke_sql_project import initialize_sql_project
 
 
 def read_yaml(path: Path) -> dict:
-    import yaml  # type: ignore
+    import yaml
 
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 

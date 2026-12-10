@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 try:
-    import yaml  # type: ignore
+    import yaml
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit("PyYAML is required for this smoke") from exc
 

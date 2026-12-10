@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 PACKAGE = "fixture.search-versions"
 RESOURCE = f"{PACKAGE}:guide"

@@ -238,7 +238,7 @@ def check_json(project: Path, *extra: str) -> dict:
 
 
 def snapshot(project: Path) -> dict:
-    import yaml  # type: ignore
+    import yaml
 
     return yaml.safe_load(
         (project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(

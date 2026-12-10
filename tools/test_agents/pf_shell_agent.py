@@ -29,7 +29,7 @@ def read_capsule_policy(path: Path) -> dict[str, object]:
     if not path.is_file():
         return {"allow": False, "require_reports": False, "reports_dir": ""}
     try:
-        import yaml  # type: ignore
+        import yaml
 
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:

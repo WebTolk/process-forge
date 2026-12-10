@@ -827,7 +827,7 @@ class LiveReaderTests(unittest.TestCase):
             {"id": "a", "status": "done"},
             {"id": "a", "objective": ["legacy"]},
         )
-        runs = (
+        runs: tuple[dict[str, object], ...] = (
             {"id": "r", "status": "open"},
             {"status": "completed"},
             {"id": None},

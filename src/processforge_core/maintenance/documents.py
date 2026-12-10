@@ -169,7 +169,7 @@ class UpdateDocumentReader:
         except json.JSONDecodeError:
             pass
         try:
-            import yaml  # type: ignore
+            import yaml
 
             data = yaml.safe_load(text)
         except Exception:

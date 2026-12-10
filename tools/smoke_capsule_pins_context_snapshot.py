@@ -4,7 +4,7 @@ from __future__ import annotations
 import tempfile
 from pathlib import Path
 
-import yaml  # type: ignore
+import yaml
 from context_lock_smoke_helpers import (
     make_assignment,
     make_project,

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml  # type: ignore
+import yaml
 from project_storage_smoke_helpers import (
     create_fixture_flow,
     initialize_fixture_storage,

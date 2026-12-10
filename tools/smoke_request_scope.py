@@ -82,7 +82,7 @@ class RequestScopeTests(unittest.TestCase):
                 self.assertEqual(current.parses, 2 if original is not None else 1)
             finally:
                 if original is not None:
-                    yaml.CSafeLoader = original
+                    setattr(yaml, "CSafeLoader", original)
 
     def test_nested_scopes_cleanup_and_decorator(self):
         @scope.scoped_request

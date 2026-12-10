@@ -678,7 +678,7 @@ def has_yaml_key(text: str, key: str) -> bool:
 
 def load_yaml(path: Path) -> Any:
     try:
-        import yaml  # type: ignore
+        import yaml
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "PyYAML is required for schema validation of YAML files"
