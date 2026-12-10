@@ -10,6 +10,9 @@ from processforge_core.common.ids import opaque_identity_digest, safe_id
 from processforge_core.common.ndjson import NdjsonReader
 from processforge_core.history.store import History
 from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.project.configuration_inputs import (
+    project_operation_configuration,
+)
 
 
 @dataclass(frozen=True)
@@ -18,6 +21,13 @@ class ChatTranscriptReader:
 
     project_root: Path
     documents: NdjsonReader = field(default_factory=NdjsonReader)
+    workplace: Path | None = None
+
+    def _history(self) -> History:
+        workplace, configuration = project_operation_configuration(self.project_root)
+        if self.workplace is not None and self.workplace != workplace:
+            return History(self.project_root, "project", self.workplace)
+        return History(self.project_root, "project", workplace, configuration)
 
     @property
     def directory(self) -> Path:
@@ -34,7 +44,7 @@ class ChatTranscriptReader:
             raise MaintenanceError("history_migration_required")
 
     def messages(self, session_id: str) -> list[dict[str, Any]]:
-        with History(self.project_root, "project").connection() as con:
+        with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
                 rows = con.execute(
@@ -47,7 +57,7 @@ class ChatTranscriptReader:
     def assistant_candidates(
         self, session_id: str, turn: str, content: str
     ) -> Iterator[dict[str, Any]]:
-        with History(self.project_root, "project").connection() as con:
+        with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
                 query = "SELECT record FROM history_records WHERE kind='chat' AND stream=? AND role='assistant' AND content_hash=?"
@@ -82,7 +92,7 @@ class ChatTranscriptReader:
     def page(
         self, session_id: str, roles: set[str], boundary: str, limit: int
     ) -> tuple[list[dict[str, Any]], str | None]:
-        with History(self.project_root, "project").connection() as con:
+        with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
                 condition = "kind='chat' AND stream=?"
@@ -125,7 +135,7 @@ class ChatTranscriptReader:
         return page, (page[0]["message_id"] if len(messages) > limit else None)
 
     def validate_rows(self) -> Iterator[tuple[str, Any, str | None]]:
-        with History(self.project_root, "project").connection() as con:
+        with self._history().connection() as con:
             if con is not None:
                 if next(self.directory.glob("*.ndjson"), None) is not None:
                     yield "chat", None, "history_migration_required"
