@@ -27,7 +27,13 @@ from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
 from processforge_core.sqlite_storage import JournalMigrationRequired
 
-from .test_fresh_project_domains import host_for, initialize, provider, target_for
+from .test_fresh_project_domains import (
+    host_for,
+    initialize,
+    provider,
+    read_creation_receipt,
+    target_for,
+)
 from .test_fresh_project_domains import project as project
 
 
@@ -42,7 +48,7 @@ def store_host(project, *, confirmed=False):
 
 
 def released_project(project, *, raw=True):
-    receipt = fresh._receipt(project)
+    receipt = read_creation_receipt(project)
     receipt["schema_version"] = 1
     (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
     initialize(project)
@@ -174,7 +180,10 @@ def test_resume_preserves_history_pending_dispatch_and_receipt_locations(project
         ids = dict(con.execute("SELECT kind,store_id FROM project_journal_domains"))
     for kind in ("events", "raw"):
         target = target_for(host, kind)
-        assert ids[kind] == fresh._domain(fresh._receipt(project), target)["store_id"]
+        assert (
+            ids[kind]
+            == fresh._domain(read_creation_receipt(project), target)["store_id"]
+        )
         with closing(sqlite3.connect(target.target)) as old:
             assert old.execute(
                 "SELECT value FROM journal_metadata WHERE key='migration_state'"
@@ -1054,7 +1063,7 @@ def test_consolidation_checks_both_pinned_journal_identities(project, kind):
 
 def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(project):
     host = released_project(project)
-    receipt = fresh._receipt(project)
+    receipt = read_creation_receipt(project)
     expected = next(item for item in receipt["domains"] if item["kind"] == "events")
     expected["store_id"] = uuid4().hex
     (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
@@ -1068,7 +1077,7 @@ def test_public_import_checks_both_creation_ids_before_recording_barriers(
     project, kind
 ):
     host = released_project(project)
-    receipt = fresh._receipt(project)
+    receipt = read_creation_receipt(project)
     next(item for item in receipt["domains"] if item["kind"] == kind)["store_id"] = (
         uuid4().hex
     )

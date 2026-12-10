@@ -316,7 +316,8 @@ def publication_checks(root: Path) -> list[dict]:
         now_utc=lambda: "fixed", process_pid_running=lambda pid: pid == os.getpid()
     )
     runtime.instance_id = "failed-publication-owner"
-    runtime.token = "scratch-token"
+    # Synthetic token on the isolated Runtime instance.
+    runtime.token = "scratch-token"  # nosec B105
     runtime.state_lock = threading.RLock()
     failure = windows_error(5)
     with (

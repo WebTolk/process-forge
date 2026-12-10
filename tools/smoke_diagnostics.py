@@ -520,7 +520,8 @@ def storage_export_performance(root):
                 "status": "stale",
                 "reason": "source changed",
                 "path": str(root / "private"),
-                "password": "synthetic-export-secret",
+                # Synthetic value used to verify redaction.
+                "password": "synthetic-export-secret",  # nosec B105
             },
         )
     output = root / "bundle.json"
@@ -1617,7 +1618,8 @@ def mcp_project_binding(root):
     diagnostic_env.update(
         {
             "PF_DIAGNOSTICS": json.dumps({"profile": "normal", "sink": "jsonl"}),
-            "PF_DIAGNOSTIC_TEST_SECRET": "root",
+            # Synthetic value used to verify diagnostic boundaries.
+            "PF_DIAGNOSTIC_TEST_SECRET": "root",  # nosec B105
         }
     )
     cases = [

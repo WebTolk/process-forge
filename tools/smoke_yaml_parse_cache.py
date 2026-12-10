@@ -95,7 +95,7 @@ class YamlCacheTests(unittest.TestCase):
     def test_safe_scalar_collection_and_timestamp_types_match_native(self):
         text = "date: 2026-10-17\ntime: 2026-10-17T07:00:00Z\nbytes: !!binary aGVsbG8=\nset: !!set {one: null, two: null}\nordered: !!omap [{a: 1}, {b: 2}]\n"
         loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        expected = yaml.load(text, Loader=loader)
+        expected = yaml.load(text, Loader=loader)  # nosec B506
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope._PARSE_CACHE.info()["parses"], 1)
@@ -105,7 +105,7 @@ class YamlCacheTests(unittest.TestCase):
             scope._PARSE_CACHE.clear()
             loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
             try:
-                yaml.load(text, Loader=loader)
+                yaml.load(text, Loader=loader)  # nosec B506
             except Exception as expected:
                 for _ in range(2):
                     with self.assertRaises(type(expected)) as caught:

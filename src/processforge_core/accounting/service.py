@@ -114,7 +114,7 @@ class AccountingService:
             ]
             predicate, values = self.repository.where(projects, filters, kind)
             count = connection.execute(
-                f"SELECT COUNT(*) FROM current_facts c WHERE {predicate}",
+                f"SELECT COUNT(*) FROM current_facts c WHERE {predicate}",  # nosec B608
                 values,
             ).fetchone()[0]
             result.update(
@@ -144,7 +144,7 @@ class AccountingService:
                 observed.update(
                     row[0]
                     for row in connection.execute(
-                        f"SELECT DISTINCT c.project_id FROM current_facts c WHERE {predicate}",
+                        f"SELECT DISTINCT c.project_id FROM current_facts c WHERE {predicate}",  # nosec B608
                         values,
                     )
                 )
@@ -238,7 +238,7 @@ class AccountingService:
         # Source inventory is current, not a receipt; calendar/task/model filters
         # do not erase missing source declarations for the selected projects.
         for row in connection.execute(
-            f"SELECT payload FROM source_capabilities WHERE {predicate}",
+            f"SELECT payload FROM source_capabilities WHERE {predicate}",  # nosec B608
             values,
         ):
             yield cast(dict[str, object], json.loads(row[0]))
@@ -370,7 +370,7 @@ class AccountingService:
                 usage_predicate, usage_values = predicate, values
             else:
                 observed_source_count = connection.execute(
-                    "SELECT COUNT(*) FROM (SELECT c.project_id,c.origin_id,c.source_id "
+                    "SELECT COUNT(*) FROM (SELECT c.project_id,c.origin_id,c.source_id "  # nosec B608
                     f"FROM current_facts c WHERE {usage_predicate} UNION "
                     "SELECT c.project_id,c.origin_id,c.source_id "
                     f"FROM current_facts c WHERE {predicate})",

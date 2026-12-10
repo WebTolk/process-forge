@@ -546,6 +546,9 @@ class JournalMaintenanceService:
         Args:
             backup: Verified SQLite backup owner; defaults to SQLiteBackupService.
             scan: Legacy scan/quarantine owner; defaults to JournalScanService.
+            configuration: Provider for the effective journal and database settings.
+            driver: SQLite driver used for the migration and integrity checks.
+            storage_host: Host that resolves and gates the selected storage targets.
         """
         self.storage_host = storage_host
         self.configuration = configuration

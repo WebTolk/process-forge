@@ -130,7 +130,8 @@ class WorkplaceFileBuilder:
                 "shell_is_fallback": bool(
                     policies_answers.get("shell_is_fallback", True)
                 ),
-                "prefer_secret_refs": True,
+                # Boolean preference for references to credentials.
+                "prefer_secret_refs": True,  # nosec B105
                 "public_exports_must_sanitize_secrets": True,
                 "require_public_cleanliness_check": True,
             },

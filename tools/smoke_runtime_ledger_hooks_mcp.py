@@ -441,7 +441,7 @@ def main() -> int:
         else:
             raise AssertionError("Runtime did not publish an endpoint")
         try:
-            urllib.request.urlopen(
+            urllib.request.urlopen(  # nosec B310
                 urllib.request.Request(
                     str(state["endpoint"]).rstrip("/") + "/shutdown",
                     data=b"{}",

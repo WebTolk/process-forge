@@ -581,7 +581,7 @@ class LiveReaderTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original method differential proof")
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -815,7 +815,7 @@ class LiveReaderTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original partial-document differential")
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

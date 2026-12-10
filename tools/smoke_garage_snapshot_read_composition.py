@@ -550,7 +550,7 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

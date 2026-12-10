@@ -46,7 +46,8 @@ class BuiltinProcessCatalogAuditService:
             "internal": 0,
             "fail": 0,
             "warn": 0,
-            "pass": 0,
+            # Initial count of successful catalog checks.
+            "pass": 0,  # nosec B105
         }
         checks: list[Check] = []
         for entry in process_items:

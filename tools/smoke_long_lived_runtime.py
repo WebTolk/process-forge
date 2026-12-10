@@ -90,7 +90,7 @@ def http_json(
     if bearer:
         request.add_header("Authorization", f"Bearer {bearer}")
     try:
-        with urllib.request.urlopen(request, timeout=5.0) as response:
+        with urllib.request.urlopen(request, timeout=5.0) as response:  # nosec B310
             text = response.read().decode("utf-8")
             return response.status, json.loads(text) if text.strip() else {}
     except urllib.error.HTTPError as exc:

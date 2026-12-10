@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pf_native_control as native
@@ -60,10 +61,17 @@ def initialize(project, workplace=None):
     )
 
 
+def read_creation_receipt(project: Path) -> dict[str, Any]:
+    """Require the SQL creation receipt for a provisioned test project."""
+    receipt = fresh._receipt(project)
+    assert receipt is not None, "test project has no SQL creation receipt"
+    return receipt
+
+
 @pytest.fixture
 def released_layout(project):
     """Model the version-one creation receipt for its supported recovery paths."""
-    receipt = fresh._receipt(project)
+    receipt = read_creation_receipt(project)
     receipt["schema_version"] = 1
     (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
     return project
@@ -72,7 +80,7 @@ def released_layout(project):
 def test_ready_before_first_domain_write_and_lazy_raw(project):
     initialize(project)
     host = host_for(project)
-    receipt = fresh._receipt(project)
+    receipt = read_creation_receipt(project)
     assert receipt["state"] == "ready"
     main = target_for(host, "main").target
     for kind, journal in (("events", ProcessEventJournal), ("raw", RawHookJournal)):
@@ -283,7 +291,7 @@ def test_receipt_recovery_rejects_identity_and_routing_changes(project, change):
     if change == "owner":
         (project / ".pf/process-forge.yaml").write_text("project:\n  id: other\n")
     elif change == "physical":
-        value = fresh._receipt(project)
+        value = read_creation_receipt(project)
         value["root_identity"][1] += 1
         (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(value))
     workplace = project.parent / "workplace" if change == "workplace" else None
@@ -506,7 +514,7 @@ def test_cli_initializes_sql_journals_before_first_onboarding_event(
         assert event == "project.onboarding.started"
         host = host_for(project)
         target = target_for(host, "events")
-        assert fresh._receipt(project)["state"] == "ready"
+        assert read_creation_receipt(project)["state"] == "ready"
         with ProcessEventJournal.connection(target.target, storage_host=host) as db:
             assert (
                 db.execute("SELECT count(*) FROM project_journal_domains").fetchone()[0]
@@ -902,7 +910,7 @@ def test_malformed_receipt_fields_refuse_with_typed_error(project, field, value,
     host = host_for(project)
     target = target_for(host, "raw")
     receipt_path = project / ".pf" / fresh.RECEIPT
-    document = fresh._receipt(project)
+    document = read_creation_receipt(project)
     document[field] = value
     receipt_path.write_text(json.dumps(document), encoding="utf-8")
 

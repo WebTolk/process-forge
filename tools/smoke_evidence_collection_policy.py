@@ -234,7 +234,7 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(vars(process_execution))
-        exec(
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

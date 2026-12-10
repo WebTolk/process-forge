@@ -28,7 +28,8 @@ CLI = ROOT / "tools" / "processforge.py"
 
 def pf(*args: str, expect: int | None = 0, timeout: int = 90) -> CommandResult:
     env = os.environ.copy()
-    env["PF_LEAK_TEST_SECRET"] = "must-not-reach-worker"
+    # Synthetic value used to detect worker environment leakage.
+    env["PF_LEAK_TEST_SECRET"] = "must-not-reach-worker"  # nosec B105
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout, env=env
     )

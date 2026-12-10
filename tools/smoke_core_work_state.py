@@ -219,7 +219,7 @@ class FixtureTests(NormalizedTests):
         if BASELINE is None:
             self.skipTest("pass --baseline for differential characterization")
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

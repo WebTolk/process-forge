@@ -112,7 +112,8 @@ def normalize_cli_tokens(tokens: list[str]) -> list[str]:
     normalized: list[str] = []
     previous_flag = ""
     for token in tokens:
-        if token == "DOC_VALUE" or (token.startswith("<") and token.endswith(">")):
+        # Marker parsed from documentation examples.
+        if token == "DOC_VALUE" or (token.startswith("<") and token.endswith(">")):  # nosec B105
             token = placeholder_value(previous_flag)
         elif "<" in token and ">" in token:
             token = re.sub(r"<[^>]+>", placeholder_value(previous_flag), token)

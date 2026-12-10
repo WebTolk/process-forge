@@ -47,9 +47,11 @@ class Terminal:
     def feed(self, text):
         tokens = re.split(r"(\x1b\[[0-9;]*[HJK])", text)
         for token in tokens:
-            if token == "\x1b[2J":
+            # ANSI sequence that clears the simulated screen.
+            if token == "\x1b[2J":  # nosec B105
                 self.cells = [[" "] * self.columns for _ in range(self.lines)]
-            elif token == "\x1b[2K":
+            # ANSI sequence that clears the simulated line.
+            elif token == "\x1b[2K":  # nosec B105
                 self.cells[self.row] = [" "] * self.columns
             elif token.startswith("\x1b["):
                 match = re.fullmatch(r"\x1b\[(\d+);(\d+)H", token)
@@ -198,7 +200,8 @@ def main():
             "endpoint": "http://127.0.0.1:1",
             "updated_at": now.isoformat(),
             "runtime_version": "1.0.0-poc",
-            "token": "PRIVATE_CANARY",
+            # Synthetic token used to verify diagnostic redaction.
+            "token": "PRIVATE_CANARY",  # nosec B105
             "last_scheduler_error": "PRIVATE_CANARY",
             "scheduler": {
                 "jobs": {"worker": {"last_result": "ok", "last_run": now.isoformat()}}

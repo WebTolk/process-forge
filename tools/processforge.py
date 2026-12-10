@@ -43,7 +43,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -4250,7 +4250,6 @@ def safe_remove_generated_path(path: Path, root: Path) -> bool:
         entire release cleanup even though the enclosing path has already
         passed this function's generated-path containment checks.
         """
-
         target_path = Path(target)
         target_path.chmod(target_path.stat().st_mode | stat.S_IWRITE)
         func(target)
@@ -8356,7 +8355,6 @@ def write_text_file_atomic(path: Path, text: str) -> None:
 
 def _registry_lock_try_os_lock(fd: int) -> bool:
     """Take a non-blocking advisory lock on an open registry lock file."""
-
     try:
         if os.name == "nt":
             import msvcrt
@@ -8374,7 +8372,6 @@ def _registry_lock_try_os_lock(fd: int) -> bool:
 
 def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
     """Return liveness, or None when ownership cannot be safely assessed."""
-
     owner_host = str(owner.get("host") or "")
     if owner_host and owner_host != socket.gethostname():
         return None
@@ -21889,7 +21886,8 @@ def write_resource_proposal(
         "payload": payload,
         "privacy": {
             "public_project_files_must_not_contain_absolute_paths": True,
-            "secret_values_stored": False,
+            # Boolean recording the proposal's storage policy.
+            "secret_values_stored": False,  # nosec B105
         },
     }
     path = write_resource_management_artifact(

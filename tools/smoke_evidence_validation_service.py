@@ -127,7 +127,7 @@ def run_case(service_type, root, method, args):
 
 def retained(path):
     ns = dict(vars(process_execution))
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
     return ns["ProcessExecutionService"]
 
 

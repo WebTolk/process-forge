@@ -54,7 +54,7 @@ def history_records(database: Path, kind: str, stream: str | None = None) -> lis
         ).fetchone():
             return []
         rows = sql.execute(
-            "SELECT record FROM history_records WHERE kind=?"
+            "SELECT record FROM history_records WHERE kind=?"  # nosec B608
             + (" AND stream=?" if stream is not None else "")
             + " ORDER BY seq",
             (kind, stream) if stream is not None else (kind,),
@@ -100,7 +100,7 @@ def authoring_fingerprint(
                     elif name == "sqlite_sequence":
                         predicate = " WHERE name!='history_records'"
                 quoted = '"' + name.replace('"', '""') + '"'
-                for row in sql.execute("SELECT * FROM " + quoted + predicate):
+                for row in sql.execute("SELECT * FROM " + quoted + predicate):  # nosec B608
                     digest.update(repr(row).encode())
         result[key] = digest.hexdigest()
     return result

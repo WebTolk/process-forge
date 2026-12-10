@@ -254,7 +254,7 @@ class InjectedContextTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original state proof")
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -503,7 +503,7 @@ class CapsuleTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original validation proof")
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

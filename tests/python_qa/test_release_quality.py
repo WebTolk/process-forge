@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -35,6 +36,240 @@ class ReleaseQualityTests(unittest.TestCase):
         self.source = Path(temporary.name)
         (self.source / ".git").touch()
         (self.source / "tests").mkdir()
+
+    def _bandit_review_fixture(self) -> tuple[Path, dict[str, Any]]:
+        transform = self.source / "src/frozen.py"
+        transform.parent.mkdir()
+        transform.write_bytes(b"SCHEMA = 1\n")
+        relative = transform.relative_to(self.source).as_posix()
+        digest = "sha256:" + hashlib.sha256(transform.read_bytes()).hexdigest()
+
+        descriptor = self.source / "schemas/storage-migration-v1.json"
+        descriptor.parent.mkdir()
+        descriptor.write_text(
+            json.dumps(
+                {"transform_files": [{"relative_path": relative, "sha256": digest}]}
+            ),
+            encoding="utf-8",
+        )
+        review = self.source / "tools/python-qa/frozen-transform-bandit.json"
+        review.parent.mkdir(parents=True)
+        review.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "files": [
+                        {
+                            "path": relative,
+                            "sha256": digest,
+                            "reason": "The reviewed query uses fixed SQL fragments.",
+                            "findings": [
+                                {
+                                    "rule": "B608",
+                                    "line": 1,
+                                    "column": 4,
+                                    "severity": "MEDIUM",
+                                    "confidence": "LOW",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return transform, {
+            "filename": relative.replace("/", "\\"),
+            "test_id": "B608",
+            "line_number": 1,
+            "col_offset": 4,
+            "issue_severity": "MEDIUM",
+            "issue_confidence": "LOW",
+        }
+
+    def _security_check(
+        self,
+        findings: list[dict[str, Any]],
+        *,
+        exit_code: int = 1,
+        errors: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        return self._check_json(
+            "security",
+            {
+                "results": findings,
+                "errors": errors,
+                "metrics": {"_totals": {"SEVERITY.MEDIUM": len(findings)}},
+            },
+            exit_code,
+        )
+
+    def _check_json(
+        self, operation: str, diagnostic_output: object, exit_code: int
+    ) -> dict[str, Any]:
+        runner = Mock()
+        runner.plan.return_value = Mock(
+            command=(operation,), directory=self.source, environment={}
+        )
+
+        def scan(command, *, stdout, **_kwargs):
+            stdout.write(json.dumps(diagnostic_output).encode("utf-8"))
+            return CompletedProcess(command, exit_code)
+
+        with patch.object(release_quality.subprocess, "run", side_effect=scan):
+            return release_quality._check(
+                runner, self.source, self.source, operation, (), {}
+            )
+
+    def test_security_accepts_one_exact_frozen_transform_finding(self) -> None:
+        """Retain the scanner result and the exact reviewed finding in evidence."""
+        _, finding = self._bandit_review_fixture()
+        result = self._security_check([finding])
+        self.assertEqual((result["status"], result["exit_code"]), ("passed", 1))
+        evidence = result["evidence"]
+        self.assertEqual(evidence["severity"]["SEVERITY.MEDIUM"], 1)
+        self.assertEqual(evidence["remaining_findings"], 0)
+        self.assertEqual(evidence["approved_findings"][0]["path"], "src/frozen.py")
+
+    def test_security_rejects_unreviewed_or_repeated_findings(self) -> None:
+        """Require one reviewed path, position, rule, severity and confidence."""
+        _, finding = self._bandit_review_fixture()
+        for change in (
+            {"filename": "src/other.py"},
+            {"line_number": 2},
+            {"col_offset": 5},
+            {"test_id": "B102"},
+            {"issue_severity": "HIGH"},
+            {"issue_confidence": "MEDIUM"},
+            {},
+        ):
+            with self.subTest(change=change):
+                result = self._security_check([finding, {**finding, **change}])
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["evidence"]["remaining_findings"], 1)
+
+    def test_security_requires_the_published_transform_bytes(self) -> None:
+        """Reject approval when the source bytes differ from the published hash."""
+        transform, finding = self._bandit_review_fixture()
+        transform.write_bytes(b"SCHEMA = 2\n")
+        result = self._security_check([finding])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
+
+    def test_security_requires_the_digest_in_the_published_descriptor(self) -> None:
+        """Bind the approval to the published transform inventory as well as the file."""
+        _, finding = self._bandit_review_fixture()
+        published = self.source / "schemas/storage-migration-v1.json"
+        published.write_text('{"transform_files":[]}', encoding="utf-8")
+        result = self._security_check([finding])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
+
+    def test_security_review_cannot_accept_a_scanner_error(self) -> None:
+        """Preserve scan errors and unexpected tool exit codes."""
+        _, finding = self._bandit_review_fixture()
+        self.assertEqual(
+            self._security_check([finding], errors=("scan error",))["status"],
+            "incomplete",
+        )
+        self.assertEqual(
+            self._security_check([finding], exit_code=2)["status"], "failed"
+        )
+
+    def _docstring_review_fixture(self) -> tuple[Path, dict[str, Any]]:
+        transform = self.source / "src/frozen.py"
+        transform.parent.mkdir()
+        transform.write_bytes(b"def transform():\n    return 'legacy'\n")
+        relative = transform.relative_to(self.source).as_posix()
+        digest = "sha256:" + hashlib.sha256(transform.read_bytes()).hexdigest()
+
+        schema = self.source / "schemas"
+        schema.mkdir()
+        for descriptor, files in (
+            ("execution-migration-v1.json", []),
+            (
+                "project-event-migration-v2.json",
+                [{"relative_path": relative, "sha256": digest}],
+            ),
+            ("storage-migration-v1.json", []),
+        ):
+            (schema / descriptor).write_text(
+                json.dumps({"transform_files": files}), encoding="utf-8"
+            )
+        review = self.source / "tools/python-qa/frozen-transform-docstrings.json"
+        review.parent.mkdir(parents=True)
+        review.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "files": [
+                        {
+                            "path": relative,
+                            "sha256": digest,
+                            "reason": "The project event migration pins this transform.",
+                            "findings": [{"rule": "D103", "line": 1, "column": 5}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return transform, {
+            "filename": str(transform),
+            "code": "D103",
+            "location": {"row": 1, "column": 5},
+        }
+
+    def test_docstrings_accepts_only_the_reviewed_finding(self) -> None:
+        """Preserve Ruff diagnostics while accepting a reviewed historical file."""
+        _, finding = self._docstring_review_fixture()
+        result = self._check_json("docstrings", [finding], 1)
+        self.assertEqual((result["status"], result["exit_code"]), ("passed", 1))
+        evidence = result["evidence"]
+        self.assertEqual(evidence["rules"], {"D103": 1})
+        self.assertEqual(evidence["remaining_findings"], 0)
+        self.assertEqual(evidence["approved_findings"][0]["path"], "src/frozen.py")
+
+    def test_docstrings_rejects_unreviewed_or_repeated_findings(self) -> None:
+        """Keep distinct rules, positions, paths and duplicates in the gate total."""
+        _, finding = self._docstring_review_fixture()
+        for change in (
+            {"filename": str(self.source / "src/other.py")},
+            {"location": {"row": 2, "column": 5}},
+            {"location": {"row": 1, "column": 6}},
+            {"code": "D102"},
+            {},
+        ):
+            with self.subTest(change=change):
+                result = self._check_json(
+                    "docstrings", [finding, {**finding, **change}], 1
+                )
+                self.assertEqual(result["status"], "failed")
+                self.assertEqual(result["evidence"]["remaining_findings"], 1)
+
+    def test_docstrings_requires_the_published_transform_bytes(self) -> None:
+        """Invalidate the review if the transform's actual bytes change."""
+        transform, finding = self._docstring_review_fixture()
+        transform.write_bytes(b"def transform():\n    return 'different'\n")
+        result = self._check_json("docstrings", [finding], 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
+
+    def test_docstrings_requires_the_digest_in_a_published_descriptor(self) -> None:
+        """Require a descriptor pin in addition to the file hash in the review."""
+        _, finding = self._docstring_review_fixture()
+        descriptor = self.source / "schemas/project-event-migration-v2.json"
+        descriptor.write_text('{"transform_files":[]}', encoding="utf-8")
+        result = self._check_json("docstrings", [finding], 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
+
+    def test_docstrings_review_preserves_tool_errors(self) -> None:
+        """Preserve Ruff's error exit even when the reported finding matches."""
+        _, finding = self._docstring_review_fixture()
+        self.assertEqual(
+            self._check_json("docstrings", [finding], 2)["status"], "failed"
+        )
 
     def _qualify(
         self,

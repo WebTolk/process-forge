@@ -142,7 +142,7 @@ def install(workplace: Path, archives: Path | None, apply: bool) -> None:
             url = package["download_url"]
             if not url.startswith("https://github.com/WebTolk/"):
                 raise ValueError("Expected a reviewed WebTolk HTTPS release URL.")
-            with urllib.request.urlopen(url, timeout=60) as response:
+            with urllib.request.urlopen(url, timeout=60) as response:  # nosec B310
                 data = response.read()
         with checked_archive(data, package) as archive:
             with tempfile.TemporaryDirectory(

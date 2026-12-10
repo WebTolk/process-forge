@@ -31,7 +31,7 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)  # nosec B102
     return old.ProcessExecutionService
 
 

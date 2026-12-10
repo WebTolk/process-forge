@@ -78,9 +78,9 @@ class WorkplaceRepository(SQLiteAccountingRepository):
                 for ddl in _SCHEMA:
                     dst.execute(ddl)
                 for table in _COLUMNS:
-                    rows = source.execute(f'SELECT * FROM "{table}"')
+                    rows = source.execute(f'SELECT * FROM "{table}"')  # nosec B608
                     params = ",".join("?" for _ in rows.description)
-                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)
+                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)  # nosec B608
         except BaseException:
             destination.unlink(missing_ok=True)
             raise

@@ -84,7 +84,7 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
         windows_autostart.action_from_xml(xml) == action,
         "pinned minimized action XML round trip failed",
     )
-    node = ET.fromstring(xml)
+    node = ET.fromstring(xml)  # nosec B314
     ns = {"t": windows_autostart.TASK_NS}
     for path, expected in (
         ("t:Settings/t:Hidden", "false"),

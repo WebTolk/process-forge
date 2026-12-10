@@ -92,7 +92,7 @@ class ChatTranscriptReader:
                     params.extend(sorted(roles))
                 if boundary:
                     match = con.execute(
-                        "SELECT position FROM history_records WHERE "
+                        "SELECT position FROM history_records WHERE "  # nosec B608
                         + condition
                         + " AND item_id=?",
                         (*params, boundary),
@@ -102,7 +102,7 @@ class ChatTranscriptReader:
                     condition += " AND position<?"
                     params.append(match[0])
                 rows = con.execute(
-                    "SELECT record FROM history_records WHERE "
+                    "SELECT record FROM history_records WHERE "  # nosec B608
                     + condition
                     + " ORDER BY position DESC LIMIT ?",
                     (*params, limit + 1),

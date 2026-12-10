@@ -37,7 +37,8 @@ class RuntimeHttpBodyTests(unittest.TestCase):
         self.runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
         self.runtime.workplace_root = ROOT
         self.runtime.core = object()
-        self.runtime.token = "http-fixture-token"
+        # Synthetic token for the isolated HTTP handler.
+        self.runtime.token = "http-fixture-token"  # nosec B105
         self.runtime.state = {"status": "ready"}
         self.runtime.state_lock = threading.RLock()
         self.runtime.shutdown_check = False

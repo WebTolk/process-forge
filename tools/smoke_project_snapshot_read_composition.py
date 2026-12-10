@@ -406,7 +406,7 @@ def main():
         SCRATCH.mkdir(parents=True, exist_ok=True)
     if args.baseline:
         namespace = dict(vars(execution))
-        exec(
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

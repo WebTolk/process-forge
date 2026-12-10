@@ -414,10 +414,10 @@ print('copied Core default passed without monolith/Host')
             "as_list": original_service._as_list,
             "path_string_is_absolute": ContextContractInputs().path_string_is_absolute,
         }
-        exec((BASELINE / "legacy-constants.py").read_text(), namespace)
+        exec((BASELINE / "legacy-constants.py").read_text(), namespace)  # nosec B102
         functions = json.loads((BASELINE / "legacy-functions.json").read_text())
         for source in functions.values():
-            exec(source, namespace)
+            exec(source, namespace)  # nosec B102
         namespace["resolve_registry_relative_path"] = lambda base, raw, manifest: (
             namespace["path_resolution_to_path"](
                 namespace["resolve_path_with_constants"](

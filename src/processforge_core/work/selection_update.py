@@ -57,7 +57,7 @@ def insert(sql: SqlSession, table: str, row: Row) -> None:
     """Internal helper; table/column identifiers come exclusively from code."""
     write(
         sql,
-        f"INSERT INTO {table}({','.join(row)}) VALUES({','.join('?' for _ in row)})",
+        f"INSERT INTO {table}({','.join(row)}) VALUES({','.join('?' for _ in row)})",  # nosec B608
         tuple(row.values()),
     )
 
@@ -407,7 +407,7 @@ class SelectionUpdater:
             else:
                 write(
                     self.sql,
-                    "UPDATE work_run_selection SET "
+                    "UPDATE work_run_selection SET "  # nosec B608
                     + ",".join(k + "=?" for k in facts)
                     + " WHERE p=? AND r=? AND revision=?",
                     (*facts.values(), self.p, r, before["revision"]),
@@ -430,7 +430,7 @@ class SelectionUpdater:
                 }
                 write(
                     self.sql,
-                    "UPDATE work_selection_edges SET "
+                    "UPDATE work_selection_edges SET "  # nosec B608
                     + ",".join(k + "=?" for k in fields)
                     + " WHERE p=? AND r=? AND ordinal=? AND revision=?",
                     (*fields.values(), self.p, r, ordinal, before["revision"]),

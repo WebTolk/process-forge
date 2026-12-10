@@ -819,7 +819,7 @@ class NativeImage:
                     "exec",
                     dont_inherit=True,
                 )
-                exec(code, module.__dict__)
+                exec(code, module.__dict__)  # nosec B102
 
         class Finder(importlib.abc.MetaPathFinder):
             def find_spec(

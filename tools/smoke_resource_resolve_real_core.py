@@ -136,7 +136,7 @@ def original(directory):
             )
             if names & wanted:
                 nodes.append(node)
-        exec(
+        exec(  # nosec B102
             compile(
                 ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                 name,
