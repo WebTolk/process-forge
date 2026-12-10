@@ -8,6 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from processforge_core.diagnostics import refuse_project_write
+
 if TYPE_CHECKING:
     from pf_cli.forge_work import ForgeWorkClient
     from processforge_core.process_execution import ProcessExecutionService
@@ -60,6 +62,7 @@ class WorkStartCommand:
                         bounded_json(stream.read(1048577), 1048576)
                     )
             except (EgressError, OSError, ValueError):
+                refuse_project_write()
                 _print_result(
                     {"action": "blocked", "reason": "egress_contract_invalid"},
                     as_json=bool(args.json),
@@ -68,8 +71,8 @@ class WorkStartCommand:
                 return 1
         scope_intent = None
         if getattr(args, "scope_file", None):
-            from processforge_core.work.creation_scope import CreationScopeService
             from processforge_core.work.context import ContextContractError
+            from processforge_core.work.creation_scope import CreationScopeService
 
             try:
                 with Path(args.scope_file).open("rb") as stream:
@@ -80,6 +83,7 @@ class WorkStartCommand:
                     json.loads(raw.decode("utf-8"))
                 )
             except (ContextContractError, OSError, ValueError):
+                refuse_project_write()
                 _print_result(
                     {"action": "blocked", "reason": "work_scope_invalid"},
                     as_json=bool(args.json),

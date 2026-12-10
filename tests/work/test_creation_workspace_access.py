@@ -190,10 +190,15 @@ def test_cli_scope_file_uses_same_validation(
     accepted: bool,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pf_cli.commands.work import WorkStartCommand
 
     calls: list[dict[str, Any]] = []
+    refusals: list[bool] = []
+    monkeypatch.setattr(
+        "pf_cli.commands.work.refuse_project_write", lambda: refusals.append(True)
+    )
 
     def start(**kwargs: Any) -> dict[str, Any]:
         calls.append(kwargs)
@@ -215,6 +220,7 @@ def test_cli_scope_file_uses_same_validation(
         )
     )
     result = json.loads(capsys.readouterr().out)
+    assert refusals == ([] if accepted else [True])
     if accepted:
         assert status == 0
         assert calls[0]["scope_intent"] == scope(access)
