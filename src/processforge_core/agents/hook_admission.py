@@ -1,4 +1,5 @@
 """Mode-aware automatic hook admission; no storage or infrastructure effects."""
+
 from ..configuration.models import PFConfig
 
 

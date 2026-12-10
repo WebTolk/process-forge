@@ -8,39 +8,134 @@ from typing import Any
 class ProjectContextSnapshotRenderer:
     """Render snapshots without retaining request state."""
 
-    def render(self, snapshot: dict[str, Any], freshness: str = "fresh", reasons: list[str] | None = None) -> str:
+    def render(
+        self,
+        snapshot: dict[str, Any],
+        freshness: str = "fresh",
+        reasons: list[str] | None = None,
+    ) -> str:
         project = snapshot.get("project", {})
         flow = snapshot.get("flow", {})
         meta = snapshot.get("snapshot", {})
         capabilities = snapshot.get("capabilities", {})
         policies = snapshot.get("resolved_policies", {})
-        process_forge = snapshot.get("process_forge", {}) if isinstance(snapshot.get("process_forge"), dict) else {}
-        distribution = process_forge.get("distribution", {}) if isinstance(process_forge.get("distribution"), dict) else {}
-        platforms = snapshot.get("platform_contracts", {}).get("selected", []) if isinstance(snapshot.get("platform_contracts"), dict) else []
+        process_forge = (
+            snapshot.get("process_forge", {})
+            if isinstance(snapshot.get("process_forge"), dict)
+            else {}
+        )
+        distribution = (
+            process_forge.get("distribution", {})
+            if isinstance(process_forge.get("distribution"), dict)
+            else {}
+        )
+        platforms = (
+            snapshot.get("platform_contracts", {}).get("selected", [])
+            if isinstance(snapshot.get("platform_contracts"), dict)
+            else []
+        )
         platform_stack = snapshot.get("platform_stack", [])
         if not isinstance(platform_stack, list):
             platform_stack = []
-        knowledge_resources = snapshot.get("knowledge_resources", {}) if isinstance(snapshot.get("knowledge_resources"), dict) else {}
-        required_resources = knowledge_resources.get("required", []) if isinstance(knowledge_resources.get("required"), list) else []
-        recommended_resources = knowledge_resources.get("recommended", []) if isinstance(knowledge_resources.get("recommended"), list) else []
-        tools = snapshot.get("tools", {}) if isinstance(snapshot.get("tools"), dict) else {}
+        knowledge_resources = (
+            snapshot.get("knowledge_resources", {})
+            if isinstance(snapshot.get("knowledge_resources"), dict)
+            else {}
+        )
+        required_resources = (
+            knowledge_resources.get("required", [])
+            if isinstance(knowledge_resources.get("required"), list)
+            else []
+        )
+        recommended_resources = (
+            knowledge_resources.get("recommended", [])
+            if isinstance(knowledge_resources.get("recommended"), list)
+            else []
+        )
+        tools = (
+            snapshot.get("tools", {}) if isinstance(snapshot.get("tools"), dict) else {}
+        )
         mcp = snapshot.get("mcp", {}) if isinstance(snapshot.get("mcp"), dict) else {}
-        template_groups = snapshot.get("templates", {}) if isinstance(snapshot.get("templates"), dict) else {}
-        processes = snapshot.get("processes", {}).get("enabled", []) if isinstance(snapshot.get("processes"), dict) else []
-        project_templates = template_groups.get("project", []) if isinstance(template_groups.get("project"), list) else []
-        workplace_coordination = snapshot.get("workplace_coordination", {}) if isinstance(snapshot.get("workplace_coordination"), dict) else {}
-        resolved_context = snapshot.get("resolved_context", {}) if isinstance(snapshot.get("resolved_context"), dict) else {}
-        selected_specializations = resolved_context.get("selected_specializations", []) if isinstance(resolved_context.get("selected_specializations"), list) else []
-        applied_project_overrides = resolved_context.get("applied_project_overrides", []) if isinstance(resolved_context.get("applied_project_overrides"), list) else []
-        effective_resources = resolved_context.get("effective_resources", []) if isinstance(resolved_context.get("effective_resources"), list) else []
-        provided_capabilities = resolved_context.get("provided_capabilities", []) if isinstance(resolved_context.get("provided_capabilities"), list) else []
-        execution_route = resolved_context.get("execution_route", {}) if isinstance(resolved_context.get("execution_route"), dict) else {}
-        capability_resolution = resolved_context.get("capability_resolution", {}) if isinstance(resolved_context.get("capability_resolution"), dict) else {}
-        resolution_conflicts = resolved_context.get("conflicts", []) if isinstance(resolved_context.get("conflicts"), list) else []
-        resolved_parameters = snapshot.get("resolved_parameters", {}) if isinstance(snapshot.get("resolved_parameters"), dict) else {}
-        parameter_resolution = snapshot.get("parameter_resolution", {}) if isinstance(snapshot.get("parameter_resolution"), dict) else {}
-        parameter_sources = parameter_resolution.get("sources", []) if isinstance(parameter_resolution.get("sources"), list) else []
-        parameter_conflicts = parameter_resolution.get("conflicts", []) if isinstance(parameter_resolution.get("conflicts"), list) else []
+        template_groups = (
+            snapshot.get("templates", {})
+            if isinstance(snapshot.get("templates"), dict)
+            else {}
+        )
+        processes = (
+            snapshot.get("processes", {}).get("enabled", [])
+            if isinstance(snapshot.get("processes"), dict)
+            else []
+        )
+        project_templates = (
+            template_groups.get("project", [])
+            if isinstance(template_groups.get("project"), list)
+            else []
+        )
+        workplace_coordination = (
+            snapshot.get("workplace_coordination", {})
+            if isinstance(snapshot.get("workplace_coordination"), dict)
+            else {}
+        )
+        resolved_context = (
+            snapshot.get("resolved_context", {})
+            if isinstance(snapshot.get("resolved_context"), dict)
+            else {}
+        )
+        selected_specializations = (
+            resolved_context.get("selected_specializations", [])
+            if isinstance(resolved_context.get("selected_specializations"), list)
+            else []
+        )
+        applied_project_overrides = (
+            resolved_context.get("applied_project_overrides", [])
+            if isinstance(resolved_context.get("applied_project_overrides"), list)
+            else []
+        )
+        effective_resources = (
+            resolved_context.get("effective_resources", [])
+            if isinstance(resolved_context.get("effective_resources"), list)
+            else []
+        )
+        provided_capabilities = (
+            resolved_context.get("provided_capabilities", [])
+            if isinstance(resolved_context.get("provided_capabilities"), list)
+            else []
+        )
+        execution_route = (
+            resolved_context.get("execution_route", {})
+            if isinstance(resolved_context.get("execution_route"), dict)
+            else {}
+        )
+        capability_resolution = (
+            resolved_context.get("capability_resolution", {})
+            if isinstance(resolved_context.get("capability_resolution"), dict)
+            else {}
+        )
+        resolution_conflicts = (
+            resolved_context.get("conflicts", [])
+            if isinstance(resolved_context.get("conflicts"), list)
+            else []
+        )
+        resolved_parameters = (
+            snapshot.get("resolved_parameters", {})
+            if isinstance(snapshot.get("resolved_parameters"), dict)
+            else {}
+        )
+        parameter_resolution = (
+            snapshot.get("parameter_resolution", {})
+            if isinstance(snapshot.get("parameter_resolution"), dict)
+            else {}
+        )
+        parameter_sources = (
+            parameter_resolution.get("sources", [])
+            if isinstance(parameter_resolution.get("sources"), list)
+            else []
+        )
+        parameter_conflicts = (
+            parameter_resolution.get("conflicts", [])
+            if isinstance(parameter_resolution.get("conflicts"), list)
+            else []
+        )
 
         def md_items(items: list[Any], empty: str = "None.") -> str:
             if not items:
@@ -170,7 +265,9 @@ class ProjectContextSnapshotRenderer:
                 "",
                 "## Recommended Tools",
                 "",
-                md_items(tools.get("recommended", []) if isinstance(tools, dict) else []),
+                md_items(
+                    tools.get("recommended", []) if isinstance(tools, dict) else []
+                ),
                 "",
                 "## Required MCP",
                 "",
@@ -182,11 +279,17 @@ class ProjectContextSnapshotRenderer:
                 "",
                 "## Hard Policies",
                 "",
-                md_items(policies.get("hard", []) if isinstance(policies, dict) else []),
+                md_items(
+                    policies.get("hard", []) if isinstance(policies, dict) else []
+                ),
                 "",
                 "## Preferences",
                 "",
-                md_items(policies.get("preferences", []) if isinstance(policies, dict) else []),
+                md_items(
+                    policies.get("preferences", [])
+                    if isinstance(policies, dict)
+                    else []
+                ),
                 "",
                 "## Project Templates",
                 "",
@@ -194,17 +297,30 @@ class ProjectContextSnapshotRenderer:
                 "",
                 "## Required Templates",
                 "",
-                md_items(template_groups.get("required", []) if isinstance(template_groups, dict) else []),
+                md_items(
+                    template_groups.get("required", [])
+                    if isinstance(template_groups, dict)
+                    else []
+                ),
                 "",
                 "## Recommended Templates",
                 "",
-                md_items(template_groups.get("recommended", []) if isinstance(template_groups, dict) else []),
+                md_items(
+                    template_groups.get("recommended", [])
+                    if isinstance(template_groups, dict)
+                    else []
+                ),
                 "",
                 "## Session Start",
                 "",
                 "Read in this order:",
                 "",
-                *[f"{index}. {item}" for index, item in enumerate(snapshot.get("session", {}).get("startup_read_order", []), 1)],
+                *[
+                    f"{index}. {item}"
+                    for index, item in enumerate(
+                        snapshot.get("session", {}).get("startup_read_order", []), 1
+                    )
+                ],
                 "",
                 f"Telemetry root: `{snapshot.get('session', {}).get('telemetry_root', 'runtime/telemetry')}`",
                 f"Events log: `{snapshot.get('session', {}).get('events_log', 'runtime/events/events.sqlite3')}`",

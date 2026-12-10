@@ -66,12 +66,23 @@ def main() -> int:
         assert data["archive"]["filename"] == archive.name
         assert data["archive"]["format"] == "zip"
         assert data["archive"]["size"] == archive.stat().st_size
-        assert data["archive"]["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
+        assert (
+            data["archive"]["sha256"]
+            == hashlib.sha256(archive.read_bytes()).hexdigest()
+        )
         assert data["archive"]["entry_count"] == len(data["files"])
         paths = [item["path"] for item in data["files"]]
         assert paths == sorted(paths)
         assert len(paths) == len(set(paths))
-        inspected = run("release-archive-test", "--archive", str(archive), "--root", str(ROOT), "--extracted-test", "skip")
+        inspected = run(
+            "release-archive-test",
+            "--archive",
+            str(archive),
+            "--root",
+            str(ROOT),
+            "--extracted-test",
+            "skip",
+        )
         assert inspected.returncode == 0, inspected.stdout + inspected.stderr
     print("PASS: release manifest v1 provenance contract smoke completed.")
     return 0

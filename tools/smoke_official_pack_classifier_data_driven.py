@@ -60,9 +60,29 @@ def main() -> None:
         project.mkdir()
         (project / "composer.json").write_text("{}\n", encoding="utf-8")
 
-        run_pf("workplace-init", "--profile", "generic", "--workplace", str(workplace), "--apply")
-        run_pf("project-init", "--project-root", str(project), "--workplace", str(workplace), "--apply")
-        run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace))
+        run_pf(
+            "workplace-init",
+            "--profile",
+            "generic",
+            "--workplace",
+            str(workplace),
+            "--apply",
+        )
+        run_pf(
+            "project-init",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--apply",
+        )
+        run_pf(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+        )
         before = classification(project)
         assert before.get("status") == "unclassified", before
         assert before.get("project_types") in ([], ["unknown"]), before
@@ -71,17 +91,31 @@ def main() -> None:
         assert any(PACK_ID in hint for hint in hints), before
 
         processes = [
-            run_pf_process("pack-activate", "--id", pack, "--workplace", str(workplace), "--apply")
+            run_pf_process(
+                "pack-activate", "--id", pack, "--workplace", str(workplace), "--apply"
+            )
             for pack in [PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID]
         ]
         for process in processes:
             output, _stderr = process.communicate(timeout=120)
             assert process.returncode == 0, output
-        registry = yaml.safe_load((workplace / "registries" / "process-packs.yaml").read_text(encoding="utf-8"))
+        registry = yaml.safe_load(
+            (workplace / "registries" / "process-packs.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
         active_ids = {item.get("id") for item in registry.get("process_packs", [])}
-        assert {PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID}.issubset(active_ids), registry
+        assert {PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID}.issubset(active_ids), (
+            registry
+        )
 
-        run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace))
+        run_pf(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+        )
         after = classification(project)
         assert after.get("status") == "classified", after
         assert "software.php-composer" in after.get("project_types", []), after

@@ -54,13 +54,17 @@ def main() -> int:
     if payload.get("status") != "ready" or payload.get("health") != "ready":
         raise AssertionError(payload)
     if elapsed >= 1.0:
-        raise AssertionError(f"status waited for scheduler reconciliation: {elapsed:.3f}s")
+        raise AssertionError(
+            f"status waited for scheduler reconciliation: {elapsed:.3f}s"
+        )
 
     with tempfile.TemporaryDirectory(prefix="pf-runtime-status-tail-") as raw:
         journal = Path(raw) / "events.ndjson"
         with journal.open("w", encoding="utf-8", newline="\n") as handle:
             for index in range(50_000):
-                handle.write(f'{{"event_id":"history-{index:05d}","event_type":"tool"}}\n')
+                handle.write(
+                    f'{{"event_id":"history-{index:05d}","event_type":"tool"}}\n'
+                )
             handle.write('{"event_id":"latest","event_type":"session.end"}\n')
             handle.write("not-json\n")
         started = time.monotonic()
@@ -69,7 +73,9 @@ def main() -> int:
     if not latest or latest.get("event_id") != "latest":
         raise AssertionError(latest)
     if tail_elapsed >= 1.0:
-        raise AssertionError(f"journal tail read scanned too much data: {tail_elapsed:.3f}s")
+        raise AssertionError(
+            f"journal tail read scanned too much data: {tail_elapsed:.3f}s"
+        )
     print("PASS: runtime status remains responsive during scheduler reconciliation")
     return 0
 

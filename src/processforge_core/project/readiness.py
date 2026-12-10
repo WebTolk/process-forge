@@ -23,10 +23,16 @@ class ProjectContextReadinessPolicy:
                 "id": capability,
                 "status": "available" if is_available else "missing",
                 "provider": provider if is_available else None,
-                "severity": "fail" if required_capability and not is_available else ("warn" if not required_capability and not is_available else "info"),
+                "severity": "fail"
+                if required_capability and not is_available
+                else (
+                    "warn" if not required_capability and not is_available else "info"
+                ),
             }
 
-        return [record(item, True) for item in required], [record(item, False) for item in optional]
+        return [record(item, True) for item in required], [
+            record(item, False) for item in optional
+        ]
 
     def execution(
         self,
@@ -59,8 +65,14 @@ class ProjectContextReadinessPolicy:
             missing_capabilities.append(missing)
             blockers.append({"type": "capability_missing", **missing})
 
-        resolution = capability_resolution if isinstance(capability_resolution, dict) else {}
-        for item in resolution.get("unsatisfied", []) if isinstance(resolution.get("unsatisfied"), list) else []:
+        resolution = (
+            capability_resolution if isinstance(capability_resolution, dict) else {}
+        )
+        for item in (
+            resolution.get("unsatisfied", [])
+            if isinstance(resolution.get("unsatisfied"), list)
+            else []
+        ):
             if not isinstance(item, dict):
                 continue
             capability = str(item.get("capability") or "")
@@ -75,7 +87,10 @@ class ProjectContextReadinessPolicy:
                 "capability": capability,
                 "required_by": required_by,
                 "availability": "missing",
-                "reason": str(item.get("reason") or "selected execution resources do not provide the capability"),
+                "reason": str(
+                    item.get("reason")
+                    or "selected execution resources do not provide the capability"
+                ),
                 "expected_provider_scope": "specialization resource profile, active process pack, or workplace registry",
             }
             missing_capabilities.append(missing)

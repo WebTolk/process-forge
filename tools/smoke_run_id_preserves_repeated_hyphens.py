@@ -23,7 +23,10 @@ def main() -> int:
         run_id = "generated-review--2"
         path = project / ".pf" / "runs" / run_id / "run.yaml"
         path.parent.mkdir(parents=True)
-        path.write_text(yaml.safe_dump({"id": run_id, "status": "completed"}, sort_keys=False), encoding="utf-8")
+        path.write_text(
+            yaml.safe_dump({"id": run_id, "status": "completed"}, sort_keys=False),
+            encoding="utf-8",
+        )
         assert WorkPaths().run_root(project, run_id) == path.parent
         assert load_run(project, run_id)["id"] == run_id
     print("PASS: run ids preserve repeated hyphens")

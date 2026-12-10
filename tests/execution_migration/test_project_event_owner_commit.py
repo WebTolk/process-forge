@@ -202,7 +202,10 @@ class ProjectEventOwnerTests(unittest.TestCase):
             verifying.set()
             self.assertTrue(resume_verification.wait(WAIT_SECONDS))
             verified = backup.verify(bundle)
-            with registry_file_lock(self.guard), closing(sqlite3.connect(self.db)) as db:
+            with (
+                registry_file_lock(self.guard),
+                closing(sqlite3.connect(self.db)) as db,
+            ):
                 db.execute("BEGIN IMMEDIATE")
                 add_store_identity(db, self.target(), STORE_ID)
                 self.assertTrue(db.in_transaction)
@@ -247,7 +250,10 @@ class ProjectEventOwnerTests(unittest.TestCase):
         contended = threading.Event()
         self.observe_contention(contended)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            with registry_file_lock(self.guard), closing(sqlite3.connect(self.db)) as db:
+            with (
+                registry_file_lock(self.guard),
+                closing(sqlite3.connect(self.db)) as db,
+            ):
                 db.execute("BEGIN IMMEDIATE")
                 add_store_identity(db, self.target(), STORE_ID)
                 require_project_event_binding(selection)
@@ -332,13 +338,19 @@ class ProjectEventOwnerTests(unittest.TestCase):
         self.assertEqual(manifest["project"]["id"], "new-owner")
         self.assertEqual(manifest["coordination"]["mode"], "simple")
 
-    def test_receipt_backed_writer_refuses_reenrollment_without_manifest_change(self) -> None:
+    def test_receipt_backed_writer_refuses_reenrollment_without_manifest_change(
+        self,
+    ) -> None:
         old_files = self.public.read_bytes(), self.local.read_bytes()
-        with self.assertRaisesRegex(MaintenanceError, "^storage_fresh_target_conflict$"):
+        with self.assertRaisesRegex(
+            MaintenanceError, "^storage_fresh_target_conflict$"
+        ):
             self.onboard(self.second)
         self.assertEqual((self.public.read_bytes(), self.local.read_bytes()), old_files)
 
-    def test_repair_restores_local_manifest_and_preserves_public_candidate(self) -> None:
+    def test_repair_restores_local_manifest_and_preserves_public_candidate(
+        self,
+    ) -> None:
         selected = read_project_event_binding(self.project)
         public_bytes = self.public.read_bytes()
         self.local.unlink()

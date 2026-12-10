@@ -9,7 +9,14 @@ import yaml  # type: ignore
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROCESS = ROOT / "packs" / "official" / "software-development" / "processes" / "software-feature-development.yaml"
+PROCESS = (
+    ROOT
+    / "packs"
+    / "official"
+    / "software-development"
+    / "processes"
+    / "software-feature-development.yaml"
+)
 
 
 REQUIRED_ARTIFACTS = {
@@ -48,8 +55,14 @@ REQUIRED_ARTIFACTS = {
 def main() -> int:
     data = yaml.safe_load(PROCESS.read_text(encoding="utf-8"))
     definitions = {item["id"]: item for item in data["artifact_definitions"]}
-    assert REQUIRED_ARTIFACTS <= set(definitions), sorted(REQUIRED_ARTIFACTS - set(definitions))
-    produced = {artifact for stage in data["stages"] for artifact in stage.get("produced_artifacts", [])}
+    assert REQUIRED_ARTIFACTS <= set(definitions), sorted(
+        REQUIRED_ARTIFACTS - set(definitions)
+    )
+    produced = {
+        artifact
+        for stage in data["stages"]
+        for artifact in stage.get("produced_artifacts", [])
+    }
     assert produced <= set(definitions), sorted(produced - set(definitions))
     legacy_id = "updated" + "-cursor"
     assert legacy_id not in definitions

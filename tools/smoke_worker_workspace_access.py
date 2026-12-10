@@ -7,7 +7,13 @@ import json
 import tempfile
 from pathlib import Path
 
-from context_lock_smoke_helpers import refresh, require_ok, run_pf, write_context_fixture, write_yaml
+from context_lock_smoke_helpers import (
+    refresh,
+    require_ok,
+    run_pf,
+    write_context_fixture,
+    write_yaml,
+)
 from smoke_sql_project import initialize_sql_project
 
 
@@ -52,20 +58,61 @@ knowledge_roots:
             f"""
 schema_version: 1
 workplace:
-  manifest: "{(workplace / 'workplace.yaml').as_posix()}"
+  manifest: "{(workplace / "workplace.yaml").as_posix()}"
 local:
   project_root: "{project.as_posix()}"
 """,
         )
         package = project / ".pf" / "packages" / "docs-joomla" / "package.yaml"
         text = package.read_text(encoding="utf-8")
-        old_ref = "\n".join(["path_ref:", "      package: docs-joomla", "      relative_path: joomla-core/5.4.5"])
-        new_ref = "\n".join(["path_ref:", "      registry: knowledge_roots", "      id: shared-docs", "      relative_path: joomla-core/5.4.5"])
+        old_ref = "\n".join(
+            [
+                "path_ref:",
+                "      package: docs-joomla",
+                "      relative_path: joomla-core/5.4.5",
+            ]
+        )
+        new_ref = "\n".join(
+            [
+                "path_ref:",
+                "      registry: knowledge_roots",
+                "      id: shared-docs",
+                "      relative_path: joomla-core/5.4.5",
+            ]
+        )
         text = text.replace(old_ref, new_ref)
         package.write_text(text, encoding="utf-8")
         refresh(project)
-        require_ok(run_pf("run-create", "--project-root", str(project), "--id", "workspace-run", "--title", "Workspace fixture", "--process", "task-batch-execution", "--apply"))
-        require_ok(run_pf("task-create", "--project-root", str(project), "--run", "workspace-run", "--id", "workspace-task", "--title", "Workspace task", "--process", "task-batch-execution", "--apply"))
+        require_ok(
+            run_pf(
+                "run-create",
+                "--project-root",
+                str(project),
+                "--id",
+                "workspace-run",
+                "--title",
+                "Workspace fixture",
+                "--process",
+                "task-batch-execution",
+                "--apply",
+            )
+        )
+        require_ok(
+            run_pf(
+                "task-create",
+                "--project-root",
+                str(project),
+                "--run",
+                "workspace-run",
+                "--id",
+                "workspace-task",
+                "--title",
+                "Workspace task",
+                "--process",
+                "task-batch-execution",
+                "--apply",
+            )
+        )
         write_yaml(
             project / ".pf" / "assignments" / "workspace-task.yaml",
             """
@@ -91,30 +138,87 @@ expected_report:
   artifact: .pf/artifacts/workspace-report.md
 """,
         )
-        require_ok(run_pf("assignment-capsule", "--project-root", str(project), "--assignment", str(project / ".pf" / "assignments" / "workspace-task.yaml")))
-        capsule_path = project / ".pf" / "contexts" / "assignment-capsules" / "workspace-task.capsule.yaml"
+        require_ok(
+            run_pf(
+                "assignment-capsule",
+                "--project-root",
+                str(project),
+                "--assignment",
+                str(project / ".pf" / "assignments" / "workspace-task.yaml"),
+            )
+        )
+        capsule_path = (
+            project
+            / ".pf"
+            / "contexts"
+            / "assignment-capsules"
+            / "workspace-task.capsule.yaml"
+        )
         capsule_text = capsule_path.read_text(encoding="utf-8")
         if str(shared_docs) in capsule_text:
             raise AssertionError("capsule leaked private shared docs path")
         capsule = read_yaml(capsule_path)
         if not capsule.get("workspace_access", {}).get("knowledge_resources"):
             raise AssertionError("capsule missing workspace_access knowledge_resources")
-        require_ok(run_pf("worker-run", "prepare", "--project-root", str(project), "--task", "workspace-task", "--driver", "manual"))
-        access_path = project / ".pf" / "runtime" / "agent-runs" / "workspace-run" / "workspace-task" / "workspace-access.json"
+        require_ok(
+            run_pf(
+                "worker-run",
+                "prepare",
+                "--project-root",
+                str(project),
+                "--task",
+                "workspace-task",
+                "--driver",
+                "manual",
+            )
+        )
+        access_path = (
+            project
+            / ".pf"
+            / "runtime"
+            / "agent-runs"
+            / "workspace-run"
+            / "workspace-task"
+            / "workspace-access.json"
+        )
         access = json.loads(access_path.read_text(encoding="utf-8"))
         grants = access["grants"]["knowledge_resources"]
         if not grants or grants[0]["resolution"]["status"] != "metadata_only":
             raise AssertionError("symbols resource must remain metadata-only")
         if "path" in grants[0]["resolution"] or str(shared_docs) in json.dumps(grants):
             raise AssertionError("metadata-only grant exposed an external body root")
-        prompt = (project / ".pf" / "runs" / "workspace-run" / "worker-prompts" / "workspace-task.md").read_text(encoding="utf-8")
-        if "workspace_access_file" not in prompt or "Do not copy private paths" not in prompt:
-            raise AssertionError("worker prompt does not explain workspace access boundary")
-        command = json.loads((project / ".pf" / "runtime" / "agent-runs" / "workspace-run" / "workspace-task" / "command.json").read_text(encoding="utf-8"))
+        prompt = (
+            project
+            / ".pf"
+            / "runs"
+            / "workspace-run"
+            / "worker-prompts"
+            / "workspace-task.md"
+        ).read_text(encoding="utf-8")
+        if (
+            "workspace_access_file" not in prompt
+            or "Do not copy private paths" not in prompt
+        ):
+            raise AssertionError(
+                "worker prompt does not explain workspace access boundary"
+            )
+        command = json.loads(
+            (
+                project
+                / ".pf"
+                / "runtime"
+                / "agent-runs"
+                / "workspace-run"
+                / "workspace-task"
+                / "command.json"
+            ).read_text(encoding="utf-8")
+        )
         if "workspace_access" not in command["paths"]:
             raise AssertionError("worker command paths missing workspace_access")
         if not command["command"]["environment"].get("PF_WORKSPACE_ACCESS_FILE"):
-            raise AssertionError("worker command environment missing PF_WORKSPACE_ACCESS_FILE")
+            raise AssertionError(
+                "worker command environment missing PF_WORKSPACE_ACCESS_FILE"
+            )
         private_like_path = "E" + ":/private/shared-docs"
         write_yaml(
             project / ".pf" / "assignments" / "bad-workspace-task.yaml",
@@ -134,9 +238,20 @@ workspace_access:
 required_capabilities: []
 """,
         )
-        bad = run_pf("assignment-capsule", "--project-root", str(project), "--assignment", str(project / ".pf" / "assignments" / "bad-workspace-task.yaml"))
-        if bad.returncode == 0 or "workspace access must use public refs" not in bad.stdout:
-            raise AssertionError("assignment-capsule accepted private path in workspace_access")
+        bad = run_pf(
+            "assignment-capsule",
+            "--project-root",
+            str(project),
+            "--assignment",
+            str(project / ".pf" / "assignments" / "bad-workspace-task.yaml"),
+        )
+        if (
+            bad.returncode == 0
+            or "workspace access must use public refs" not in bad.stdout
+        ):
+            raise AssertionError(
+                "assignment-capsule accepted private path in workspace_access"
+            )
     print("PASS: worker workspace access smoke")
     return 0
 

@@ -25,10 +25,14 @@ def main() -> None:
     official_ids: set[str] = set()
     for pack_name, expected_ids in EXPECTED.items():
         pack_root = ROOT / "packs" / "official" / pack_name
-        manifest = yaml.safe_load((pack_root / "package.yaml").read_text(encoding="utf-8"))
+        manifest = yaml.safe_load(
+            (pack_root / "package.yaml").read_text(encoding="utf-8")
+        )
         assert manifest["origin"] == "official", manifest
         assert manifest["production_ready"] is True, manifest
-        actual_ids = {process_id(path) for path in (pack_root / "processes").glob("*.yaml")}
+        actual_ids = {
+            process_id(path) for path in (pack_root / "processes").glob("*.yaml")
+        }
         assert expected_ids == actual_ids, (pack_name, expected_ids, actual_ids)
         official_ids.update(actual_ids)
 
@@ -38,7 +42,9 @@ def main() -> None:
         if path.is_file()
     }
     duplicates = sorted((example_ids - {""}).intersection(official_ids))
-    assert not duplicates, f"official process ids remain canonical under examples: {duplicates}"
+    assert not duplicates, (
+        f"official process ids remain canonical under examples: {duplicates}"
+    )
     print("PASS: smoke_official_packs_not_examples")
 
 

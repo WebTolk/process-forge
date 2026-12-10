@@ -16,7 +16,11 @@ class ProjectContextRules:
         for index, line in enumerate(lines):
             inline = inline_pattern.match(line)
             if inline:
-                values.extend(item.strip().strip('"').strip("'") for item in inline.group(1).split(",") if item.strip())
+                values.extend(
+                    item.strip().strip('"').strip("'")
+                    for item in inline.group(1).split(",")
+                    if item.strip()
+                )
                 continue
             match = key_pattern.match(line)
             if not match:
@@ -41,14 +45,21 @@ class ProjectContextRules:
             forbidden.update(self.list_values(text, "forbidden_actions"))
         return sorted(allowed), sorted(forbidden)
 
-    def conflict_report(self, status: str, conflicts: list[dict[str, str]], fingerprints: dict[str, str]) -> str:
+    def conflict_report(
+        self, status: str, conflicts: list[dict[str, str]], fingerprints: dict[str, str]
+    ) -> str:
         blocking = [item for item in conflicts if item["status"] == "blocked"]
         warnings = [item for item in conflicts if item["status"] == "warn"]
-        approvals = [item for item in conflicts if item["status"] == "requires_approval"]
+        approvals = [
+            item for item in conflicts if item["status"] == "requires_approval"
+        ]
         resolved = [item for item in conflicts if item["status"] == "resolved"]
 
         def lines(items: list[dict[str, str]]) -> list[str]:
-            return [f"- {item['message']} ({item.get('source', 'unknown')})" for item in items] or ["- None."]
+            return [
+                f"- {item['message']} ({item.get('source', 'unknown')})"
+                for item in items
+            ] or ["- None."]
 
         output: list[str] = [
             "schema_version: 1",
@@ -78,5 +89,7 @@ class ProjectContextRules:
             "## Source Fingerprints",
             "",
         ]
-        output.extend(f"- {path}: {fingerprint}" for path, fingerprint in fingerprints.items())
+        output.extend(
+            f"- {path}: {fingerprint}" for path, fingerprint in fingerprints.items()
+        )
         return "\n".join(output) + "\n"

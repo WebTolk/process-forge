@@ -16,6 +16,7 @@ class AuthoringWrite:
     schema_name: str | None = None
     allow_replace: bool = False
 
+
 @dataclass
 class AuthoringEffect:
     label: str
@@ -27,6 +28,7 @@ class AuthoringEffect:
     payload: dict[str, Any] = field(default_factory=dict)
     executable: bool = True
     callback: Any = None
+
 
 @dataclass
 class AuthoringPlan:
@@ -54,7 +56,9 @@ class AuthoringPlanRenderer:
                 )
             )
         for effect in plan.post_commit_effects:
-            rows.append((effect.destination, effect.role, effect.operation, effect.condition))
+            rows.append(
+                (effect.destination, effect.role, effect.operation, effect.condition)
+            )
         for destination, role, operation, condition in sorted(rows):
             suffix = f" [{condition}]" if condition else ""
             print(f"- {role}:{operation}: {destination}{suffix}")

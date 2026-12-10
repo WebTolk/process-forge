@@ -8,11 +8,18 @@ from datetime import datetime, timezone
 
 
 def now_utc() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="ProcessForge neutral test echo worker.")
+    parser = argparse.ArgumentParser(
+        description="ProcessForge neutral test echo worker."
+    )
     parser.add_argument("--capsule", required=True, help="Assignment capsule path.")
     parser.add_argument("--output", required=True, help="Expected report output path.")
     parser.add_argument("--heartbeat", required=True, help="Heartbeat JSON path.")

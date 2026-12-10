@@ -1,4 +1,5 @@
 """Safe content-based parsing reuse, with an additional synchronous request scope."""
+
 from __future__ import annotations
 
 import contextvars
@@ -25,7 +26,9 @@ class RequestScope:
     hits: int = 0
 
 
-_CURRENT: contextvars.ContextVar[RequestScope | None] = contextvars.ContextVar("pf_request_scope", default=None)
+_CURRENT: contextvars.ContextVar[RequestScope | None] = contextvars.ContextVar(
+    "pf_request_scope", default=None
+)
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -63,11 +66,19 @@ def scoped_request(function: F) -> F:
                 # The optional span needs only completion, not exception injection.
                 trace.__exit__(None, None, None)
                 if outermost:
-                    diagnostics.emit("debug", "work.request.yaml", {
-                        "operation": function.__name__, "loads": scope.loads,
-                        "parses": scope.parses, "hits": scope.hits,
-                        "entries": len(scope.documents), "bytes": scope.bytes,
-                    })
+                    diagnostics.emit(
+                        "debug",
+                        "work.request.yaml",
+                        {
+                            "operation": function.__name__,
+                            "loads": scope.loads,
+                            "parses": scope.parses,
+                            "hits": scope.hits,
+                            "entries": len(scope.documents),
+                            "bytes": scope.bytes,
+                        },
+                    )
+
     return cast(F, scoped)
 
 
@@ -93,18 +104,26 @@ def _load(text: str, fields: tuple[str, ...] | None) -> Any:
         return copy.deepcopy(scope.documents[key])
     if scope is not None:
         scope.parses += 1
-    value, reused = _PARSE_CACHE.load(text, loader, yaml.load, policy=policy, fields=fields)
+    value, reused = _PARSE_CACHE.load(
+        text, loader, yaml.load, policy=policy, fields=fields
+    )
     if scope is None:
         return value
     if reused:
         scope.parses -= 1
         scope.hits += 1
     # Retain an independent snapshot; callers may mutate even the first result.
-    if (policy is not None and _PARSE_CACHE.policy(loader, yaml.load) == policy
-            and len(text) <= MAX_DOCUMENT_BYTES):
+    if (
+        policy is not None
+        and _PARSE_CACHE.policy(loader, yaml.load) == policy
+        and len(text) <= MAX_DOCUMENT_BYTES
+    ):
         size = len(text.encode("utf-8"))
-        if (size <= MAX_DOCUMENT_BYTES and len(scope.documents) < MAX_CACHE_ENTRIES
-                and scope.bytes + size <= MAX_CACHE_BYTES):
+        if (
+            size <= MAX_DOCUMENT_BYTES
+            and len(scope.documents) < MAX_CACHE_ENTRIES
+            and scope.bytes + size <= MAX_CACHE_BYTES
+        ):
             scope.documents[key] = copy.deepcopy(value)
             scope.bytes += size
     return value

@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "tools" / "processforge.py"
 
 
-def cli(*args: str, cwd: Path = ROOT, check: bool = True) -> subprocess.CompletedProcess[str]:
+def cli(
+    *args: str, cwd: Path = ROOT, check: bool = True
+) -> subprocess.CompletedProcess[str]:
     result = subprocess.run(
         [sys.executable, str(PF), *args],
         cwd=cwd,
@@ -47,9 +49,24 @@ def main() -> int:
         )
         hooks = project / ".codex" / "hooks.json"
         if hooks.exists():
-            raise AssertionError("generic project-onboard unexpectedly installed Codex hooks")
-        status = json.loads(cli("project-init-status", "--project-root", str(project), "--workplace", str(workplace), "--json").stdout)
-        codex = status.get("codex_integration") if isinstance(status.get("codex_integration"), dict) else {}
+            raise AssertionError(
+                "generic project-onboard unexpectedly installed Codex hooks"
+            )
+        status = json.loads(
+            cli(
+                "project-init-status",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+                "--json",
+            ).stdout
+        )
+        codex = (
+            status.get("codex_integration")
+            if isinstance(status.get("codex_integration"), dict)
+            else {}
+        )
         if (
             status.get("state") != "complete"
             or codex.get("status") != "missing"
@@ -57,7 +74,9 @@ def main() -> int:
             or codex.get("severity") != "info"
             or "install_codex_hooks" in status.get("repair_plan", [])
         ):
-            raise AssertionError(f"missing optional hooks affected generic readiness: {status}")
+            raise AssertionError(
+                f"missing optional hooks affected generic readiness: {status}"
+            )
 
         repair = cli(
             "project-init-repair",
@@ -71,15 +90,44 @@ def main() -> int:
         ).stdout
         if "install_codex_hooks" not in repair or not hooks.is_file():
             raise AssertionError("hook repair did not reinstall hooks")
-        repaired = json.loads(cli("project-init-status", "--project-root", str(project), "--workplace", str(workplace), "--json").stdout)
-        if repaired.get("state") != "complete" or repaired.get("codex_integration", {}).get("status") != "installed":
+        repaired = json.loads(
+            cli(
+                "project-init-status",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+                "--json",
+            ).stdout
+        )
+        if (
+            repaired.get("state") != "complete"
+            or repaired.get("codex_integration", {}).get("status") != "installed"
+        ):
             raise AssertionError(f"repaired hooks are not installed: {repaired}")
 
         hooks.unlink()
-        missing_again = json.loads(cli("project-init-status", "--project-root", str(project), "--workplace", str(workplace), "--json").stdout)
-        if missing_again.get("state") != "complete" or "install_codex_hooks" in missing_again.get("repair_plan", []):
-            raise AssertionError(f"removing optional hooks changed generic readiness: {missing_again}")
-    print("PASS: project-init keeps Codex hooks optional and supports explicit operator installation")
+        missing_again = json.loads(
+            cli(
+                "project-init-status",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+                "--json",
+            ).stdout
+        )
+        if missing_again.get(
+            "state"
+        ) != "complete" or "install_codex_hooks" in missing_again.get(
+            "repair_plan", []
+        ):
+            raise AssertionError(
+                f"removing optional hooks changed generic readiness: {missing_again}"
+            )
+    print(
+        "PASS: project-init keeps Codex hooks optional and supports explicit operator installation"
+    )
     return 0
 
 

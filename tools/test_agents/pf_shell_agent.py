@@ -10,7 +10,12 @@ from pathlib import Path
 
 
 def now_utc() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return (
+        datetime.now(timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
 
 
 def write_json(path: Path, data: dict[str, object]) -> None:
@@ -31,23 +36,33 @@ def read_capsule_policy(path: Path) -> dict[str, object]:
         data = {}
     if not isinstance(data, dict):
         return {"allow": False, "require_reports": False, "reports_dir": ""}
-    raw = data.get("subagent_policy") if isinstance(data.get("subagent_policy"), dict) else {}
+    raw = (
+        data.get("subagent_policy")
+        if isinstance(data.get("subagent_policy"), dict)
+        else {}
+    )
     return {
         "allow": bool(raw.get("allow", False)),
         "max_subagents": int(raw.get("max_subagents") or 0),
-        "allowed_roles": raw.get("allowed_roles") if isinstance(raw.get("allowed_roles"), list) else [],
+        "allowed_roles": raw.get("allowed_roles")
+        if isinstance(raw.get("allowed_roles"), list)
+        else [],
         "require_reports": bool(raw.get("require_reports", False)),
         "reports_dir": str(raw.get("reports_dir") or ""),
     }
 
 
-def write_simulated_subagent_reports(project_root: Path, task_id: str, policy: dict[str, object]) -> list[str]:
+def write_simulated_subagent_reports(
+    project_root: Path, task_id: str, policy: dict[str, object]
+) -> list[str]:
     if not policy.get("allow") or not policy.get("require_reports"):
         return []
     reports_dir = str(policy.get("reports_dir") or "")
     if not reports_dir.startswith(".pf/artifacts/subagents/"):
         return []
-    roles = [str(item) for item in policy.get("allowed_roles", []) if str(item)] or ["subagent-reviewer"]
+    roles = [str(item) for item in policy.get("allowed_roles", []) if str(item)] or [
+        "subagent-reviewer"
+    ]
     max_subagents = max(1, int(policy.get("max_subagents") or 1))
     written: list[str] = []
     root = project_root / reports_dir
@@ -72,14 +87,18 @@ def write_simulated_subagent_reports(project_root: Path, task_id: str, policy: d
     return written
 
 
-def write_heartbeat(path: Path, mode: str, sequence: int, status: str = "running") -> None:
+def write_heartbeat(
+    path: Path, mode: str, sequence: int, status: str = "running"
+) -> None:
     timestamp = now_utc()
     write_json(
         path,
         {
             "schema_version": "1.0",
-            "run_id": os.environ.get("PF_RUN_ID") or os.environ.get("PF_WORKER_RUN_ID", ""),
-            "task_id": os.environ.get("PF_TASK_ID") or os.environ.get("PF_WORKER_TASK_ID", ""),
+            "run_id": os.environ.get("PF_RUN_ID")
+            or os.environ.get("PF_WORKER_RUN_ID", ""),
+            "task_id": os.environ.get("PF_TASK_ID")
+            or os.environ.get("PF_WORKER_TASK_ID", ""),
             "status": status,
             "mode": mode,
             "sequence": sequence,
@@ -98,10 +117,26 @@ def write_exit(status: str, exit_code: int, skip: bool = False) -> None:
         return
     raw_path = os.environ.get("PF_AGENT_EXIT_PATH")
     if raw_path:
-        write_json(Path(raw_path), {"schema_version": 1, "exit_code": exit_code, "finished_at": now_utc(), "status": status})
+        write_json(
+            Path(raw_path),
+            {
+                "schema_version": 1,
+                "exit_code": exit_code,
+                "finished_at": now_utc(),
+                "status": status,
+            },
+        )
 
 
-def write_report(path: Path, mode: str, status: str, model: str, capsule: Path, worker_prompt: Path, subagent_reports: list[str]) -> None:
+def write_report(
+    path: Path,
+    mode: str,
+    status: str,
+    model: str,
+    capsule: Path,
+    worker_prompt: Path,
+    subagent_reports: list[str],
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     leak_keys = sorted(key for key in os.environ if key.startswith("PF_LEAK_TEST"))
     lines = [
@@ -127,13 +162,21 @@ def write_report(path: Path, mode: str, status: str, model: str, capsule: Path, 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Neutral ProcessForge shell-launched test agent.")
+    parser = argparse.ArgumentParser(
+        description="Neutral ProcessForge shell-launched test agent."
+    )
     parser.add_argument("--capsule", required=True, help="Assignment capsule path.")
-    parser.add_argument("--worker-prompt", required=True, help="Worker launch prompt path.")
+    parser.add_argument(
+        "--worker-prompt", required=True, help="Worker launch prompt path."
+    )
     parser.add_argument("--output", required=True, help="Expected report path.")
     parser.add_argument("--heartbeat", required=True, help="Heartbeat JSON path.")
-    parser.add_argument("--mode", choices=["success", "env-dump", "fail", "sleep"], default="success")
-    parser.add_argument("--model", default="", help="Optional agent model selected by ProcessForge.")
+    parser.add_argument(
+        "--mode", choices=["success", "env-dump", "fail", "sleep"], default="success"
+    )
+    parser.add_argument(
+        "--model", default="", help="Optional agent model selected by ProcessForge."
+    )
     parser.add_argument("--sleep-seconds", type=float, default=0.0)
     parser.add_argument("--heartbeat-interval", type=float, default=0.0)
     parser.add_argument("--skip-exit-marker", action="store_true")
@@ -147,10 +190,18 @@ def main() -> int:
     task_id = os.environ.get("PF_TASK_ID") or os.environ.get("PF_WORKER_TASK_ID", "")
     subagent_policy = read_capsule_policy(capsule)
     model = str(args.model or os.environ.get("PF_AGENT_MODEL") or "")
-    subagent_reports = write_simulated_subagent_reports(project_root, task_id, subagent_policy)
+    subagent_reports = write_simulated_subagent_reports(
+        project_root, task_id, subagent_policy
+    )
     write_heartbeat(heartbeat, args.mode, 0)
 
-    print(json.dumps({"event": "pf_shell_agent.started", "mode": args.mode, "pid": os.getpid()}, sort_keys=True), flush=True)
+    print(
+        json.dumps(
+            {"event": "pf_shell_agent.started", "mode": args.mode, "pid": os.getpid()},
+            sort_keys=True,
+        ),
+        flush=True,
+    )
     sequence = 0
     if args.mode == "sleep" or (args.mode == "fail" and args.sleep_seconds > 0):
         deadline = time.perf_counter() + max(0.0, float(args.sleep_seconds))
@@ -162,14 +213,40 @@ def main() -> int:
             sequence += 1
     if args.mode in {"success", "env-dump", "sleep"}:
         write_heartbeat(heartbeat, args.mode, sequence + 1, "completed")
-        write_report(output, args.mode, "completed", model, capsule, worker_prompt, subagent_reports)
+        write_report(
+            output,
+            args.mode,
+            "completed",
+            model,
+            capsule,
+            worker_prompt,
+            subagent_reports,
+        )
         write_exit("completed", 0, args.skip_exit_marker)
-        print(json.dumps({"event": "pf_shell_agent.completed", "mode": args.mode, "pid": os.getpid()}, sort_keys=True), flush=True)
+        print(
+            json.dumps(
+                {
+                    "event": "pf_shell_agent.completed",
+                    "mode": args.mode,
+                    "pid": os.getpid(),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
         return 0
     write_heartbeat(heartbeat, args.mode, sequence + 1, "failed")
-    write_report(output, args.mode, "failed", model, capsule, worker_prompt, subagent_reports)
+    write_report(
+        output, args.mode, "failed", model, capsule, worker_prompt, subagent_reports
+    )
     write_exit("failed", 7, args.skip_exit_marker)
-    print(json.dumps({"event": "pf_shell_agent.failed", "mode": args.mode, "pid": os.getpid()}, sort_keys=True), flush=True)
+    print(
+        json.dumps(
+            {"event": "pf_shell_agent.failed", "mode": args.mode, "pid": os.getpid()},
+            sort_keys=True,
+        ),
+        flush=True,
+    )
     return 7
 
 

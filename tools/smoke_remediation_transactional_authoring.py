@@ -33,7 +33,11 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
     from smoke_hook_sqlite_support import authoring_fingerprint
 
-    return authoring_fingerprint(root, root / "runtime/pf-runtime-host/registry.sqlite3", include_transactions=include_transactions)
+    return authoring_fingerprint(
+        root,
+        root / "runtime/pf-runtime-host/registry.sqlite3",
+        include_transactions=include_transactions,
+    )
 
 
 def init_workplace(path: Path) -> None:
@@ -93,7 +97,9 @@ def test_modes(root: Path) -> None:
         "docs.example-legacy",
         "--dry-run",
     )
-    assert legacy_alias.returncode != 0, "platform-create accepted deprecated --package alias"
+    assert legacy_alias.returncode != 0, (
+        "platform-create accepted deprecated --package alias"
+    )
 
 
 def test_knowledge_parent_failure(root: Path) -> None:
@@ -147,7 +153,9 @@ def test_knowledge_parent_failure(root: Path) -> None:
         "--apply",
     )
     assert result.returncode != 0, result.stdout
-    assert fingerprint(workplace) == before, "knowledge preflight failure mutated authoritative/audit state"
+    assert fingerprint(workplace) == before, (
+        "knowledge preflight failure mutated authoritative/audit state"
+    )
 
 
 def test_injected_platform_rollback(root: Path) -> None:
@@ -183,9 +191,15 @@ def test_injected_platform_rollback(root: Path) -> None:
             raise AssertionError("injected platform failure returned success")
     finally:
         processforge.AUTHORING_FAILURE_INJECTOR = None
-    assert fingerprint(workplace, include_transactions=False) == before, "platform rollback did not restore exact state"
-    registry = yaml.safe_load((workplace / "registries" / "platforms.yaml").read_text(encoding="utf-8"))
-    assert not any(item.get("id") == "rollback" for item in registry.get("platforms", []))
+    assert fingerprint(workplace, include_transactions=False) == before, (
+        "platform rollback did not restore exact state"
+    )
+    registry = yaml.safe_load(
+        (workplace / "registries" / "platforms.yaml").read_text(encoding="utf-8")
+    )
+    assert not any(
+        item.get("id") == "rollback" for item in registry.get("platforms", [])
+    )
 
 
 def test_platform_staged_semantics(root: Path) -> None:
@@ -223,7 +237,9 @@ def test_platform_staged_semantics(root: Path) -> None:
         except SystemExit:
             pass
         else:
-            raise AssertionError("schema-valid platform with missing parent was committed")
+            raise AssertionError(
+                "schema-valid platform with missing parent was committed"
+            )
     finally:
         PlatformDocumentBuilder.platform_contract_from_values = original
     assert fingerprint(workplace) == before, "staged semantic failure mutated workplace"
@@ -235,7 +251,9 @@ def test_post_commit_replay(root: Path) -> None:
 
     workplace = root / "post-commit-workplace"
     init_workplace(workplace)
-    from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
+    from processforge_core.resources.workplace_events import (
+        WorkplaceResourceEventJournal,
+    )
 
     original_append = WorkplaceResourceEventJournal.append_workplace_resource_event
     calls = {"count": 0}
@@ -251,19 +269,28 @@ def test_post_commit_replay(root: Path) -> None:
         "workplace_root": str(workplace),
         "command": "platform-create",
         "contract_id": "platform.example-replay",
-        "proposal_payload": {"transaction_id": transaction_id, "platform": "platform.example-replay"},
+        "proposal_payload": {
+            "transaction_id": transaction_id,
+            "platform": "platform.example-replay",
+        },
         "events": [
             {
                 "event_type": "platform.contract.created",
                 "status": "created",
                 "message": "created",
-                "target": {"platform": "platform.example-replay", "transaction_id": transaction_id},
+                "target": {
+                    "platform": "platform.example-replay",
+                    "transaction_id": transaction_id,
+                },
             },
             {
                 "event_type": "platform.authoring.completed",
                 "status": "completed",
                 "message": "completed",
-                "target": {"platform": "platform.example-replay", "transaction_id": transaction_id},
+                "target": {
+                    "platform": "platform.example-replay",
+                    "transaction_id": transaction_id,
+                },
             },
         ],
     }
@@ -292,10 +319,18 @@ def test_post_commit_replay(root: Path) -> None:
         else:
             raise AssertionError("post-commit failure returned success")
     finally:
-        from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
+        from processforge_core.resources.workplace_events import (
+            WorkplaceResourceEventJournal,
+        )
 
         WorkplaceResourceEventJournal.append_workplace_resource_event = original_append
-    journal_path = workplace / "runtime" / "authoring-transactions" / transaction_id / "journal.yaml"
+    journal_path = (
+        workplace
+        / "runtime"
+        / "authoring-transactions"
+        / transaction_id
+        / "journal.yaml"
+    )
     from smoke_hook_sqlite_support import workplace_records
 
     from processforge_core.authoring.journals import AuthoringJournalStore
@@ -304,9 +339,13 @@ def test_post_commit_replay(root: Path) -> None:
     assert journal["state"] == "committed_audit_pending"
     state = processforge.recover_authoring_transaction(journal_path, apply=True)
     assert state == "committed_audit_complete"
-    event_ids = [record["event_id"] for record in workplace_records(workplace, "resource")]
+    event_ids = [
+        record["event_id"] for record in workplace_records(workplace, "resource")
+    ]
     assert event_ids
-    assert len(event_ids) == len(set(event_ids)), "post-commit replay duplicated event ids"
+    assert len(event_ids) == len(set(event_ids)), (
+        "post-commit replay duplicated event ids"
+    )
 
 
 def main() -> int:

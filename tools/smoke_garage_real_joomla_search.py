@@ -39,7 +39,12 @@ def main() -> int:
                         "enabled": True,
                         "mode": "fulltext",
                         "sources": [
-                            {"path": ".", "mode": "fulltext", "include": ["**/*.md"], "exclude": []}
+                            {
+                                "path": ".",
+                                "mode": "fulltext",
+                                "include": ["**/*.md"],
+                                "exclude": [],
+                            }
                         ],
                     },
                 },
@@ -53,7 +58,9 @@ def main() -> int:
                     "indexing": {
                         "enabled": True,
                         "mode": "metadata",
-                        "sources": [{"path": ".", "mode": "metadata", "role": "source_tree"}],
+                        "sources": [
+                            {"path": ".", "mode": "metadata", "role": "source_tree"}
+                        ],
                     },
                 },
             ],

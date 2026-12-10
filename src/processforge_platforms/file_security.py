@@ -1,4 +1,5 @@
 """Opaque file-security operations selected at the native platform boundary."""
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -23,9 +24,11 @@ def file_security_for(platform: str) -> FileSecurity:
     """Load only the selected adapter; unknown platforms have no fallback."""
     if platform == "nt":
         from .windows_file_security import WindowsFileSecurity
+
         return WindowsFileSecurity()
     if platform == "posix":
         from .posix_file_security import PosixFileSecurity
+
         return PosixFileSecurity()
     raise OSError("file_security_platform_unsupported")
 

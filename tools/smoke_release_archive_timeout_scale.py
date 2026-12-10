@@ -15,7 +15,9 @@ import processforge
 def run_case(scale: object, expected_arg: str, expected_timeout: int) -> None:
     calls: list[tuple[str, list[str], int]] = []
 
-    def fake_run(label: str, command: list[str], cwd: Path, timeout: int, **kwargs: object) -> processforge.ReleaseCommandResult:
+    def fake_run(
+        label: str, command: list[str], cwd: Path, timeout: int, **kwargs: object
+    ) -> processforge.ReleaseCommandResult:
         calls.append((label, command, timeout))
         import processforge_core.common.clock as _core_common_clock
 
@@ -41,7 +43,9 @@ def run_case(scale: object, expected_arg: str, expected_timeout: int) -> None:
         original_inspect = processforge.inspect_release_archive
         original_run = processforge.run_release_command
         try:
-            processforge.inspect_release_archive = lambda archive, manifest=None: [processforge.check("PASS", "fixture archive")]
+            processforge.inspect_release_archive = lambda archive, manifest=None: [
+                processforge.check("PASS", "fixture archive")
+            ]
             processforge.run_release_command = fake_run
             rc = processforge.command_release_archive_test(
                 argparse.Namespace(
@@ -74,7 +78,9 @@ def rejected(scale: object) -> None:
             archive.writestr("tools/processforge.py", "# extracted cli fixture\n")
         original_inspect = processforge.inspect_release_archive
         try:
-            processforge.inspect_release_archive = lambda archive, manifest=None: [processforge.check("PASS", "fixture archive")]
+            processforge.inspect_release_archive = lambda archive, manifest=None: [
+                processforge.check("PASS", "fixture archive")
+            ]
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 rc = processforge.command_release_archive_test(
@@ -100,7 +106,9 @@ def main() -> int:
     rejected(-1)
     rejected(float("nan"))
     rejected(float("inf"))
-    print("PASS: release-archive-test propagates finite timeout-scale to extracted release-test")
+    print(
+        "PASS: release-archive-test propagates finite timeout-scale to extracted release-test"
+    )
     return 0
 
 

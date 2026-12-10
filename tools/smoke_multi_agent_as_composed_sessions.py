@@ -8,7 +8,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
+from processforge_subprocess import (
+    CommandResult,
+    diagnostic_text,
+    run_command as run_processforge_command,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,11 +20,17 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
-    result = run_processforge_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout)
+    result = run_processforge_command(
+        [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
+    )
     if result.timed_out:
-        raise AssertionError("timeout: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if result.returncode != expect:
-        raise AssertionError(f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
+        )
     return result
 
 
@@ -97,38 +107,142 @@ def main() -> int:
         project = root / "project"
         plan = root / "plan.yaml"
         project.mkdir()
-        (project / "README.md").write_text("# Multi-agent composed sessions smoke\n", encoding="utf-8")
+        (project / "README.md").write_text(
+            "# Multi-agent composed sessions smoke\n", encoding="utf-8"
+        )
 
         pf("workplace-init", "--workplace", str(workplace), "--apply")
-        pf("project-onboard", "--project-root", str(project), "--workplace", str(workplace), "--type", "generic-software-project", "--apply")
-        pf("session-start", "--workplace", str(workplace), "--project-root", str(project), "--agent", "director-local", "--session", "sess-director", "--process", "multi-agent-task-orchestration", "--role", "agent-director")
-        pf("agent-checkin", "--workplace", str(workplace), "--project-root", str(project), "--agent", "docs-agent", "--session", "sess-docs", "--process", "documentation", "--role", "docs")
-        pf("agent-checkin", "--workplace", str(workplace), "--project-root", str(project), "--agent", "test-agent", "--session", "sess-test", "--process", "task-batch-execution", "--role", "test")
+        pf(
+            "project-onboard",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic-software-project",
+            "--apply",
+        )
+        pf(
+            "session-start",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+            "--agent",
+            "director-local",
+            "--session",
+            "sess-director",
+            "--process",
+            "multi-agent-task-orchestration",
+            "--role",
+            "agent-director",
+        )
+        pf(
+            "agent-checkin",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+            "--agent",
+            "docs-agent",
+            "--session",
+            "sess-docs",
+            "--process",
+            "documentation",
+            "--role",
+            "docs",
+        )
+        pf(
+            "agent-checkin",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+            "--agent",
+            "test-agent",
+            "--session",
+            "sess-test",
+            "--process",
+            "task-batch-execution",
+            "--role",
+            "test",
+        )
 
         write_plan(plan)
-        pf("orchestrator-plan", "validate", "--project-root", str(project), "--plan", str(plan))
-        pf("orchestrator-plan", "apply", "--project-root", str(project), "--plan", str(plan), "--workplace", str(workplace), "--apply")
+        pf(
+            "orchestrator-plan",
+            "validate",
+            "--project-root",
+            str(project),
+            "--plan",
+            str(plan),
+        )
+        pf(
+            "orchestrator-plan",
+            "apply",
+            "--project-root",
+            str(project),
+            "--plan",
+            str(plan),
+            "--workplace",
+            str(workplace),
+            "--apply",
+        )
         for task in ["docs-worker", "test-worker"]:
             if not (project / ".pf" / "assignments" / f"{task}.yaml").is_file():
                 raise AssertionError(f"assignment missing for {task}")
-            if not (project / ".pf" / "contexts" / "assignment-capsules" / f"{task}.capsule.yaml").is_file():
+            if not (
+                project
+                / ".pf"
+                / "contexts"
+                / "assignment-capsules"
+                / f"{task}.capsule.yaml"
+            ).is_file():
                 raise AssertionError(f"capsule missing for {task}")
-        if not (workplace / "runtime" / "agent-leases" / "lease-composed-sessions-run-docs-worker.yaml").is_file():
+        if not (
+            workplace
+            / "runtime"
+            / "agent-leases"
+            / "lease-composed-sessions-run-docs-worker.yaml"
+        ).is_file():
             raise AssertionError("orchestration lease missing for docs worker")
         agent_runs = project / ".pf" / "runtime" / "agent-runs"
         if agent_runs.exists() and any(agent_runs.rglob("*")):
-            raise AssertionError("manual multi-agent composition should not start shell runtime workers")
+            raise AssertionError(
+                "manual multi-agent composition should not start shell runtime workers"
+            )
 
-        active = {str(item.get("session_id")): str(item.get("status")) for item in rows(pf("agent-status", "--workplace", str(workplace), "--json").stdout)}
+        active = {
+            str(item.get("session_id")): str(item.get("status"))
+            for item in rows(
+                pf("agent-status", "--workplace", str(workplace), "--json").stdout
+            )
+        }
         for session_id in ["sess-director", "sess-docs", "sess-test"]:
             if active.get(session_id) != "online":
                 raise AssertionError(f"{session_id} should be online, got {active}")
         pf("agent-checkout", "--workplace", str(workplace), "--session", "sess-docs")
-        after_docs = {str(item.get("session_id")): str(item.get("status")) for item in rows(pf("agent-status", "--workplace", str(workplace), "--json").stdout)}
-        if after_docs.get("sess-docs") != "checked_out" or after_docs.get("sess-test") != "online":
-            raise AssertionError(f"worker sessions should checkout independently, got {after_docs}")
+        after_docs = {
+            str(item.get("session_id")): str(item.get("status"))
+            for item in rows(
+                pf("agent-status", "--workplace", str(workplace), "--json").stdout
+            )
+        }
+        if (
+            after_docs.get("sess-docs") != "checked_out"
+            or after_docs.get("sess-test") != "online"
+        ):
+            raise AssertionError(
+                f"worker sessions should checkout independently, got {after_docs}"
+            )
         pf("agent-checkout", "--workplace", str(workplace), "--session", "sess-test")
-        pf("agent-checkout", "--workplace", str(workplace), "--session", "sess-director")
+        pf(
+            "agent-checkout",
+            "--workplace",
+            str(workplace),
+            "--session",
+            "sess-director",
+        )
 
     print("PASS: multi-agent as composed sessions smoke")
     return 0

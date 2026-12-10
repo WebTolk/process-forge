@@ -595,7 +595,8 @@ def build_storage_migration_host(
             others = tuple(
                 t
                 for t in context.targets
-                if (t.scope, t.kind) not in {(row["scope"], row["kind"]) for row in journals}
+                if (t.scope, t.kind)
+                not in {(row["scope"], row["kind"]) for row in journals}
             )
             report = super().inspect(replace(context, targets=others))
             report["targets"].extend(journals)
@@ -646,7 +647,7 @@ def build_storage_migration_host(
             from .maintenance.fresh_project import identity_access, owns_target
             from .maintenance.storage_migration import _slot, storage_owner_root
 
-            if target.scope == "workplace" and target.kind in {"raw","accounting"}:
+            if target.scope == "workplace" and target.kind in {"raw", "accounting"}:
                 from .history.workplace import native_inventory
 
                 for journal in native_inventory(context):

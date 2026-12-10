@@ -7,7 +7,11 @@ import json
 import sys
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
+from processforge_subprocess import (
+    CommandResult,
+    diagnostic_text,
+    run_command as run_processforge_command,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,17 +19,27 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
-    result = run_processforge_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout)
+    result = run_processforge_command(
+        [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
+    )
     if result.timed_out:
-        raise AssertionError("timeout: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if result.returncode != expect:
-        raise AssertionError(f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
+        )
     return result
 
 
 def main() -> int:
     pf("builtin-process-catalog-doctor", "--root", str(ROOT), "--public")
-    report = json.loads(pf("builtin-process-catalog-doctor", "--root", str(ROOT), "--public", "--json").stdout)
+    report = json.loads(
+        pf(
+            "builtin-process-catalog-doctor", "--root", str(ROOT), "--public", "--json"
+        ).stdout
+    )
     summary = report["summary"]
     if summary["public_stable"] < 1:
         raise AssertionError("no public stable processes were counted")

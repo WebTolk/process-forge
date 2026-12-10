@@ -14,7 +14,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run_cli(*args: str, cwd: Path = ROOT, expected_codes: set[int] | None = None) -> str:
+def run_cli(
+    *args: str, cwd: Path = ROOT, expected_codes: set[int] | None = None
+) -> str:
     expected_codes = expected_codes or {0}
     result = subprocess.run(
         [sys.executable, str(ROOT / "tools" / "processforge.py"), *args],
@@ -29,7 +31,9 @@ def run_cli(*args: str, cwd: Path = ROOT, expected_codes: set[int] | None = None
     return result.stdout
 
 
-def context_check(project: Path, workplace: Path, *, expected_codes: set[int] | None = None) -> dict:
+def context_check(
+    project: Path, workplace: Path, *, expected_codes: set[int] | None = None
+) -> dict:
     return json.loads(
         run_cli(
             "project-context-check",
@@ -90,7 +94,10 @@ def main() -> int:
                 "path": "processes/needs-fixture-capability.yaml",
             }
         ]
-        manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        manifest_path.write_text(
+            yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
 
         run_cli(
             "project-context-refresh",
@@ -103,14 +110,23 @@ def main() -> int:
         catalog_only = context_check(project, workplace)
         assert catalog_only["status"] == "fresh", catalog_only
         assert catalog_only["execution_readiness"]["status"] == "ready", catalog_only
-        snapshot = yaml.safe_load((project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(encoding="utf-8"))
+        snapshot = yaml.safe_load(
+            (project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
         resolved_context = snapshot["resolved_context"]
         assert resolved_context["process"] == "", resolved_context
         assert resolved_context["execution_route"]["process"] == "", resolved_context
-        assert not resolved_context["capability_resolution"]["unsatisfied"], resolved_context
+        assert not resolved_context["capability_resolution"]["unsatisfied"], (
+            resolved_context
+        )
 
         manifest["process"] = "needs-fixture-capability"
-        manifest_path.write_text(yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        manifest_path.write_text(
+            yaml.safe_dump(manifest, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
         run_cli(
             "project-context-refresh",
             "--project-root",
@@ -122,9 +138,13 @@ def main() -> int:
         )
         explicit_process = context_check(project, workplace, expected_codes={0, 1})
         assert explicit_process["status"] == "broken", explicit_process
-        assert explicit_process["execution_readiness"]["status"] == "blocked", explicit_process
+        assert explicit_process["execution_readiness"]["status"] == "blocked", (
+            explicit_process
+        )
         missing = explicit_process["execution_readiness"]["missing_capabilities"]
-        assert missing and missing[0]["capability"] == "fixture.capability", explicit_process
+        assert missing and missing[0]["capability"] == "fixture.capability", (
+            explicit_process
+        )
 
     print("PASS: manifest process catalogs do not imply execution routes")
     return 0

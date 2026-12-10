@@ -15,18 +15,36 @@ class WorkplaceTermsBuilder:
                 "local_knowledge_base": {
                     "label": "local knowledge base",
                     "label_ru": "локальная база знаний",
-                    "aliases": ["local knowledge", "knowledge folders", "documentation roots"],
-                    "aliases_ru": ["локальные знания", "папки со знаниями", "локальная база знаний"],
+                    "aliases": [
+                        "local knowledge",
+                        "knowledge folders",
+                        "documentation roots",
+                    ],
+                    "aliases_ru": [
+                        "локальные знания",
+                        "папки со знаниями",
+                        "локальная база знаний",
+                    ],
                     "definition": "Workplace-scoped directories with documentation, standards, references, and rules.",
-                    "resolves_to": {"registry": "knowledge_roots", "scope": "workplace"},
+                    "resolves_to": {
+                        "registry": "knowledge_roots",
+                        "scope": "workplace",
+                    },
                 },
                 "project_knowledge_base": {
                     "label": "project knowledge base",
                     "label_ru": "проектная база знаний",
-                    "aliases": ["project knowledge", "project notes", "project artifacts"],
+                    "aliases": [
+                        "project knowledge",
+                        "project notes",
+                        "project artifacts",
+                    ],
                     "aliases_ru": ["проектные знания", "знания проекта"],
                     "definition": "Project-scoped knowledge stored in the project flow.",
-                    "resolves_to": {"type": "project_knowledge", "project_paths": [".pf/packages", ".pf/artifacts"]},
+                    "resolves_to": {
+                        "type": "project_knowledge",
+                        "project_paths": [".pf/packages", ".pf/artifacts"],
+                    },
                 },
                 "platform_knowledge": {
                     "label": "platform knowledge",
@@ -39,8 +57,16 @@ class WorkplaceTermsBuilder:
                 "global_templates": {
                     "label": "global templates",
                     "label_ru": "глобальные шаблоны",
-                    "aliases": ["template roots", "shared templates", "reusable templates"],
-                    "aliases_ru": ["общие шаблоны", "межпроектные шаблоны", "копируемые шаблоны"],
+                    "aliases": [
+                        "template roots",
+                        "shared templates",
+                        "reusable templates",
+                    ],
+                    "aliases_ru": [
+                        "общие шаблоны",
+                        "межпроектные шаблоны",
+                        "копируемые шаблоны",
+                    ],
                     "definition": "Reusable template directories available to projects through the workplace.",
                     "resolves_to": {"registry": "templates", "scope": "workplace"},
                 },
@@ -67,10 +93,25 @@ class WorkplaceTermsBuilder:
                 "resource_management": {
                     "label": "resource management",
                     "label_ru": "управление ресурсами",
-                    "aliases": ["knowledge resource add", "resource index", "resource import"],
-                    "aliases_ru": ["управление знаниями", "индекс ресурсов", "импорт ресурсов"],
+                    "aliases": [
+                        "knowledge resource add",
+                        "resource index",
+                        "resource import",
+                    ],
+                    "aliases_ru": [
+                        "управление знаниями",
+                        "индекс ресурсов",
+                        "импорт ресурсов",
+                    ],
                     "definition": "Proposal-first workplace processes and commands for maintaining knowledge resources, templates, tools, MCP, and platform contracts.",
-                    "resolves_to": {"processes": ["knowledge-resource-add", "template-add", "tool-register", "mcp-register"]},
+                    "resolves_to": {
+                        "processes": [
+                            "knowledge-resource-add",
+                            "template-add",
+                            "tool-register",
+                            "mcp-register",
+                        ]
+                    },
                 },
                 "resource_index": {
                     "label": "resource index",
@@ -82,7 +123,11 @@ class WorkplaceTermsBuilder:
                 },
                 "distribution_registry": {
                     "label": "distribution registry",
-                    "aliases": ["ProcessForge distribution", "linked core", "core registry"],
+                    "aliases": [
+                        "ProcessForge distribution",
+                        "linked core",
+                        "core registry",
+                    ],
                     "definition": "Workplace registry that points projects to versioned ProcessForge distributions.",
                     "resolves_to": {"registry": "distributions", "scope": "workplace"},
                 },

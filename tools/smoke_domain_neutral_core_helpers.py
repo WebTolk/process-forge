@@ -38,7 +38,9 @@ DOMAIN_MARKERS = {
 
 
 def load_processforge() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("processforge_domain_neutral_smoke", ROOT / "tools" / "processforge.py")
+    spec = importlib.util.spec_from_file_location(
+        "processforge_domain_neutral_smoke", ROOT / "tools" / "processforge.py"
+    )
     if not spec or not spec.loader:
         raise AssertionError("cannot load tools/processforge.py")
     module = importlib.util.module_from_spec(spec)
@@ -77,7 +79,10 @@ def assert_no_domain_ids(values: list[str], label: str) -> None:
     violations = [
         value
         for value in values
-        if any(marker in value.lower().replace("_", "-").split(".") for marker in DOMAIN_MARKERS)
+        if any(
+            marker in value.lower().replace("_", "-").split(".")
+            for marker in DOMAIN_MARKERS
+        )
     ]
     if violations:
         raise AssertionError(f"{label} contains domain ids: {violations}")

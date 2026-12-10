@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Keep same-name documents from distinct authorized roots searchable and fresh."""
+
 from pathlib import Path
 import sys
 import tempfile
@@ -17,19 +18,33 @@ def main():
         for folder, text in zip(roots, ["FirstRootMarker", "SecondRootMarker"]):
             folder.mkdir()
             (folder / "same.md").write_text(text, encoding="utf-8")
-        snapshot = {"snapshot": {"id": "multiple-roots"}, "local_search_resources": [{
-            "id": "fixture.multiple", "kind": "knowledge", "content_roots": [str(p) for p in roots],
-            "indexing": {"mode": "fulltext", "sources": [{"path": "."}, {"path": "same.md"}]},
-        }]}
+        snapshot = {
+            "snapshot": {"id": "multiple-roots"},
+            "local_search_resources": [
+                {
+                    "id": "fixture.multiple",
+                    "kind": "knowledge",
+                    "content_roots": [str(p) for p in roots],
+                    "indexing": {
+                        "mode": "fulltext",
+                        "sources": [{"path": "."}, {"path": "same.md"}],
+                    },
+                }
+            ],
+        }
         assert build_index(root, snapshot)["indexed"] == 2
         assert search(root, snapshot, query="FirstRootMarker")["total"] == 1
         assert search(root, snapshot, query="SecondRootMarker")["total"] == 1
         assert index_status(root, snapshot, verify_files=True)["status"] == "fresh"
         for index, folder in enumerate(roots):
-            (folder / "same.md").write_text(f"ChangedRootMarker{index}", encoding="utf-8")
+            (folder / "same.md").write_text(
+                f"ChangedRootMarker{index}", encoding="utf-8"
+            )
             assert index_status(root, snapshot, verify_files=True)["status"] != "fresh"
             assert build_index(root, snapshot)["indexed"] == 2
-            assert search(root, snapshot, query=f"ChangedRootMarker{index}")["total"] == 1
+            assert (
+                search(root, snapshot, query=f"ChangedRootMarker{index}")["total"] == 1
+            )
         # Python <=3.12 may report symlink loops as RuntimeError. Exercise that
         # resolution boundary portably; real symlink permission is optional.
         original = Path.resolve
@@ -43,7 +58,9 @@ def main():
 
         with patch.object(Path, "resolve", resolve):
             assert build_index(root, snapshot)["indexed"] == 2
-    print("PASS: multiple roots retain documents/freshness and resolution failures are isolated")
+    print(
+        "PASS: multiple roots retain documents/freshness and resolution failures are isolated"
+    )
     return 0
 
 

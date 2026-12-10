@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Core CRUD without a host, YAML transaction failures and real CLI round trips."""
+
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
@@ -19,7 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 from processforge_core.configuration import (
-    ConfigService, ConfigSnapshot, ConfigurationConflict, ConfigurationError, PFConfig,
+    ConfigService,
+    ConfigSnapshot,
+    ConfigurationConflict,
+    ConfigurationError,
+    PFConfig,
 )
 from processforge_core.configuration.yaml_store import YamlConfigStore
 from processforge_platforms.file_security import native_file_security
@@ -29,6 +34,7 @@ KEY = "runtime.metrics.interval_seconds"
 
 class MemoryStore:
     """An alternate host can supply storage without files, YAML or CLI objects."""
+
     def __init__(self):
         self.snapshot = ConfigSnapshot(PFConfig(), None)
         self.sequence = 0
@@ -60,9 +66,23 @@ def rejects(call, code=None):
 
 
 def cli(root, command, *args, exit_code=0):
-    result = subprocess.run([sys.executable, "-B", str(ROOT / "tools/processforge.py"),
-                             "config", command, "--workplace", str(root), "--json", *args],
-                            capture_output=True, text=True, encoding="utf-8", timeout=20)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            str(ROOT / "tools/processforge.py"),
+            "config",
+            command,
+            "--workplace",
+            str(root),
+            "--json",
+            *args,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=20,
+    )
     assert result.returncode == exit_code, (result.stdout, result.stderr)
     assert result.stderr == "" and "\x1b" not in result.stdout
     return json.loads(result.stdout)
@@ -88,13 +108,30 @@ def main():
         raise AssertionError("configuration must be immutable")
     for value in (True, "2", None, [], {}, 0, 61, float("nan"), float("inf")):
         rejects(lambda: original.with_changes({KEY: value}))
-    for value in (None, [], {"unknown": 1}, {"runtime": None}, {"schema_version": True}, {"schema_version": 2}):
+    for value in (
+        None,
+        [],
+        {"unknown": 1},
+        {"runtime": None},
+        {"schema_version": True},
+        {"schema_version": 2},
+    ):
         rejects(lambda: PFConfig.from_dict(value))
     for key in (None, "", "unknown", "runtime.metrics.nope"):
         rejects(lambda: original.get(key))
-    validator = runpy.run_path(str(ROOT / "tools/validate-process-forge-schemas.py"))["validate_instance"]
-    schema = json.loads((ROOT / "schemas/workplace-configuration.schema.json").read_text())
-    for value, valid in (({}, True), (original.to_dict(), True), ({"runtime": {"metrics": {"interval_seconds": 61}}}, False), ({"runtime": {"metrics": {"interval_seconds": True}}}, False), ({"unknown": 1}, False)):
+    validator = runpy.run_path(str(ROOT / "tools/validate-process-forge-schemas.py"))[
+        "validate_instance"
+    ]
+    schema = json.loads(
+        (ROOT / "schemas/workplace-configuration.schema.json").read_text()
+    )
+    for value, valid in (
+        ({}, True),
+        (original.to_dict(), True),
+        ({"runtime": {"metrics": {"interval_seconds": 61}}}, False),
+        ({"runtime": {"metrics": {"interval_seconds": True}}}, False),
+        ({"unknown": 1}, False),
+    ):
         assert bool(validator(value, schema, schema, "$")) != valid
 
     with tempfile.TemporaryDirectory(prefix="pf-config-") as temp:
@@ -113,21 +150,38 @@ def main():
         permissions = security.fingerprint(path)
         latest = service.update({KEY: 1}, expected_revision=snapshot.revision)
         assert security.fingerprint(path) == permissions
-        rejects(lambda: service.update({KEY: 2}, expected_revision=snapshot.revision), "configuration_revision_conflict")
+        rejects(
+            lambda: service.update({KEY: 2}, expected_revision=snapshot.revision),
+            "configuration_revision_conflict",
+        )
         # Two independent readers: the storage CAS rejects the second write.
         other = YamlConfigStore(path)
         stale = other.read()
         service.update({KEY: 2})
-        rejects(lambda: other.write(stale.config, expected_revision=stale.revision), "configuration_revision_conflict")
+        rejects(
+            lambda: other.write(stale.config, expected_revision=stale.revision),
+            "configuration_revision_conflict",
+        )
         before = path.read_bytes()
         with patch("os.replace", side_effect=OSError("private storage error")):
             rejects(lambda: service.update({KEY: 3}), "configuration_write_failed")
-        assert path.read_bytes() == before and not list(root.glob(".configuration-*.tmp"))
+        assert path.read_bytes() == before and not list(
+            root.glob(".configuration-*.tmp")
+        )
         with store._lock():
             busy = cli(root, "update", "--key", KEY, "--value", "3", exit_code=3)
             assert busy["error"] == "configuration_writer_busy"
         assert path.read_bytes() == before
-        for raw in (b"", b"[", b"runtime: {}\nruntime: {}", b"runtime: &a {}", b"runtime: *a", b"runtime: !!python/object:x {}", b"\xff", b"x" * 65537):
+        for raw in (
+            b"",
+            b"[",
+            b"runtime: {}\nruntime: {}",
+            b"runtime: &a {}",
+            b"runtime: *a",
+            b"runtime: !!python/object:x {}",
+            b"\xff",
+            b"x" * 65537,
+        ):
             path.write_bytes(raw)
             rejects(service.read)
             rejects(lambda: service.update({KEY: 2}))
@@ -139,29 +193,62 @@ def main():
         rejects(lambda: service.update({KEY: 2}), "configuration_missing")
         missing = root / "absent"
         assert not cli(missing, "read")["exists"] and not missing.exists()
-        assert cli(missing, "create", exit_code=1)["error"] == "configuration_write_failed"
+        assert (
+            cli(missing, "create", exit_code=1)["error"] == "configuration_write_failed"
+        )
         current = cli(root, "create")
         assert cli(root, "read", "--key", KEY)["value"] == 10
-        newer = cli(root / "workplace.yaml", "update", "--key", KEY, "--value", "2", "--if-revision", current["revision"])
+        newer = cli(
+            root / "workplace.yaml",
+            "update",
+            "--key",
+            KEY,
+            "--value",
+            "2",
+            "--if-revision",
+            current["revision"],
+        )
         assert newer["configuration"]["runtime"]["metrics"]["interval_seconds"] == 2
-        assert cli(root, "delete", "--if-revision", current["revision"], exit_code=3)["error"] == "configuration_revision_conflict"
-        assert cli(root, "update", "--key", "schema_version", "--value", "1", exit_code=1)["error"] == "configuration_key_unknown"
-        assert cli(root, "delete", "--key", KEY)["configuration"]["runtime"]["metrics"]["interval_seconds"] == 10
+        assert (
+            cli(root, "delete", "--if-revision", current["revision"], exit_code=3)[
+                "error"
+            ]
+            == "configuration_revision_conflict"
+        )
+        assert (
+            cli(root, "update", "--key", "schema_version", "--value", "1", exit_code=1)[
+                "error"
+            ]
+            == "configuration_key_unknown"
+        )
+        assert (
+            cli(root, "delete", "--key", KEY)["configuration"]["runtime"]["metrics"][
+                "interval_seconds"
+            ]
+            == 10
+        )
         assert not cli(root, "delete")["exists"]
         assert set(p.name for p in root.iterdir()) == {"configuration.yaml.lock"}
         # Optional configuration is produced for newly generated workplaces.
         import processforge as core
         from processforge_core.project.workplace_templates import WorkplaceFileBuilder
+
         generated = WorkplaceFileBuilder(core.ROOT).build_workplace_files(root, {})
         assert YamlConfigStore._decode(generated[path].encode("utf-8")) == PFConfig()
         template = (ROOT / "templates/workplace-configuration.yaml").read_bytes()
         assert YamlConfigStore._decode(template) == PFConfig()
         # Doctor validates the same model for present/absent/invalid settings.
         fixture = root / "generated"
-        for target, content in WorkplaceFileBuilder(core.ROOT).build_workplace_files(fixture, {}).items():
+        for target, content in (
+            WorkplaceFileBuilder(core.ROOT).build_workplace_files(fixture, {}).items()
+        ):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
-        for raw, expected in ((template, "configuration.yaml valid"), (None, "configuration.yaml absent; defaults apply"), (b"runtime: [", "configuration_yaml_invalid")):
+        for raw, expected in (
+            (template, "configuration.yaml valid"),
+            (None, "configuration.yaml absent; defaults apply"),
+            (b"runtime: [", "configuration_yaml_invalid"),
+        ):
             config_path = fixture / "configuration.yaml"
             if raw is None:
                 config_path.unlink()
@@ -170,16 +257,47 @@ def main():
             with patch.object(core, "print_checks", return_value=0) as report:
                 core.command_doctor_workplace(argparse.Namespace(root=str(fixture)))
             checks = report.call_args.args[0]
-            assert any(item.message == expected and item.level == ("FAIL" if raw == b"runtime: [" else "PASS") for item in checks)
+            assert any(
+                item.message == expected
+                and item.level == ("FAIL" if raw == b"runtime: [" else "PASS")
+                for item in checks
+            )
         independent = ConfigService(YamlConfigStore(root / "other.yaml"))
         independent.create(PFConfig().with_changes({KEY: 2}))
-        assert service.read().config.get(KEY) == 10 and independent.read().config.get(KEY) == 2
+        assert (
+            service.read().config.get(KEY) == 10
+            and independent.read().config.get(KEY) == 2
+        )
         before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        with patch.object(core.diagnostics, "for_project", side_effect=AssertionError("config read attempted diagnostic writes")), redirect_stdout(io.StringIO()) as output:
-            assert core.main(["--diagnostic-profile", "trace", "--diagnostic-sink", "both", "config", "read", "--workplace", str(root), "--json"]) == 0
+        with (
+            patch.object(
+                core.diagnostics,
+                "for_project",
+                side_effect=AssertionError("config read attempted diagnostic writes"),
+            ),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            assert (
+                core.main(
+                    [
+                        "--diagnostic-profile",
+                        "trace",
+                        "--diagnostic-sink",
+                        "both",
+                        "config",
+                        "read",
+                        "--workplace",
+                        str(root),
+                        "--json",
+                    ]
+                )
+                == 0
+            )
             assert not json.loads(output.getvalue())["exists"]
         assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
-    print("PASS: independent immutable Core CRUD, defaults/validation, revisions, locking, atomic failure, permissions, YAML bounds and CLI")
+    print(
+        "PASS: independent immutable Core CRUD, defaults/validation, revisions, locking, atomic failure, permissions, YAML bounds and CLI"
+    )
     return 0
 
 

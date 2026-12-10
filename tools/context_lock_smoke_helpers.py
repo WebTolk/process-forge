@@ -18,7 +18,14 @@ PF = ROOT / "bin" / "pf.py"
 
 
 def run_pf(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, str(PF), *args], cwd=str(cwd or ROOT), text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
+    return subprocess.run(
+        [sys.executable, str(PF), *args],
+        cwd=str(cwd or ROOT),
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
@@ -156,11 +163,13 @@ def resource_core(version: str) -> str:
       reproducibility: exact
     fingerprint:
       type: manifest_sha256
-      value: sha256:{version.replace('.', ''):0<64}
+      value: sha256:{version.replace(".", ""):0<64}
 """
 
 
-def write_package(project: Path, *, core_versions: list[str], articles_generation: str) -> None:
+def write_package(
+    project: Path, *, core_versions: list[str], articles_generation: str
+) -> None:
     resources = "".join(resource_core(version) for version in core_versions)
     resources += f"""
   - id: joomla-development-articles
@@ -204,11 +213,21 @@ resources:
 
 
 def refresh(project: Path) -> None:
-    require_ok(run_pf("project-context-refresh", "--project-root", str(project), "--reason", "smoke"))
+    require_ok(
+        run_pf(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--reason",
+            "smoke",
+        )
+    )
 
 
 def check_json(project: Path, *extra: str) -> dict:
-    result = run_pf("project-context-check", "--project-root", str(project), "--json", *extra)
+    result = run_pf(
+        "project-context-check", "--project-root", str(project), "--json", *extra
+    )
     output = result.stdout
     if result.returncode != 0:
         try:
@@ -221,7 +240,11 @@ def check_json(project: Path, *extra: str) -> dict:
 def snapshot(project: Path) -> dict:
     import yaml  # type: ignore
 
-    return yaml.safe_load((project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(encoding="utf-8"))
+    return yaml.safe_load(
+        (project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
 
 
 def make_assignment(project: Path, name: str = "demo-task") -> Path:

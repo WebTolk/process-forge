@@ -17,7 +17,9 @@ class UpdateTransferService:
         self.site_policy = UpdateSitePolicy()
         self.documents = UpdateDocumentReader(distribution_root)
 
-    def manifest(self, source: dict[str, Any], workplace_root: Path) -> tuple[dict[str, Any], list[str]]:
+    def manifest(
+        self, source: dict[str, Any], workplace_root: Path
+    ) -> tuple[dict[str, Any], list[str]]:
         warnings: list[str] = []
         location = self.site_policy.location(source, "provider")
         if not location:
@@ -42,7 +44,9 @@ class UpdateTransferService:
             return data, warnings
         return {}, [f"manifest_url scheme is unsupported: {scheme}"]
 
-    def artifact(self, candidate: dict[str, Any], target: Path, workplace_root: Path) -> Path:
+    def artifact(
+        self, candidate: dict[str, Any], target: Path, workplace_root: Path
+    ) -> Path:
         url = str(candidate.get("download_url") or "")
         if not url:
             raise ValueError("candidate has no download_url")

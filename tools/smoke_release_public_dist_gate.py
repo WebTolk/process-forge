@@ -15,7 +15,11 @@ import processforge
 
 
 def failures(root: Path) -> list[str]:
-    return [item.message for item in processforge.public_release_checks(root) if item.level == "FAIL"]
+    return [
+        item.message
+        for item in processforge.public_release_checks(root)
+        if item.level == "FAIL"
+    ]
 
 
 def main() -> int:
@@ -44,12 +48,20 @@ def main() -> int:
         from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
         assert ReleaseSourcePolicy().forbidden_powershell_reference(text), text
-    for name in ("getting-started/installation.md", "known-limitations.md", "requirements.md"):
+    for name in (
+        "getting-started/installation.md",
+        "known-limitations.md",
+        "requirements.md",
+    ):
         for language in ("", "ru"):
             path = ROOT / "docs" / language / name
-            from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
+            from processforge_core.maintenance.release_sources import (
+                ReleaseSourcePolicy,
+            )
 
-            assert not ReleaseSourcePolicy().forbidden_powershell_reference(path.read_text(encoding="utf-8")), path
+            assert not ReleaseSourcePolicy().forbidden_powershell_reference(
+                path.read_text(encoding="utf-8")
+            ), path
     with tempfile.TemporaryDirectory(prefix="pf-public-dist-") as raw:
         root = Path(raw)
         (root / "VERSION").write_text("1.1.0\n", encoding="utf-8")
@@ -59,8 +71,12 @@ def main() -> int:
             (dist / name).write_text("current", encoding="utf-8")
         assert not failures(root), failures(root)
         (dist / "processforge-1.0.9.zip").write_text("stale", encoding="utf-8")
-        assert any("processforge-1.0.9.zip" in message for message in failures(root)), failures(root)
-    print("PASS: public gate accepts current EN/RU Python guidance, rejects wrappers and stale dist artifacts")
+        assert any("processforge-1.0.9.zip" in message for message in failures(root)), (
+            failures(root)
+        )
+    print(
+        "PASS: public gate accepts current EN/RU Python guidance, rejects wrappers and stale dist artifacts"
+    )
     return 0
 
 

@@ -311,7 +311,9 @@ def session_chat_payload(
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
     try:
-        page, next_before = ChatTranscriptReader(project_root).page(session_id, role_filter, boundary, page_limit)
+        page, next_before = ChatTranscriptReader(project_root).page(
+            session_id, role_filter, boundary, page_limit
+        )
     except KeyError as error:
         raise SessionReadError("invalid_cursor") from error
     from processforge_core.chat.export import ChatExportService

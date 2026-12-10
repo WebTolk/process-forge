@@ -40,13 +40,13 @@ from processforge_core.configuration.yaml_store import YamlConfigStore
 # The caller supplies workplace_root as an absolute pathlib.Path.
 service = ConfigService(YamlConfigStore(workplace_root / "configuration.yaml"))
 created = service.create(PFConfig())  # refuses to overwrite an existing file
-current = service.read()            # config, revision, exists
+current = service.read()  # config, revision, exists
 updated = service.update(
     {"runtime.metrics.interval_seconds": 2},
     expected_revision=current.revision,
 )
 service.reset("runtime.metrics.interval_seconds", expected_revision=updated.revision)
-service.delete()                    # removes the file; defaults apply afterwards
+service.delete()  # removes the file; defaults apply afterwards
 ```
 
 `update` and `reset` require an existing file. Updates accept dotted mutable

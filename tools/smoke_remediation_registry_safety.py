@@ -25,7 +25,9 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def assert_refused_without_mutation(registry: Path, payload: bytes, workplace: Path) -> None:
+def assert_refused_without_mutation(
+    registry: Path, payload: bytes, workplace: Path
+) -> None:
     registry.write_bytes(payload)
     result = run(
         "tool-register",

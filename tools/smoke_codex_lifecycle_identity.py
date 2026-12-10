@@ -25,7 +25,9 @@ def pf(*args: str) -> None:
         timeout=120,
     )
     if result.returncode != 0:
-        raise AssertionError("command failed: " + " ".join(args) + "\n" + result.stdout + result.stderr)
+        raise AssertionError(
+            "command failed: " + " ".join(args) + "\n" + result.stdout + result.stderr
+        )
 
 
 def main() -> int:
@@ -34,7 +36,9 @@ def main() -> int:
         workplace = root / "workplace"
         project = root / "project"
         project.mkdir()
-        (project / "README.md").write_text("# lifecycle identity smoke\n", encoding="utf-8")
+        (project / "README.md").write_text(
+            "# lifecycle identity smoke\n", encoding="utf-8"
+        )
         pf("workplace-init", "--workplace", str(workplace), "--apply")
         pf(
             "project-onboard",
@@ -52,7 +56,16 @@ def main() -> int:
             "cwd": str(project),
             "session_id": "lifecycle-session",
         }
-        pf("config", "update", "--workplace", str(workplace), "--key", "runtime.garage_hooks", "--value", "true")
+        pf(
+            "config",
+            "update",
+            "--workplace",
+            str(workplace),
+            "--key",
+            "runtime.garage_hooks",
+            "--value",
+            "true",
+        )
         startup = {**common, "source": "startup"}
         resume = {**common, "source": "resume"}
         startup_event = normalized_event(startup)
@@ -72,7 +85,10 @@ def main() -> int:
         }
         tool_event = normalized_event(tool)
         assert tool_event and tool_event["event_type"] == "agent.command.completed"
-        assert tool_event["event_id"] == "codex:PostToolUse:lifecycle-session:turn-1:tool-1"
+        assert (
+            tool_event["event_id"]
+            == "codex:PostToolUse:lifecycle-session:turn-1:tool-1"
+        )
 
         runtime = runtime_bootstrap()
         results = [
@@ -90,7 +106,8 @@ def main() -> int:
         lifecycle = [
             event
             for event in events
-            if event.get("event_type") in {"agent.session.started", "agent.session.resumed"}
+            if event.get("event_type")
+            in {"agent.session.started", "agent.session.resumed"}
             and event.get("session", {}).get("id") == "lifecycle-session"
         ]
         assert [event["event_type"] for event in lifecycle] == [
@@ -103,10 +120,14 @@ def main() -> int:
     import unittest
     from smoke_garage_hook_policy import PolicyTests
 
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(PolicyTests))
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(PolicyTests)
+    )
     if not result.wasSuccessful():
         return 1
-    print("PASS: Codex lifecycle identity, mode admission and automatic native session hooks")
+    print(
+        "PASS: Codex lifecycle identity, mode admission and automatic native session hooks"
+    )
     return 0
 
 

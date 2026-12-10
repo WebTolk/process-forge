@@ -9,7 +9,14 @@ import yaml  # type: ignore
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PROCESS = ROOT / "packs" / "official" / "software-development" / "processes" / "software-feature-development.yaml"
+PROCESS = (
+    ROOT
+    / "packs"
+    / "official"
+    / "software-development"
+    / "processes"
+    / "software-feature-development.yaml"
+)
 
 
 def main() -> int:
@@ -24,9 +31,18 @@ def main() -> int:
         assert stage.get("conditional") is True
         policy = stage.get("not_applicable_policy", {})
         assert policy.get("required") is True
-        assert set(policy.get("evidence_fields", [])) >= {"status", "reason", "evidence"}
+        assert set(policy.get("evidence_fields", [])) >= {
+            "status",
+            "reason",
+            "evidence",
+        }
     gates = {gate["id"]: gate for gate in data["gates"]}
-    assert gates["release-readiness-decided"].get("not_applicable_example", {}).get("status") == "not_applicable"
+    assert (
+        gates["release-readiness-decided"]
+        .get("not_applicable_example", {})
+        .get("status")
+        == "not_applicable"
+    )
     assert "evolution-report" in stages["evolve"].get("produced_artifacts", [])
     print("PASS: software lifecycle compact mode smoke")
     return 0

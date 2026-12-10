@@ -22,7 +22,12 @@ from pathlib import Path
 from threading import Barrier
 from typing import Any
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
+from processforge_subprocess import (
+    CommandResult,
+    diagnostic_text,
+    run_command as run_processforge_command,
+)
+
 # Capture before raw_ingress_kernel imports Core.
 import processforge  # noqa: E402, F401
 from pf_runtime import host
@@ -35,11 +40,17 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
-    result = run_processforge_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout)
+    result = run_processforge_command(
+        [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
+    )
     if result.timed_out:
-        raise AssertionError("timeout: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if result.returncode != expect:
-        raise AssertionError(f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
+        )
     return result
 
 
@@ -48,19 +59,33 @@ def runtime_dir(workplace: Path) -> Path:
 
 
 def service_state(workplace: Path) -> dict[str, object]:
-    return json.loads((runtime_dir(workplace) / "service.json").read_text(encoding="utf-8"))
+    return json.loads(
+        (runtime_dir(workplace) / "service.json").read_text(encoding="utf-8")
+    )
 
 
 def token(workplace: Path) -> str:
-    return str(json.loads((runtime_dir(workplace) / "token.json").read_text(encoding="utf-8"))["token"])
+    return str(
+        json.loads((runtime_dir(workplace) / "token.json").read_text(encoding="utf-8"))[
+            "token"
+        ]
+    )
 
 
-def http_json(method: str, url: str, *, bearer: str | None = None, payload: dict[str, object] | bytes | None = None) -> tuple[int, dict[str, object]]:
+def http_json(
+    method: str,
+    url: str,
+    *,
+    bearer: str | None = None,
+    payload: dict[str, object] | bytes | None = None,
+) -> tuple[int, dict[str, object]]:
     if isinstance(payload, bytes):
         body = payload
     else:
         body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(url, data=body if method != "GET" else None, method=method)
+    request = urllib.request.Request(
+        url, data=body if method != "GET" else None, method=method
+    )
     request.add_header("Content-Type", "application/json")
     if bearer:
         request.add_header("Authorization", f"Bearer {bearer}")
@@ -79,7 +104,9 @@ def http_json(method: str, url: str, *, bearer: str | None = None, payload: dict
             return exc.code, {"error": text}
 
 
-def check_concurrent_registrations(endpoint: str, bearer: str, project_a: Path, project_b: Path) -> None:
+def check_concurrent_registrations(
+    endpoint: str, bearer: str, project_a: Path, project_b: Path
+) -> None:
     projects = [project_a, project_b] * 6
 
     def register(item: tuple[int, Path]) -> float:
@@ -88,13 +115,23 @@ def check_concurrent_registrations(endpoint: str, bearer: str, project_a: Path, 
         started = time.monotonic()
         try:
             code, body = http_json(
-                "POST", endpoint + "/session/register", bearer=bearer,
-                payload={"session_id": session, "agent_id": f"parallel-agent-{index}", "project_root": str(project)},
+                "POST",
+                endpoint + "/session/register",
+                bearer=bearer,
+                payload={
+                    "session_id": session,
+                    "agent_id": f"parallel-agent-{index}",
+                    "project_root": str(project),
+                },
             )
         except OSError as exc:
-            raise AssertionError(f"{session} failed after {time.monotonic() - started:.3f}s: {exc}") from exc
+            raise AssertionError(
+                f"{session} failed after {time.monotonic() - started:.3f}s: {exc}"
+            ) from exc
         if code != 200 or body.get("session_id") != session:
-            raise AssertionError(f"{session} registration returned HTTP {code}: {body.get('error')}")
+            raise AssertionError(
+                f"{session} registration returned HTTP {code}: {body.get('error')}"
+            )
         return time.monotonic() - started
 
     with ThreadPoolExecutor(max_workers=6) as executor:
@@ -102,12 +139,24 @@ def check_concurrent_registrations(endpoint: str, bearer: str, project_a: Path, 
     for index, expected_project in enumerate(projects):
         session = f"parallel-{index}"
         code, body = http_json(
-            "POST", endpoint + "/project-state", bearer=bearer, payload={"session_id": session}
+            "POST",
+            endpoint + "/project-state",
+            bearer=bearer,
+            payload={"session_id": session},
         )
         project = body.get("project")
-        if code != 200 or not isinstance(project, dict) or Path(str(project.get("project_root"))) != expected_project:
-            raise AssertionError(f"{session} did not resolve to its registered project (HTTP {code})")
-    print(f"PASS: 12 session registrations with six clients, slowest response {max(durations):.3f}s", flush=True)
+        if (
+            code != 200
+            or not isinstance(project, dict)
+            or Path(str(project.get("project_root"))) != expected_project
+        ):
+            raise AssertionError(
+                f"{session} did not resolve to its registered project (HTTP {code})"
+            )
+    print(
+        f"PASS: 12 session registrations with six clients, slowest response {max(durations):.3f}s",
+        flush=True,
+    )
 
 
 def check_concurrent_native_actions(
@@ -169,7 +218,10 @@ def check_concurrent_native_actions(
             for session, _ in sessions
         ]
         refusal = executor.submit(
-            call_tool, "sess-a", "pf.runtime_driver.describe", {"driver": "unregistered"}
+            call_tool,
+            "sess-a",
+            "pf.runtime_driver.describe",
+            {"driver": "unregistered"},
         )
         scheduler = executor.submit(tick)
         for (session, agent), future in zip(sessions, heartbeats, strict=True):
@@ -183,7 +235,9 @@ def check_concurrent_native_actions(
         assert refused.get("isError") is True, refused
         assert "driver_not_registered" in refused["content"][0]["text"], refused
         scheduler.result()
-    print("PASS: concurrent Forge MCP replies, refusal and Runtime scheduling", flush=True)
+    print(
+        "PASS: concurrent Forge MCP replies, refusal and Runtime scheduling", flush=True
+    )
 
 
 def check_native_action_streams(workplace: Path, project: Path) -> None:
@@ -211,7 +265,10 @@ def check_native_action_streams(workplace: Path, project: Path) -> None:
         failure = processforge.native_action_result(
             [
                 "--diagnostic-sink=both",
-                "runtime-driver", "describe", "--driver", "fixture-driver-absent",
+                "runtime-driver",
+                "describe",
+                "--driver",
+                "fixture-driver-absent",
                 *arguments,
             ]
         )
@@ -226,7 +283,10 @@ def check_native_action_streams(workplace: Path, project: Path) -> None:
 
     logged = history_records(event_path(project), "diagnostics")
     assert any(row["code"] == "runtime-driver.failed" for row in logged), logged
-    print("PASS: native actions retain separate values and the process streams", flush=True)
+    print(
+        "PASS: native actions retain separate values and the process streams",
+        flush=True,
+    )
 
 
 def check_director_output(workplace: Path, project: Path) -> None:
@@ -234,8 +294,17 @@ def check_director_output(workplace: Path, project: Path) -> None:
     agent = "director-output-agent"
     handoff = "director-output-handoff"
     pf(
-        "agent-checkin", "--workplace", str(workplace), "--project-root", str(project),
-        "--agent", agent, "--session", "director-output-session", "--role", "reviewer",
+        "agent-checkin",
+        "--workplace",
+        str(workplace),
+        "--project-root",
+        str(project),
+        "--agent",
+        agent,
+        "--session",
+        "director-output-session",
+        "--role",
+        "reviewer",
     )
     processforge.save_handoff(
         project,
@@ -248,8 +317,12 @@ def check_director_output(workplace: Path, project: Path) -> None:
     )
     with StringIO() as escaped, redirect_stdout(escaped):
         result, status = host.tick_payload(
-            workplace, [project], processforge,
-            director=True, projection=False, presence=False,
+            workplace,
+            [project],
+            processforge,
+            director=True,
+            projection=False,
+            presence=False,
         )
         assert not escaped.getvalue(), escaped.getvalue()
     assert status == 0, result
@@ -258,10 +331,14 @@ def check_director_output(workplace: Path, project: Path) -> None:
     )
     assert ready["status"] == "ready", ready
     assert ready["assigned_agent"]["lease_id"] == f"lease-{handoff}-{agent}", ready
-    print("PASS: automatic Director can grant a lease without process output", flush=True)
+    print(
+        "PASS: automatic Director can grant a lease without process output", flush=True
+    )
 
 
-def declared_oversized_request(endpoint: str, bearer: str) -> tuple[int, dict[str, object]]:
+def declared_oversized_request(
+    endpoint: str, bearer: str
+) -> tuple[int, dict[str, object]]:
     """Assert header-based body rejection without racing a Windows socket close.
 
     The Runtime must reject requests above its declared body limit before it
@@ -286,13 +363,24 @@ def declared_oversized_request(endpoint: str, bearer: str) -> tuple[int, dict[st
 
 def kill_pid(pid: int) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
     else:
         os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         if os.name == "nt":
-            probe = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+            probe = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                check=False,
+            )
             if str(pid) not in probe.stdout:
                 return
         else:
@@ -307,18 +395,48 @@ def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
     project = root / name
     project.mkdir()
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
-    pf("project-onboard", "--project-root", str(project), "--workplace", str(workplace), "--type", "generic-software-project", "--apply")
-    pf("project-mode", "set", "--project-root", str(project), "--workplace", str(workplace), "--mode", mode)
+    pf(
+        "project-onboard",
+        "--project-root",
+        str(project),
+        "--workplace",
+        str(workplace),
+        "--type",
+        "generic-software-project",
+        "--apply",
+    )
+    pf(
+        "project-mode",
+        "set",
+        "--project-root",
+        str(project),
+        "--workplace",
+        str(workplace),
+        "--mode",
+        mode,
+    )
     return project
 
 
 def write_event(path: Path, payload: dict[str, object]) -> Path:
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return path
 
 
 def start_runtime(workplace: Path) -> dict[str, object]:
-    return json.loads(pf("runtime", "start", "--workplace", str(workplace), "--interval", "60", "--json").stdout)
+    return json.loads(
+        pf(
+            "runtime",
+            "start",
+            "--workplace",
+            str(workplace),
+            "--interval",
+            "60",
+            "--json",
+        ).stdout
+    )
 
 
 def stop_runtime(workplace: Path) -> None:
@@ -338,17 +456,27 @@ def check_doctor_versions(workplace: Path, client_root: Path) -> None:
     (client_root / "VERSION").write_text(version + "\n", encoding="utf-8")
     client = CoreProperties.from_distribution(client_root)
     if client.installed().version != version:
-        raise AssertionError("doctor fixture could not read the alternative client version")
+        raise AssertionError(
+            "doctor fixture could not read the alternative client version"
+        )
     output = StringIO()
-    with patch("processforge_core.composition.build_core_properties", return_value=client):
+    with patch(
+        "processforge_core.composition.build_core_properties", return_value=client
+    ):
         with redirect_stdout(output):
-            status = processforge.main(["runtime", "doctor", "--workplace", str(workplace)])
+            status = processforge.main(
+                ["runtime", "doctor", "--workplace", str(workplace)]
+            )
     if status != 1 or "FAIL: runtime core version compatible" not in output.getvalue():
-        raise AssertionError(f"doctor missed a running core version mismatch: {output.getvalue()}")
+        raise AssertionError(
+            f"doctor missed a running core version mismatch: {output.getvalue()}"
+        )
 
 
 def assert_runtime_ready(workplace: Path) -> dict[str, object]:
-    status = json.loads(pf("runtime", "status", "--workplace", str(workplace), "--json").stdout)
+    status = json.loads(
+        pf("runtime", "status", "--workplace", str(workplace), "--json").stdout
+    )
     if status.get("status") != "ready" or status.get("health") != "ready":
         raise AssertionError(f"runtime is not ready: {status}")
     return status
@@ -359,42 +487,81 @@ def pid_liveness_checks() -> None:
     from unittest.mock import patch
     import processforge as core
 
-    missing = "ИНФОРМАЦИЯ: Задачи, отвечающие заданным критериям, отсутствуют.\r\n".encode("cp866")
+    missing = (
+        "ИНФОРМАЦИЯ: Задачи, отвечающие заданным критериям, отсутствуют.\r\n".encode(
+            "cp866"
+        )
+    )
     cases = [
         (missing, False, "localized no-task message"),
-        ('"агент,служба.exe","4321","Console","1","7 000 K"\r\n'.encode("cp866"), True, "localized CSV image name"),
-        (b'"4321.exe","9321","Console","1","4321 K"\r\n', False, "PID text only in image and memory"),
+        (
+            '"агент,служба.exe","4321","Console","1","7 000 K"\r\n'.encode("cp866"),
+            True,
+            "localized CSV image name",
+        ),
+        (
+            b'"4321.exe","9321","Console","1","4321 K"\r\n',
+            False,
+            "PID text only in image and memory",
+        ),
         (b'"agent.exe","14321","Console","1","70 K"\r\n', False, "PID substring"),
         (b'"agent.exe","4321","Console","1","70 K"\r\n', True, "exact ASCII PID"),
         (b"", False, "empty result"),
     ]
     with patch.object(core.os, "name", "nt"):
         for output, expected, label in cases:
-            with patch.object(core.subprocess, "run", return_value=SimpleNamespace(stdout=output, returncode=0)) as probe:
-                from processforge_core.runtime.observation_inputs import WorkerObservationInputService
+            with patch.object(
+                core.subprocess,
+                "run",
+                return_value=SimpleNamespace(stdout=output, returncode=0),
+            ) as probe:
+                from processforge_core.runtime.observation_inputs import (
+                    WorkerObservationInputService,
+                )
 
-                if WorkerObservationInputService().process_pid_running(4321) is not expected:
+                if (
+                    WorkerObservationInputService().process_pid_running(4321)
+                    is not expected
+                ):
                     raise AssertionError(f"PID liveness mismatch: {label}")
                 argv = probe.call_args.args[0]
                 if argv != ["tasklist", "/FI", "PID eq 4321", "/FO", "CSV", "/NH"]:
                     raise AssertionError(f"PID filter missing: {argv}")
                 if probe.call_args.kwargs.get("text"):
-                    raise AssertionError("tasklist must not use the interpreter's locale decoder")
-    with patch.object(core.os, "name", "posix"), patch.object(sys, "platform", "darwin"):
-        for outcome, expected in ((None, True), (ProcessLookupError(), False), (PermissionError(), True)):
+                    raise AssertionError(
+                        "tasklist must not use the interpreter's locale decoder"
+                    )
+    with (
+        patch.object(core.os, "name", "posix"),
+        patch.object(sys, "platform", "darwin"),
+    ):
+        for outcome, expected in (
+            (None, True),
+            (ProcessLookupError(), False),
+            (PermissionError(), True),
+        ):
             with patch.object(core.os, "kill", side_effect=outcome):
-                from processforge_core.runtime.observation_inputs import WorkerObservationInputService
+                from processforge_core.runtime.observation_inputs import (
+                    WorkerObservationInputService,
+                )
 
-                if WorkerObservationInputService().process_pid_running(4321) is not expected:
+                if (
+                    WorkerObservationInputService().process_pid_running(4321)
+                    is not expected
+                ):
                     raise AssertionError("POSIX process probe behavior changed")
     print("PASS: localized tasklist PID and portable signal probe")
     if sys.platform.startswith("linux") and hasattr(os, "pidfd_open"):
-        from processforge_core.runtime.observation_inputs import WorkerObservationInputService
+        from processforge_core.runtime.observation_inputs import (
+            WorkerObservationInputService,
+        )
 
         with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
             os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
             if WorkerObservationInputService().process_pid_running(child.pid):
-                raise AssertionError("exited Linux child still counted as running before wait")
+                raise AssertionError(
+                    "exited Linux child still counted as running before wait"
+                )
         print("PASS: Linux recognizes an exited process before its parent reaps it")
 
 
@@ -410,7 +577,9 @@ def smoke_workspace():
         raise
     else:
         resolved = root.resolve()
-        if resolved.parent != parent or not resolved.name.startswith("pf-long-lived-runtime-"):
+        if resolved.parent != parent or not resolved.name.startswith(
+            "pf-long-lived-runtime-"
+        ):
             raise AssertionError("temporary cleanup target escapes the smoke workspace")
         shutil.rmtree(resolved)
 
@@ -423,7 +592,10 @@ def main() -> int:
     normal_drive = r"C:\fixture\runtime"
     if _strip_windows_extended_prefix(extended_drive) != normal_drive:
         raise AssertionError("Win32 extended drive path normalization failed")
-    if _strip_windows_extended_prefix(r"\\?\UNC\server\share\runtime") != r"\\server\share\runtime":
+    if (
+        _strip_windows_extended_prefix(r"\\?\UNC\server\share\runtime")
+        != r"\\server\share\runtime"
+    ):
         raise AssertionError("Win32 extended UNC path normalization failed")
     with smoke_workspace() as root:
         workplace = root / "workplace"
@@ -431,7 +603,16 @@ def main() -> int:
         worker_attempted = False
         worker_task = "runtime-observed-worker"
         pf("workplace-init", "--workplace", str(workplace), "--apply")
-        pf("workplace-mode", "set", "--workplace", str(workplace), "--director-enabled", "true", "--director-office-enabled", "true")
+        pf(
+            "workplace-mode",
+            "set",
+            "--workplace",
+            str(workplace),
+            "--director-enabled",
+            "true",
+            "--director-office-enabled",
+            "true",
+        )
         project_a = make_project(root, "project-a", workplace, "organized")
         project_b = make_project(root, "project-b", workplace, "simple")
         check_native_action_streams(workplace, project_a)
@@ -441,23 +622,42 @@ def main() -> int:
             first = start_runtime(workplace)
             runtime_started = True
             second = start_runtime(workplace)
-            if first.get("pid") != second.get("pid") or second.get("status") != "already_running":
-                raise AssertionError(f"singleton start did not reuse active runtime: first={first} second={second}")
+            if (
+                first.get("pid") != second.get("pid")
+                or second.get("status") != "already_running"
+            ):
+                raise AssertionError(
+                    f"singleton start did not reuse active runtime: first={first} second={second}"
+                )
 
             initial_service = service_state(workplace)
-            initial_lock = json.loads((runtime_dir(workplace) / "runtime.lock").read_text(encoding="utf-8"))
-            if not initial_service.get("instance_id") or initial_service.get("instance_id") != initial_lock.get("instance_id"):
-                raise AssertionError("ready runtime lock and service state do not share one instance_id")
+            initial_lock = json.loads(
+                (runtime_dir(workplace) / "runtime.lock").read_text(encoding="utf-8")
+            )
+            if not initial_service.get("instance_id") or initial_service.get(
+                "instance_id"
+            ) != initial_lock.get("instance_id"):
+                raise AssertionError(
+                    "ready runtime lock and service state do not share one instance_id"
+                )
             (runtime_dir(workplace) / "runtime.lock").unlink()
-            orphaned_start = pf("runtime", "start", "--workplace", str(workplace), expect=1)
-            if "requires stop/recovery" not in (orphaned_start.stdout + orphaned_start.stderr):
-                raise AssertionError(f"orphaned live runtime allowed a second start: {diagnostic_text(orphaned_start)}")
+            orphaned_start = pf(
+                "runtime", "start", "--workplace", str(workplace), expect=1
+            )
+            if "requires stop/recovery" not in (
+                orphaned_start.stdout + orphaned_start.stderr
+            ):
+                raise AssertionError(
+                    f"orphaned live runtime allowed a second start: {diagnostic_text(orphaned_start)}"
+                )
             stop_runtime(workplace)
             runtime_started = False
             first = start_runtime(workplace)
             runtime_started = True
             if first.get("status") != "started":
-                raise AssertionError(f"orphaned runtime did not stop and restart cleanly: {first}")
+                raise AssertionError(
+                    f"orphaned runtime did not stop and restart cleanly: {first}"
+                )
             initial_service = service_state(workplace)
             endpoint = str(initial_service["endpoint"]).rstrip("/")
             code, _body = http_json("POST", endpoint + "/event", payload={})
@@ -465,13 +665,44 @@ def main() -> int:
                 raise AssertionError(f"unauthorized IPC returned {code}, expected 401")
             code, _body = declared_oversized_request(endpoint, token(workplace))
             if code != 400:
-                raise AssertionError(f"oversized IPC body returned {code}, expected 400")
+                raise AssertionError(
+                    f"oversized IPC body returned {code}, expected 400"
+                )
 
-            pf("runtime", "session-register", "--workplace", str(workplace), "--session", "sess-a", "--agent", "codex-a", "--project-root", str(project_a), "--json")
-            pf("runtime", "session-register", "--workplace", str(workplace), "--session", "sess-b", "--agent", "codex-b", "--project-root", str(project_b), "--json")
-            check_concurrent_registrations(endpoint, token(workplace), project_a, project_b)
+            pf(
+                "runtime",
+                "session-register",
+                "--workplace",
+                str(workplace),
+                "--session",
+                "sess-a",
+                "--agent",
+                "codex-a",
+                "--project-root",
+                str(project_a),
+                "--json",
+            )
+            pf(
+                "runtime",
+                "session-register",
+                "--workplace",
+                str(workplace),
+                "--session",
+                "sess-b",
+                "--agent",
+                "codex-b",
+                "--project-root",
+                str(project_b),
+                "--json",
+            )
+            check_concurrent_registrations(
+                endpoint, token(workplace), project_a, project_b
+            )
             check_concurrent_native_actions(
-                endpoint, token(workplace), str(initial_service["instance_id"]), project_a
+                endpoint,
+                token(workplace),
+                str(initial_service["instance_id"]),
+                project_a,
             )
 
             event_a = write_event(
@@ -480,19 +711,66 @@ def main() -> int:
                     "schema_version": 1,
                     "event_id": "long-lived-a-start",
                     "event_type": "agent.session.started",
-                    "source": {"adapter": "codex-hooks", "agent": "codex-a", "session_id": "sess-a", "role": "worker"},
+                    "source": {
+                        "adapter": "codex-hooks",
+                        "agent": "codex-a",
+                        "session_id": "sess-a",
+                        "role": "worker",
+                    },
                     "project_root": str(project_a),
                     "role": "worker",
                     "payload": {"status": "started"},
                 },
             )
-            duplicate = json.loads(pf("runtime", "event", "--workplace", str(workplace), "--input", str(event_a), "--json").stdout)
-            duplicate = json.loads(pf("runtime", "event", "--workplace", str(workplace), "--input", str(event_a), "--json").stdout)
+            duplicate = json.loads(
+                pf(
+                    "runtime",
+                    "event",
+                    "--workplace",
+                    str(workplace),
+                    "--input",
+                    str(event_a),
+                    "--json",
+                ).stdout
+            )
+            duplicate = json.loads(
+                pf(
+                    "runtime",
+                    "event",
+                    "--workplace",
+                    str(workplace),
+                    "--input",
+                    str(event_a),
+                    "--json",
+                ).stdout
+            )
             if duplicate.get("duplicate") is not True:
-                raise AssertionError("duplicate event was not recognized through long-lived runtime")
+                raise AssertionError(
+                    "duplicate event was not recognized through long-lived runtime"
+                )
 
-            state_a = json.loads(pf("runtime", "project-state", "--workplace", str(workplace), "--session", "sess-a", "--json").stdout)
-            state_b = json.loads(pf("runtime", "project-state", "--workplace", str(workplace), "--session", "sess-b", "--json").stdout)
+            state_a = json.loads(
+                pf(
+                    "runtime",
+                    "project-state",
+                    "--workplace",
+                    str(workplace),
+                    "--session",
+                    "sess-a",
+                    "--json",
+                ).stdout
+            )
+            state_b = json.loads(
+                pf(
+                    "runtime",
+                    "project-state",
+                    "--workplace",
+                    str(workplace),
+                    "--session",
+                    "sess-b",
+                    "--json",
+                ).stdout
+            )
             if state_a["project"]["project_id"] == state_b["project"]["project_id"]:
                 raise AssertionError("runtime sessions were not isolated by project")
             code, body = http_json(
@@ -502,7 +780,9 @@ def main() -> int:
                 payload={"session_id": "sess-a", "project_root": str(project_b)},
             )
             if code != 403:
-                raise AssertionError(f"cross-project session read returned {code}, expected 403: {body}")
+                raise AssertionError(
+                    f"cross-project session read returned {code}, expected 403: {body}"
+                )
             code, body = http_json(
                 "POST",
                 endpoint + "/event",
@@ -510,53 +790,144 @@ def main() -> int:
                 payload={
                     "event_id": "cross-project-event",
                     "event_type": "agent.tool.completed",
-                    "source": {"adapter": "generic", "agent": "codex-a", "session_id": "sess-a"},
+                    "source": {
+                        "adapter": "generic",
+                        "agent": "codex-a",
+                        "session_id": "sess-a",
+                    },
                     "project_root": str(project_b),
                 },
             )
             if code != 403:
-                raise AssertionError(f"cross-project session event returned {code}, expected 403: {body}")
+                raise AssertionError(
+                    f"cross-project session event returned {code}, expected 403: {body}"
+                )
 
-            pf("run-create", "--project-root", str(project_a), "--id", worker.RUN_ID,
-               "--title", "Runtime observed worker", "--process", "task-batch-execution", "--apply")
+            pf(
+                "run-create",
+                "--project-root",
+                str(project_a),
+                "--id",
+                worker.RUN_ID,
+                "--title",
+                "Runtime observed worker",
+                "--process",
+                "task-batch-execution",
+                "--apply",
+            )
             worker.create_task(project_a, worker_task, title="Runtime observed worker")
             driver = worker.driver_yaml_path(
-                project_a, "runtime-observed-worker", sleep_seconds=300, timeout_seconds=300
+                project_a,
+                "runtime-observed-worker",
+                sleep_seconds=300,
+                timeout_seconds=300,
             )
             worker_attempted = True
             worker.start_task(worker_task, project_a, driver=driver)
             worker.wait_status(project_a, worker_task, "running")
             if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
-                raise AssertionError("runtime status did not report active worker state")
+                raise AssertionError(
+                    "runtime status did not report active worker state"
+                )
 
-            tick = json.loads(pf("runtime", "tick", "--workplace", str(workplace), "--project-root", str(project_a), "--project-root", str(project_b), "--director", "--inspector", "--json").stdout)
-            director_results = {item.get("director") for item in tick.get("projects", []) if isinstance(item, dict)}
-            if "tick" not in director_results or "skipped_simple" not in director_results:
-                raise AssertionError(f"runtime scheduler did not distinguish organized/simple projects: {tick}")
+            tick = json.loads(
+                pf(
+                    "runtime",
+                    "tick",
+                    "--workplace",
+                    str(workplace),
+                    "--project-root",
+                    str(project_a),
+                    "--project-root",
+                    str(project_b),
+                    "--director",
+                    "--inspector",
+                    "--json",
+                ).stdout
+            )
+            director_results = {
+                item.get("director")
+                for item in tick.get("projects", [])
+                if isinstance(item, dict)
+            }
+            if (
+                "tick" not in director_results
+                or "skipped_simple" not in director_results
+            ):
+                raise AssertionError(
+                    f"runtime scheduler did not distinguish organized/simple projects: {tick}"
+                )
 
             check_doctor_versions(workplace, root / "other-client")
 
             stop_runtime(workplace)
             runtime_started = False
-            stopped = json.loads(pf("runtime", "status", "--workplace", str(workplace), "--json").stdout)
+            stopped = json.loads(
+                pf("runtime", "status", "--workplace", str(workplace), "--json").stdout
+            )
             if stopped.get("status") != "stopped":
-                raise AssertionError(f"graceful stop did not persist stopped state: {stopped}")
+                raise AssertionError(
+                    f"graceful stop did not persist stopped state: {stopped}"
+                )
 
             stale_root = runtime_dir(workplace)
             stale_root.mkdir(parents=True, exist_ok=True)
-            starting = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            starting = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             try:
                 starting_instance = "smoke-starting-instance"
-                (stale_root / "service.json").write_text(json.dumps({"schema_version": 1, "instance_id": starting_instance, "status": "starting", "health": "starting", "pid": starting.pid, "endpoint": ""}, indent=2) + "\n", encoding="utf-8")
-                (stale_root / "runtime.lock").write_text(json.dumps({"instance_id": starting_instance, "pid": starting.pid}) + "\n", encoding="utf-8")
-                blocked_start = pf("runtime", "start", "--workplace", str(workplace), "--timeout", "1", expect=1)
-                if "still starting" not in (blocked_start.stdout + blocked_start.stderr):
-                    raise AssertionError(f"parallel start did not preserve a live starting singleton: {diagnostic_text(blocked_start)}")
-                if not (stale_root / "runtime.lock").is_file() or starting.poll() is not None:
-                    raise AssertionError("parallel start removed a live starting singleton lock")
-                stop_starting = pf("runtime", "stop", "--workplace", str(workplace), "--timeout", "1")
+                (stale_root / "service.json").write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "instance_id": starting_instance,
+                            "status": "starting",
+                            "health": "starting",
+                            "pid": starting.pid,
+                            "endpoint": "",
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                (stale_root / "runtime.lock").write_text(
+                    json.dumps({"instance_id": starting_instance, "pid": starting.pid})
+                    + "\n",
+                    encoding="utf-8",
+                )
+                blocked_start = pf(
+                    "runtime",
+                    "start",
+                    "--workplace",
+                    str(workplace),
+                    "--timeout",
+                    "1",
+                    expect=1,
+                )
+                if "still starting" not in (
+                    blocked_start.stdout + blocked_start.stderr
+                ):
+                    raise AssertionError(
+                        f"parallel start did not preserve a live starting singleton: {diagnostic_text(blocked_start)}"
+                    )
+                if (
+                    not (stale_root / "runtime.lock").is_file()
+                    or starting.poll() is not None
+                ):
+                    raise AssertionError(
+                        "parallel start removed a live starting singleton lock"
+                    )
+                stop_starting = pf(
+                    "runtime", "stop", "--workplace", str(workplace), "--timeout", "1"
+                )
                 if "RUNTIME: stopped" not in stop_starting.stdout:
-                    raise AssertionError(f"runtime stop did not handle endpoint-unpublished process: {stop_starting.stdout}")
+                    raise AssertionError(
+                        f"runtime stop did not handle endpoint-unpublished process: {stop_starting.stdout}"
+                    )
                 starting.wait(timeout=5)
             finally:
                 if starting.poll() is None:
@@ -566,25 +937,70 @@ def main() -> int:
                     except subprocess.TimeoutExpired:
                         starting.kill()
 
-            (stale_root / "service.json").write_text(json.dumps({"schema_version": 1, "status": "ready", "health": "ready", "pid": 999999, "endpoint": "http://127.0.0.1:9"}, indent=2) + "\n", encoding="utf-8")
-            (stale_root / "runtime.lock").write_text(json.dumps({"pid": 999999}) + "\n", encoding="utf-8")
+            (stale_root / "service.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "status": "ready",
+                        "health": "ready",
+                        "pid": 999999,
+                        "endpoint": "http://127.0.0.1:9",
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (stale_root / "runtime.lock").write_text(
+                json.dumps({"pid": 999999}) + "\n", encoding="utf-8"
+            )
             recovered = start_runtime(workplace)
             runtime_started = True
             if recovered.get("status") != "started":
-                raise AssertionError(f"runtime did not recover stale singleton state: {recovered}")
+                raise AssertionError(
+                    f"runtime did not recover stale singleton state: {recovered}"
+                )
 
             stop_runtime(workplace)
             runtime_started = False
-            pid_reused = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            pid_reused = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             try:
-                (stale_root / "service.json").write_text(json.dumps({"schema_version": 1, "status": "ready", "health": "ready", "pid": pid_reused.pid, "endpoint": "http://127.0.0.1:9"}, indent=2) + "\n", encoding="utf-8")
-                (stale_root / "runtime.lock").write_text(json.dumps({"pid": pid_reused.pid}) + "\n", encoding="utf-8")
+                (stale_root / "service.json").write_text(
+                    json.dumps(
+                        {
+                            "schema_version": 1,
+                            "status": "ready",
+                            "health": "ready",
+                            "pid": pid_reused.pid,
+                            "endpoint": "http://127.0.0.1:9",
+                        },
+                        indent=2,
+                    )
+                    + "\n",
+                    encoding="utf-8",
+                )
+                (stale_root / "runtime.lock").write_text(
+                    json.dumps({"pid": pid_reused.pid}) + "\n", encoding="utf-8"
+                )
                 # A live PID with incomplete ownership metadata is not proof
                 # of stale state. Fail closed until that process is gone.
                 lock_before = (stale_root / "runtime.lock").read_bytes()
-                refused = pf("runtime", "start", "--workplace", str(workplace), "--json", expect=1)
+                refused = pf(
+                    "runtime",
+                    "start",
+                    "--workplace",
+                    str(workplace),
+                    "--json",
+                    expect=1,
+                )
                 if "orphaned" not in refused.stderr or pid_reused.poll() is not None:
-                    raise AssertionError(f"unverifiable live owner was not preserved: {refused}")
+                    raise AssertionError(
+                        f"unverifiable live owner was not preserved: {refused}"
+                    )
                 if (stale_root / "runtime.lock").read_bytes() != lock_before:
                     raise AssertionError("unverifiable live owner lock was changed")
             finally:
@@ -598,7 +1014,9 @@ def main() -> int:
             recovered = start_runtime(workplace)
             runtime_started = True
             if recovered.get("status") != "started":
-                raise AssertionError(f"runtime did not recover after unverifiable owner exited: {recovered}")
+                raise AssertionError(
+                    f"runtime did not recover after unverifiable owner exited: {recovered}"
+                )
 
             pid = int(service_state(workplace)["pid"])
             kill_pid(pid)
@@ -606,23 +1024,61 @@ def main() -> int:
             restarted = start_runtime(workplace)
             runtime_started = True
             if restarted.get("status") not in {"started", "already_running"}:
-                raise AssertionError(f"runtime did not restart after crash: {restarted}")
+                raise AssertionError(
+                    f"runtime did not restart after crash: {restarted}"
+                )
             if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
-                raise AssertionError("active worker state was lost across runtime crash/restart")
+                raise AssertionError(
+                    "active worker state was lost across runtime crash/restart"
+                )
 
             stop_runtime(workplace)
             runtime_started = False
-            pf("runtime-host", "event", "--workplace", str(workplace), "--input", str(event_a), "--json")
-            pf("project-mode", "status", "--project-root", str(project_a), "--workplace", str(workplace))
-            pf("agent-director-tick", "--workplace", str(workplace), "--project-root", str(project_a))
+            pf(
+                "runtime-host",
+                "event",
+                "--workplace",
+                str(workplace),
+                "--input",
+                str(event_a),
+                "--json",
+            )
+            pf(
+                "project-mode",
+                "status",
+                "--project-root",
+                str(project_a),
+                "--workplace",
+                str(workplace),
+            )
+            pf(
+                "agent-director-tick",
+                "--workplace",
+                str(workplace),
+                "--project-root",
+                str(project_a),
+            )
             pf("execution-inspector-tick", "--project-root", str(project_a))
 
             manifest_b = project_b / ".pf" / "process-forge.yaml"
             broken_b = project_b / ".pf" / "process-forge.yaml.broken"
             manifest_b.rename(broken_b)
             try:
-                state_a_after_b_break = json.loads(pf("runtime-host", "project-state", "--workplace", str(workplace), "--session", "sess-a", "--json").stdout)
-                if state_a_after_b_break["project"]["project_id"] != state_a["project"]["project_id"]:
+                state_a_after_b_break = json.loads(
+                    pf(
+                        "runtime-host",
+                        "project-state",
+                        "--workplace",
+                        str(workplace),
+                        "--session",
+                        "sess-a",
+                        "--json",
+                    ).stdout
+                )
+                if (
+                    state_a_after_b_break["project"]["project_id"]
+                    != state_a["project"]["project_id"]
+                ):
                     raise AssertionError("broken project B affected project A routing")
             finally:
                 broken_b.rename(manifest_b)

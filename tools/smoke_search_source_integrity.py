@@ -14,7 +14,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from processforge_core.resources.local_search import build_index, index_path, index_status, maintenance_tick, search
+from processforge_core.resources.local_search import (
+    build_index,
+    index_path,
+    index_status,
+    maintenance_tick,
+    search,
+)
 
 
 def check(root: Path) -> int:
@@ -22,14 +28,24 @@ def check(root: Path) -> int:
     root.mkdir(parents=True, exist_ok=True)
     source_root = root / "source"
     source_root.mkdir(exist_ok=True)
-    (source_root / "keep.md").write_text("OverlapNeedle legitimate result\n", encoding="utf-8")
-    (source_root / "excluded.md").write_text("ExcludedNeedle must not be indexed\n", encoding="utf-8")
-    (source_root / "wrong.txt").write_text("IncludeMismatchNeedle must not be indexed\n", encoding="utf-8")
+    (source_root / "keep.md").write_text(
+        "OverlapNeedle legitimate result\n", encoding="utf-8"
+    )
+    (source_root / "excluded.md").write_text(
+        "ExcludedNeedle must not be indexed\n", encoding="utf-8"
+    )
+    (source_root / "wrong.txt").write_text(
+        "IncludeMismatchNeedle must not be indexed\n", encoding="utf-8"
+    )
     file_root = root / "file-root.md"
-    file_root.write_text("FileRootNeedle legitimate file-root result\n", encoding="utf-8")
+    file_root.write_text(
+        "FileRootNeedle legitimate file-root result\n", encoding="utf-8"
+    )
     distinct_root = root / "distinct"
     distinct_root.mkdir(exist_ok=True)
-    (distinct_root / "keep.md").write_text("DistinctNeedle separate resource\n", encoding="utf-8")
+    (distinct_root / "keep.md").write_text(
+        "DistinctNeedle separate resource\n", encoding="utf-8"
+    )
 
     snapshot = {
         "snapshot": {"id": "search-source-integrity"},
@@ -40,13 +56,20 @@ def check(root: Path) -> int:
                 "kind": "knowledge",
                 "title": "Overlap",
                 "content_roots": [str(source_root)],
-                "indexing": {"mode": "fulltext", "sources": [
-                    {"path": "keep.md", "mode": "metadata"},
-                    {"path": ".", "include": ["*.md"], "exclude": ["excluded.md"]},
-                    {"path": "keep.md", "include": ["*.md"], "exclude": []},
-                    {"path": "wrong.txt", "include": ["*.md"], "exclude": []},
-                    {"path": "excluded.md", "include": ["*.md"], "exclude": ["excluded.md"]},
-                ]},
+                "indexing": {
+                    "mode": "fulltext",
+                    "sources": [
+                        {"path": "keep.md", "mode": "metadata"},
+                        {"path": ".", "include": ["*.md"], "exclude": ["excluded.md"]},
+                        {"path": "keep.md", "include": ["*.md"], "exclude": []},
+                        {"path": "wrong.txt", "include": ["*.md"], "exclude": []},
+                        {
+                            "path": "excluded.md",
+                            "include": ["*.md"],
+                            "exclude": ["excluded.md"],
+                        },
+                    ],
+                },
             },
             {
                 "id": "resource.file-root",
@@ -54,18 +77,24 @@ def check(root: Path) -> int:
                 "kind": "knowledge",
                 "title": "File root",
                 "content_roots": [str(file_root)],
-                "indexing": {"mode": "fulltext", "sources": [
-                    {"path": ".", "include": ["*.md"], "exclude": []},
-                ]},
+                "indexing": {
+                    "mode": "fulltext",
+                    "sources": [
+                        {"path": ".", "include": ["*.md"], "exclude": []},
+                    ],
+                },
             },
             {
                 "id": "resource.file-root-excluded",
                 "package_id": "fixture",
                 "kind": "knowledge",
                 "content_roots": [str(file_root)],
-                "indexing": {"mode": "fulltext", "sources": [
-                    {"path": ".", "include": ["*.md"], "exclude": ["**/*.md"]},
-                ]},
+                "indexing": {
+                    "mode": "fulltext",
+                    "sources": [
+                        {"path": ".", "include": ["*.md"], "exclude": ["**/*.md"]},
+                    ],
+                },
             },
             {
                 "id": "resource.distinct",
@@ -73,9 +102,12 @@ def check(root: Path) -> int:
                 "kind": "knowledge",
                 "title": "Distinct",
                 "content_roots": [str(distinct_root)],
-                "indexing": {"mode": "fulltext", "sources": [
-                    {"path": ".", "include": ["*.md"], "exclude": []},
-                ]},
+                "indexing": {
+                    "mode": "fulltext",
+                    "sources": [
+                        {"path": ".", "include": ["*.md"], "exclude": []},
+                    ],
+                },
             },
         ],
     }
@@ -99,9 +131,13 @@ def check(root: Path) -> int:
         db.execute("UPDATE meta SET value='3' WHERE key='schema_version'")
         db.commit()
     assert index_status(root, snapshot)["status"] == "degraded"
-    assert not search(root, snapshot, query="OverlapNeedle")["results"], "old derived rows must not be served"
+    assert not search(root, snapshot, query="OverlapNeedle")["results"], (
+        "old derived rows must not be served"
+    )
     refreshed = maintenance_tick(root, snapshot)
-    assert refreshed["action"] == "rebuild" and refreshed["after"]["status"] == "fresh", refreshed
+    assert (
+        refreshed["action"] == "rebuild" and refreshed["after"]["status"] == "fresh"
+    ), refreshed
     assert maintenance_tick(root, snapshot)["action"] == "none"
     with closing(sqlite3.connect(db_path)) as db:
         if db.execute("SELECT count(*) FROM documents").fetchone()[0] != 3:
@@ -126,13 +162,19 @@ def check(root: Path) -> int:
     page = search(root, snapshot, query="fixture", limit=1, offset=1)
     if page.get("total") != 3 or len(page.get("results", [])) != 1:
         raise AssertionError(page)
-    print("PASS: local-search source overlap, filtering, refresh repair, and pagination")
+    print(
+        "PASS: local-search source overlap, filtering, refresh repair, and pagination"
+    )
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, help="Optional isolated fixture root; defaults to a system temporary directory.")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        help="Optional isolated fixture root; defaults to a system temporary directory.",
+    )
     args = parser.parse_args()
     if args.root:
         return check(args.root)

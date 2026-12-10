@@ -21,7 +21,9 @@ EXPECTED_PACK_IDS = {
 
 def load_validator():
     path = ROOT / "tools" / "validate-process-forge-schemas.py"
-    spec = importlib.util.spec_from_file_location("processforge_schema_validator_smoke", path)
+    spec = importlib.util.spec_from_file_location(
+        "processforge_schema_validator_smoke", path
+    )
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -31,7 +33,9 @@ def load_validator():
 
 def main() -> None:
     schema = json.loads(
-        (ROOT / "schemas" / "process-pack-manifest.schema.json").read_text(encoding="utf-8")
+        (ROOT / "schemas" / "process-pack-manifest.schema.json").read_text(
+            encoding="utf-8"
+        )
     )
     validator = load_validator()
     manifests = sorted((ROOT / "packs" / "official").glob("*/package.yaml"))
@@ -56,7 +60,9 @@ def main() -> None:
             if isinstance(value, dict):
                 for key, item in value.items():
                     if key == "required_capabilities" and isinstance(item, list):
-                        required_capabilities.update(str(capability) for capability in item)
+                        required_capabilities.update(
+                            str(capability) for capability in item
+                        )
                     collect_required_capabilities(item)
             elif isinstance(value, list):
                 for item in value:

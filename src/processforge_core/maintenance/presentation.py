@@ -1,4 +1,5 @@
 """Text presentation of the existing update assessment."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,11 +11,29 @@ from ..common.release_identity import release_key
 class UpdateAssessmentRenderer:
     """Render update assessment text without reading project state."""
 
-    def render(self, project_root: Path, current_version: str, channel: str, latest: dict[str, Any] | None) -> str:
+    def render(
+        self,
+        project_root: Path,
+        current_version: str,
+        channel: str,
+        latest: dict[str, Any] | None,
+    ) -> str:
         available_version = str(latest.get("version", "none")) if latest else "none"
-        migration = latest.get("migration", {}) if latest and isinstance(latest.get("migration"), dict) else {}
-        changes = latest.get("changes", []) if latest and isinstance(latest.get("changes"), list) else []
-        affected = latest.get("affected_files", []) if latest and isinstance(latest.get("affected_files"), list) else []
+        migration = (
+            latest.get("migration", {})
+            if latest and isinstance(latest.get("migration"), dict)
+            else {}
+        )
+        changes = (
+            latest.get("changes", [])
+            if latest and isinstance(latest.get("changes"), list)
+            else []
+        )
+        affected = (
+            latest.get("affected_files", [])
+            if latest and isinstance(latest.get("affected_files"), list)
+            else []
+        )
 
         def lines(items: list[Any], empty: str = "None.") -> str:
             if not items:
@@ -22,15 +41,25 @@ class UpdateAssessmentRenderer:
             output = []
             for item in items:
                 if isinstance(item, dict):
-                    output.append(f"- {item.get('type', 'change')}: {item.get('summary', item)}")
+                    output.append(
+                        f"- {item.get('type', 'change')}: {item.get('summary', item)}"
+                    )
                 else:
                     output.append(f"- {item}")
             return "\n".join(output)
 
         current_key = release_key(current_version)
         available_key = release_key(available_version)
-        newer = current_key is not None and available_key is not None and available_key > current_key
-        result = ("requires_migration" if migration.get("required") else "requires_approval") if newer else "safe"
+        newer = (
+            current_key is not None
+            and available_key is not None
+            and available_key > current_key
+        )
+        result = (
+            ("requires_migration" if migration.get("required") else "requires_approval")
+            if newer
+            else "safe"
+        )
         return f"""# ProcessForge Update Assessment
 
 ## Status

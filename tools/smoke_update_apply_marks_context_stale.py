@@ -5,7 +5,12 @@ import tempfile
 from pathlib import Path
 
 from context_lock_smoke_helpers import check_json, make_project, refresh
-from update_smoke_helpers import first_candidate_id, make_update_fixture, require_ok, run_pf
+from update_smoke_helpers import (
+    first_candidate_id,
+    make_update_fixture,
+    require_ok,
+    run_pf,
+)
 
 
 def main() -> int:
@@ -16,15 +21,47 @@ def main() -> int:
         refresh(project)
         before = check_json(project)
         assert before["status"] == "fresh"
-        require_ok(run_pf("update", "candidates", "refresh", "--workplace", str(workplace)))
+        require_ok(
+            run_pf("update", "candidates", "refresh", "--workplace", str(workplace))
+        )
         candidate_id = first_candidate_id(workplace)
-        require_ok(run_pf("update", "stage", "--workplace", str(workplace), "--candidate", candidate_id))
-        require_ok(run_pf("update", "verify", "--workplace", str(workplace), "--candidate", candidate_id))
-        apply_output = require_ok(run_pf("update", "apply", "--workplace", str(workplace), "--candidate", candidate_id, "--confirm"))
+        require_ok(
+            run_pf(
+                "update",
+                "stage",
+                "--workplace",
+                str(workplace),
+                "--candidate",
+                candidate_id,
+            )
+        )
+        require_ok(
+            run_pf(
+                "update",
+                "verify",
+                "--workplace",
+                str(workplace),
+                "--candidate",
+                candidate_id,
+            )
+        )
+        apply_output = require_ok(
+            run_pf(
+                "update",
+                "apply",
+                "--workplace",
+                str(workplace),
+                "--candidate",
+                candidate_id,
+                "--confirm",
+            )
+        )
         assert "SNAPSHOTS_MARKED_STALE" in apply_output
         stale = check_json(project)
         assert stale["status"] == "stale"
-        assert (project / ".pf" / "runtime" / "context" / "project-context.stale.json").is_file()
+        assert (
+            project / ".pf" / "runtime" / "context" / "project-context.stale.json"
+        ).is_file()
         old_id = before["snapshot_id"]
         refresh(project)
         after = check_json(project)

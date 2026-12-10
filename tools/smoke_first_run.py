@@ -10,7 +10,11 @@ import tempfile
 import os
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
+from processforge_subprocess import (
+    CommandResult,
+    diagnostic_text,
+    run_command as run_processforge_command,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +22,12 @@ CLI = ROOT / "tools" / "processforge.py"
 DEFAULT_TIMEOUT = 60
 
 
-def run_subprocess(command: list[str], cwd: Path, env: dict[str, str] | None = None, timeout: int = DEFAULT_TIMEOUT) -> CommandResult:
+def run_subprocess(
+    command: list[str],
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> CommandResult:
     result = run_processforge_command(command, cwd=cwd, env=env, timeout=timeout)
     if result.timed_out:
         print("TIMEOUT: smoke_first_run command exceeded timeout")
@@ -27,23 +36,45 @@ def run_subprocess(command: list[str], cwd: Path, env: dict[str, str] | None = N
     return result
 
 
-def run_command(*args: str, cwd: Path = ROOT, env: dict[str, str] | None = None, expect_success: bool = True) -> CommandResult:
+def run_command(
+    *args: str,
+    cwd: Path = ROOT,
+    env: dict[str, str] | None = None,
+    expect_success: bool = True,
+) -> CommandResult:
     command = [sys.executable, str(CLI), *args]
     result = run_subprocess(command, cwd=cwd, env=env)
     if expect_success and result.returncode != 0:
-        raise AssertionError("command failed: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "command failed: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if not expect_success and result.returncode == 0:
-        raise AssertionError("command unexpectedly succeeded: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "command unexpectedly succeeded: "
+            + " ".join(args)
+            + "\n"
+            + diagnostic_text(result)
+        )
     return result
 
 
-def run_python(script: Path, *args: str, cwd: Path, env: dict[str, str] | None = None, expect_success: bool = True) -> CommandResult:
+def run_python(
+    script: Path,
+    *args: str,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    expect_success: bool = True,
+) -> CommandResult:
     command = [sys.executable, str(script), *args]
     result = run_subprocess(command, cwd=cwd, env=env)
     if expect_success and result.returncode != 0:
-        raise AssertionError(f"python launcher failed: {script}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"python launcher failed: {script}\n{diagnostic_text(result)}"
+        )
     if not expect_success and result.returncode == 0:
-        raise AssertionError(f"python launcher unexpectedly succeeded: {script}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"python launcher unexpectedly succeeded: {script}\n{diagnostic_text(result)}"
+        )
     return result
 
 
@@ -60,7 +91,9 @@ def assert_no_public_absolute_paths(project: Path) -> None:
     ]:
         text = path.read_text(encoding="utf-8", errors="replace")
         if ":\\\\" in text:
-            raise AssertionError(f"public file contains Windows absolute path marker: {path}")
+            raise AssertionError(
+                f"public file contains Windows absolute path marker: {path}"
+            )
 
 
 def main() -> int:
@@ -116,18 +149,39 @@ def main() -> int:
         if (project / ".codex" / "hooks.json").exists():
             raise AssertionError("generic first run unexpectedly installed Codex hooks")
 
-        prompt = run_command("agent-start-prompt", "--project-root", str(project)).stdout
+        prompt = run_command(
+            "agent-start-prompt", "--project-root", str(project)
+        ).stdout
         if "Start Agent Here" not in prompt:
             raise AssertionError("agent-start-prompt did not print the start prompt")
         if "python tools/processforge.py" in prompt:
-            raise AssertionError("agent-start-prompt printed broken linked-project command")
+            raise AssertionError(
+                "agent-start-prompt printed broken linked-project command"
+            )
         assert not start.exists(), "preview created START"
-        for marker in ["pf.context", "pf.search", "pf.resolve", "pf.work.start", "## Infrastructure Boundary"]:
-            assert marker in prompt, f"startup preview is missing Garage-first marker: {marker}"
+        for marker in [
+            "pf.context",
+            "pf.search",
+            "pf.resolve",
+            "pf.work.start",
+            "## Infrastructure Boundary",
+        ]:
+            assert marker in prompt, (
+                f"startup preview is missing Garage-first marker: {marker}"
+            )
         preferred_path = prompt.split("## Infrastructure Boundary", 1)[0]
-        assert not any(word in preferred_path for word in ("doctor-project", "session-start", "install")), "preview mixes operator infrastructure into the Garage path"
+        assert not any(
+            word in preferred_path
+            for word in ("doctor-project", "session-start", "install")
+        ), "preview mixes operator infrastructure into the Garage path"
 
-        run_python(project / ".pf" / "runtime" / "bin" / "pf.py", "doctor-project", "--project-root", ".", cwd=project)
+        run_python(
+            project / ".pf" / "runtime" / "bin" / "pf.py",
+            "doctor-project",
+            "--project-root",
+            ".",
+            cwd=project,
+        )
         outside_cwd = root / "outside-cwd"
         outside_cwd.mkdir()
         run_python(
@@ -140,9 +194,17 @@ def main() -> int:
 
         run_command("project-context-refresh", "--project-root", str(project))
         run_command("doctor-project", "--project-root", str(project))
-        run_command("hooks-dispatch", "--project-root", str(project), "--event-type", "project.onboarding.completed", "--outbox")
+        run_command(
+            "hooks-dispatch",
+            "--project-root",
+            str(project),
+            "--event-type",
+            "project.onboarding.completed",
+            "--outbox",
+        )
 
         from smoke_hook_sqlite_support import events as sqlite_events
+
         events = json.dumps(sqlite_events(project), ensure_ascii=False)
         for marker in [
             "project.onboarding.started",
@@ -156,21 +218,28 @@ def main() -> int:
             if marker not in events:
                 raise AssertionError(f"missing project event: {marker}")
 
-        assert "agent.start_prompt.generated" not in events, "onboarding emitted a false START generation event"
+        assert "agent.start_prompt.generated" not in events, (
+            "onboarding emitted a false START generation event"
+        )
         assert not start.exists(), "doctor/context refresh created START"
 
         outbox = project / ".pf" / "runtime" / "hooks" / "outbox" / "wtaicc"
         if not any(outbox.glob("*.json")):
-            raise AssertionError("hooks-dispatch did not write first-run outbox payload")
+            raise AssertionError(
+                "hooks-dispatch did not write first-run outbox payload"
+            )
 
         local_config = project / ".pf" / "process-forge.local.yaml"
         original_local = local_config.read_text(encoding="utf-8", errors="replace")
-        broken_local = "\n".join(
-            "  distribution_override: ./missing-processforge-distribution"
-            if line.strip().startswith("distribution_override:")
-            else line
-            for line in original_local.splitlines()
-        ) + "\n"
+        broken_local = (
+            "\n".join(
+                "  distribution_override: ./missing-processforge-distribution"
+                if line.strip().startswith("distribution_override:")
+                else line
+                for line in original_local.splitlines()
+            )
+            + "\n"
+        )
         local_config.write_text(broken_local, encoding="utf-8")
         env = dict(os.environ)
         env.pop("PROCESSFORGE_HOME", None)
@@ -184,7 +253,10 @@ def main() -> int:
             expect_success=False,
         )
         failed_output = failed.stdout + failed.stderr
-        if "FAIL: ProcessForge CLI not found" not in failed_output and "FAIL: ProcessForge distribution not found" not in failed_output:
+        if (
+            "FAIL: ProcessForge CLI not found" not in failed_output
+            and "FAIL: ProcessForge distribution not found" not in failed_output
+        ):
             raise AssertionError("broken launcher did not produce a clear FAIL message")
         local_config.write_text(original_local, encoding="utf-8")
 

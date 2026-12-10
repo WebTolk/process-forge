@@ -7,7 +7,12 @@ import argparse
 import subprocess
 from pathlib import Path
 
-from release_metadata_contract import RELEASE_TAG, RELEASE_VERSION, SIDECAR_NAME, load_json
+from release_metadata_contract import (
+    RELEASE_TAG,
+    RELEASE_VERSION,
+    SIDECAR_NAME,
+    load_json,
+)
 
 
 def main() -> int:
@@ -18,14 +23,26 @@ def main() -> int:
     parser.add_argument("--tag", default=RELEASE_TAG)
     args = parser.parse_args()
     root = Path(args.root).resolve()
-    manifest = Path(args.manifest).resolve() if args.manifest else root / "release" / RELEASE_VERSION / SIDECAR_NAME
+    manifest = (
+        Path(args.manifest).resolve()
+        if args.manifest
+        else root / "release" / RELEASE_VERSION / SIDECAR_NAME
+    )
     sidecar = load_json(manifest)
     tagged = subprocess.run(
-        ["git", "rev-list", "-n", "1", args.tag], cwd=root, text=True, encoding="utf-8", errors="strict", capture_output=True, check=True
+        ["git", "rev-list", "-n", "1", args.tag],
+        cwd=root,
+        text=True,
+        encoding="utf-8",
+        errors="strict",
+        capture_output=True,
+        check=True,
     ).stdout.strip()
     source = sidecar.get("source") if isinstance(sidecar.get("source"), dict) else {}
     if source.get("commit") != tagged:
-        raise AssertionError(f"sidecar source commit {source.get('commit')} != {args.tag} commit {tagged}")
+        raise AssertionError(
+            f"sidecar source commit {source.get('commit')} != {args.tag} commit {tagged}"
+        )
     print(f"PASS: release sidecar provenance matches {args.tag} at {tagged}")
     return 0
 

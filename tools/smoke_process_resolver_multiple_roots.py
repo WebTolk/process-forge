@@ -38,7 +38,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pf-process-roots-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()
-        (project / ".pf" / "process-forge.yaml").write_text("schema_version: 1\nid: smoke\n", encoding="utf-8")
+        (project / ".pf" / "process-forge.yaml").write_text(
+            "schema_version: 1\nid: smoke\n", encoding="utf-8"
+        )
         write_process(project / "processes" / "core", "shared-flow", "Core Flow")
         write_process(project / "processes" / "user", "user-flow", "User Flow")
         write_process(project / "processes" / "custom", "custom-flow", "Custom Flow")

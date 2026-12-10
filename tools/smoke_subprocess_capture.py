@@ -27,14 +27,29 @@ else:
 
 def capture(child: str, *, timeout: float = 5, check: bool = False) -> dict:
     result = subprocess.run(
-        [sys.executable, "-B", "-X", "utf8", "-c", WRAPPER,
-         str(Path(__file__).resolve().parent), child, str(timeout),
-         "check" if check else "result"],
+        [
+            sys.executable,
+            "-B",
+            "-X",
+            "utf8",
+            "-c",
+            WRAPPER,
+            str(Path(__file__).resolve().parent),
+            child,
+            str(timeout),
+            "check" if check else "result",
+        ],
         env=dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1"),
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not result.stderr, result.stderr  # Includes failures in Popen reader threads.
+    assert not result.stderr, (
+        result.stderr
+    )  # Includes failures in Popen reader threads.
     return json.loads(result.stdout)
 
 
@@ -46,13 +61,20 @@ def process_alive(pid: int) -> bool:
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         kernel.OpenProcess.restype = wintypes.HANDLE
-        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.GetExitCodeProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
         kernel.GetExitCodeProcess.restype = wintypes.BOOL
         kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel.CloseHandle.restype = wintypes.BOOL
-        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = kernel.OpenProcess(
+            0x1000, False, pid
+        )  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
-            assert ctypes.get_last_error() == 87, "Unable to inspect our timed-out child"
+            assert ctypes.get_last_error() == 87, (
+                "Unable to inspect our timed-out child"
+            )
             return False
         try:
             code = wintypes.DWORD()
@@ -68,15 +90,25 @@ def process_alive(pid: int) -> bool:
 
 
 def main() -> int:
-    invalid = capture("import os;os.write(1,b'out:'+b'\\x93'+b':end\\n');os.write(2,b'err:'+b'\\xff'+b':end\\n')")
+    invalid = capture(
+        "import os;os.write(1,b'out:'+b'\\x93'+b':end\\n');os.write(2,b'err:'+b'\\xff'+b':end\\n')"
+    )
     assert invalid["stdout"] == "out:" + "\ufffd:end\n", invalid
     assert invalid["stderr"] == "err:" + "\ufffd:end\n", invalid
     assert invalid["returncode"] == 0 and not invalid["timed_out"], invalid
 
-    valid = capture("import os;os.write(1,'alpha \\u03b1\\r\\n'.encode());os.write(2,'beta \\u03b2\\n'.encode())")
-    assert valid["stdout"] == "alpha \u03b1\n" and valid["stderr"] == "beta \u03b2\n", valid
+    valid = capture(
+        "import os;os.write(1,'alpha \\u03b1\\r\\n'.encode());os.write(2,'beta \\u03b2\\n'.encode())"
+    )
+    assert valid["stdout"] == "alpha \u03b1\n" and valid["stderr"] == "beta \u03b2\n", (
+        valid
+    )
     assert valid["returncode"] == 0 and not valid["timed_out"], valid
-    assert valid["timeout_seconds"] == 5 and valid["cwd"] is None and valid["label"] is None, valid
+    assert (
+        valid["timeout_seconds"] == 5
+        and valid["cwd"] is None
+        and valid["label"] is None
+    ), valid
 
     failure = "import sys;print('out');print('err',file=sys.stderr);sys.exit(7)"
     nonzero = capture(failure)
@@ -84,14 +116,25 @@ def main() -> int:
     assert nonzero["stdout"] == "out\n" and nonzero["stderr"] == "err\n", nonzero
     checked = capture(failure, check=True)
     newline = "\n"
-    assert all(part in checked["error"] for part in ["Exit code:" + newline + "  7", "STDOUT tail:" + newline, "STDERR tail:" + newline]), checked
+    assert all(
+        part in checked["error"]
+        for part in [
+            "Exit code:" + newline + "  7",
+            "STDOUT tail:" + newline,
+            "STDERR tail:" + newline,
+        ]
+    ), checked
 
-    timed = capture("import os,time;print(os.getpid(),flush=True);time.sleep(60)", timeout=0.5)
+    timed = capture(
+        "import os,time;print(os.getpid(),flush=True);time.sleep(60)", timeout=0.5
+    )
     assert timed["timed_out"] and timed["returncode"] not in (None, 0), timed
     assert timed["stdout"].strip(), timed
     pid = int(timed["stdout"].splitlines()[0])
     assert not process_alive(pid), "Timed-out child survived cleanup"
-    print("PASS: subprocess capture (malformed streams, Unicode, nonzero, check, timeout cleanup)")
+    print(
+        "PASS: subprocess capture (malformed streams, Unicode, nonzero, check, timeout cleanup)"
+    )
     return 0
 
 

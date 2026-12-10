@@ -11,7 +11,10 @@ RESOURCE_BUCKET_KEYS = ("requires", "recommends", "optional", "excludes")
 
 
 def default_resource_buckets() -> dict[str, dict[str, list[str]]]:
-    return {bucket: {key: [] for key in RESOURCE_GROUP_KEYS} for bucket in RESOURCE_BUCKET_KEYS}
+    return {
+        bucket: {key: [] for key in RESOURCE_GROUP_KEYS}
+        for bucket in RESOURCE_BUCKET_KEYS
+    }
 
 
 def resource_bucket(data: dict[str, Any] | None, bucket: str, key: str) -> list[str]:
@@ -21,7 +24,9 @@ def resource_bucket(data: dict[str, Any] | None, bucket: str, key: str) -> list[
     return list_value(bucket_data.get(key)) if isinstance(bucket_data, dict) else []
 
 
-def merge_resource_buckets(target: dict[str, dict[str, list[str]]], resources: dict[str, Any] | None) -> None:
+def merge_resource_buckets(
+    target: dict[str, dict[str, list[str]]], resources: dict[str, Any] | None
+) -> None:
     for bucket in RESOURCE_BUCKET_KEYS:
         for key in RESOURCE_GROUP_KEYS:
             values = resource_bucket(resources, bucket, key)

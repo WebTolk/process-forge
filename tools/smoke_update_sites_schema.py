@@ -38,7 +38,16 @@ update_sites:
       notify_operator: true
 """,
         )
-        require_ok(run_pf("update", "entity-sources", "rebuild", "--workplace", str(workplace), "--dry-run"))
+        require_ok(
+            run_pf(
+                "update",
+                "entity-sources",
+                "rebuild",
+                "--workplace",
+                str(workplace),
+                "--dry-run",
+            )
+        )
         write_yaml(
             workplace / "packages" / "minimal.pkg" / "package.yaml",
             """
@@ -50,7 +59,16 @@ update_sites:
     changelog_url: file:///tmp/minimal-changelog.md
 """,
         )
-        minimal = require_ok(run_pf("update", "entity-sources", "rebuild", "--workplace", str(workplace), "--dry-run"))
+        minimal = require_ok(
+            run_pf(
+                "update",
+                "entity-sources",
+                "rebuild",
+                "--workplace",
+                str(workplace),
+                "--dry-run",
+            )
+        )
         if "minimal" not in minimal:
             raise AssertionError(minimal)
         write_yaml(
@@ -66,7 +84,14 @@ update_sites:
     changelog_url: file:///tmp/bad-changelog.md
 """,
         )
-        failed = run_pf("update", "entity-sources", "rebuild", "--workplace", str(workplace), "--dry-run")
+        failed = run_pf(
+            "update",
+            "entity-sources",
+            "rebuild",
+            "--workplace",
+            str(workplace),
+            "--dry-run",
+        )
         if failed.returncode == 0 or "unsupported url field" not in failed.stdout:
             raise AssertionError(failed.stdout)
     print("PASS: unified update-site schema smoke")

@@ -49,7 +49,10 @@ def write_yaml(path: Path, text: str) -> None:
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
 
 
 def disable_distribution_updates(workplace: Path) -> None:
@@ -64,7 +67,14 @@ overrides:
     )
 
 
-def make_package_zip(artifact: Path, *, subject_id: str, subject_type: str, version: str, body: str = "updated") -> str:
+def make_package_zip(
+    artifact: Path,
+    *,
+    subject_id: str,
+    subject_type: str,
+    version: str,
+    body: str = "updated",
+) -> str:
     artifact.parent.mkdir(parents=True, exist_ok=True)
     manifest = f"""id: {subject_id}
 type: {subject_type}
@@ -77,7 +87,13 @@ content: {body}
     return sha256(artifact)
 
 
-def make_update_fixture(workplace: Path, *, subject_id: str = "acme.software-processes", subject_type: str = "process_package", tool: bool = False) -> dict[str, Path | str]:
+def make_update_fixture(
+    workplace: Path,
+    *,
+    subject_id: str = "acme.software-processes",
+    subject_type: str = "process_package",
+    tool: bool = False,
+) -> dict[str, Path | str]:
     disable_distribution_updates(workplace)
     packages = workplace / "packages" / subject_id
     packages.mkdir(parents=True, exist_ok=True)
@@ -100,8 +116,8 @@ tools:
     update_sites:
       - id: tool-main
         enabled: true
-        manifest_url: file:///{(workplace / 'updates' / 'manifest.json').as_posix()}
-        changelog_url: file:///{(workplace / 'updates' / 'CHANGELOG.md').as_posix()}
+        manifest_url: file:///{(workplace / "updates" / "manifest.json").as_posix()}
+        changelog_url: file:///{(workplace / "updates" / "CHANGELOG.md").as_posix()}
         channel: stable
         priority: 10
         trust:
@@ -134,8 +150,8 @@ version: 1.0.0
 update_sites:
   - id: acme-main
     enabled: true
-    manifest_url: file:///{(workplace / 'updates' / 'manifest.json').as_posix()}
-    changelog_url: file:///{(workplace / 'updates' / 'CHANGELOG.md').as_posix()}
+    manifest_url: file:///{(workplace / "updates" / "manifest.json").as_posix()}
+    changelog_url: file:///{(workplace / "updates" / "CHANGELOG.md").as_posix()}
     channel: stable
     priority: 10
     trust:
@@ -157,7 +173,9 @@ update_sites:
 """,
         )
         artifact = workplace / "updates" / f"{subject_id}-1.1.0.zip"
-        make_package_zip(artifact, subject_id=subject_id, subject_type=subject_type, version="1.1.0")
+        make_package_zip(
+            artifact, subject_id=subject_id, subject_type=subject_type, version="1.1.0"
+        )
     write_yaml(
         workplace / "registries" / "installed-subjects.yaml",
         f"""
@@ -167,9 +185,9 @@ subjects:
     type: {subject_type}
     scope: global
     version: 1.0.0
-    install_path: {'tools/local-linter.py' if tool else f'packages/{subject_id}'}
+    install_path: {"tools/local-linter.py" if tool else f"packages/{subject_id}"}
     update_policy:
-      mode: {'replace_file' if tool else 'manual'}
+      mode: {"replace_file" if tool else "manual"}
       executable_paths:
         - tools/local-linter.py
 """,
@@ -192,18 +210,33 @@ subjects:
                         "changelog_url": f"file:///{changelog.as_posix()}",
                         "breaking": False,
                         "migration_required": False,
-                        "update_policy": {"mode": "replace_file", "executable_paths": ["tools/local-linter.py"]} if tool else {"install_path": f"packages/{subject_id}"},
+                        "update_policy": {
+                            "mode": "replace_file",
+                            "executable_paths": ["tools/local-linter.py"],
+                        }
+                        if tool
+                        else {"install_path": f"packages/{subject_id}"},
                     }
                 ],
             }
         },
     }
     write_json(workplace / "updates" / "manifest.json", manifest)
-    return {"artifact": artifact, "manifest": workplace / "updates" / "manifest.json", "changelog": changelog, "subject_id": subject_id, "subject_type": subject_type}
+    return {
+        "artifact": artifact,
+        "manifest": workplace / "updates" / "manifest.json",
+        "changelog": changelog,
+        "subject_id": subject_id,
+        "subject_type": subject_type,
+    }
 
 
 def first_candidate_id(workplace: Path) -> str:
-    data = json.loads((workplace / "runtime" / "update" / "candidates.json").read_text(encoding="utf-8"))
+    data = json.loads(
+        (workplace / "runtime" / "update" / "candidates.json").read_text(
+            encoding="utf-8"
+        )
+    )
     candidates = data.get("candidates", [])
     if not candidates:
         raise AssertionError("no update candidates")

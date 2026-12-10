@@ -1,4 +1,5 @@
 """Private mandatory receipts, revocations and persistent budget reservations."""
+
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -8,7 +9,13 @@ import re
 import secrets
 import time
 
-from .contracts import EgressError, PRIVATE_COMPONENT, bounded_json, encoded, fingerprint
+from .contracts import (
+    EgressError,
+    PRIVATE_COMPONENT,
+    bounded_json,
+    encoded,
+    fingerprint,
+)
 from .windows import private_directory, verify_private
 
 MAX_STATE = 1048576
@@ -18,19 +25,26 @@ RETENTION_SECONDS = 30 * 24 * 3600
 class Store:
     def __init__(self, root: Path, project: Path):
         self.root = root.absolute()
-        if (self.root.name != PRIVATE_COMPONENT or self.root.resolve().is_relative_to(project.resolve())
-                or len(str(self.root)) > 200):
+        if (
+            self.root.name != PRIVATE_COMPONENT
+            or self.root.resolve().is_relative_to(project.resolve())
+            or len(str(self.root)) > 200
+        ):
             raise EgressError("private_store_location_invalid")
         private_directory(self.root)
 
     def path(self, name):
-        if not re.fullmatch(r"(?:[a-f0-9]{64}\.(?:json|ndjson)|revocations\.json|qualification\.json|store\.lock)", name):
+        if not re.fullmatch(
+            r"(?:[a-f0-9]{64}\.(?:json|ndjson)|revocations\.json|qualification\.json|store\.lock)",
+            name,
+        ):
             raise EgressError("private_store_invalid")
         return self.root / name
 
     @contextmanager
     def locked(self):
         import msvcrt
+
         verify_private(self.root, directory=True)
         path = self.path("store.lock")
         if path.exists():
@@ -100,16 +114,32 @@ class Store:
             raise EgressError("audit_unavailable") from None
 
     def denied(self, binding, sources=(), tools=()):
-        revocations = self.load("revocations.json", {"bindings": [], "sources": [], "tools": []})
-        return (fingerprint(binding) in revocations["bindings"]
-                or any(fingerprint([binding, x]) in revocations["sources"] for x in sources)
-                or any(fingerprint([binding, x]) in revocations["tools"] for x in tools))
+        revocations = self.load(
+            "revocations.json", {"bindings": [], "sources": [], "tools": []}
+        )
+        return (
+            fingerprint(binding) in revocations["bindings"]
+            or any(fingerprint([binding, x]) in revocations["sources"] for x in sources)
+            or any(fingerprint([binding, x]) in revocations["tools"] for x in tools)
+        )
 
     def revoke(self, binding, *, source=None, tool=None):
         with self.locked():
-            value = self.load("revocations.json", {"bindings": [], "sources": [], "tools": []})
-            key = "sources" if source is not None else "tools" if tool is not None else "bindings"
-            item = fingerprint([binding, source if source is not None else tool]) if key != "bindings" else fingerprint(binding)
+            value = self.load(
+                "revocations.json", {"bindings": [], "sources": [], "tools": []}
+            )
+            key = (
+                "sources"
+                if source is not None
+                else "tools"
+                if tool is not None
+                else "bindings"
+            )
+            item = (
+                fingerprint([binding, source if source is not None else tool])
+                if key != "bindings"
+                else fingerprint(binding)
+            )
             if item not in value[key]:
                 value[key].append(item)
             self.write("revocations.json", value)

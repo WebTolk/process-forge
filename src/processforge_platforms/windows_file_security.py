@@ -1,4 +1,5 @@
 """Exact Windows descriptor restoration and metadata-preserving replacement."""
+
 from __future__ import annotations
 
 import ctypes
@@ -19,7 +20,13 @@ MAX_DESCRIPTOR_BYTES = 65536
 class WindowsFileSecurity:
     def descriptor(self, path: Path) -> bytes:
         api = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
-        api.argtypes = [w.LPCWSTR, w.DWORD, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
+        api.argtypes = [
+            w.LPCWSTR,
+            w.DWORD,
+            ctypes.c_void_p,
+            w.DWORD,
+            ctypes.POINTER(w.DWORD),
+        ]
         api.restype = w.BOOL
         size = w.DWORD()
         api(str(path), OWNER_GROUP_DACL, None, 0, ctypes.byref(size))
@@ -28,19 +35,26 @@ class WindowsFileSecurity:
         buf = ctypes.create_string_buffer(size.value)
         if not api(str(path), OWNER_GROUP_DACL, buf, len(buf), ctypes.byref(size)):
             raise ctypes.WinError(ctypes.get_last_error())
-        return buf.raw[:size.value]
+        return buf.raw[: size.value]
 
     def fingerprint(self, path: Path) -> str:
         return hashlib.sha256(self.descriptor(path)).hexdigest()
 
     def restore(self, path: Path, descriptor: bytes) -> None:
-        if not isinstance(descriptor, bytes) or not 20 <= len(descriptor) <= MAX_DESCRIPTOR_BYTES:
+        if (
+            not isinstance(descriptor, bytes)
+            or not 20 <= len(descriptor) <= MAX_DESCRIPTOR_BYTES
+        ):
             raise OSError("file_security_descriptor_invalid")
         adv = ctypes.WinDLL("advapi32", use_last_error=True)
         buf = ctypes.create_string_buffer(descriptor)
         control, revision = w.WORD(), w.DWORD()
         get_control = adv.GetSecurityDescriptorControl
-        get_control.argtypes = [ctypes.c_void_p, ctypes.POINTER(w.WORD), ctypes.POINTER(w.DWORD)]
+        get_control.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(w.WORD),
+            ctypes.POINTER(w.DWORD),
+        ]
         get_control.restype = w.BOOL
         if not get_control(buf, ctypes.byref(control), ctypes.byref(revision)):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -69,8 +83,17 @@ class WindowsFileSecurity:
             os.replace(staged, target)
             return
         api = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
-        api.argtypes = [w.LPCWSTR, w.LPCWSTR, w.LPCWSTR, w.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+        api.argtypes = [
+            w.LPCWSTR,
+            w.LPCWSTR,
+            w.LPCWSTR,
+            w.DWORD,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
         api.restype = w.BOOL
         # Do not ignore ACL/attribute merge errors on an existing target.
         if not api(str(target), str(staged), None, 0, None, None):
-            raise FileReplacementError("file_replacement_failed") from ctypes.WinError(ctypes.get_last_error())
+            raise FileReplacementError("file_replacement_failed") from ctypes.WinError(
+                ctypes.get_last_error()
+            )

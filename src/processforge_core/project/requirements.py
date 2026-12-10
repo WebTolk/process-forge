@@ -19,8 +19,12 @@ class PlatformDependencyPreflightService:
         self.templates = TemplateCatalogService(distribution_root)
         self.inputs = ContextContractInputs()
 
-    def registry_ids(self, workplace_root: Path, registry_name: str, collection_key: str) -> set[str]:
-        data = self.inputs.load_yaml_document(workplace_root / "registries" / registry_name)
+    def registry_ids(
+        self, workplace_root: Path, registry_name: str, collection_key: str
+    ) -> set[str]:
+        data = self.inputs.load_yaml_document(
+            workplace_root / "registries" / registry_name
+        )
         return registry_ids(data, collection_key)
 
     def check(
@@ -40,7 +44,11 @@ class PlatformDependencyPreflightService:
                 missing.append(f"template {template_id}")
         tool_ids = self.registry_ids(workplace_root, "tools.yaml", "tools")
         mcp_ids = self.registry_ids(workplace_root, "mcp.yaml", "mcp_servers")
-        missing.extend(f"tool {item}" for item in required_tools if item not in tool_ids)
+        missing.extend(
+            f"tool {item}" for item in required_tools if item not in tool_ids
+        )
         missing.extend(f"MCP {item}" for item in required_mcp if item not in mcp_ids)
         if missing:
-            raise SystemExit("FAIL: required platform resources missing: " + ", ".join(missing))
+            raise SystemExit(
+                "FAIL: required platform resources missing: " + ", ".join(missing)
+            )

@@ -9,7 +9,11 @@ from evolve_smoke_helpers import ROOT, load_yaml
 
 
 def main() -> int:
-    schema = json.loads((ROOT / "schemas" / "process-definition.schema.json").read_text(encoding="utf-8"))
+    schema = json.loads(
+        (ROOT / "schemas" / "process-definition.schema.json").read_text(
+            encoding="utf-8"
+        )
+    )
     if "evolve" not in schema.get("properties", {}):
         raise AssertionError("process schema has no top-level evolve")
     evolve_def = json.dumps(schema["$defs"]["evolve"])
@@ -17,12 +21,19 @@ def main() -> int:
         if forbidden in evolve_def:
             raise AssertionError(f"evolve schema is not generic: {forbidden}")
     non_software = []
-    for process_id in ["task-batch-execution", "knowledge-resource-add", "process-authoring", "knowledge-package-authoring"]:
+    for process_id in [
+        "task-batch-execution",
+        "knowledge-resource-add",
+        "process-authoring",
+        "knowledge-package-authoring",
+    ]:
         data = load_yaml(ROOT / "processes" / "core" / f"{process_id}.yaml")
         if data.get("evolve", {}).get("enabled") is True:
             non_software.append(process_id)
     if len(non_software) < 2:
-        raise AssertionError("fewer than two non-software processes declare enabled evolve")
+        raise AssertionError(
+            "fewer than two non-software processes declare enabled evolve"
+        )
     print("PASS: evolve process-agnostic contract smoke")
     return 0
 

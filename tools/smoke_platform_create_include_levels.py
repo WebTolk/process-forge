@@ -54,11 +54,23 @@ resources: []
             "playwright-mcp",
             "--apply",
         ]
-        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        result = subprocess.run(
+            command, cwd=ROOT, text=True, capture_output=True, timeout=60
+        )
         assert result.returncode == 0, result.stdout + result.stderr
-        contract = load_yaml_document(workplace / "platform-contracts" / "platform.example-child" / "platform-contract.yaml")
-        assert contract["requires"]["knowledge_packages"] == ["docs.example-base", "docs.example-child"], contract
-        assert contract["recommends"]["templates"] == ["example.project-context"], contract
+        contract = load_yaml_document(
+            workplace
+            / "platform-contracts"
+            / "platform.example-child"
+            / "platform-contract.yaml"
+        )
+        assert contract["requires"]["knowledge_packages"] == [
+            "docs.example-base",
+            "docs.example-child",
+        ], contract
+        assert contract["recommends"]["templates"] == ["example.project-context"], (
+            contract
+        )
         assert contract["optional"]["tools"] == ["playwright-mcp"], contract
     print("PASS: platform-create include levels")
     return 0

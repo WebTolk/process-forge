@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Validate ProcessForge structure and YAML/JSON files against JSON Schemas."""
 
 from __future__ import annotations
@@ -680,7 +680,9 @@ def load_yaml(path: Path) -> Any:
     try:
         import yaml  # type: ignore
     except ModuleNotFoundError as exc:
-        raise RuntimeError("PyYAML is required for schema validation of YAML files") from exc
+        raise RuntimeError(
+            "PyYAML is required for schema validation of YAML files"
+        ) from exc
     with path.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
 
@@ -719,26 +721,38 @@ def resolve_ref(schema: dict[str, Any], ref: str) -> dict[str, Any]:
     return node
 
 
-def validate_instance(value: Any, node: dict[str, Any], root_schema: dict[str, Any], path: str) -> list[str]:
+def validate_instance(
+    value: Any, node: dict[str, Any], root_schema: dict[str, Any], path: str
+) -> list[str]:
     errors: list[str] = []
     if "$ref" in node:
-        return validate_instance(value, resolve_ref(root_schema, str(node["$ref"])), root_schema, path)
+        return validate_instance(
+            value, resolve_ref(root_schema, str(node["$ref"])), root_schema, path
+        )
 
     one_of = node.get("oneOf")
     if isinstance(one_of, list):
         matches = 0
         for alternative in one_of:
-            if isinstance(alternative, dict) and not validate_instance(value, alternative, root_schema, path):
+            if isinstance(alternative, dict) and not validate_instance(
+                value, alternative, root_schema, path
+            ):
                 matches += 1
         if matches != 1:
-            errors.append(f"{path}: expected exactly one oneOf alternative, got {matches}")
+            errors.append(
+                f"{path}: expected exactly one oneOf alternative, got {matches}"
+            )
 
     expected_type = node.get("type")
     if isinstance(expected_type, list):
         if not any(schema_type_matches(value, item) for item in expected_type):
-            errors.append(f"{path}: expected one of {expected_type}, got {type(value).__name__}")
+            errors.append(
+                f"{path}: expected one of {expected_type}, got {type(value).__name__}"
+            )
             return errors
-    elif isinstance(expected_type, str) and not schema_type_matches(value, expected_type):
+    elif isinstance(expected_type, str) and not schema_type_matches(
+        value, expected_type
+    ):
         errors.append(f"{path}: expected {expected_type}, got {type(value).__name__}")
         return errors
 
@@ -746,21 +760,47 @@ def validate_instance(value: Any, node: dict[str, Any], root_schema: dict[str, A
         errors.append(f"{path}: expected const {node['const']!r}")
     if "enum" in node and value not in node["enum"]:
         errors.append(f"{path}: expected one of {node['enum']!r}")
-    if "minimum" in node and isinstance(value, (int, float)) and value < node["minimum"]:
+    if (
+        "minimum" in node
+        and isinstance(value, (int, float))
+        and value < node["minimum"]
+    ):
         errors.append(f"{path}: expected minimum {node['minimum']}")
-    if "maximum" in node and isinstance(value, (int, float)) and value > node["maximum"]:
+    if (
+        "maximum" in node
+        and isinstance(value, (int, float))
+        and value > node["maximum"]
+    ):
         errors.append(f"{path}: expected maximum {node['maximum']}")
-    if "minLength" in node and isinstance(value, str) and len(value) < node["minLength"]:
+    if (
+        "minLength" in node
+        and isinstance(value, str)
+        and len(value) < node["minLength"]
+    ):
         errors.append(f"{path}: expected minLength {node['minLength']}")
     if "minItems" in node and isinstance(value, list) and len(value) < node["minItems"]:
         errors.append(f"{path}: expected minItems {node['minItems']}")
-    if "uniqueItems" in node and node["uniqueItems"] is True and isinstance(value, list):
-        normalized = [json.dumps(item, ensure_ascii=False, sort_keys=True) for item in value]
+    if (
+        "uniqueItems" in node
+        and node["uniqueItems"] is True
+        and isinstance(value, list)
+    ):
+        normalized = [
+            json.dumps(item, ensure_ascii=False, sort_keys=True) for item in value
+        ]
         if len(normalized) != len(set(normalized)):
             errors.append(f"{path}: expected uniqueItems")
-    if "minProperties" in node and isinstance(value, dict) and len(value) < node["minProperties"]:
+    if (
+        "minProperties" in node
+        and isinstance(value, dict)
+        and len(value) < node["minProperties"]
+    ):
         errors.append(f"{path}: expected minProperties {node['minProperties']}")
-    if "pattern" in node and isinstance(value, str) and not re.fullmatch(str(node["pattern"]), value):
+    if (
+        "pattern" in node
+        and isinstance(value, str)
+        and not re.fullmatch(str(node["pattern"]), value)
+    ):
         errors.append(f"{path}: does not match pattern {node['pattern']!r}")
 
     if isinstance(value, dict):
@@ -773,7 +813,11 @@ def validate_instance(value: Any, node: dict[str, Any], root_schema: dict[str, A
         if isinstance(properties, dict):
             for key, child_schema in properties.items():
                 if key in value and isinstance(child_schema, dict):
-                    errors.extend(validate_instance(value[key], child_schema, root_schema, f"{path}.{key}"))
+                    errors.extend(
+                        validate_instance(
+                            value[key], child_schema, root_schema, f"{path}.{key}"
+                        )
+                    )
         additional = node.get("additionalProperties", True)
         if additional is False and isinstance(properties, dict):
             for key in value:
@@ -782,13 +826,21 @@ def validate_instance(value: Any, node: dict[str, Any], root_schema: dict[str, A
         elif isinstance(additional, dict) and isinstance(properties, dict):
             for key, child in value.items():
                 if key not in properties:
-                    errors.extend(validate_instance(child, additional, root_schema, f"{path}.{key}"))
+                    errors.extend(
+                        validate_instance(
+                            child, additional, root_schema, f"{path}.{key}"
+                        )
+                    )
 
     if isinstance(value, list):
         items_schema = node.get("items")
         if isinstance(items_schema, dict):
             for index, item in enumerate(value):
-                errors.extend(validate_instance(item, items_schema, root_schema, f"{path}[{index}]"))
+                errors.extend(
+                    validate_instance(
+                        item, items_schema, root_schema, f"{path}[{index}]"
+                    )
+                )
 
     return errors
 
@@ -811,7 +863,11 @@ def process_definition_files(root: Path) -> list[Path]:
     for subdir in ["core", "user", "custom"]:
         base = process_root / subdir
         if base.is_dir():
-            files.extend(path for path in base.rglob("*") if path.is_file() and path.suffix.lower() in {".yaml", ".yml"})
+            files.extend(
+                path
+                for path in base.rglob("*")
+                if path.is_file() and path.suffix.lower() in {".yaml", ".yml"}
+            )
     files.extend(path for path in process_root.glob("*.yaml") if path.is_file())
     files.extend(path for path in process_root.glob("*.yml") if path.is_file())
     return sorted(files)
@@ -1002,28 +1058,72 @@ def validate_yaml_schema_files(root: Path) -> None:
         (manifest_template, "process-forge-manifest.schema.json"),
         (root / "templates" / "run.yaml", "run.schema.json"),
         (root / "templates" / "assignment-task.yaml", "assignment.schema.json"),
-        (root / "templates" / "context-index-template.yaml", "context-index.schema.json"),
-        (root / "templates" / "resolved-rules-template.yaml", "resolved-rules.schema.json"),
-        (root / "templates" / "project-context.snapshot.yaml", "project-context-snapshot.schema.json"),
-        (root / "templates" / "execution-context-package-template.yaml", "execution-context-package.schema.json"),
-        (root / "templates" / "context-capsule-template.yaml", "context-capsule.schema.json"),
-        (root / "templates" / "session-metadata-template.yaml", "session-metadata.schema.json"),
+        (
+            root / "templates" / "context-index-template.yaml",
+            "context-index.schema.json",
+        ),
+        (
+            root / "templates" / "resolved-rules-template.yaml",
+            "resolved-rules.schema.json",
+        ),
+        (
+            root / "templates" / "project-context.snapshot.yaml",
+            "project-context-snapshot.schema.json",
+        ),
+        (
+            root / "templates" / "execution-context-package-template.yaml",
+            "execution-context-package.schema.json",
+        ),
+        (
+            root / "templates" / "context-capsule-template.yaml",
+            "context-capsule.schema.json",
+        ),
+        (
+            root / "templates" / "session-metadata-template.yaml",
+            "session-metadata.schema.json",
+        ),
         (root / "templates" / "hooks-template.yaml", "hooks.schema.json"),
     ]
     if (root / "templates" / "process.yaml").is_file():
-        mappings.append((root / "templates" / "process.yaml", "process-definition.schema.json"))
+        mappings.append(
+            (root / "templates" / "process.yaml", "process-definition.schema.json")
+        )
     if (root / "templates" / "knowledge-candidate.yaml").is_file():
-        mappings.append((root / "templates" / "knowledge-candidate.yaml", "knowledge-candidate.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "knowledge-candidate.yaml",
+                "knowledge-candidate.schema.json",
+            )
+        )
     if (root / "templates" / "template-package.yaml").is_file():
-        mappings.append((root / "templates" / "template-package.yaml", "template-package.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "template-package.yaml",
+                "template-package.schema.json",
+            )
+        )
     if (root / "templates" / "project-classifier.yaml").is_file():
-        mappings.append((root / "templates" / "project-classifier.yaml", "project-classifier.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "project-classifier.yaml",
+                "project-classifier.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "project-classifiers.yaml").is_file():
         mappings.append(
-            (root / "templates" / "registries" / "project-classifiers.yaml", "project-classifier-registry.schema.json")
+            (
+                root / "templates" / "registries" / "project-classifiers.yaml",
+                "project-classifier-registry.schema.json",
+            )
         )
-    mappings.extend((path, "process-definition.schema.json") for path in process_definition_files(root))
-    mappings.extend((path, "package-manifest.schema.json") for path in sorted((root / "packages").glob("*.yaml")))
+    mappings.extend(
+        (path, "process-definition.schema.json")
+        for path in process_definition_files(root)
+    )
+    mappings.extend(
+        (path, "package-manifest.schema.json")
+        for path in sorted((root / "packages").glob("*.yaml"))
+    )
     mappings.extend(
         (path, "process-pack-manifest.schema.json")
         for path in sorted((root / "packs" / "official").glob("*/package.yaml"))
@@ -1034,16 +1134,24 @@ def validate_yaml_schema_files(root: Path) -> None:
     )
     mappings.extend(
         (path, "project-classifier.schema.json")
-        for path in sorted((root / "packs" / "official").glob("*/project-classifiers/*.yaml"))
+        for path in sorted(
+            (root / "packs" / "official").glob("*/project-classifiers/*.yaml")
+        )
         if path.name != "registry-entry.yaml"
     )
     mappings.extend(
         (path, "project-classifier-registry.schema.json")
-        for path in sorted((root / "packs" / "official").glob("*/project-classifiers/registry-entry.yaml"))
+        for path in sorted(
+            (root / "packs" / "official").glob(
+                "*/project-classifiers/registry-entry.yaml"
+            )
+        )
     )
     mappings.extend(
         (path, "package-manifest.schema.json")
-        for path in sorted((root / "packs" / "official").glob("*/knowledge-packages/*.yaml"))
+        for path in sorted(
+            (root / "packs" / "official").glob("*/knowledge-packages/*.yaml")
+        )
     )
     mappings.extend(
         (path, "package-manifest.schema.json")
@@ -1055,75 +1163,180 @@ def validate_yaml_schema_files(root: Path) -> None:
     )
     mappings.extend(
         (path, "process-definition.schema.json")
-        for path in sorted((root / "examples" / "domain-packs").glob("*/processes/*.yaml"))
+        for path in sorted(
+            (root / "examples" / "domain-packs").glob("*/processes/*.yaml")
+        )
     )
     mappings.extend(
         (path, "project-classifier.schema.json")
-        for path in sorted((root / "examples" / "domain-packs").glob("*/project-classifiers/*.yaml"))
+        for path in sorted(
+            (root / "examples" / "domain-packs").glob("*/project-classifiers/*.yaml")
+        )
         if path.name != "registry-entry.yaml"
     )
     mappings.extend(
         (path, "project-classifier-registry.schema.json")
-        for path in sorted((root / "examples" / "domain-packs").glob("*/project-classifiers/registry-entry.yaml"))
+        for path in sorted(
+            (root / "examples" / "domain-packs").glob(
+                "*/project-classifiers/registry-entry.yaml"
+            )
+        )
     )
     if (root / "updates" / "processforge-update-index.yaml").is_file():
-        mappings.append((root / "updates" / "processforge-update-index.yaml", "processforge-update-index.schema.json"))
+        mappings.append(
+            (
+                root / "updates" / "processforge-update-index.yaml",
+                "processforge-update-index.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "distributions.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "distributions.yaml", "distributions-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "distributions.yaml",
+                "distributions-registry.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "update-sources.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "update-sources.yaml", "update-source-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "update-sources.yaml",
+                "update-source-registry.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "installed-subjects.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "installed-subjects.yaml", "installed-subjects.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "installed-subjects.yaml",
+                "installed-subjects.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "update-site-overrides.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "update-site-overrides.yaml", "update-site-overrides.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "update-site-overrides.yaml",
+                "update-site-overrides.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "specializations.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "specializations.yaml", "specialization-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "specializations.yaml",
+                "specialization-registry.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "platforms.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "platforms.yaml", "platform-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "platforms.yaml",
+                "platform-registry.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "runtime-drivers.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "runtime-drivers.yaml", "runtime-driver-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "runtime-drivers.yaml",
+                "runtime-driver-registry.schema.json",
+            )
+        )
     if (root / "templates" / "registries" / "agents.yaml").is_file():
-        mappings.append((root / "templates" / "registries" / "agents.yaml", "agent-registry.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "registries" / "agents.yaml",
+                "agent-registry.schema.json",
+            )
+        )
     for path in sorted((root / "templates" / "runtime-drivers").glob("*.yaml")):
         mappings.append((path, "runtime-driver.schema.json"))
     if (root / "templates" / "supervisor-profile.yaml").is_file():
-        mappings.append((root / "templates" / "supervisor-profile.yaml", "supervisor-profile.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "supervisor-profile.yaml",
+                "supervisor-profile.schema.json",
+            )
+        )
     for path, schema_name in [
         (root / "templates" / "agent-lease.yaml", "agent-lease.schema.json"),
         (root / "templates" / "process-routes.yaml", "process-route-map.schema.json"),
         (root / "templates" / "handoff-package.yaml", "process-handoff.schema.json"),
-        (root / "templates" / "agent-director-policy.yaml", "agent-director-policy.schema.json"),
-        (root / "templates" / "continuation-capsule.yaml", "continuation-capsule.schema.json"),
-        (root / "templates" / "orchestrator-shell-agent-plan.yaml", "orchestrator-shell-agent-plan.schema.json"),
-        (root / "examples" / "orchestrator-shell-agents" / "minimal" / "orchestrator-shell-agent-plan.yaml", "orchestrator-shell-agent-plan.schema.json"),
+        (
+            root / "templates" / "agent-director-policy.yaml",
+            "agent-director-policy.schema.json",
+        ),
+        (
+            root / "templates" / "continuation-capsule.yaml",
+            "continuation-capsule.schema.json",
+        ),
+        (
+            root / "templates" / "orchestrator-shell-agent-plan.yaml",
+            "orchestrator-shell-agent-plan.schema.json",
+        ),
+        (
+            root
+            / "examples"
+            / "orchestrator-shell-agents"
+            / "minimal"
+            / "orchestrator-shell-agent-plan.yaml",
+            "orchestrator-shell-agent-plan.schema.json",
+        ),
     ]:
         if path.is_file():
             mappings.append((path, schema_name))
-    for path in [root / "templates" / "platform-contract.yaml", root / "templates" / "platform-contract-example-parent.yaml"]:
+    for path in [
+        root / "templates" / "platform-contract.yaml",
+        root / "templates" / "platform-contract-example-parent.yaml",
+    ]:
         if path.is_file():
             mappings.append((path, "platform-contract.schema.json"))
     if (root / "templates" / "specialization.yaml").is_file():
-        mappings.append((root / "templates" / "specialization.yaml", "specialization.schema.json"))
+        mappings.append(
+            (root / "templates" / "specialization.yaml", "specialization.schema.json")
+        )
     if (root / "templates" / "project-overrides.yaml").is_file():
-        mappings.append((root / "templates" / "project-overrides.yaml", "project-overrides.schema.json"))
+        mappings.append(
+            (
+                root / "templates" / "project-overrides.yaml",
+                "project-overrides.schema.json",
+            )
+        )
 
     for context_root in [root / "contexts"]:
         if (context_root / "context-index.yaml").is_file():
-            mappings.append((context_root / "context-index.yaml", "context-index.schema.json"))
+            mappings.append(
+                (context_root / "context-index.yaml", "context-index.schema.json")
+            )
         if (context_root / "resolved-rules.yaml").is_file():
-            mappings.append((context_root / "resolved-rules.yaml", "resolved-rules.schema.json"))
+            mappings.append(
+                (context_root / "resolved-rules.yaml", "resolved-rules.schema.json")
+            )
         if (context_root / "project-context.snapshot.yaml").is_file():
-            mappings.append((context_root / "project-context.snapshot.yaml", "project-context-snapshot.schema.json"))
-        mappings.extend((path, "execution-context-package.schema.json") for path in sorted(context_root.rglob("*.ecp.yaml")))
-        mappings.extend((path, "context-capsule.schema.json") for path in sorted(context_root.rglob("*.capsule.yaml")))
+            mappings.append(
+                (
+                    context_root / "project-context.snapshot.yaml",
+                    "project-context-snapshot.schema.json",
+                )
+            )
+        mappings.extend(
+            (path, "execution-context-package.schema.json")
+            for path in sorted(context_root.rglob("*.ecp.yaml"))
+        )
+        mappings.extend(
+            (path, "context-capsule.schema.json")
+            for path in sorted(context_root.rglob("*.capsule.yaml"))
+        )
 
     for session_root in [root / "runtime" / "sessions"]:
         if session_root.is_dir():
-            mappings.extend((path, "session-metadata.schema.json") for path in sorted(session_root.glob("*.yaml")))
+            mappings.extend(
+                (path, "session-metadata.schema.json")
+                for path in sorted(session_root.glob("*.yaml"))
+            )
 
     if (root / "workplace.yaml").is_file():
         mappings.append((root / "workplace.yaml", "workplace.schema.json"))
-    for path in [root / "configuration.yaml", root / "templates" / "workplace-configuration.yaml"]:
+    for path in [
+        root / "configuration.yaml",
+        root / "templates" / "workplace-configuration.yaml",
+    ]:
         if path.is_file():
             mappings.append((path, "workplace-configuration.schema.json"))
 
@@ -1141,7 +1354,10 @@ def validate_yaml_schema_files(root: Path) -> None:
 def validate_json_templates(root: Path) -> None:
     mappings = [
         ("processforge-event-template.json", "event-envelope.schema.json"),
-        ("session-telemetry-event-template.json", "session-telemetry-event.schema.json"),
+        (
+            "session-telemetry-event-template.json",
+            "session-telemetry-event.schema.json",
+        ),
     ]
     for template_name, schema_name in mappings:
         path = root / "templates" / template_name
@@ -1155,7 +1371,10 @@ def validate_json_templates(root: Path) -> None:
 
 def validate_runtime_json_payloads(root: Path) -> None:
     mappings = [
-        (root / "templates" / "runtime" / "update", "installed-update-sites.schema.json"),
+        (
+            root / "templates" / "runtime" / "update",
+            "installed-update-sites.schema.json",
+        ),
     ]
     for folder, schema_name in mappings:
         if not folder.is_dir():
@@ -1171,7 +1390,9 @@ def validate_runtime_json_payloads(root: Path) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=str(DEFAULT_ROOT), help="ProcessForge root path.")
+    parser.add_argument(
+        "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."
+    )
     args = parser.parse_args()
     root = Path(args.root).expanduser().resolve()
     validate_required_files(root)
@@ -1186,5 +1407,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-    "examples/platform-inheritance/example-parent/README.md",
-    "examples/platform-inheritance/example-child/README.md",
+    ("examples/platform-inheritance/example-parent/README.md",)
+    ("examples/platform-inheritance/example-child/README.md",)

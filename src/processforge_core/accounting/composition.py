@@ -166,7 +166,12 @@ class WorkplaceAccounting:
                 from ..history.store import History
 
                 with History(self.workplace, "workplace").connection() as con:
-                    existing = con is not None and con.execute("SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'").fetchone()
+                    existing = (
+                        con is not None
+                        and con.execute(
+                            "SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'"
+                        ).fetchone()
+                    )
                 if self.legacy_database.exists() or existing:
                     raise AccountingStorageError(
                         "accounting_origin_missing_for_existing_store"
@@ -243,17 +248,28 @@ class WorkplaceAccounting:
             origin_path = self.directory / "identity.json"
             if not origin_path.is_file():
                 if self.legacy_database.is_file():
-                    raise AccountingStorageError("accounting_origin_missing_for_existing_store")
+                    raise AccountingStorageError(
+                        "accounting_origin_missing_for_existing_store"
+                    )
                 with owner.connection() as con:
-                    if con is not None and con.execute("SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'").fetchone():
-                        raise AccountingStorageError("accounting_origin_missing_for_existing_store")
+                    if (
+                        con is not None
+                        and con.execute(
+                            "SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'"
+                        ).fetchone()
+                    ):
+                        raise AccountingStorageError(
+                            "accounting_origin_missing_for_existing_store"
+                        )
                 return None
             origin = read_json(origin_path).get("origin_id")
             identifier(origin, "origin_id")
         with owner.connection(write=create) as con:
             ready = con is not None and accounting_owner(con, origin, create=create)
         if ready:
-            return AccountingService(WorkplaceRepository(owner, origin, writable=create))
+            return AccountingService(
+                WorkplaceRepository(owner, origin, writable=create)
+            )
         if not self.legacy_database.is_file():
             return None
         from processforge_core.project.configuration_inputs import (
@@ -263,12 +279,16 @@ class WorkplaceAccounting:
 
         host = self.storage_host or operation_storage_host(self.legacy_database)
         host = host or build_storage_migration_host(
-            project_root=self.project_root, workplace_root=self.workplace,
-            device_config_path=operation_device_path(self.project_root, self.workplace, provider.device_path),
+            project_root=self.project_root,
+            workplace_root=self.workplace,
+            device_config_path=operation_device_path(
+                self.project_root, self.workplace, provider.device_path
+            ),
             configuration=pinned,
         )
-        return AccountingService(_ReadOnlyRepository(self.legacy_database, driver=driver, storage_host=host))
-
+        return AccountingService(
+            _ReadOnlyRepository(self.legacy_database, driver=driver, storage_host=host)
+        )
 
 
 def _atomic_json(path: Path, data: dict[str, Any]) -> None:

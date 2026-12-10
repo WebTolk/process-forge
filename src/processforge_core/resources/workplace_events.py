@@ -92,7 +92,10 @@ class WorkplaceResourceEventJournal:
     ) -> Path:
         history = History(workplace_root, "workplace")
         saved = history.append(
-            "resource", "", self._telemetry.redact_telemetry_value(event), item_id=event.get("event_id") or None
+            "resource",
+            "",
+            self._telemetry.redact_telemetry_value(event),
+            item_id=event.get("event_id") or None,
         )
         self.mark_search_index_dirty_after_resource_event(workplace_root, saved)
         return workplace_root / "runtime/pf-runtime-host/registry.sqlite3"

@@ -277,7 +277,9 @@ class WorkerCommandBuilder:
                 task.get("agent_model") or task.get("model") or ""
             ),
             "agent_reasoning_effort": self.inputs.normalize_agent_reasoning_effort(
-                task.get("agent_reasoning_effort") or task.get("reasoning_effort") or "",
+                task.get("agent_reasoning_effort")
+                or task.get("reasoning_effort")
+                or "",
                 legacy=not is_codex_exec_driver(driver, self.distribution_root),
             ),
             "agent_sandbox": self.sandbox(task),

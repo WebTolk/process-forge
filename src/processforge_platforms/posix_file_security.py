@@ -1,4 +1,5 @@
 """POSIX mode-preserving replacement; extended ACL support is not implied."""
+
 from __future__ import annotations
 
 import os

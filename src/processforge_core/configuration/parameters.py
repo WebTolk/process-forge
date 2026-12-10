@@ -28,7 +28,9 @@ class ParameterMergePolicy:
                     provenance[key_path] = {"source": source_id, "action": "delete"}
                 continue
             if key_text in result:
-                result[key_text] = self._merge_value(result[key_text], value, source_id, key_path, provenance)
+                result[key_text] = self._merge_value(
+                    result[key_text], value, source_id, key_path, provenance
+                )
             else:
                 result[key_text] = copy.deepcopy(value)
                 provenance[key_path] = {"source": source_id, "action": "add"}
@@ -46,7 +48,10 @@ class ParameterMergePolicy:
         if not base or not override:
             return False
         combined = [*base, *override]
-        return all(isinstance(item, dict) and item.get("id") not in (None, "") for item in combined)
+        return all(
+            isinstance(item, dict) and item.get("id") not in (None, "")
+            for item in combined
+        )
 
     def _merge_value(
         self,
@@ -60,18 +65,32 @@ class ParameterMergePolicy:
             return self.merge_maps(base, override, source_id, path, provenance)
         if self._list_merges_by_id(base, override):
             result = [copy.deepcopy(item) for item in base]
-            index = {str(item["id"]): idx for idx, item in enumerate(result) if isinstance(item, dict) and item.get("id") not in (None, "")}
+            index = {
+                str(item["id"]): idx
+                for idx, item in enumerate(result)
+                if isinstance(item, dict) and item.get("id") not in (None, "")
+            }
             for item in override:
                 item_id = str(item["id"])
                 item_path = self._list_item_path(path, item_id)
                 if item.get("__delete__") is True or item.get("_delete") is True:
                     if item_id in index:
                         del result[index[item_id]]
-                        provenance[item_path] = {"source": source_id, "action": "delete"}
-                        index = {str(value["id"]): idx for idx, value in enumerate(result) if isinstance(value, dict) and value.get("id") not in (None, "")}
+                        provenance[item_path] = {
+                            "source": source_id,
+                            "action": "delete",
+                        }
+                        index = {
+                            str(value["id"]): idx
+                            for idx, value in enumerate(result)
+                            if isinstance(value, dict)
+                            and value.get("id") not in (None, "")
+                        }
                     continue
                 if item_id in index:
-                    result[index[item_id]] = self.merge_maps(result[index[item_id]], item, source_id, item_path, provenance)
+                    result[index[item_id]] = self.merge_maps(
+                        result[index[item_id]], item, source_id, item_path, provenance
+                    )
                 else:
                     result.append(copy.deepcopy(item))
                     provenance[item_path] = {"source": source_id, "action": "add"}

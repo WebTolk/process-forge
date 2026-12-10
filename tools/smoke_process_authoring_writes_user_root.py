@@ -22,7 +22,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pf-authoring-user-root-") as raw:
         project = Path(raw)
         flow = create_fixture_flow(project)
-        (flow / "process-forge.yaml").write_text("schema_version: 1\nproject:\n  id: smoke\n", encoding="utf-8")
+        (flow / "process-forge.yaml").write_text(
+            "schema_version: 1\nproject:\n  id: smoke\n", encoding="utf-8"
+        )
         initialize_fixture_storage(project)
         command = [
             sys.executable,
@@ -34,11 +36,15 @@ def main() -> int:
             str(ROOT / "templates" / "process-authoring-answers.yaml"),
             "--apply",
         ]
-        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        result = subprocess.run(
+            command, cwd=ROOT, text=True, capture_output=True, timeout=60
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         generated = project / "processes" / "user" / "quality-audit.yaml"
         assert generated.is_file(), result.stdout
-        assert not (project / "processes" / "core" / "quality-audit.yaml").exists(), "normal authoring wrote to core"
+        assert not (project / "processes" / "core" / "quality-audit.yaml").exists(), (
+            "normal authoring wrote to core"
+        )
         definition = yaml.safe_load(generated.read_text(encoding="utf-8"))
         transitions = definition.get("process_transitions")
         assert isinstance(transitions, list), transitions

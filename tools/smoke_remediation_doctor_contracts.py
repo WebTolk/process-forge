@@ -36,8 +36,12 @@ def require_failure(*args: str) -> None:
     result = run(*args)
     assert result.returncode != 0, (
         f"doctor accepted invalid state: {' '.join(args)}\n"
-        + "stdout:" + "\n" + result.stdout
-        + "stderr:" + "\n" + result.stderr
+        + "stdout:"
+        + "\n"
+        + result.stdout
+        + "stderr:"
+        + "\n"
+        + result.stderr
     )
 
 
@@ -182,7 +186,9 @@ def main() -> int:
             "audit",
         )
         assert bytes_if_exists(workplace_events) == events_before
-        specialization_manifest = workplace / "specializations" / "specialization.audit.yaml"
+        specialization_manifest = (
+            workplace / "specializations" / "specialization.audit.yaml"
+        )
         specialization = yaml.safe_load(
             specialization_manifest.read_text(encoding="utf-8")
         )
@@ -208,6 +214,7 @@ def main() -> int:
             "--apply",
         )
         from smoke_hook_sqlite_support import event_path
+
         project_events = event_path(project)
         events_before = bytes_if_exists(project_events)
         require_success(
