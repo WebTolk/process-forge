@@ -65,7 +65,8 @@ def pending_completion(
         else intent_path.parent / "run.yaml"
     )
     original_text = ProcessExecutionService._atomic_text
-    original_emit = service._emit
+    service_class = type(service)
+    original_emit = service_class._emit
     interrupted = False
 
     def atomic(owner: Any, path: Path, content: str) -> None:
@@ -82,17 +83,17 @@ def pending_completion(
             raise OSError("fixture terminal replay interrupted")
         original_text(owner, path, content)
 
-    def emit(event_type: str, *args: Any, **parameters: Any) -> Any:
+    def emit(owner: Any, event_type: str, *args: Any, **parameters: Any) -> Any:
         nonlocal interrupted
-        result = original_emit(event_type, *args, **parameters)
-        if event_type == "run.completed" and not interrupted:
+        result = original_emit(owner, event_type, *args, **parameters)
+        if owner is service and event_type == "run.completed" and not interrupted:
             interrupted = True
             raise OSError("fixture terminal replay interrupted")
         return result
 
     with monkeypatch.context() as fault:
         if checkpoint == "event-after":
-            fault.setattr(service, "_emit", emit)
+            fault.setattr(service_class, "_emit", emit)
         else:
             fault.setattr(ProcessExecutionService, "_atomic_text", atomic)
         with pytest.raises(OSError, match="fixture terminal replay interrupted"):
