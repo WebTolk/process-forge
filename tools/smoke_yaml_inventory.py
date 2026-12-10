@@ -10,8 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import processforge as core
 import yaml
@@ -24,6 +23,8 @@ from processforge_core.process_catalog.models import ProcessCatalogContext
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.inventory import WorkInventory
 from processforge_core.work.records import CurrentWorkService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class YamlInventoryTests(unittest.TestCase):

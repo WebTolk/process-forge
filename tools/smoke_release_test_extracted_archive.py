@@ -5,9 +5,10 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def labels(root: Path) -> set[str]:

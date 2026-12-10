@@ -19,8 +19,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
@@ -43,6 +42,8 @@ from processforge_core.agent_entry.migration import (
     rollback_entry,
     security,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def tree(root):

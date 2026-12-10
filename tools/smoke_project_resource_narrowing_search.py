@@ -8,8 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.project.knowledge_selection import (
     KnowledgeResourceSelector as _KnowledgeResourceSelector,
@@ -22,6 +21,8 @@ from processforge_core.resources.snapshot import (
     resource_selection_summary,
     selected_resource,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_pf_module():

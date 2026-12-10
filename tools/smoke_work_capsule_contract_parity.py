@@ -12,9 +12,8 @@ from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import process_execution_smoke_support as support
 import processforge as core
@@ -41,6 +40,8 @@ from processforge_core.work.context import (
     stage_view,
     validate_execution_contract,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(condition: bool, message: str) -> None:

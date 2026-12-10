@@ -15,9 +15,8 @@ from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge as core
@@ -48,6 +47,8 @@ from processforge_core.work.resource_material import (
     capture_material,
 )
 from processforge_core.work.resources import WorkResourceService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def require(ok: bool, detail: Any) -> None:

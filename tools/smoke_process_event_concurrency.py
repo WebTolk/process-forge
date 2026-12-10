@@ -11,14 +11,15 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import processforge as core
 
 from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.sqlite_storage import JournalError
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def worker(project, index, barrier):

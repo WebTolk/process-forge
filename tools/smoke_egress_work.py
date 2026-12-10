@@ -13,9 +13,8 @@ from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import prepared_executor
 import process_execution_smoke_support as support
 import processforge as core
@@ -36,6 +35,8 @@ from processforge_core.presentation.work_summaries import WorkSummaryRenderer
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.context import validate_execution_contract
 from processforge_core.work.resource_material import MaterialError, _resolve_source
+
+ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
     "egress_schema_validation", ROOT / "tools/validate-process-forge-schemas.py"

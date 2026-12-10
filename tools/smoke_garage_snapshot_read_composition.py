@@ -17,8 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
 
@@ -29,6 +28,8 @@ from processforge_core.project import mode, reports, snapshot
 from processforge_core.project.metadata import ProjectMetadataReader
 from processforge_core.project.snapshot import ProjectSnapshotReadService
 from processforge_core.work import boundary_advisory
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None

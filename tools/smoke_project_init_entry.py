@@ -15,14 +15,15 @@ from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
 
 from processforge_core.agent_entry import migration
 from processforge_core.agent_entry.contract import BOM, block_span, load_contract
 from processforge_core.project import initialization
 from processforge_core.project.file_templates import ProjectFileTemplateBuilder
+
+ROOT = Path(__file__).resolve().parents[1]
 
 LEGACY_PREFIX = """# ProcessForge Project Instructions
 

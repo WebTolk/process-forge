@@ -19,8 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import yaml
 
@@ -35,6 +34,8 @@ from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.inventory import WorkInventory
 from processforge_core.work.metadata import WorkMetadataReadPass
 from processforge_core.work.records import CurrentWorkService, YamlWorkRecordReader
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None

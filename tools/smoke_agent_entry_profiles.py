@@ -11,8 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
@@ -26,6 +25,8 @@ from processforge_core.agent_entry.profiles import (
     load_profiles,
     observations,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
     "schema_check", ROOT / "tools/validate-process-forge-schemas.py"

@@ -20,9 +20,8 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
@@ -34,6 +33,8 @@ from processforge_core.common.yaml_dump import dump_yaml as _canonical_dump_yaml
 from processforge_core.composition import build_process_execution_service
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.state import WorkStatePolicy
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None

@@ -18,8 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.common.yaml_io import _parse_simple_yaml
 from processforge_core.documents.reader import YamlDocumentReader
@@ -30,6 +29,8 @@ from processforge_core.process_catalog.definition_read import (
 )
 from processforge_core.process_execution import canonical_fingerprint
 from processforge_core.work.context_documents import ContextContractInputs
+
+ROOT = Path(__file__).resolve().parents[1]
 
 SCRATCH = None
 BASELINE = None

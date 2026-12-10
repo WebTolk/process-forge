@@ -19,11 +19,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import processforge as core
 import smoke_server_console
 from pf_runtime import service
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def put(path, value):

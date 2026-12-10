@@ -16,9 +16,8 @@ from dataclasses import FrozenInstanceError
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from processforge_core.configuration import (
     ConfigService,
     ConfigSnapshot,
@@ -28,6 +27,8 @@ from processforge_core.configuration import (
 )
 from processforge_core.configuration.yaml_store import YamlConfigStore
 from processforge_platforms.file_security import native_file_security
+
+ROOT = Path(__file__).resolve().parents[1]
 
 KEY = "runtime.metrics.interval_seconds"
 

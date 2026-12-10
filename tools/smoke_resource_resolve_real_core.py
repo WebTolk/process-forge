@@ -22,14 +22,15 @@ from types import ModuleType, SimpleNamespace
 from typing import Any, Callable, Protocol
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.common import request_scope
 from processforge_core.ports import ProjectSnapshotReadPort
 from processforge_core.project.snapshot import load_snapshot
 from processforge_core.resources import access
 from processforge_core.resources.snapshot import selected_resource
 from processforge_core.work.context_documents import ContextContractInputs
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None

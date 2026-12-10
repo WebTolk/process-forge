@@ -11,8 +11,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
 
 from processforge_core.agent_entry import migration
@@ -20,6 +19,8 @@ from processforge_core.agent_entry import start_prompt as startup
 from processforge_core.agent_entry.contract import BOM, EntryError, digest, encoded
 from processforge_core.project.context_sources import ProjectContextSourcesReader
 from processforge_core.project.snapshot_rendering import ProjectContextSnapshotRenderer
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def tree(root):

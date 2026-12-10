@@ -14,12 +14,13 @@ from dataclasses import fields
 from pathlib import Path
 from types import ModuleType
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.common import yaml_io
 from processforge_core.documents.reader import YamlDocumentReader
 from processforge_core.work.records import CurrentWorkService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FakeDocuments:

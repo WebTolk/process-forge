@@ -18,8 +18,7 @@ from textwrap import dedent
 from types import SimpleNamespace
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution as execution
 from processforge_core.bootstrap import RuntimeBootstrap
 from processforge_core.composition import (
@@ -29,6 +28,8 @@ from processforge_core.composition import (
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.project.snapshot import ProjectSnapshotReadService
 from processforge_core.work.context import ContextContractError
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None

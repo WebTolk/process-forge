@@ -7,11 +7,12 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime import mcp_server
 from pf_runtime.session_read import SessionReadError
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
