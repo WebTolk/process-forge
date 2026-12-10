@@ -33,6 +33,7 @@ from pf_runtime import host, mcp_server
 from processforge_core import composition
 from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.configuration.device import DeviceConfigurationSource
+from processforge_core.maintenance import fresh_project
 from processforge_core.project.snapshot import load_snapshot
 from processforge_core.project.source_check import ProjectSnapshotSourceCheckService
 from processforge_core.resources import (
@@ -203,6 +204,8 @@ class ContextIndexIntegrationTests(unittest.TestCase):
 
     def _project(self, name: str) -> Path:
         project = self.root / name
+        project.mkdir()
+        self.assertTrue(fresh_project.create_project_storage_root(project))
         _write_yaml(
             project / ".pf/process-forge.yaml",
             {
@@ -219,6 +222,14 @@ class ContextIndexIntegrationTests(unittest.TestCase):
         _write_yaml(
             project / ".pf/process-forge.local.yaml",
             {"workplace": {"manifest": str(self.workplace / "workplace.yaml")}},
+        )
+        configuration = self.main.build_configuration_provider(
+            project_root=project, workplace_root=self.workplace
+        )
+        self.assertTrue(
+            fresh_project.initialize_project_storage(
+                project, self.workplace, configuration=configuration
+            )
         )
         return project
 
@@ -285,17 +296,26 @@ class ContextIndexIntegrationTests(unittest.TestCase):
             )
         }
 
+        lock_identity_paths = (
+            {
+                Path("/proc/self/stat").resolve(),
+                Path("/proc/self/status").resolve(),
+                Path("/proc/sys/kernel/random/boot_id").resolve(),
+            }
+            if sys.platform.startswith("linux")
+            else set()
+        )
+
         def tracked(path: Path, *args: Any, **kwargs: Any) -> Any:
             mode = args[0] if args else kwargs.get("mode", "r")
             if "r" in mode:
                 resolved = path.resolve()
-                if (
-                    not resolved.is_relative_to(self.root.resolve())
-                    and resolved not in code_contract_paths
-                ):
-                    raise AssertionError("Operation attempted a nonfixture file read")
-                if resolved in code_contract_paths:
+                if resolved in lock_identity_paths:
+                    category = "lock_owner_metadata"
+                elif resolved in code_contract_paths:
                     category = "distribution_contract_metadata"
+                elif not resolved.is_relative_to(self.root.resolve()):
+                    raise AssertionError("Operation attempted a nonfixture file read")
                 elif path in self.document_paths:
                     category = (
                         "selected_document"
@@ -442,7 +462,9 @@ class ContextIndexIntegrationTests(unittest.TestCase):
                                     {
                                         "project_root": project,
                                         "project_type": "generic",
-                                        "workplace": str(self.workplace),
+                                        "workplace": str(
+                                            self.workplace / "workplace.yaml"
+                                        ),
                                         "agent_entry_plan": {"files": []},
                                     },
                                     {},
