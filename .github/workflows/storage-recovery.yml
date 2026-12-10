@@ -178,7 +178,7 @@ jobs:
               environment[name] = str(directory)
           selection = ['tests/maintenance/test_file_update.py']
           if os.name != 'nt':
-              # These fault seams exercise the Windows tasklist branch only.
+              # These fault seams exercise native Windows process observation.
               selection += ['-k', 'not test_uncertain_or_active_windows_pid_refuses_before_apply']
           else:
               # These scenarios require POSIX modes or Linux process namespaces.

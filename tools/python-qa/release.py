@@ -45,7 +45,7 @@ _PLATFORM_SKIPS = {
         "Windows lifetime only",
         "Windows native handle regression",
         "Windows private DACL creation",
-        "Windows tasklist observation seam",
+        "Windows native process observation",
         "native Windows Job proof",
         "real Windows handle identity",
         "real Windows sharing boundary",

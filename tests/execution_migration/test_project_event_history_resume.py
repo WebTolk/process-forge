@@ -631,12 +631,16 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
+        def observe_wait(
+            path: Path, *, deadline: float, stale_after_seconds: float
+        ) -> Iterator[None]:
             if path == binding_gate:
                 self.assertFalse(ExecutionAdmission.held(self.project, None))
                 self.assertFalse(ExecutionAdmission.held(None, self.workplace))
                 contested.set()
-            with real_wait(path, **kwargs):
+            with real_wait(
+                path, deadline=deadline, stale_after_seconds=stale_after_seconds
+            ):
                 yield
 
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -681,13 +685,17 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
+        def observe_wait(
+            path: Path, *, deadline: float, stale_after_seconds: float
+        ) -> Iterator[None]:
             if attempt.is_set() and not waited.is_set():
                 self.assertEqual(path, target)
                 self.assertFalse(ExecutionAdmission.held(self.project, None))
                 self.assertFalse(ExecutionAdmission.held(None, self.workplace))
                 waited.set()
-            with real_wait(path, **kwargs):
+            with real_wait(
+                path, deadline=deadline, stale_after_seconds=stale_after_seconds
+            ):
                 yield
 
         with ThreadPoolExecutor(max_workers=2) as pool:
