@@ -315,6 +315,26 @@ class OfficialProcessPacks(unittest.TestCase):
         restored = yaml.safe_load(registry_path.read_bytes())
         self.assertEqual(restored["subjects"], [legacy])
 
+    def test_staged_update_respects_current_major_version_policy(self) -> None:
+        """Check the current Workplace policy before accepting a staged upgrade."""
+        self.publish_release("1.0.0")
+        self.install("--install-pack", PACK_ID)
+        self.publish_release("2.0.0")
+        candidate = self.stage_install()
+        overrides = self.workplace / "registries/update-site-overrides.yaml"
+        policy = yaml.safe_load(overrides.read_bytes())
+        policy["overrides"] = [{"subject_id": PACK_ID, "allow_major": False}]
+        overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
+
+        selection = ("--workplace", self.workplace, "--candidate", candidate)
+        for action, options in (("verify", ()), ("apply", ("--confirm",))):
+            with self.subTest(action=action):
+                result = self.command(
+                    "update", action, *selection, *options, expected=1
+                )
+                self.assertIn("blocked by allow_major=false", result)
+        self.assertEqual(self.installed_version(), "1.0.0")
+
     def test_interrupted_install_can_be_cancelled_and_retried(self) -> None:
         self.publish_release("1.0.0")
         candidate = self.stage_install("--install-pack", PACK_ID)

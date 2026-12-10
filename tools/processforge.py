@@ -20937,6 +20937,57 @@ def _check_core_update_source(
         )
 
 
+def _check_official_pack_update_source(
+    workplace_root: Path,
+    candidate: dict[str, Any],
+    current: dict[str, Any] | None,
+) -> None:
+    """Recheck the current local source and version policy for a staged pack."""
+    matches = []
+    if candidate.get("installed_version"):
+        sites, checks = build_installed_update_sites(workplace_root)
+        if any(item.level == "FAIL" for item in checks):
+            raise ValueError("official process pack update sources are invalid")
+        matches = [
+            site
+            for site in sites["sites"]
+            if site.get("managed_official_pack") is True
+            and site["site_id"] == candidate.get("site_id")
+        ]
+    if not matches:
+        matches = [_official_install_site(workplace_root, candidate["subject"]["id"])]
+    if len(matches) != 1:
+        raise ValueError("official process pack update source is ambiguous")
+    site = matches[0]
+    source = site["source"]
+    if (
+        not site["enabled"]
+        or site["site_id"] != candidate.get("site_id")
+        or source["id"] != candidate.get("source_id")
+        or source["manifest_url"] != candidate.get("manifest_url")
+        or (source.get("channel") and source["channel"] != candidate.get("channel"))
+    ):
+        raise ValueError("official process pack update source has changed")
+    trust = source.get("trust", {})
+    if not isinstance(trust, dict):
+        raise ValueError("invalid official process pack update source trust settings")
+    if (
+        trust.get("require_signature_for_install")
+        or trust.get("signature_required")
+        or trust.get("allow_unsigned") is False
+    ):
+        raise ValueError("official process pack signature verification unavailable")
+    policy = _update_site_policy.policy(source, current)
+    selected, _, reason = _update_version_selection_policy.select_admissible(
+        [{"version": candidate.get("available_version")}],
+        site["subject"].get("installed_version"),
+        pin_version=policy.get("pin_version"),
+        allow_major=policy.get("allow_major") is not False,
+    )
+    if selected is None:
+        raise ValueError(reason or "official process pack candidate is no longer newer")
+
+
 def _verify_staged_update(
     workplace_root: Path,
     candidate: dict[str, Any],
@@ -21004,6 +21055,7 @@ def _verify_staged_update(
                 )
 
                 _managed_official_pack_target(candidate)
+                _check_official_pack_update_source(workplace_root, candidate, current)
                 prepare_official_pack(artifact_path, ROOT, candidate)
                 manifest = subject
             else:
