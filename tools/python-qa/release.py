@@ -621,23 +621,17 @@ def run(root: Path, tools_root: Path) -> int:
     destination = root / ".pf" / "tmp" / "release-source-quality"
     destination.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix="source-", dir=destination))
+    # These suites have unqualified imports from their own directories.
+    test_roots = ("tests", "tests/project_hooks", "tests/refactoring_contracts")
     environment = {
         "PYTHONUTF8": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONPATH": os.pathsep.join(
-            str(root / part)
-            for part in (
-                ".",
-                "src",
-                "tools",
-                "tests",
-                # Unqualified imports in these suites still need their own directories.
-                "tests/project_hooks",
-                "tests/refactoring_contracts",
-            )
+            str(root / part) for part in (".", "src", "tools", *test_roots)
         ),
         "MYPYPATH": os.pathsep.join(
-            str(root / part) for part in ("src", "tools", "tools/python-qa")
+            str(root / part)
+            for part in ("src", "tools", "tools/python-qa", *test_roots)
         ),
         "COVERAGE_FILE": str(directory / "coverage.data"),
         "PF_CONTRACT_PROFILE": "candidate",

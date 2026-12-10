@@ -29,6 +29,7 @@ class SchemaDefinition:
     checksum: str
 
     def __post_init__(self) -> None:
+        """Verify the namespace, version and digest of the declared DDL."""
         if (
             type(self.namespace) is not str
             or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", self.namespace) is None
@@ -125,6 +126,7 @@ class SchemaManager:
     def inspect(
         self, database: Database, requirements: tuple[SchemaDefinition, ...]
     ) -> SchemaStatus:
+        """Check store identity and schema compatibility without opening a writer."""
         _requirements(requirements)
         driver = self._driver(database)
         if not database.target.path.exists():
@@ -143,6 +145,7 @@ class SchemaManager:
     def initialize(
         self, database: Database, schemas: tuple[SchemaDefinition, ...]
     ) -> SchemaStatus:
+        """Create a new store with its identity and initial schema namespaces."""
         _requirements(schemas)
         database._concrete()
         driver = self._driver(database)
@@ -182,6 +185,7 @@ class SchemaManager:
     def apply(
         self, database: Database, schemas: tuple[SchemaDefinition, ...]
     ) -> SchemaStatus:
+        """Register missing namespaces and reject changes to installed schemas."""
         _requirements(schemas)
         database._concrete()
         driver = self._driver(database)
