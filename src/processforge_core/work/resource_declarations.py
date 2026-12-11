@@ -12,6 +12,8 @@ from .resource_material import LEGACY_INDEX_POLICIES, LEGACY_POLICY_CANONICAL
 
 @dataclass(frozen=True, kw_only=True)
 class ResourceDeclarationPolicy:
+    """Validate resource declarations and their listed identifiers."""
+
     error: Callable[[], Callable[[str], Exception]] = field(repr=False, compare=False)
 
     def identifiers(self, value: Any, reason: str) -> list[str]:

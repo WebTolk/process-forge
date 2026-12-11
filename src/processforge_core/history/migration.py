@@ -547,8 +547,7 @@ def migrate(
 
         freeze_imports(owner, host)
     if apply:
-        with owner.connection(write=True, migrate=True) as con:
-            assert con is not None
+        with owner.write_connection(migrate=True) as con:
             registered = dict(con.execute("SELECT path,digest FROM history_sources"))
             if expected is not None and registered != expected:
                 raise MaintenanceError("history_backup_invalid")

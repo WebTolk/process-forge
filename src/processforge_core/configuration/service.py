@@ -28,20 +28,22 @@ class ConfigService:
             config if config is not None else self._defaults, expected_revision=None
         )
 
-    def _existing(self, expected_revision: str | None) -> ConfigSnapshot:
+    def _existing(self, expected_revision: str | None) -> tuple[ConfigSnapshot, str]:
         current = self.read()
-        if not current.exists:
+        revision = current.revision
+        if revision is None:
             raise ConfigurationConflict("configuration_missing")
-        if expected_revision is not None and expected_revision != current.revision:
+        if expected_revision is not None and expected_revision != revision:
             raise ConfigurationConflict("configuration_revision_conflict")
-        return current
+        return current, revision
 
     def update(
         self, changes: dict[str, Any], *, expected_revision: str | None = None
     ) -> ConfigSnapshot:
-        current = self._existing(expected_revision)
+        """Apply changes only to the currently persisted revision."""
+        current, revision = self._existing(expected_revision)
         return self._store.write(
-            current.config.with_changes(changes), expected_revision=current.revision
+            current.config.with_changes(changes), expected_revision=revision
         )
 
     def reset(
@@ -54,6 +56,6 @@ class ConfigService:
         )
 
     def delete(self, *, expected_revision: str | None = None) -> ConfigSnapshot:
-        current = self._existing(expected_revision)
-        assert current.revision is not None
-        return self._store.delete(expected_revision=current.revision)
+        """Delete the stored configuration if its revision still matches."""
+        _, revision = self._existing(expected_revision)
+        return self._store.delete(expected_revision=revision)

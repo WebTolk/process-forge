@@ -15,12 +15,12 @@
     },
     {
       "relative_path": "src/processforge_core/runtime/windows_admission.py",
-      "sha256": "sha256:bca5e15a68c4b1a67044d642fb0a59bf05e04013ceb02c20e6c6327075756aad"
+      "sha256": "sha256:cbe4e84ba1d4efaadcc55a2c7cce74774209476d4cfc80400408f8c47d567662"
     },
     {
-      "relative_path": "src/processforge_platforms/windows_system.py",
+      "relative_path": "src/processforge_core/common/windows_system.py",
       "sha256": "sha256:b5abb1e5acc4535d993dbe5a9566aa531e0822e6f995f9e5b0496b78ff06e123"
     }
   ],
-  "transform_checksum": "sha256:a38aa8e40b3893033e6f152292c41e16333c7115afea62c300d5a2e3b7d7fbcb"
+  "transform_checksum": "sha256:69815b1c35fe7e035b76b0cd4768169ae779edb0bde0f4a502610d58ecebf3d7"
 }

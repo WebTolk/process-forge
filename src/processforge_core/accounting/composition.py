@@ -9,7 +9,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
@@ -263,7 +263,7 @@ class WorkplaceAccounting:
                             "accounting_origin_missing_for_existing_store"
                         )
                 return None
-            origin = read_json(origin_path).get("origin_id")
+            origin = cast(str, read_json(origin_path).get("origin_id"))
             identifier(origin, "origin_id")
         with owner.connection(write=create) as con:
             ready = con is not None and accounting_owner(con, origin, create=create)

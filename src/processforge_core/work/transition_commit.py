@@ -11,6 +11,8 @@ from typing import Any
 
 @dataclass(frozen=True, kw_only=True)
 class WorkTransitionCommitService:
+    """Commit an authorized stage transition and update the run and assignment."""
+
     now_utc: Callable[[], str] = field(repr=False, compare=False)
     set_run_task_status: Callable[[dict[str, Any], str, str], Any] = field(
         repr=False, compare=False

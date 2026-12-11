@@ -12,6 +12,8 @@ from ..maintenance.temporary_disposal import atomic_staging
 
 @dataclass(frozen=True, kw_only=True)
 class WorkDocumentPublisher:
+    """Publish Work YAML and text documents using configured writers."""
+
     text_writer: Callable[[], Callable[[Path, str], None]] = field(
         repr=False, compare=False
     )

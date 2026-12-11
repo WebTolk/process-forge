@@ -17,6 +17,8 @@ _ID = re.compile(r"(?:[a-z0-9]|[a-z0-9][a-z0-9-]*[a-z0-9])\Z")
 
 
 class StartIntentError(ValueError):
+    """Report an invalid persisted Work start intent."""
+
     def __init__(self, code: str = "work_start_intent_invalid") -> None:
         self.code = code
         super().__init__(code)

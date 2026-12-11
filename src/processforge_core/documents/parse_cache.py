@@ -228,8 +228,7 @@ class YamlParseCache:
                     candidate = (group.token, size, digest, None)
                     entry = self._entries.get(candidate)
                     selected_from_full = entry is not None
-                if entry is not None:
-                    assert candidate is not None
+                if entry is not None and candidate is not None:
                     self._entries.move_to_end(candidate)
             if entry is not None:
                 try:

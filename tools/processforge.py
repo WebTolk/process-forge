@@ -8377,7 +8377,7 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
         except (AttributeError, OSError, TypeError, ValueError):
             pass
         try:
-            from processforge_platforms.windows_system import windows_system_directory
+            from processforge_core.common.windows_system import windows_system_directory
 
             tasklist = windows_system_directory() / "tasklist.exe"
             result = subprocess.run(  # nosec B603

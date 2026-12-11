@@ -9,6 +9,8 @@ from typing import Callable
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationContractPolicy:
+    """Validate persisted continuation records and their binding data."""
+
     error: Callable[[], type[ValueError]] = field(repr=False, compare=False)
 
     def validate_record(self, record: dict, continuation_id: str) -> None:

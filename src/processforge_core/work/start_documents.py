@@ -6,6 +6,8 @@ from typing import Any
 
 
 class WorkStartDocumentBuilder:
+    """Build the run, assignment and context documents for Work start."""
+
     def build(
         self,
         *,

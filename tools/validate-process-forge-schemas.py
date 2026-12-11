@@ -952,7 +952,7 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
             "src/processforge_core/runtime/__init__.py",
             "src/processforge_core/runtime/execution_admission.py",
             "src/processforge_core/runtime/windows_admission.py",
-            "src/processforge_platforms/windows_system.py",
+            "src/processforge_core/common/windows_system.py",
         ]
     else:
         expected = {

@@ -60,6 +60,8 @@ def encode(record: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class History:
+    """Resolve and transact with the history store for a project or workplace."""
+
     root: Path
     scope: Scope
     workplace: Path | None = None
@@ -172,6 +174,7 @@ class History:
         diagnostic: bool = False,
         caller_transaction: bool = False,
     ) -> Iterator[sqlite3.Connection | None]:
+        """Open ready history or raise if a requested write cannot proceed."""
         admission = ExecutionAdmission()
         gate = (
             admission.project(self.root)
@@ -198,6 +201,16 @@ class History:
                         return
                 yield con
 
+    @contextmanager
+    def write_connection(
+        self, *, migrate: bool = False, diagnostic: bool = False
+    ) -> Iterator[sqlite3.Connection]:
+        """Open a transactional history writer with a required database."""
+        with self.connection(write=True, migrate=migrate, diagnostic=diagnostic) as con:
+            if con is None:
+                raise AssertionError("A history write requires an available store")
+            yield con
+
     def append(
         self,
         kind: str,
@@ -207,8 +220,7 @@ class History:
         item_id: str | None = None,
         diagnostic: bool = False,
     ) -> dict[str, Any]:
-        with self.connection(write=True, diagnostic=diagnostic) as con:
-            assert con is not None
+        with self.write_connection(diagnostic=diagnostic) as con:
             if item_id is not None:
                 existing = self.find(con, kind, stream, item_id)
                 if existing is not None:
@@ -264,8 +276,10 @@ class History:
                 encode(record),
             ),
         )
-        assert row.lastrowid is not None
-        return row.lastrowid
+        sequence = row.lastrowid
+        if sequence is None:
+            raise AssertionError("The history insert did not return its sequence")
+        return sequence
 
     def entries(self, kind: str, stream: str = "") -> Iterator[dict[str, Any]]:
         with self.connection() as con:

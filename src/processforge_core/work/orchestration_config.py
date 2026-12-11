@@ -16,6 +16,8 @@ from .paths import WorkPaths
 
 
 class OrchestrationConfigService:
+    """Read and validate the orchestration configuration used to create Work plans."""
+
     def __init__(self) -> None:
         self._context_contract_inputs = ContextContractInputs()
         self._yaml_documents = self._context_contract_inputs.documents

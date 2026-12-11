@@ -17,6 +17,9 @@ from processforge_subprocess import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from processforge_core.common.values import as_dict, as_list  # noqa: E402
+
 CLI = ROOT / "tools" / "processforge.py"
 PLAN = (
     ROOT
@@ -29,6 +32,7 @@ AGENT_MODEL = "gpt-test-shell-agent"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the CLI with the fixture arguments and verify its exit status."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -44,6 +48,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def read_yaml(path: Path) -> dict[str, object]:
+    """Read one generated fixture document as a mapping."""
     if not path.is_file():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -51,6 +56,7 @@ def read_yaml(path: Path) -> dict[str, object]:
 
 
 def tail(path: Path, max_chars: int = 1200) -> str:
+    """Keep the useful tail of a worker's output for failure diagnostics."""
     if not path.is_file():
         return "<missing>"
     text = path.read_text(encoding="utf-8", errors="replace")
@@ -58,6 +64,7 @@ def tail(path: Path, max_chars: int = 1200) -> str:
 
 
 def project_diagnostics(project: Path, message: str) -> str:
+    """Collect persisted run state and worker output for a fixture failure."""
     run_root = project / ".pf" / "runs" / "orchestrated-work"
     assignments = project / ".pf" / "assignments"
     capsules = project / ".pf" / "contexts" / "assignment-capsules"
@@ -110,23 +117,20 @@ def project_diagnostics(project: Path, message: str) -> str:
 
 
 def require(condition: bool, project: Path, message: str) -> None:
+    """Raise with project evidence when a smoke invariant fails."""
     if not condition:
         raise AssertionError(project_diagnostics(project, message))
 
 
 def overlap_status(data: dict[str, object]) -> str:
-    non_overlap = (
-        data.get("non_overlap") if isinstance(data.get("non_overlap"), dict) else {}
-    )
-    check = (
-        non_overlap.get("overlap_check")
-        if isinstance(non_overlap.get("overlap_check"), dict)
-        else {}
-    )
+    """Read the overlap check status from an assignment or capsule scope."""
+    non_overlap = as_dict(data.get("non_overlap"))
+    check = as_dict(non_overlap.get("overlap_check"))
     return str(check.get("status") or "")
 
 
 def main() -> int:
+    """Verify shell-worker model selection, scope composition and report policy."""
     with tempfile.TemporaryDirectory(prefix="pf-orch-shell-") as temp:
         root = Path(temp)
         workplace = root / "workplace"
@@ -206,27 +210,11 @@ def main() -> int:
             "apply did not write config-resolution-report.yaml",
         )
         resolution = read_yaml(run_root / "config-resolution-report.yaml")
-        resolved = (
-            resolution.get("resolved")
-            if isinstance(resolution.get("resolved"), dict)
-            else {}
-        )
-        overlap = (
-            resolved.get("allow_write_scope_overlap")
-            if isinstance(resolved.get("allow_write_scope_overlap"), dict)
-            else {}
-        )
+        resolved = as_dict(resolution.get("resolved"))
+        overlap = as_dict(resolved.get("allow_write_scope_overlap"))
         normalized = read_yaml(run_root / "orchestrator-shell-plan.normalized.yaml")
-        normalized_runtime = (
-            normalized.get("runtime")
-            if isinstance(normalized.get("runtime"), dict)
-            else {}
-        )
-        normalized_workers = (
-            normalized.get("workers")
-            if isinstance(normalized.get("workers"), list)
-            else []
-        )
+        normalized_runtime = as_dict(normalized.get("runtime"))
+        normalized_workers = as_list(normalized.get("workers"))
         require(
             overlap.get("value") is True,
             project,
@@ -238,7 +226,8 @@ def main() -> int:
             "normalized runtime model did not reflect CLI override",
         )
         require(
-            all(
+            bool(normalized_workers)
+            and all(
                 isinstance(worker, dict) and worker.get("model") == AGENT_MODEL
                 for worker in normalized_workers
             ),
@@ -298,26 +287,10 @@ def main() -> int:
         )
         docs_command = read_yaml(agent_runs / "docs-shell-agent" / "command.json")
         test_command = read_yaml(agent_runs / "test-shell-agent" / "command.json")
-        docs_command_block = (
-            docs_command.get("command")
-            if isinstance(docs_command.get("command"), dict)
-            else {}
-        )
-        test_command_block = (
-            test_command.get("command")
-            if isinstance(test_command.get("command"), dict)
-            else {}
-        )
-        docs_env = (
-            docs_command_block.get("environment")
-            if isinstance(docs_command_block.get("environment"), dict)
-            else {}
-        )
-        test_env = (
-            test_command_block.get("environment")
-            if isinstance(test_command_block.get("environment"), dict)
-            else {}
-        )
+        docs_command_block = as_dict(docs_command.get("command"))
+        test_command_block = as_dict(test_command.get("command"))
+        docs_env = as_dict(docs_command_block.get("environment"))
+        test_env = as_dict(test_command_block.get("environment"))
         require(
             docs_assignment.get("agent_model") == AGENT_MODEL,
             project,
@@ -380,16 +353,8 @@ def main() -> int:
             project,
             "test assignment retained overlap_check fail despite allowed overlap",
         )
-        docs_capsule_scope = (
-            docs_capsule.get("scope")
-            if isinstance(docs_capsule.get("scope"), dict)
-            else {}
-        )
-        test_capsule_scope = (
-            test_capsule.get("scope")
-            if isinstance(test_capsule.get("scope"), dict)
-            else {}
-        )
+        docs_capsule_scope = as_dict(docs_capsule.get("scope"))
+        test_capsule_scope = as_dict(test_capsule.get("scope"))
         require(
             overlap_status({"non_overlap": docs_capsule_scope.get("non_overlap")})
             != "fail",
@@ -402,16 +367,8 @@ def main() -> int:
             project,
             "test capsule retained overlap_check fail despite allowed overlap",
         )
-        docs_policy = (
-            docs_capsule.get("subagent_policy")
-            if isinstance(docs_capsule.get("subagent_policy"), dict)
-            else {}
-        )
-        test_policy = (
-            test_capsule.get("subagent_policy")
-            if isinstance(test_capsule.get("subagent_policy"), dict)
-            else {}
-        )
+        docs_policy = as_dict(docs_capsule.get("subagent_policy"))
+        test_policy = as_dict(test_capsule.get("subagent_policy"))
         require(
             docs_policy.get("allow") is True
             and docs_policy.get("require_reports") is True,

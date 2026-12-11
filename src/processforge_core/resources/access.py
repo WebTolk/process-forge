@@ -20,6 +20,8 @@ from .snapshot import add_private_navigation, selected_resource
 
 
 class ResourceSearchReadPort(Protocol):
+    """Supply project snapshot and context inputs for resource search."""
+
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
     ) -> dict[str, Any]: ...
@@ -264,6 +266,8 @@ class ResourceSearchService:
 
 
 class ResourceResolveReadPort(Protocol):
+    """Read resource resolution state and authorized project context."""
+
     def project_id(self) -> str: ...
 
     def read_snapshot(
@@ -275,6 +279,8 @@ class ResourceResolveReadPort(Protocol):
 
 @dataclass(frozen=True)
 class ResourceResolveService:
+    """Resolve resource references against admitted project and Workplace state."""
+
     project_root: Path
     workplace_root: Path
     reads: ResourceResolveReadPort | None = field(

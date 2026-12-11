@@ -57,6 +57,8 @@ ITERATION_STATUSES = {
 
 
 class RunTaskInputReader:
+    """Read the declared inputs for a project's runs and worker assignments."""
+
     def __init__(self) -> None:
         self._context_contract_inputs = ContextContractInputs()
         self._yaml_documents = self._context_contract_inputs.documents
@@ -157,6 +159,8 @@ class RunTaskInputReader:
 
 
 class RunTaskConsistencyService(RunTaskInputReader):
+    """Validate run and task consistency against current project inputs and schemas."""
+
     def __init__(
         self,
         distribution_root: Path,

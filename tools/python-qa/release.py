@@ -300,7 +300,7 @@ def _windows_admission_review(
         "src/processforge_core/runtime/__init__.py",
         relative,
         "src/processforge_core/runtime/windows_admission.py",
-        "src/processforge_platforms/windows_system.py",
+        "src/processforge_core/common/windows_system.py",
     )
     repository = root.resolve()
 

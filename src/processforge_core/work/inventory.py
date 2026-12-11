@@ -9,6 +9,8 @@ from typing import Any, Callable, Iterator
 
 @dataclass(frozen=True)
 class WorkInventory:
+    """Enumerate persisted Work runs and assignments under a project root."""
+
     flow_root: Path
     load_document: Callable[[Path], dict[str, Any]]
 

@@ -48,8 +48,7 @@ class AuthoringJournalStore:
 
     def write_data(self, path: Path, journal: dict[str, Any]) -> None:
         history = owner(path.parents[2])
-        with history.connection(write=True) as con:
-            assert con is not None
+        with history.write_connection() as con:
             store_snapshot(con, history, path.parent.name, journal)
 
     def write(self, plan: AuthoringPlan, journal: dict[str, Any]) -> None:

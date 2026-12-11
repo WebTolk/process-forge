@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationRecordReader:
+    """Read bounded continuation records from their resolved project paths."""
+
     path_resolver: Callable[[], Callable[[str], Path]] = field(
         repr=False, compare=False
     )

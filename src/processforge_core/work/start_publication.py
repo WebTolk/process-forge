@@ -22,6 +22,8 @@ from .start_intent import (
 
 
 class StartEventWriter(Protocol):
+    """Publish a Work start lifecycle event for the new run and assignment."""
+
     def __call__(
         self,
         event_type: str,
@@ -37,6 +39,8 @@ class StartEventWriter(Protocol):
 
 
 class StartStateReader(Protocol):
+    """Read the state of a newly published Work selection."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
     ) -> dict[str, Any]: ...
@@ -44,6 +48,8 @@ class StartStateReader(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class WorkStartPublicationService:
+    """Publish prepared start documents and return the resulting Work state."""
+
     run_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
     assignment_path: Callable[[], Callable[[str], Path]] = field(
         repr=False, compare=False

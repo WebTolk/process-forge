@@ -29,6 +29,8 @@ from .telemetry import TelemetryEventService
 
 
 class PendingDispatchError(JournalError):
+    """Report pending event dispatch failures by event ID and reason."""
+
     def __init__(self, failures: list[dict[str, str]]) -> None:
         self.failures = failures
         first = failures[0]
@@ -36,6 +38,8 @@ class PendingDispatchError(JournalError):
 
 
 class ProcessEventRecorder:
+    """Record lifecycle events in the selected project's journal."""
+
     def __init__(
         self,
         *,

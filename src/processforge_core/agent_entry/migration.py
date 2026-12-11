@@ -359,7 +359,8 @@ def budgets(root: Path, proposed: dict[str, bytes], policies: list, contract: Co
             offset = cumulative if policy["scope"] == "chain" else 0
             full = None
             if known:
-                assert size is not None
+                if size is None:
+                    raise AssertionError("A known budget requires a file size")
                 full = offset + size <= policy["limit"] or policy["overflow"] == "warn"
             end = (
                 measure(raw[: span[1]], policy["unit"])
@@ -368,7 +369,8 @@ def budgets(root: Path, proposed: dict[str, bytes], policies: list, contract: Co
             )
             delivered = None
             if known and span:
-                assert end is not None
+                if end is None:
+                    raise AssertionError("A known budget requires a block end offset")
                 delivered = (
                     offset + end <= policy["limit"] or policy["overflow"] == "warn"
                 )
@@ -540,7 +542,8 @@ def _plan(root: Path, contract: Contract, policies: list):
             raise EntryError("output_too_large", name)
         proposed[name] = after
         span = block_span(after, contract)
-        assert span is not None  # project_content places a verified contract block.
+        if span is None:
+            raise AssertionError("The projected content must have a contract block")
         rows.append(
             {
                 "path": name,
@@ -920,10 +923,10 @@ def _apply_placement(
     source_guard,
     _fault=None,
 ) -> dict:
-    with _transaction_temporaries(root_path(project)) as outcome:
-        assert project is not None
+    root = root_path(project)
+    with _transaction_temporaries(root) as outcome:
         result = _apply_placement_owned(
-            project,
+            root,
             supplied,
             apply=apply,
             targets=targets,
@@ -1089,9 +1092,9 @@ def _apply_placement_owned(
 def rollback_entry(
     project: Path | None, transaction: str, *, apply: bool = False, _fault=None
 ) -> dict:
-    with _transaction_temporaries(root_path(project)) as outcome:
-        assert project is not None
-        result = _rollback_entry_owned(project, transaction, apply=apply, _fault=_fault)
+    root = root_path(project)
+    with _transaction_temporaries(root) as outcome:
+        result = _rollback_entry_owned(root, transaction, apply=apply, _fault=_fault)
         outcome.update(result)
         return result
 

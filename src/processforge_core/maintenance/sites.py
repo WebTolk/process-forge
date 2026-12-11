@@ -8,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from processforge_core.common.paths import rel
+from processforge_core.common.values import as_dict
 
 UPDATE_SOURCE_PUBLIC_KEYS = [
     "id",
@@ -139,11 +140,7 @@ class UpdateSitePolicy:
                 source["policy"]["allow_major"] = bool(override.get("allow_major"))
             if "auto_apply" in override:
                 source["policy"]["auto_apply"] = bool(override.get("auto_apply"))
-            preserved_override = (
-                override.get("preserved_local")
-                if isinstance(override.get("preserved_local"), dict)
-                else {}
-            )
+            preserved_override = as_dict(override.get("preserved_local"))
             for key in UPDATE_SOURCE_LOCAL_KEYS:
                 if key in override:
                     preserved[key] = override[key]

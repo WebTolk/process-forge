@@ -9,6 +9,8 @@ from typing import Callable, Protocol
 
 
 class ContinuationWorkRecords(Protocol):
+    """Read the pinned run, assignment and process needed by a continuation."""
+
     def _load_run(self, run_id: str) -> dict: ...
     def _load_assignment(self, assignment_id: str) -> dict: ...
     def _effective_process(self, run: dict) -> tuple[dict, str]: ...
@@ -19,6 +21,8 @@ class ContinuationWorkRecords(Protocol):
 
 
 class ContinuationResourceReads(Protocol):
+    """Read bound resources and context for a continuation's Work."""
+
     def _load(self, path: Path) -> dict: ...
     def _context(
         self, run_id: str, assignment_id: str, context_id: str
@@ -35,6 +39,8 @@ class ContinuationResourceReads(Protocol):
 
 
 class ContinuationContractValidator(Protocol):
+    """Validate the previous assignment and capsule before continuation."""
+
     def __call__(
         self,
         project_root: Path,
@@ -49,6 +55,8 @@ class ContinuationContractValidator(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationWorkReadService:
+    """Load and validate the Work selected by continuation selectors."""
+
     selector: Callable[[], Callable[[object], str]] = field(repr=False, compare=False)
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     project_id: Callable[[], Callable[[Path], str]] = field(repr=False, compare=False)

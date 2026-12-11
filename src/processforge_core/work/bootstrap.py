@@ -7,6 +7,8 @@ from typing import Any, Callable, Protocol
 
 
 class WorkStart(Protocol):
+    """Start governed Work from an objective and optional process selection."""
+
     def __call__(
         self,
         *,
@@ -19,6 +21,8 @@ class WorkStart(Protocol):
 
 @dataclass(frozen=True)
 class GovernedWorkBootstrapService:
+    """Reuse or create the governed Work selected at project bootstrap."""
+
     current_work_summary: Callable[[], dict[str, Any]] = field(
         kw_only=True, repr=False, compare=False
     )

@@ -135,11 +135,14 @@ class ConfigurationResolver:
                 if workplace_path is None
                 else self._read(Path(workplace_path), PFConfig, refresh=refresh)
             )
-            assert isinstance(device.config, PFConfig)
-            assert isinstance(project.config, ProjectPFConfig)
+            if not isinstance(device.config, PFConfig):
+                raise InvalidConfiguration("configuration_model_required")
+            if not isinstance(project.config, ProjectPFConfig):
+                raise InvalidConfiguration("configuration_project_model_required")
             config = device.config
             if workplace is not None:
-                assert isinstance(workplace.config, PFConfig)
+                if not isinstance(workplace.config, PFConfig):
+                    raise InvalidConfiguration("configuration_model_required")
                 config = config.overlay(
                     workplace.config, explicit_keys=workplace.explicit_keys
                 )
@@ -212,7 +215,8 @@ class ConfigurationProvider:
         """Read the bound sources or return the same pinned object without I/O."""
         if self._pinned is not None:
             return self._pinned
-        assert self._resolver is not None
+        if self._resolver is None:
+            raise AssertionError("An unpinned provider must have a resolver")
         return self._resolver.resolve(
             self.device_path,
             self.project_path,

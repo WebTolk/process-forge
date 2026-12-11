@@ -10,6 +10,8 @@ from processforge_core.evidence.guidance import EvidenceGuidancePolicy
 
 @dataclass(frozen=True, kw_only=True)
 class TransitionRejectionPolicy:
+    """Classify transition blockers and retain state in rejection responses."""
+
     state: Callable[..., dict[str, Any]] = field(repr=False, compare=False)
 
     @staticmethod

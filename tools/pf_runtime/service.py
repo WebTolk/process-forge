@@ -431,7 +431,7 @@ def terminate_owned_process(pid: int, core: Any, timeout: float) -> bool:
     """Request termination of the already verified process and wait for exit."""
     try:
         if os.name == "nt":
-            from processforge_platforms.windows_system import windows_system_directory
+            from processforge_core.common.windows_system import windows_system_directory
 
             taskkill = windows_system_directory() / "taskkill.exe"
             subprocess.run(  # nosec B603

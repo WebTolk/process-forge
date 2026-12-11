@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 
 class WorkMaterialCapture(Protocol):
+    """Capture material for an authorized Work resource record."""
+
     def __call__(
         self,
         row: dict[str, Any],
@@ -29,6 +31,8 @@ class WorkMaterialCapture(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class WorkMaterialReadService:
+    """Read material through the selected Work resource declarations and grant limits."""
+
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     workplace_root: Callable[[], Path | None] = field(repr=False, compare=False)
     declarations: Callable[[], ResourceDeclarationPolicy] = field(

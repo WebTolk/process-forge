@@ -266,7 +266,8 @@ class AccountingService:
         partial_usage = 0
         unknown_usage = 0
         for fact in self.repository.facts(connection, projects, filters, "usage"):
-            assert isinstance(fact, UsageRecord)
+            if not isinstance(fact, UsageRecord):
+                raise AssertionError("The usage query returned a different fact type")
             usage_count += 1
             partial_usage += fact.quality == "partial"
             unknown_usage += fact.quality == "unknown"
@@ -315,7 +316,10 @@ class AccountingService:
         for fact in self.repository.facts(
             connection, projects, filters, "activity", order="agent"
         ):
-            assert isinstance(fact, ActivityInterval)
+            if not isinstance(fact, ActivityInterval):
+                raise AssertionError(
+                    "The activity query returned a different fact type"
+                )
             activity_count += 1
             partial_activity += (
                 fact.end is None
@@ -343,7 +347,10 @@ class AccountingService:
             for interval in self.repository.facts(
                 connection, projects, filters, "activity", order="time"
             ):
-                assert isinstance(interval, ActivityInterval)
+                if not isinstance(interval, ActivityInterval):
+                    raise AssertionError(
+                        "The activity query returned a different fact type"
+                    )
                 span = clipped(interval, filters)
                 if span is not None:
                     yield span

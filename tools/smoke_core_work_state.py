@@ -18,6 +18,7 @@ from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -45,6 +46,15 @@ NORMALIZED = {
 
 
 class StateFixture(ProcessExecutionService):
+    """Provide deterministic Work-state responses through the service's ports."""
+
+    mode: str
+    failure: Exception | None
+    run: dict[str, Any]
+    assignment: dict[str, Any]
+    process: dict[str, Any]
+    validation: dict[str, Any]
+
     def _select_work(self, **selectors):
         if self.mode == "ambiguous":
             raise ValueError("work_selection_ambiguous")
@@ -72,6 +82,7 @@ class StateFixture(ProcessExecutionService):
 
 
 def fixture(mode="ready", *, observer=None, project="fixture"):
+    """Build a project-local state fixture with an optional diagnostic observer."""
     core = SimpleNamespace(project_id=lambda path: path.name)
     service = StateFixture(Path(project), None, core, observer=observer)
     values = {
@@ -88,6 +99,7 @@ def fixture(mode="ready", *, observer=None, project="fixture"):
 
 
 def logger(profile="normal", *, sinks=None, **options):
+    """Provide diagnostics for one bounded fixture operation."""
     if profile in {"trace", "diagnostic"}:
         options["expires_at"] = (
             datetime.now(timezone.utc) + timedelta(minutes=10)
@@ -252,9 +264,12 @@ class FixtureTests(NormalizedTests):
 
 
 class PolicyTests(unittest.TestCase):
+    """Exercise the standalone Work-state decision policy."""
+
     def test_policy_no_io_and_no_mutation(self):
+        """Check that completion decisions preserve their caller's blockers."""
         policy = WorkStatePolicy()
-        assignment = {
+        assignment: dict[str, Any] = {
             "stage": "read",
             "stage_execution": {"blockers": [{"code": "operator", "detail": [1]}]},
         }
@@ -285,7 +300,7 @@ class ObserverTests(NormalizedTests):
     def test_profiles_noop_result_and_duration(self):
         expected = fixture().state()
         for profile in ("off", "normal", "diagnostic", "trace"):
-            records = []
+            records: list[dict[str, Any]] = []
             observer = logger(profile, sinks=[records.append], spans=1)
             with patch.object(
                 d, "for_project", side_effect=AssertionError("no implicit file logger")
@@ -316,7 +331,7 @@ class ObserverTests(NormalizedTests):
             self.assertEqual(d._IDENTITY.get(), {})
 
     def test_validation_trace_span(self):
-        records = []
+        records: list[dict[str, Any]] = []
         fixture(observer=logger("trace", sinks=[records.append])).state()
         validation = next(
             r for r in records if r["code"] == "work.state.validation.span_end"
@@ -331,7 +346,7 @@ class ObserverTests(NormalizedTests):
             OSError("read failed"),
             ContextContractError("frozen_failure"),
         ):
-            records = []
+            records: list[dict[str, Any]] = []
             service = fixture(observer=logger("trace", sinks=[records.append]))
             with patch.object(
                 StateFixture, "_contract_validation", side_effect=exception
@@ -365,7 +380,7 @@ class ObserverTests(NormalizedTests):
 
     def test_ambient_observer_not_captured_at_construction(self):
         service = fixture()
-        records = []
+        records: list[dict[str, Any]] = []
         observer = logger(sinks=[records.append])
         with d.operation(
             observer,
@@ -384,7 +399,7 @@ class ObserverTests(NormalizedTests):
         self.assertEqual(completed["identity"]["run_id"], "r")
 
     def test_reused_observer_threads_and_missing_work_do_not_leak(self):
-        records = []
+        records: list[dict[str, Any]] = []
         observer = logger(sinks=[records.append])
 
         def read(number):
@@ -506,8 +521,8 @@ class AdapterTests(NormalizedTests):
                 summaries=core._work_summary_renderer,
             )
         output = io.StringIO()
-        records = []
-        arguments = SimpleNamespace(project_root="fixture", json=True)
+        records: list[dict[str, Any]] = []
+        arguments = argparse.Namespace(project_root="fixture", json=True)
         with (
             d.operation(
                 logger(sinks=[records.append]),
@@ -547,7 +562,7 @@ class AdapterTests(NormalizedTests):
                 project_for_session=lambda args, workplace, core: project,
             )
             runtime = SimpleNamespace(core=core, host=host)
-            records = []
+            records: list[dict[str, Any]] = []
             arguments = {
                 "project_root": str(project),
                 "run_id": "r",
@@ -602,7 +617,7 @@ class AdapterTests(NormalizedTests):
         self.addCleanup(scratch.cleanup)
         root = Path(scratch.name) / "fixture"
         workplace = Path(scratch.name) / "workplace"
-        records = []
+        records: list[dict[str, Any]] = []
         core = SimpleNamespace(
             event_runtime_paths=lambda path: (path / "none.ndjson", path / "outbox"),
             json_read=lambda path: {},

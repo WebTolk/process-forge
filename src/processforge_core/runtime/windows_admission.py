@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess  # nosec B404
 from types import ModuleType
 
-from processforge_platforms.windows_system import windows_system_directory
+from ..common.windows_system import windows_system_directory
 
 
 class _RegistryTasklist:

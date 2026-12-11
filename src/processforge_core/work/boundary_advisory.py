@@ -13,6 +13,8 @@ from ..documents.reader import YamlDocumentReader
 
 @dataclass(frozen=True, kw_only=True)
 class WorkBoundaryAdvisoryService:
+    """Build advisories about fresh sessions at declared Work boundaries."""
+
     flow_root: Callable[[], Path] = field(repr=False, compare=False)
     stable_ids: Callable[[Any], list[str]] = field(repr=False, compare=False)
     load_document: Callable[[Path], dict[str, Any]] = field(repr=False, compare=False)
@@ -73,6 +75,8 @@ class WorkBoundaryAdvisoryService:
 
 @dataclass(frozen=True)
 class FreshSessionBoundaryReadService:
+    """Read the project inputs used by fresh-session boundary advice."""
+
     project_root: Path
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml)

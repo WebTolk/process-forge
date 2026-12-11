@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 from ..common.checks import Check, check
+from ..common.values import as_list
 from ..common.yaml_io import yaml_error
 from ..resources.snapshot import WorkspacePathReferenceReader
 from ..work.context_documents import ContextContractInputs
@@ -105,12 +106,9 @@ class UpdateDocumentReader:
     def registry_paths(
         self, workplace_root: Path, registry_name: str, collection_key: str
     ) -> list[Path]:
+        """Resolve registered paths against the selected Workplace."""
         data = self.yaml(workplace_root / "registries" / registry_name)
-        entries = (
-            data.get(collection_key)
-            if isinstance(data.get(collection_key), list)
-            else []
-        )
+        entries = as_list(data.get(collection_key))
         paths: list[Path] = []
         references = WorkspacePathReferenceReader(
             workplace_root, workplace_root, inputs=self.inputs
@@ -170,7 +168,7 @@ class UpdateDocumentReader:
         except json.JSONDecodeError:
             pass
         try:
-            import yaml  # type: ignore
+            import yaml
 
             data = yaml.safe_load(text)
         except Exception:

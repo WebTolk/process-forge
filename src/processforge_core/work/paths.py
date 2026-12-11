@@ -10,6 +10,8 @@ from processforge_core.project.metadata import ProjectMetadataReader
 
 
 class WorkPaths:
+    """Resolve canonical project-local paths for Work records and artifacts."""
+
     def run_root(self, project_root: Path, run_id: str) -> Path:
         candidate = str(run_id or "").strip()
         # ProcessExecutionService may append a collision suffix to a truncated id,

@@ -13,6 +13,8 @@ from ..project.configuration_inputs import project_configuration_reader
 
 @dataclass(frozen=True, kw_only=True)
 class AutomationReadinessService:
+    """Evaluate stage automation prerequisites and available output checks."""
+
     project_root: Path = field(repr=False, compare=False)
     has_output_checks: Callable[[], bool] = field(repr=False, compare=False)
     output_checks: Callable[[Path, dict[str, Any]], Any] = field(

@@ -19,6 +19,8 @@ WORKSPACE_ACCESS_MAX_ITEMS = 64
 
 @dataclass(frozen=True)
 class CreationScopeService:
+    """Resolve the read and write scope for newly created Work."""
+
     project_root: Path
     normalizer: Callable[[], Callable[[Any], dict[str, Any]]] = field(
         kw_only=True, repr=False, compare=False

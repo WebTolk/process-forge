@@ -51,8 +51,7 @@ class ChatTranscriptWriter:
         history = History(project_root, "project", workplace, configuration)
         key = message_id or f"msg_{uuid.uuid4().hex}"
         text, redaction = self.exports.redact_chat_content(content)
-        with history.connection(write=True) as con:
-            assert con is not None
+        with history.write_connection() as con:
             ChatTranscriptReader(project_root).require_imported(session_id)
             database = Path(con.execute("PRAGMA database_list").fetchone()[2])
             path = rel(database, project_root)

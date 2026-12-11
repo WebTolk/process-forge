@@ -9,6 +9,8 @@ from typing import Any, Callable, Literal, Protocol, overload
 
 
 class WorkControlDocumentReader(Protocol):
+    """Read a Work control document with an optional content digest."""
+
     @overload
     def __call__(self, path: Path, *, with_digest: Literal[False] = False) -> dict: ...
 
@@ -19,17 +21,23 @@ class WorkControlDocumentReader(Protocol):
 
 
 class WorkContractValidator(Protocol):
+    """Validate the assignment's pinned resource capsule."""
+
     def __call__(
         self, project_root: Path, path: Path, assignment: dict, capsule: dict
     ) -> dict: ...
 
 
 class WorkResourceErrorFactory(Protocol):
+    """Create an exception with a public Work resource error code."""
+
     def __call__(self, code: str, **details: Any) -> Exception: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkResourceContextReadService:
+    """Load the exact Work resource context and verify the binding selectors."""
+
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     selector_pattern: Callable[[], re.Pattern[str]] = field(repr=False, compare=False)
     flow_root: Callable[[], Callable[[Path], Path]] = field(repr=False, compare=False)

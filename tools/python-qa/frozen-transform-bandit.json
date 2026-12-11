@@ -157,7 +157,7 @@
     }
   ],
   "windows_admission": {
-    "descriptor_sha256": "sha256:e25ca31429c0a55a60d9f52885a9007670db426bddcda07db2508fd876e7248b",
+    "descriptor_sha256": "sha256:721662033849b9df942377f7bca59a180061b9115454acfe321584ee1cfe4f01",
     "findings": [
       {
         "rule": "B404",
@@ -181,6 +181,6 @@
         "confidence": "HIGH"
       }
     ],
-    "reason": "The v3 binding supplies the published v2 Windows fallback with a runner that resolves tasklist.exe through the native system-directory API. The reviewed descriptor pins the binding and both implementation files."
+    "reason": "The v3 binding supplies the published v2 Windows fallback with a runner that resolves tasklist.exe through the native system-directory API inside Core. The reviewed descriptor pins the binding and both implementation files."
   }
 }

@@ -15,6 +15,8 @@ from .paths import WorkPaths
 
 
 class WorkerAssignmentService:
+    """Read the worker assignment for a project and task ID."""
+
     def load(self, project_root: Path, task_id: str) -> dict[str, Any]:
         paths = WorkPaths()
         path = paths.assignment_document(project_root, task_id)

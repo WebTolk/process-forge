@@ -166,7 +166,7 @@ class ReleaseQualityTests(unittest.TestCase):
             "src/processforge_core/runtime/__init__.py",
             relative,
             adapter,
-            "src/processforge_platforms/windows_system.py",
+            "src/processforge_core/common/windows_system.py",
         ):
             source = self.source / name
             source.parent.mkdir(parents=True, exist_ok=True)

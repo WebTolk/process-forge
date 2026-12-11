@@ -9,6 +9,8 @@ HISTORICAL_STATUSES = {"done", "completed", "cancelled", "failed"}
 
 
 class WorkProjectionPolicy:
+    """Normalize objectives and render run and assignment records as Work summaries."""
+
     def normalize_objective(self, value: str) -> str:
         return " ".join(value.casefold().split())
 

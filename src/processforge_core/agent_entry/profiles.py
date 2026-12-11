@@ -385,13 +385,12 @@ def _budget(profile, obs, inputs, contract, exact):
             cut = raw[:remaining]
             loaded = bool(cut.decode("utf-8", errors="replace").strip())
             full = len(cut) == len(raw) or not raw.decode("utf-8").strip()
-            k_full = bool(loaded and span and len(cut) >= span[1]) if span else None
             if loaded:
                 remaining -= len(cut)
                 offset += len(cut)
             complete_required &= full
             if span:
-                assert k_full is not None
+                k_full = loaded and len(cut) >= span[1]
                 complete_k &= k_full
         elif size is not None:
             offset += size

@@ -48,6 +48,8 @@ EXECUTION_MODES = ANALYSIS_MODES | {
 
 
 class ContextContractError(ValueError):
+    """Report context contract violations with a stable code and diagnostic details."""
+
     def __init__(self, code: str, **details: Any):
         super().__init__(code)
         self.code, self.details = code, details

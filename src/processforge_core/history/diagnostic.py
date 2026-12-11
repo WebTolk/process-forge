@@ -20,8 +20,10 @@ def segment(con, created: float, updated: float) -> int:
         "INSERT INTO history_diagnostic_segments(created,updated,bytes) VALUES(?,?,0)",
         (created, updated),
     )
-    assert result.lastrowid is not None
-    return result.lastrowid
+    segment_id = result.lastrowid
+    if segment_id is None:
+        raise AssertionError("The diagnostic insert did not return its segment ID")
+    return segment_id
 
 
 def add(
@@ -58,8 +60,7 @@ class DiagnosticSink:
             raise ValueError("diagnostic record exceeds byte limit")
         token = _ACTIVE.set(True)
         try:
-            with self.owner.connection(write=True, diagnostic=True) as con:
-                assert con is not None
+            with self.owner.write_connection(diagnostic=True) as con:
                 now = time.time()
                 cutoff = now - self.limits["retention_seconds"]
                 groups = []

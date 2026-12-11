@@ -17,6 +17,8 @@ RUSSIAN_MOJIBAKE_MARKERS = ("Рџ", "РЎ", "РЋ", "Р€", "вЂ", "Гђ", "Г
 
 
 class PublicSourcePolicy:
+    """Audit public source and archive text with the distribution's policies."""
+
     def __init__(self, distribution_root: Path, inputs: ContextContractInputs) -> None:
         self._distribution_root = distribution_root
         self._inputs = inputs
@@ -77,7 +79,7 @@ class PublicSourcePolicy:
                     re.IGNORECASE if bool(entry.get("case_insensitive", False)) else 0
                 )
                 try:
-                    matched = re.search(str(raw_pattern), text, flags)
+                    matched = re.search(str(raw_pattern), text, flags) is not None
                 except re.error:
                     matched = str(raw_pattern) in text
                 if matched:
@@ -87,6 +89,7 @@ class PublicSourcePolicy:
     def public_support_policy_violations(
         self, archive_path: str, text: str, policy: dict[str, Any]
     ) -> list[str]:
+        """Report prohibited support references in an archive path and its text."""
         violations: list[str] = []
         group = archive_path.split("/", 1)[0]
         for entry in policy_entries(policy, "blocked_public_surface_patterns"):
@@ -103,7 +106,7 @@ class PublicSourcePolicy:
                 continue
             flags = re.IGNORECASE if entry.get("case_insensitive", True) else 0
             try:
-                matched = re.search(str(raw_pattern), text, flags)
+                matched = re.search(str(raw_pattern), text, flags) is not None
             except re.error:
                 matched = (
                     str(raw_pattern).lower() in text.lower()

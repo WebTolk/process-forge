@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from processforge_core.common.windows_system import windows_system_directory
 from processforge_core.runtime import execution_admission, windows_admission
-from processforge_platforms.windows_system import windows_system_directory
 
 
 def test_registry_binding_uses_absolute_tasklist(tmp_path: Path) -> None:

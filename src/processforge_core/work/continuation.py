@@ -36,12 +36,16 @@ if TYPE_CHECKING:
 
 
 class ContinuationError(ValueError):
+    """Report a continuation's rejected selection or invalid stored state."""
+
     def __init__(self, reason: str, *, details: dict[str, Any] | None = None) -> None:
         super().__init__(reason)
         self.details = details or {}
 
 
 class ContinuationService:
+    """Create and resume governed continuations for a selected Work."""
+
     def __init__(
         self,
         project_root: Path,

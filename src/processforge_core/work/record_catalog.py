@@ -12,17 +12,23 @@ if TYPE_CHECKING:
 
 
 class WorkCatalogInventory(Protocol):
+    """Read stored runs and assignments for the Work catalog."""
+
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]: ...
     def assignment(self, assignment_id: str) -> dict[str, Any]: ...
 
 
 class WorkCatalogInventoryFactory(Protocol):
+    """Build a Work catalog inventory bound to a project and document reader."""
+
     def __call__(
         self, flow_root: Path, load_document: Callable[[Path], dict[str, Any]]
     ) -> WorkCatalogInventory: ...
 
 
 class CompletionIntentLookup(Protocol):
+    """Read a completion intent and its evidence for a run and assignment."""
+
     def __call__(
         self, run: dict[str, Any], assignment: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, object]: ...
@@ -30,6 +36,8 @@ class CompletionIntentLookup(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class WorkRecordCatalogService:
+    """Assemble the Work catalog from persisted records and completion state."""
+
     record_reader: Callable[[], WorkRecordReadPort | None] = field(
         repr=False, compare=False
     )

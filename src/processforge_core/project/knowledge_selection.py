@@ -55,6 +55,7 @@ class KnowledgeResourceSelector:
         }
 
     def satisfies(self, version: str, constraint: str) -> bool:
+        """Check a version against the supported selection constraints."""
         text = (constraint or "").strip()
         if not text or text in {"*", "latest"}:
             return True
@@ -62,7 +63,8 @@ class KnowledgeResourceSelector:
         if version_key[0] != 0:
             return version == text
         version_tuple = version_key[1]
-        assert isinstance(version_tuple, tuple)
+        if not isinstance(version_tuple, tuple):
+            raise AssertionError("A numeric version key must have numeric parts")
         for part in text.split():
             if part.startswith(">="):
                 other = self.versions.key(part[2:])[1]

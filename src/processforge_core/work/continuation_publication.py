@@ -9,19 +9,27 @@ from typing import Any, Callable, Protocol
 
 
 class ContinuationBindingReader(Protocol):
+    """Read the pinned binding and records for continuation publication."""
+
     def __call__(self, binding: dict) -> tuple[dict, dict, dict, dict]: ...
 
 
 class ContinuationStatusReader(Protocol):
+    """Read the current state of a published continuation."""
+
     def __call__(self, *, continuation_id: str) -> dict: ...
 
 
 class ContinuationDocumentWriter(Protocol):
+    """Persist continuation metadata one document at a time."""
+
     def __call__(self, path: Path, document: dict) -> Any: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationPublicationService:
+    """Publish the retained selection records for an explicitly applied continuation."""
+
     record_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
     selection_path: Callable[[], Callable[[str], Path]] = field(
         repr=False, compare=False

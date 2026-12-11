@@ -97,8 +97,7 @@ def archive_attempt(history: History, run: str, task: str, attempt: int) -> None
     )
     files = [_safe(directory / name) for name in ("stdout.log", "stderr.log")]
     if any(path.is_file() for path in files):
-        with history.connection(write=True) as con:
-            assert con is not None
+        with history.write_connection() as con:
             for path in files:
                 if path.is_file():
                     archive_file(con, history, path)
@@ -125,8 +124,7 @@ class _Output(io.RawIOBase):
     def write(self, data) -> int:
         value = bytes(data)
         if value:
-            with self.history.connection(write=True) as con:
-                assert con is not None
+            with self.history.write_connection() as con:
                 append_bytes(con, self.stream, end_offset(con, self.stream), value)
         return len(value)
 

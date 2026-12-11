@@ -8,11 +8,15 @@ from typing import Callable, Protocol
 
 
 class WorkCandidateReader(Protocol):
+    """Enumerate Work candidates with optional access to historical records."""
+
     def __call__(self, *, include_historical: bool) -> list[dict]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationStatusReadService:
+    """Report continuation candidates and status from current Work records."""
+
     path_resolver: Callable[[], Callable[[str], Path]] = field(
         repr=False, compare=False
     )

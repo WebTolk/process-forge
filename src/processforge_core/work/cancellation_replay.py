@@ -11,6 +11,8 @@ from typing import Any, Callable, Protocol
 
 
 class CancellationWorkWriter(Protocol):
+    """Supply run and assignment writes needed to replay cancellation."""
+
     def _set_run_task_status(
         self, run: dict, assignment_id: str, status: str
     ) -> None: ...
@@ -34,17 +36,23 @@ class CancellationWorkWriter(Protocol):
 
 
 class CancellationBindingReader(Protocol):
+    """Resolve the exact bound records for cancellation replay."""
+
     def __call__(
         self, binding: dict, *, executable: bool, terminal: bool
     ) -> tuple[dict, dict, dict, dict]: ...
 
 
 class CancellationEventReader(Protocol):
+    """Check whether a cancellation event is already in its journal."""
+
     def __call__(self, path: Path, event_id: str) -> bool: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class CancellationReplayService:
+    """Replay prepared cancellation effects and confirm the preserved binding."""
+
     fingerprint: Callable[[], Callable[[dict], str]] = field(repr=False, compare=False)
     error: Callable[[], type[ValueError]] = field(repr=False, compare=False)
     writer_check: Callable[[], Callable[[dict], None]] = field(
