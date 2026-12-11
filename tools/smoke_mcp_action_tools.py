@@ -67,7 +67,7 @@ class Fixture:
                 value={
                     "id": "codex-exec",
                     "kind": "shell",
-                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},
+                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},  # nosec B105
                     **catalog,
                 },
             )

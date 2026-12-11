@@ -180,6 +180,7 @@ def test_operation_journal_selects_owner_on_open(project):
 
 
 def test_operation_journal_rejects_adopted_read_after_owner_removed(project):
+    """Reject an adopted journal after its owner declaration is removed."""
     from processforge_core.project.configuration_inputs import (
         configuration_operation,
         journal_operation_host,
@@ -239,6 +240,7 @@ def test_domain_interruption_preserves_uuid_and_blocks_read(released_layout, bou
 
 
 def test_execution_interruption_recovers_recorded_binding(project):
+    """Recover the same execution storage binding after initialization stops."""
     with patch.object(
         SchemaManager, "initialize", side_effect=RuntimeError("interrupted")
     ):
@@ -252,6 +254,7 @@ def test_execution_interruption_recovers_recorded_binding(project):
 
 @pytest.mark.parametrize("kind", ["events", "raw"])
 def test_ready_missing_store_never_reminted(released_layout, kind):
+    """Keep a ready identity when its recorded domain is missing."""
     project = released_layout
     initialize(project)
     host = host_for(project)
@@ -268,6 +271,7 @@ def test_ready_missing_store_never_reminted(released_layout, kind):
 
 
 def test_pending_rejects_foreign_domain_without_relabeling(released_layout):
+    """Preserve unrelated data found at the planned domain target."""
     project = released_layout
     with patch.object(
         fresh, "_initialize_domain", side_effect=RuntimeError("interrupted")
@@ -287,6 +291,7 @@ def test_pending_rejects_foreign_domain_without_relabeling(released_layout):
 
 
 def test_unknown_existing_root_is_not_fresh(tmp_path):
+    """Treat an existing storage root without a creation receipt as existing state."""
     root = tmp_path / "old"
     (root / ".pf").mkdir(parents=True)
     assert (
@@ -296,6 +301,7 @@ def test_unknown_existing_root_is_not_fresh(tmp_path):
 
 
 def test_existing_root_never_acquires_fresh_receipt(tmp_path, monkeypatch):
+    """Prevent a pre-existing root from acquiring fresh creation authority."""
     root = tmp_path / "unsupported"
     (root / ".pf").mkdir(parents=True)
     monkeypatch.setattr(native, "supports_owned_execution", lambda: False)
@@ -322,6 +328,7 @@ def test_receipt_recovery_rejects_identity_and_routing_changes(project, change):
 
 
 def test_workplace_search_does_not_inherit_fresh_project_authority(project):
+    """Require separate authority to initialize a Workplace search store."""
     workplace = project.parent / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text("workplace:\n  id: existing\n")
@@ -338,6 +345,7 @@ def test_workplace_search_does_not_inherit_fresh_project_authority(project):
 
 @pytest.fixture
 def workplace_index(project):
+    """Prepare the Workplace and its declared search target under the fixture."""
     workplace = project.parent / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text("workplace:\n  id: workspace\n")
@@ -348,6 +356,7 @@ def workplace_index(project):
 
 @pytest.mark.parametrize("after_sql", [False, True])
 def test_explicit_workplace_index_resumes_its_planned_store(workplace_index, after_sql):
+    """Resume interrupted index creation with its already recorded UUID."""
     workplace, host, target = workplace_index
     assert not fresh_workplace.initialize_workplace_search(
         host, target, resume_only=True
@@ -385,6 +394,7 @@ def test_explicit_workplace_index_resumes_its_planned_store(workplace_index, aft
 
 
 def test_first_index_leaves_existing_file_or_migration_to_its_owner(workplace_index):
+    """Preserve pre-existing data and defer to a recorded migration owner."""
     workplace, host, target = workplace_index
     target.target.parent.mkdir(parents=True)
     target.target.write_bytes(b"unowned search data")
@@ -406,6 +416,7 @@ def test_first_index_leaves_existing_file_or_migration_to_its_owner(workplace_in
 
 
 def test_first_index_leaves_racing_writer_data_intact(workplace_index, monkeypatch):
+    """Refuse creation after another writer publishes the target."""
     workplace, host, target = workplace_index
     connect = fresh._connection
 
@@ -466,12 +477,14 @@ def test_lazy_project_search_has_ready_uuid_before_use(project):
 
 
 def test_existing_and_forced_roots_never_receive_creation_authority(project):
+    """Require an existing root to keep its original creation history."""
     (project / ".pf" / fresh.RECEIPT).unlink()
     assert fresh.create_project_storage_root(project) is False
     assert fresh._receipt(project) is None
 
 
 def test_lazy_pending_resume_uses_same_uuid_without_old_writer_proof(released_layout):
+    """Resume a pending search store with its durable UUID."""
     project = released_layout
     initialize(project)
     host = host_for(project)
@@ -493,6 +506,7 @@ def test_lazy_pending_resume_uses_same_uuid_without_old_writer_proof(released_la
 
 
 def test_native_host_coordinator_repairs_fresh_execution_without_old_proof(project):
+    """Recover fresh execution storage through the native host coordinator."""
     with patch.object(
         SchemaManager, "initialize", side_effect=RuntimeError("interrupted")
     ):
@@ -606,6 +620,7 @@ def test_cli_existing_root_refuses_before_authoring(tmp_path, monkeypatch, force
 def test_ordinary_domain_requires_project_and_main_ready(
     project, kind, operation_selected, boundary
 ):
+    """Require both project readiness and the main database before opening a domain."""
     from contextlib import nullcontext
 
     from processforge_core.project.configuration_inputs import configuration_operation
@@ -686,6 +701,7 @@ def test_ordinary_domain_requires_project_and_main_ready(
 def test_pending_corruption_is_typed_and_preserves_bytes(
     released_layout, kind, recovery
 ):
+    """Report pending-domain corruption and preserve the original bytes."""
     project = released_layout
     from dataclasses import replace
 
@@ -727,6 +743,7 @@ def test_pending_corruption_is_typed_and_preserves_bytes(
 def test_main_readiness_uses_exact_alias_and_pinned_configuration(
     project, kind, operation_selected
 ):
+    """Match readiness to the selected alias and its pinned configuration."""
     from contextlib import nullcontext
 
     from processforge_core.configuration.database import DatabaseConfig, DatabaseProfile
@@ -824,6 +841,7 @@ def test_main_readiness_uses_exact_alias_and_pinned_configuration(
 def test_initializer_storage_failures_keep_pending_identity(
     released_layout, kind, fault, recovery
 ):
+    """Keep a pending identity through storage faults and subsequent recovery."""
     project = released_layout
     from dataclasses import replace
 

@@ -34,10 +34,14 @@ def _native_safe_yaml(text: str) -> object:
 
 
 class YamlCacheTests(unittest.TestCase):
+    """Verify parser reuse, document projection and fallback behavior."""
+
     def setUp(self):
+        """Clear cached values and accounting before each test."""
         scope._PARSE_CACHE.clear()
 
     def test_cross_request_reuse_preserves_aliases_cycles_and_isolation(self):
+        """Preserve alias identity and cycles in independently mutable results."""
         text = "a: &a [1, 2]\nb: *a\ncycle: &c [*c]\n"
         first = scope.safe_load(text)
         first["a"].append(9)
@@ -54,6 +58,7 @@ class YamlCacheTests(unittest.TestCase):
             self.assertEqual((request.parses, request.hits), (0, 2))
 
     def test_actual_bytes_win_over_same_size_and_restored_mtime(self):
+        """Detect a rewritten YAML file by content when timestamps and size agree."""
         with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             path = Path(directory) / "run.yaml"
             reader = YamlDocumentReader(lambda _: {})
@@ -78,6 +83,7 @@ class YamlCacheTests(unittest.TestCase):
             self.assertEqual(reader.load(path)["id"], "again")
 
     def test_projection_validates_complete_history_and_keeps_memory_small(self):
+        """Validate unselected YAML fields and keep only requested fields in the result."""
         text = "id: large\nstatus: open\nhistory: '" + "x" * (1024 * 1024) + "'\n"
         expected = {"id": "large", "status": "open"}
         self.assertEqual(scope.safe_load_fields(text, ("id", "status")), expected)
@@ -92,6 +98,7 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope._PARSE_CACHE.info()["entries"], 1)
 
     def test_full_value_can_supply_projection_without_another_parse(self):
+        """Project selected aliases from a cached full document."""
         text = "id: &id [one]\nstatus: *id\nhistory: [1, 2]\n"
         full = scope.safe_load(text)
         selected = scope.safe_load_fields(text, ("id", "status"))
@@ -110,6 +117,7 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope._PARSE_CACHE.info()["parses"], 1)
 
     def test_invalid_unsafe_and_surrogate_input_keep_native_errors(self):
+        """Keep native parser failures for malformed and unsafe YAML."""
         for text in ("a: [", "!!python/object/apply:os.system ['exit']", "a: '\ud800'"):
             scope._PARSE_CACHE.clear()
             try:
@@ -124,6 +132,7 @@ class YamlCacheTests(unittest.TestCase):
             self.assertEqual(scope._PARSE_CACHE.info()["entries"], 0)
 
     def test_resolver_change_is_visible_even_inside_one_request(self):
+        """Refresh cached values after a change to the YAML resolver."""
         loader = yaml.SafeLoader
         changed = dict(loader.yaml_implicit_resolvers)
         changed["y"] = [
@@ -139,6 +148,8 @@ class YamlCacheTests(unittest.TestCase):
             self.assertIs(scope.safe_load("value: yes\n")["value"], True)
 
     def test_custom_constructor_effects_are_not_cached(self):
+        """Run a custom YAML constructor on each invocation."""
+
         class Custom(yaml.SafeLoader):
             pass
 
@@ -158,6 +169,7 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope._PARSE_CACHE.info()["entries"], 0)
 
     def test_retention_limits_eviction_and_oversize_bypass(self):
+        """Respect byte and entry budgets and bypass oversized results."""
         limited = YamlParseCache(
             max_bytes=100000, max_entries=2, max_entry_bytes=100000
         )
@@ -178,6 +190,7 @@ class YamlCacheTests(unittest.TestCase):
             self.assertEqual(scope._PARSE_CACHE.info()["entries"], 0)
 
     def test_concurrent_reuse_has_independent_values_and_bounded_accounting(self):
+        """Return independent values to concurrent readers within cache limits."""
         text = "a: &a [one]\nb: *a\n"
         scope.safe_load(text)
 
@@ -195,6 +208,7 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope.safe_load(text)["a"], ["one"])
 
     def test_reader_fallback_and_strict_error_envelope(self):
+        """Preserve fallback reads and report strict parsing errors."""
         reader = YamlDocumentReader(
             lambda _: {"id": "fallback", "status": "open", "extra": 1}
         )
@@ -222,6 +236,7 @@ class YamlCacheTests(unittest.TestCase):
                     reader.load(path)
 
     def test_active_run_discovery_matches_legacy_types_errors_and_order(self):
+        """Match active-run discovery ordering and legacy document diagnostics."""
         with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             project = Path(directory)
             (project / ".pf/runs").mkdir(parents=True)

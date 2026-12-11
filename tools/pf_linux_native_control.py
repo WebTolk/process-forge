@@ -20,7 +20,8 @@ from typing import Any
 from uuid import uuid4
 
 ENVIRONMENT = "PF_NATIVE_NAMESPACE"
-TOKEN_ENVIRONMENT = "PF_NATIVE_NAMESPACE_TOKEN"
+# Name of the environment variable used by the namespace carrier.
+TOKEN_ENVIRONMENT = "PF_NATIVE_NAMESPACE_TOKEN"  # nosec B105
 _TREE = re.compile(
     r"linux-pidns-v1:([a-f0-9]{32}):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*):([1-9][0-9]*)\Z"
 )

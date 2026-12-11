@@ -18,7 +18,8 @@ LIMITS = {
     "disclosures": 128,
     "json_depth": 16,
     "classification_ms": 2000,
-    "token_seconds": 30,
+    # Lifetime in seconds for the short-lived disclosure token.
+    "token_seconds": 30,  # nosec B105
 }
 CLASSES = {
     "public",

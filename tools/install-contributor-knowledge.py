@@ -18,13 +18,33 @@ import stat
 import tempfile
 import urllib.request
 import zipfile
+from http.client import HTTPMessage
 from pathlib import Path, PurePosixPath
+from typing import IO
+from urllib.error import HTTPError
+from urllib.parse import urlparse
 
 import yaml
 
 PROFILE = (
     Path(__file__).resolve().parents[1] / "docs/contributors/knowledge-packages.json"
 )
+
+
+class _ContributorRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        """Keep reviewed contributor package downloads on HTTPS."""
+        if urlparse(newurl).scheme != "https":
+            raise HTTPError(req.full_url, code, "Expected HTTPS redirect", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def checked_archive(data: bytes, package: dict) -> zipfile.ZipFile:
@@ -142,7 +162,8 @@ def install(workplace: Path, archives: Path | None, apply: bool) -> None:
             url = package["download_url"]
             if not url.startswith("https://github.com/WebTolk/"):
                 raise ValueError("Expected a reviewed WebTolk HTTPS release URL.")
-            with urllib.request.urlopen(url, timeout=60) as response:
+            opener = urllib.request.build_opener(_ContributorRedirectHandler())
+            with opener.open(url, timeout=60) as response:
                 data = response.read()
         with checked_archive(data, package) as archive:
             with tempfile.TemporaryDirectory(

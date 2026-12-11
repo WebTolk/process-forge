@@ -9,8 +9,11 @@ import json
 import tempfile
 import unittest
 import zipfile
+from http.client import HTTPMessage
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request
 
 import yaml
 
@@ -25,6 +28,7 @@ class ContributorInstallTests(unittest.TestCase):
     """Use isolated workplaces and actual ZIP payloads without network access."""
 
     def setUp(self) -> None:
+        """Create a private workplace with one existing registry record."""
         self.temporary = tempfile.TemporaryDirectory(prefix="pf-contributor-test-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -101,6 +105,7 @@ class ContributorInstallTests(unittest.TestCase):
         return stream.getvalue()
 
     def test_preview_does_not_change_workplace(self) -> None:
+        """Preserve all workplace files and omit the package tree in preview."""
         before = {
             p.relative_to(self.workplace): p.read_bytes()
             for p in self.workplace.rglob("*")
@@ -116,6 +121,7 @@ class ContributorInstallTests(unittest.TestCase):
         self.assertFalse((self.workplace / "packages").exists())
 
     def test_install_keeps_other_records_and_repeat_is_unchanged(self) -> None:
+        """Register the verified package once and preserve other registry records."""
         INSTALLER.install(self.workplace, self.archives, True)
         data = yaml.safe_load(self.registry.read_text(encoding="utf-8"))
         self.assertEqual(data["subjects"][0], self.other)
@@ -125,6 +131,7 @@ class ContributorInstallTests(unittest.TestCase):
         self.assertEqual(self.registry.read_bytes(), before)
 
     def test_existing_files_are_not_overwritten(self) -> None:
+        """Require the native updater when the package directory already exists."""
         destination = self.workplace / "packages/docs.sample"
         destination.mkdir(parents=True)
         sentinel = destination / "work.txt"
@@ -136,6 +143,7 @@ class ContributorInstallTests(unittest.TestCase):
         self.assertEqual(self.registry.read_bytes(), before)
 
     def test_bad_digest_does_not_install_or_register(self) -> None:
+        """Reject an archive with a different digest before any package write."""
         (self.archives / "sample.zip").write_bytes(b"unexpected download")
         before = self.registry.read_bytes()
         with self.assertRaisesRegex(ValueError, "SHA-256"):
@@ -144,6 +152,7 @@ class ContributorInstallTests(unittest.TestCase):
         self.assertEqual(self.registry.read_bytes(), before)
 
     def test_verified_hash_does_not_allow_archive_path_escape(self) -> None:
+        """Reject an archive member outside the package root despite a valid digest."""
         for path in (
             "../escape.txt",
             "/absolute.txt",
@@ -155,6 +164,30 @@ class ContributorInstallTests(unittest.TestCase):
                 package = {**self.package, "sha256": hashlib.sha256(data).hexdigest()}
                 with self.assertRaisesRegex(ValueError, "Unsafe archive member"):
                     INSTALLER.checked_archive(data, package)
+
+    def test_contributor_redirect_requires_https(self) -> None:
+        """Permit an HTTPS asset redirect and reject a transport downgrade."""
+        handler = INSTALLER._ContributorRedirectHandler()
+        request = Request("https://github.com/WebTolk/example/releases/latest")
+        for scheme in ("http", "ftp"):
+            with (
+                self.subTest(scheme=scheme),
+                self.assertRaisesRegex(HTTPError, "Expected HTTPS redirect"),
+            ):
+                handler.redirect_request(
+                    request,
+                    io.BytesIO(),
+                    302,
+                    "Found",
+                    HTTPMessage(),
+                    f"{scheme}://assets.example.test/package.zip",
+                )
+        location = "https://assets.example.test/package.zip"
+        redirected = handler.redirect_request(
+            request, io.BytesIO(), 302, "Found", HTTPMessage(), location
+        )
+        self.assertIsNotNone(redirected)
+        self.assertEqual(redirected.full_url, location)
 
 
 if __name__ == "__main__":

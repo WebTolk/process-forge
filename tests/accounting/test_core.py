@@ -388,6 +388,7 @@ class CoreTests(unittest.TestCase):
                 self.assertTrue(item["partial"])
 
     def test_independent_clock_window_requires_confirmed_mapping(self) -> None:
+        """Use monotonic totals for whole intervals and require a clock mapping to clip."""
         self.service.ingest(activity=[activity("drift", 0, 10, elapsed=599.75)])
         whole = self.summary(
             filters=QueryFilter(start=BASE, end=BASE + timedelta(minutes=10))
@@ -441,6 +442,7 @@ class CoreTests(unittest.TestCase):
         self.assertAlmostEqual(self.summary()["execution_seconds"], 1200.075)
 
     def test_backwards_utc_jump_never_becomes_negative_execution(self) -> None:
+        """Keep elapsed duration when civil-clock endpoints move backward."""
         self.service.ingest(activity=[activity("backwards", 10, 5, elapsed=120)])
         result = self.summary()
         self.assertEqual(result["execution_seconds"], 120)
@@ -492,6 +494,7 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(result["execution_quality"], "unknown")
 
     def test_cross_project_scope_unassigned_and_quarantine(self) -> None:
+        """Restrict totals and detail reads to admitted projects and exclude quarantine."""
         self.service.ingest(
             [
                 usage(),
@@ -631,6 +634,7 @@ class CoreTests(unittest.TestCase):
     def test_projects_share_summary_and_include_missing_source_only_project(
         self,
     ) -> None:
+        """Include source-only projects and apply the same totals as summary reads."""
         self.service.ingest([usage(), usage("p2", project="p2")])
         self.service.ingest(
             capabilities=[

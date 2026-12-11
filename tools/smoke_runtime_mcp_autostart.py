@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
@@ -116,6 +116,24 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
         "interval": 3.5,
         "platform_name": "nt",
     }
+    for encoding in ("utf-8", "utf-16"):
+        with_doctype = (
+            f'<!DOCTYPE Task><Task xmlns="{windows_autostart.TASK_NS}"/>'
+        ).encode(encoding)
+
+        def unexpected_doctype(
+            argv: list[str], payload: bytes = with_doctype
+        ) -> subprocess.CompletedProcess[bytes]:
+            return completed(argv, stdout=payload)
+
+        invalid = windows_autostart.status_payload(
+            distribution, workplace, runner=unexpected_doctype, **common
+        )
+        assert_true(
+            invalid["status"] == "invalid" and "document type" in invalid["error"],
+            f"unexpected document type accepted in {encoding} scheduler XML",
+        )
+
     calls: list[list[str]] = []
 
     def query_only(argv):

@@ -84,7 +84,7 @@ def pid_alive(pid: int) -> bool | None:
         return None
 
 
-def probe_ready(endpoint: str) -> tuple[bool | None, str]:
+def probe_ready(endpoint: object) -> tuple[bool | None, str]:
     """Minimal loopback HTTP probe with an absolute deadline and byte ceilings.
 
     No token, proxy, redirect, DNS lookup or full /status request is involved.

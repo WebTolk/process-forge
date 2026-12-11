@@ -21811,7 +21811,7 @@ def write_resource_proposal(
         "payload": payload,
         "privacy": {
             "public_project_files_must_not_contain_absolute_paths": True,
-            "secret_values_stored": False,
+            "secret_values_stored": False,  # nosec B105
         },
     }
     path = write_resource_management_artifact(

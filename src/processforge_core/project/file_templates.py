@@ -505,7 +505,7 @@ None inferred from file names. Tool selection comes from loaded registries, plat
                         "type": "webhook",
                         "enabled": False,
                         "url_ref": "wtaicc.webhook.url",
-                        "secret_ref": "wtaicc.webhook.secret",
+                        "secret_ref": "wtaicc.webhook.secret",  # nosec B105
                         "event_types": [
                             "assignment.completed",
                             "artifact.created",
