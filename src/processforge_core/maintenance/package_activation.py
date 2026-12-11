@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -55,7 +56,7 @@ def _remove_workspace(path: Path) -> None:
         for folder, _, files in os.walk(path, topdown=True):
             directory = Path(folder)
             directory.chmod(directory.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
-            if os.name == "nt":
+            if sys.platform == "win32":
                 for name in files:
                     member = directory / name
                     if (
@@ -312,7 +313,7 @@ class PackageActivation:
             destination.is_dir()
             or not present
             or (
-                os.name == "nt"
+                sys.platform == "win32"
                 and destination.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
             )
         ):

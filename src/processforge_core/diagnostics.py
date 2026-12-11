@@ -358,6 +358,7 @@ class Sanitizer:
 
 
 def encode(record: Any) -> bytes:
+    """Encode one diagnostic record as a UTF-8 JSON Lines entry."""
     return (
         json.dumps(record, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         + "\n"
@@ -374,6 +375,8 @@ def _lock_remaining(deadline: float) -> float:
 @lru_cache(maxsize=1)
 def _windows_mutex_api():
     # Cache only immutable API bindings, never handles or filesystem observations.
+    if sys.platform != "win32":
+        raise OSError("native diagnostic mutex unavailable")
     import ctypes
     from ctypes import wintypes
 
@@ -407,6 +410,8 @@ def _windows_admission(root: Path, deadline: float) -> Iterator[None]:
     Native mutex scheduling is not FIFO. Name spoofing/access denial fails the
     optional sink visibly; it never bypasses the file lock.
     """
+    if sys.platform != "win32":
+        raise OSError("native diagnostic mutex unavailable")
     import ctypes
 
     name = _windows_admission_name(root)
@@ -452,7 +457,7 @@ def _file_lock(root: Path) -> Iterator[None]:
         _lock_remaining(deadline)
         admission = (
             _windows_admission(root, deadline)
-            if os.name == "nt"
+            if sys.platform == "win32"
             else contextlib.nullcontext()
         )
         with admission:
@@ -468,7 +473,7 @@ def _file_lock(root: Path) -> Iterator[None]:
                     _lock_remaining(deadline)
                     try:
                         handle.seek(0)
-                        if os.name == "nt":
+                        if sys.platform == "win32":
                             import msvcrt
 
                             msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
@@ -489,7 +494,7 @@ def _file_lock(root: Path) -> Iterator[None]:
                     _lock_remaining(deadline)
                     yield
                 finally:
-                    if os.name == "nt":
+                    if sys.platform == "win32":
                         handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                     else:
@@ -501,6 +506,7 @@ def _file_lock(root: Path) -> Iterator[None]:
 
 
 def log_files(root: Path) -> list[Path]:
+    """List the current diagnostics log and its bounded rotation paths."""
     return [
         root / "diagnostics.jsonl",
         *[root / f"diagnostics.{i}.jsonl" for i in range(1, 8)],

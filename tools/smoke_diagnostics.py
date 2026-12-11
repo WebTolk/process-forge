@@ -1034,7 +1034,7 @@ def lock_admission_controls(root):
 
     posix = SimpleNamespace(flock=Mock(), LOCK_EX=1, LOCK_NB=2, LOCK_UN=4)
     with (
-        patch.object(d, "os", SimpleNamespace(name="posix")),
+        patch.object(d, "sys", SimpleNamespace(platform="linux")),
         patch.dict(sys.modules, {"fcntl": posix}),
         patch.object(
             d, "_windows_mutex_api", side_effect=AssertionError("Windows API on POSIX")

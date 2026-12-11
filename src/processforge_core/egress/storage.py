@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,7 +24,10 @@ RETENTION_SECONDS = 30 * 24 * 3600
 
 
 class Store:
+    """Keep egress receipts, budgets and revocations under a private root."""
+
     def __init__(self, root: Path, project: Path):
+        """Validate and open a private store outside the project tree."""
         self.root = root.absolute()
         if (
             self.root.name != PRIVATE_COMPONENT
@@ -34,6 +38,7 @@ class Store:
         private_directory(self.root)
 
     def path(self, name):
+        """Resolve a recognized private record name inside the store."""
         if not re.fullmatch(
             r"(?:[a-f0-9]{64}\.(?:json|ndjson)|revocations\.json|qualification\.json|store\.lock)",
             name,
@@ -43,6 +48,9 @@ class Store:
 
     @contextmanager
     def locked(self):
+        """Hold the store's exclusive Windows file lock for one operation."""
+        if sys.platform != "win32":
+            raise EgressError("enforcement_unavailable")
         import msvcrt
 
         verify_private(self.root, directory=True)
@@ -66,6 +74,7 @@ class Store:
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
 
     def load(self, name, default=None):
+        """Read and validate a bounded record or return its missing default."""
         path = self.path(name)
         if not path.exists():
             return default
@@ -75,6 +84,7 @@ class Store:
         return bounded_json(raw, MAX_STATE)
 
     def write(self, name, value):
+        """Publish the complete bounded record through a private staging file."""
         path = self.path(name)
         if path.exists():
             verify_private(path)
@@ -96,6 +106,7 @@ class Store:
             temporary.unlink(missing_ok=True)
 
     def audit(self, attempt, event):
+        """Append a bounded audit event for the selected attempt."""
         path = self.path(attempt + ".ndjson")
         if path.exists():
             verify_private(path)
@@ -114,6 +125,7 @@ class Store:
             raise EgressError("audit_unavailable") from None
 
     def denied(self, binding, sources=(), tools=()):
+        """Check revocations for the binding and its sources or tools."""
         revocations = self.load(
             "revocations.json", {"bindings": [], "sources": [], "tools": []}
         )
@@ -124,6 +136,7 @@ class Store:
         )
 
     def revoke(self, binding, *, source=None, tool=None):
+        """Record a binding, source or tool revocation under the store lock."""
         with self.locked():
             value = self.load(
                 "revocations.json", {"bindings": [], "sources": [], "tools": []}
@@ -145,6 +158,7 @@ class Store:
             self.write("revocations.json", value)
 
     def inspect(self, attempt):
+        """Read an attempt and report incomplete dispatches as unknown."""
         with self.locked():
             value = self.load(attempt + ".json")
             if value is None:

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -27,10 +28,12 @@ OUTPUT_TOTAL_BYTES = 32 * 1024 * 1024
 
 
 def digest(raw: bytes) -> str:
+    """Return the prefixed SHA-256 digest used by prepared records."""
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 def bounded_read(path: Path, maximum: int = MAX_BYTES) -> bytes:
+    """Read only a regular prepared file within the configured byte limit."""
     if path.is_symlink() or not path.is_file() or path.stat().st_size > maximum:
         raise ValueError("prepared_file_invalid_or_oversized")
     with path.open("rb") as stream:
@@ -41,7 +44,7 @@ def bounded_read(path: Path, maximum: int = MAX_BYTES) -> bytes:
 
 
 def _resolved_path(path: Path) -> Path:
-    if os.name == "nt":
+    if sys.platform == "win32":
         try:
             info = path.lstat()
         except FileNotFoundError:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import sys
 from ctypes import wintypes as w
 from pathlib import Path
 
@@ -17,7 +18,12 @@ MAX_DESCRIPTOR_BYTES = 65536
 
 
 class WindowsFileSecurity:
+    """Read, restore and preserve native file security descriptors."""
+
     def descriptor(self, path: Path) -> bytes:
+        """Return the file's complete owner, group and DACL descriptor."""
+        if sys.platform != "win32":
+            raise OSError("file_security_platform_unsupported")
         api = ctypes.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
         api.argtypes = [
             w.LPCWSTR,
@@ -37,14 +43,18 @@ class WindowsFileSecurity:
         return buf.raw[: size.value]
 
     def fingerprint(self, path: Path) -> str:
+        """Hash the complete descriptor used for exact comparison."""
         return hashlib.sha256(self.descriptor(path)).hexdigest()
 
     def restore(self, path: Path, descriptor: bytes) -> None:
+        """Restore the saved descriptor and verify the resulting bytes."""
         if (
             not isinstance(descriptor, bytes)
             or not 20 <= len(descriptor) <= MAX_DESCRIPTOR_BYTES
         ):
             raise OSError("file_security_descriptor_invalid")
+        if sys.platform != "win32":
+            raise OSError("file_security_platform_unsupported")
         adv = ctypes.WinDLL("advapi32", use_last_error=True)
         buf = ctypes.create_string_buffer(descriptor)
         control, revision = w.WORD(), w.DWORD()
@@ -78,9 +88,12 @@ class WindowsFileSecurity:
             raise OSError("file_security_descriptor_mismatch")
 
     def replace(self, target: Path, staged: Path, mode: int) -> None:
+        """Replace an existing file while preserving its native metadata."""
         if not target.exists():
             os.replace(staged, target)
             return
+        if sys.platform != "win32":
+            raise FileReplacementError("file_security_platform_unsupported")
         api = ctypes.WinDLL("kernel32", use_last_error=True).ReplaceFileW
         api.argtypes = [
             w.LPCWSTR,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import uuid
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
@@ -100,7 +101,7 @@ def create_owned_directory(boundary: Path, *, private: bool = False) -> OwnedTem
     resource_id = uuid.uuid4().hex
     path = boundary / ("pf-scratch-" + resource_id)
     with _parent(path) as descriptor:
-        if private and os.name == "nt":
+        if private and sys.platform == "win32":
             import ctypes
             from ctypes import wintypes
 
@@ -160,6 +161,8 @@ def release_owned(resource: OwnedTemporary) -> OwnedTemporary:
 
 def _windows_delete(resource: OwnedTemporary) -> int:
     """Delete the checked object by handle while its ancestry is pinned."""
+    if sys.platform != "win32":
+        raise OSError("safe_directory_operations_unavailable")
     import ctypes
     from ctypes import wintypes
 

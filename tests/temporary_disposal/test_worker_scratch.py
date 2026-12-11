@@ -521,6 +521,11 @@ def _opened_directory_model(monkeypatch, platform, identities, *, query_failure=
         ctypes, "WinError", lambda code: OSError(code, "query_failure"), raising=False
     )
     monkeypatch.setattr(temporary_files, "os", model_os)
+    monkeypatch.setattr(
+        temporary_files,
+        "sys",
+        SimpleNamespace(platform="win32" if platform == "nt" else "linux"),
+    )
     monkeypatch.setattr(temporary_files, "_windows_handle_identity", handle_identity)
     monkeypatch.setattr(disposal, "os", model_os)
     return SimpleNamespace(os=model_os, events=events, opened=opened)
