@@ -54,15 +54,29 @@ def test_absent_serialization_and_strict_old_keys(model):
 
 
 class MemoryStore:
-    def __init__(self, config):
+    """Implement the configuration store contract for tests without files."""
+
+    def __init__(self, config: PFConfig | ProjectPFConfig) -> None:
+        """Snapshot the fixture's initial configuration."""
         self.snapshot = ConfigSnapshot(config, "0")
 
-    def read(self):
+    def read(self) -> ConfigSnapshot:
+        """Return the current immutable revision."""
         return self.snapshot
 
-    def write(self, config, *, expected_revision):
+    def write(
+        self, config: PFConfig | ProjectPFConfig, *, expected_revision: str | None
+    ) -> ConfigSnapshot:
+        """Replace the current configuration when its revision matches."""
         assert expected_revision == self.snapshot.revision
-        self.snapshot = ConfigSnapshot(config, str(int(expected_revision) + 1))
+        revision = 0 if expected_revision is None else int(expected_revision) + 1
+        self.snapshot = ConfigSnapshot(config, str(revision))
+        return self.snapshot
+
+    def delete(self, *, expected_revision: str) -> ConfigSnapshot:
+        """Clear the matching configuration and preserve its scope model."""
+        assert expected_revision == self.snapshot.revision
+        self.snapshot = ConfigSnapshot(type(self.snapshot.config)(), None)
         return self.snapshot
 
 
@@ -165,11 +179,14 @@ def test_invalid_section(payload):
 
 
 def test_inheritance_collision_and_workplace_escalation():
+    """Keep distinct scoped profiles and reject collisions and scope escalation."""
     workplace = PFConfig.from_dict({"database": section("workplace", "work")})
     project = ProjectPFConfig.from_dict({"database": section("project", "proj")})
     effective = workplace.for_project(project)
-    assert set(effective.database.profiles) == {"work", "proj"}
-    assert effective.database.defaults == {
+    database = effective.database
+    assert database is not None
+    assert set(database.profiles) == {"work", "proj"}
+    assert database.defaults == {
         "workplace_main": "work",
         "project_main": "proj",
     }
@@ -241,9 +258,11 @@ def test_real_config_reload_retains_pinned_binding_and_invalid_snapshot(tmp_path
     os.replace(staged, path)
     second = resolver.resolve(None, path)
     assert not second.errors
-    assert second.config.database.profiles["main"].path == "other/pf.sqlite3"
+    current, previous = second.config.database, first.config.database
+    assert current is not None and previous is not None
+    assert current.profiles["main"].path == "other/pf.sqlite3"
     assert binding.target == target
-    assert first.config.database.profiles["main"].path == "data/pf.sqlite3"
+    assert previous.profiles["main"].path == "data/pf.sqlite3"
     staged.write_text(json.dumps({"database": {"unknown": 1}}), encoding="utf-8")
     os.replace(staged, path)
     invalid = resolver.resolve(None, path)

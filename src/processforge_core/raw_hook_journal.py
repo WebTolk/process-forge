@@ -321,6 +321,7 @@ class RawHookJournal:
         provider: str | None = None,
         adapter: str | None = None,
     ) -> Iterator[dict[str, Any]]:
+        """Stream raw hook receipts and payloads in sequence order."""
         after = 0
         clauses, values = [], []
         for column, value in (
@@ -339,8 +340,9 @@ class RawHookJournal:
                 with self.connection(
                     path, driver=self.driver, storage_host=self.storage_host
                 ) as connection:
+                    # The filter columns are fixed and every value is bound.
                     rows = connection.execute(
-                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "
+                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "  # nosec B608
                         "LEFT JOIN raw_events h ON h.raw_event_id = r.raw_event_id WHERE "
                         + where
                         + "r.seq > ? ORDER BY r.seq LIMIT 1000",

@@ -29,8 +29,14 @@ class JournalMigrationRequired(JournalError):
 LEGACY_ADMISSION_ORDER_CHECKED = "legacy_admission_time.receipts_checked"
 
 
+def quote_identifier(value: str) -> str:
+    """Quote one SQLite identifier using the SQL escape for embedded quotes."""
+    return '"' + value.replace('"', '""') + '"'
+
+
 @contextmanager
 def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Commit an immediate transaction or roll it back with diagnostic context."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield connection

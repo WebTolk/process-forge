@@ -552,6 +552,7 @@ class ProcessEventJournal:
     def latest_assignment_event(
         self, path: Path, assignment_id: str, event_types: set[str]
     ) -> dict[str, Any] | None:
+        """Prefer the latest native admission and fall back to imported history."""
         from .project_journals import metadata_key
 
         if not event_types:
@@ -573,10 +574,12 @@ class ProcessEventJournal:
                         else "journal.seq DESC"
                     )
                     candidates = []
+                    # Interpolated identifiers and ordering are fixed by the schema.
+                    # Assignment, event types and metadata prefix are bound.
                     for table in ("events", "verification_state"):
                         for column in ("assignment_id", "subject"):
                             row = connection.execute(
-                                f"SELECT origin.value, journal.seq, journal.record FROM {table} AS journal "
+                                f"SELECT origin.value, journal.seq, journal.record FROM {table} AS journal "  # nosec B608
                                 "LEFT JOIN journal_metadata AS origin ON origin.key = ? || journal.seq "
                                 f"WHERE journal.{column} = ? AND journal.event_type IN ({placeholders}) "
                                 f"AND origin.key {source} ORDER BY {order} LIMIT 1",
@@ -622,8 +625,9 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
+                # Each filter clause uses a fixed journal column and a binding.
                 rows = connection.execute(
-                    "SELECT seq, record FROM events WHERE "
+                    "SELECT seq, record FROM events WHERE "  # nosec B608
                     + " AND ".join(clauses)
                     + " ORDER BY seq LIMIT ?",
                     (*values, limit),

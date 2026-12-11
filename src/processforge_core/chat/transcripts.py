@@ -94,6 +94,7 @@ class ChatTranscriptReader:
     def page(
         self, session_id: str, roles: set[str], boundary: str, limit: int
     ) -> tuple[list[dict[str, Any]], str | None]:
+        """Return a role-filtered transcript page and its earlier-page cursor."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -102,9 +103,10 @@ class ChatTranscriptReader:
                 if roles:
                     condition += " AND role IN (" + ",".join("?" for _ in roles) + ")"
                     params.extend(sorted(roles))
+                # Both statements use fixed predicates and bind all filters.
                 if boundary:
                     match = con.execute(
-                        "SELECT position FROM history_records WHERE "
+                        "SELECT position FROM history_records WHERE "  # nosec B608
                         + condition
                         + " AND item_id=?",
                         (*params, boundary),
@@ -114,7 +116,7 @@ class ChatTranscriptReader:
                     condition += " AND position<?"
                     params.append(match[0])
                 rows = con.execute(
-                    "SELECT record FROM history_records WHERE "
+                    "SELECT record FROM history_records WHERE "  # nosec B608
                     + condition
                     + " ORDER BY position DESC LIMIT ?",
                     (*params, limit + 1),

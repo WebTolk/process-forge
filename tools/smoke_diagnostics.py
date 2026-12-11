@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import IO, Any
 from unittest.mock import Mock, patch
 
 import processforge as core
@@ -54,8 +55,9 @@ def rejected(fn):
 
 
 def levels_config_privacy(root):
+    """Exercise severity filters and redaction at diagnostic output boundaries."""
     for threshold, number in d.LEVELS.items():
-        records = []
+        records: list[dict[str, Any]] = []
         logger = d.Logger(config(threshold=threshold), sinks=[records.append])
         for level, value in d.LEVELS.items():
             logger.log(level, "Hello {name}", {"name": "reader"})
@@ -139,7 +141,7 @@ def levels_config_privacy(root):
     logger = d.Logger(
         config(profile="trace"), sinks=[records.append, d.stderr_sink, sink]
     )
-    cycle = {}
+    cycle: dict[str, object] = {}
     cycle["self"] = cycle
     with contextlib.redirect_stderr(stderr):
         with d.operation(
@@ -249,7 +251,7 @@ def failure_correlation_journal(root):
         WorkSummaryRenderer(),
     )
     for profile in d.PROFILES:
-        records = []
+        records: list[dict[str, Any]] = []
         logger = d.Logger(config(profile=profile), sinks=[records.append])
         with d.operation(logger, "work", "scenario", request_id=profile):
             service._emit(
@@ -855,10 +857,11 @@ def lock_admission_controls(root):
                     "release-failed",
                     "close-failed",
                 }:
-                    assert error.winerror == 5
-                while error is not None:
-                    chain.append(str(error))
-                    error = error.__context__
+                    assert isinstance(error, OSError) and error.winerror == 5
+                cause: BaseException | None = error
+                while cause is not None:
+                    chain.append(str(cause))
+                    cause = cause.__context__
         body_cases = {
             "success",
             "abandoned",
@@ -1237,6 +1240,7 @@ def _admission_worker():
     counts = dict(
         create=0, wait=0, release=0, close=0, timeout=0, abandoned=0, failed=0
     )
+    observe_api: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
     if mode == "legacy":
 
         @contextlib.contextmanager
@@ -1294,20 +1298,21 @@ def _admission_worker():
             ReleaseMutex=call("release", api.ReleaseMutex),
             CloseHandle=call("close", api.CloseHandle),
         )
-        d._windows_mutex_api = lambda: observed_api
+        observe_api = patch.object(d, "_windows_mutex_api", new=lambda: observed_api)
 
-    logger = d.Logger(
-        config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2),
-        root=target,
-    )
-    print("ready", flush=True)
-    assert sys.stdin.readline().strip() == "go"
-    with _observe_jsonl(selected_lock, identity) as events:
-        with d.operation(
-            logger, "mcp", "writer", request_id=identity, session_id=identity
-        ):
-            for i in range(100):
-                logger.info("parallel", {"index": i})
+    with observe_api:
+        logger = d.Logger(
+            config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2),
+            root=target,
+        )
+        print("ready", flush=True)
+        assert sys.stdin.readline().strip() == "go"
+        with _observe_jsonl(selected_lock, identity) as events:
+            with d.operation(
+                logger, "mcp", "writer", request_id=identity, session_id=identity
+            ):
+                for i in range(100):
+                    logger.info("parallel", {"index": i})
     print(
         json.dumps({"health": logger.health, "api": counts, "events": events}),
         flush=True,
@@ -1361,7 +1366,8 @@ def _admission_accounting(receipt, mode, attempts=101):
 
 
 def _admission_intervals(receipts):
-    overlaps, peer_grants, wait_ms = [], [], []
+    overlaps: list[dict[str, Any]] = []
+    peer_grants, wait_ms = [], []
     for a, b in ((receipts[0], receipts[1]), (receipts[1], receipts[0])):
         for event in a["events"]:
             end = event.get("grant", event["done"])
@@ -1384,7 +1390,17 @@ def _admission_intervals(receipts):
     return peer_grants, wait_ms
 
 
+def _worker_pipes(worker: subprocess.Popen[str]) -> tuple[IO[str], IO[str]]:
+    stdin, stdout = worker.stdin, worker.stdout
+    if stdin is None or stdout is None:
+        raise AssertionError(
+            "admission worker requires standard input and output pipes"
+        )
+    return stdin, stdout
+
+
 def windows_parallel_admission(root):
+    """Check that concurrent legacy and native journal writers remain serialized."""
     if os.name != "nt":
         return {"status": "not_applicable"}
     root.mkdir(parents=True, exist_ok=True)
@@ -1410,13 +1426,14 @@ def windows_parallel_admission(root):
         receipts = []
         with ThreadPoolExecutor(2) as pool:
             try:
-                ready = [pool.submit(worker.stdout.readline) for worker in workers]
+                pipes = [_worker_pipes(worker) for worker in workers]
+                ready = [pool.submit(stdout.readline) for _, stdout in pipes]
                 assert all(
                     future.result(timeout=15).strip() == "ready" for future in ready
                 )
-                for worker in workers:
-                    worker.stdin.write("go\n")
-                    worker.stdin.flush()
+                for stdin, _ in pipes:
+                    stdin.write("go\n")
+                    stdin.flush()
                 for worker in workers:
                     stdout, stderr = worker.communicate(timeout=30)
                     assert worker.returncode == 0 and not stderr, (stdout, stderr)
@@ -1497,7 +1514,7 @@ def windows_owner_recovery(root):
     if os.name != "nt":
         return {"status": "not_applicable"}
     script = f"import sys;sys.path[:0]=[{str(ROOT / 'tools')!r},{str(ROOT / 'src')!r}];import smoke_diagnostics as s;s._admission_owner()"
-    results = {}
+    results: dict[str, dict[str, object]] = {}
     for mode in ("byte", "mutex"):
         target = root / mode
         target.mkdir(parents=True)
@@ -1512,27 +1529,33 @@ def windows_owner_recovery(root):
         api, retained = d._windows_mutex_api(), None
         with ThreadPoolExecutor(1) as pool:
             try:
+                stdin, output = _worker_pipes(worker)
                 assert (
-                    pool.submit(worker.stdout.readline).result(timeout=15).strip()
-                    == "ready"
+                    pool.submit(output.readline).result(timeout=15).strip() == "ready"
                 )
                 if mode == "byte":
-                    logger, stderr = d.Logger(config(), root=target), io.StringIO()
-                    with contextlib.redirect_stderr(stderr):
+                    logger, captured_stderr = (
+                        d.Logger(config(), root=target),
+                        io.StringIO(),
+                    )
+                    with contextlib.redirect_stderr(captured_stderr):
                         logger.error("legacy byte held")
                         logger.error("legacy byte still held")
                     assert (
                         logger.health["sink_failures"] == logger.health["dropped"] == 2
                     )
-                    assert stderr.getvalue().count("diagnostic_delivery_failed") == 1
+                    assert (
+                        captured_stderr.getvalue().count("diagnostic_delivery_failed")
+                        == 1
+                    )
                     assert not (target / "diagnostics.jsonl").exists()
                 else:
                     retained = api.CreateMutexW(
                         None, False, d._windows_admission_name(target)
                     )
                     assert retained
-                worker.stdin.write("go\n")
-                worker.stdin.flush()
+                stdin.write("go\n")
+                stdin.flush()
                 stdout, stderr = worker.communicate(timeout=15)
                 assert worker.returncode == 0 and not stdout and not stderr, (
                     stdout,

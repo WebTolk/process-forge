@@ -28,10 +28,20 @@ from processforge_core.sqlite_storage import (  # noqa: E402
     JournalError,
     JournalMigrationRequired,
     _enable_wal,
+    quote_identifier,
 )
 
 Kind = Literal["events", "raw"]
 KINDS: tuple[Kind, ...] = ("events", "raw")
+
+
+def test_sqlite_identifier_quotes_embedded_quote() -> None:
+    """Use one quoted table name for an existing journal and bind its row values."""
+    table = quote_identifier('journal"events')
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute('CREATE TABLE "journal""events" (seq INTEGER)')
+        connection.execute(f"INSERT INTO {table} VALUES (?)", (7,))
+        assert connection.execute(f"SELECT seq FROM {table}").fetchall() == [(7,)]
 
 
 def append(
@@ -195,9 +205,9 @@ class BootstrapTests(unittest.TestCase):
 
                 class InterleavingDriver(SQLiteDriver):
                     def _connect(
-                        self, target: str, **kwargs: Any
+                        self, database: str | Path, **kwargs: Any
                     ) -> sqlite3.Connection:
-                        return sqlite3.connect(target, factory=Reader, **kwargs)
+                        return sqlite3.connect(database, factory=Reader, **kwargs)
 
                 self.assertTrue(
                     append(kind, path, "observing-writer", InterleavingDriver())

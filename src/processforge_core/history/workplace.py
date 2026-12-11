@@ -14,6 +14,7 @@ from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
 from ..maintenance.storage_migration import _safe
 from ..raw_hook_journal import SCHEMA as RAW_DDL
+from ..sqlite_storage import quote_identifier
 
 if TYPE_CHECKING:
     from .store import History
@@ -165,13 +166,17 @@ def import_databases(con, history, host) -> int:
             ):
                 raise MaintenanceError("storage_identity_conflict")
             for table in _TABLES["raw"] if kind == "raw" else tuple(_COLUMNS):
+                quoted_table = quote_identifier(table)
                 columns = [
-                    row[1] for row in src.execute(f'PRAGMA table_info("{table}")')
+                    row[1] for row in src.execute(f"PRAGMA table_info({quoted_table})")
                 ]
                 # Preserve rowids, foreign keys, cursor floors and immutable revisions.
-                names = ",".join(["rowid", *(f'"{name}"' for name in columns)])
+                names = ",".join(
+                    ["rowid", *(quote_identifier(name) for name in columns)]
+                )
+                # Schema identifiers are quoted and every value is bound below.
                 sql = (
-                    f'INSERT INTO "{table}" ({names}) VALUES ('
+                    f"INSERT INTO {quoted_table} ({names}) VALUES ("  # nosec B608
                     + ",".join("?" for _ in range(len(columns) + 1))
                     + ")"
                 )

@@ -116,7 +116,7 @@ def nonquiescent_worker(project, workplace, selectors):
                 assert (
                     session.fetch_one(
                         SqlStatement(
-                            f"SELECT 1 FROM {table} WHERE project_id=? AND run_id=? AND task_id=?",
+                            f"SELECT 1 FROM {table} WHERE project_id=? AND run_id=? AND task_id=?",  # nosec B608
                             identity,
                         )
                     )
