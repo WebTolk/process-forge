@@ -12,7 +12,7 @@ import os
 import re
 import shutil
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from dataclasses import dataclass
@@ -59,6 +59,8 @@ def _exclusive_terminal(pid: int, device: int) -> bool:
     process disappearing during the scan is safe to skip; permission errors
     propagate to the caller's fail-closed result.
     """
+    if sys.platform != "linux":
+        return False
     own = _process_fields(pid)
     tty_number = int(own[4]) & 0xFFFFFFFF
     major, minor = os.major(device), os.minor(device)
@@ -87,6 +89,8 @@ def _exclusive_terminal(pid: int, device: int) -> bool:
 
 def _owned_terminal(window_id: int) -> _Terminal | None:
     """Prove a direct, single-program xterm before inspecting any X11 window."""
+    if sys.platform != "linux":
+        return None
     streams = (sys.stdin, sys.stdout)
     if any(stream is None or not stream.isatty() for stream in streams):
         return None
@@ -139,7 +143,8 @@ def _owned_terminal(window_id: int) -> _Terminal | None:
 
 
 def _run(arguments: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    # Call the desktop utilities selected from the process PATH with shell disabled.
+    return subprocess.run(  # nosec B603
         arguments,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
