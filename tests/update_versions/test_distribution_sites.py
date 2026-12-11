@@ -20,7 +20,10 @@ from processforge_core.maintenance.update import (
 
 
 class DistributionSitesTest(unittest.TestCase):
+    """Check how installed Core supplies its own update sources."""
+
     def setUp(self) -> None:
+        """Build a Core installation with a pinned distribution index."""
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -87,12 +90,14 @@ class DistributionSitesTest(unittest.TestCase):
     def test_clean_workplace_uses_installed_manifest_and_distribution_source(
         self,
     ) -> None:
+        """Discover shipped sources from the clean Workplace's Core."""
         (record,) = self.reader.entities(self.workplace)
         self.assertEqual(record["version"], "1.3.1")
         self.assertEqual(record["manifest_path"], self.index)
         self.assertEqual(record["data"]["update_sites"], [self.source])
 
     def test_installed_shipped_index_preserves_its_declared_sites(self) -> None:
+        """Preserve the shipped index's declared distribution sites."""
         checkout = Path(__file__).resolve().parents[2]
         shipped = checkout / self.index.relative_to(self.core)
         self.index.write_bytes(shipped.read_bytes())
@@ -104,6 +109,7 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(record["data"]["update_sites"], declared_sites)
 
     def test_cli_refresh_reads_the_feed_declared_by_the_selected_core(self) -> None:
+        """Read the feed selected by the installed Core through the CLI."""
         feed = self.core.parent / "feed.json"
         release = {
             "version": "1.3.2",
@@ -132,6 +138,7 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(candidate["download_url"], release["download_url"])
 
     def test_cli_refresh_refuses_a_changed_url(self) -> None:
+        """Reject a feed URL changed in the installed distribution index."""
         changed = self.index.read_bytes().replace(b"feed.json", b"next.json")
         self.index.write_bytes(changed)
         result = self._refresh()
@@ -139,6 +146,8 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertIn("differs from its manifest", result.stdout + result.stderr)
 
     def test_installed_index_parses_the_bytes_that_were_hashed(self) -> None:
+        """Parse exactly the index bytes whose digest was verified."""
+
         def change_index_after_hash(contents: bytes) -> str:
             digest = sha256_bytes(contents)
             self.index.write_bytes(contents.replace(b"feed.json", b"next.json"))
@@ -155,6 +164,7 @@ class DistributionSitesTest(unittest.TestCase):
             self.reader.entities(self.workplace)
 
     def test_explicit_disabled_mirror_replaces_distribution_source(self) -> None:
+        """Honor an explicitly disabled mirror for the same source."""
         self.index.write_text("modified index", encoding="utf-8")
         mirror = {
             **self.source,
@@ -179,6 +189,7 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(record["data"]["update_sites"], [mirror])
 
     def test_wildcard_bootstrap_leaves_distribution_source_in_place(self) -> None:
+        """Keep the shipped source when bootstrap uses a wildcard."""
         source = {**self.source, "subjects": [{"type": "*", "ids": ["*"]}]}
         self.registry.write_text(
             json.dumps(
@@ -194,6 +205,7 @@ class DistributionSitesTest(unittest.TestCase):
         self.assertEqual(record["data"]["update_sites"], [self.source])
 
     def test_distribution_source_inherits_workplace_trust_defaults(self) -> None:
+        """Inherit Workplace trust defaults for distribution sources."""
         registry = {
             "schema_version": 1,
             "product": "processforge",
@@ -208,6 +220,7 @@ class DistributionSitesTest(unittest.TestCase):
         )
 
     def test_explicit_target_uses_its_distribution_and_requires_manifest(self) -> None:
+        """Read the selected Core's owned distribution and manifest."""
         other = UpdateRegistryReader(self.core.parent / "another-core")
         (record,) = other.entities(self.workplace, core_root=self.core)
         self.assertEqual(record["manifest_path"], self.index)
@@ -216,6 +229,7 @@ class DistributionSitesTest(unittest.TestCase):
             other.entities(self.workplace, core_root=self.core)
 
     def test_separately_selected_core_refuses_changed_index(self) -> None:
+        """Reject changes to the separately selected Core's index."""
         other = UpdateRegistryReader(self.core.parent / "another-core")
         original = self.index.read_bytes()
         for contents in (original.replace(b"feed.json", b"test.json"), original + b" "):
@@ -225,6 +239,7 @@ class DistributionSitesTest(unittest.TestCase):
                     other.entities(self.workplace, core_root=self.core)
 
     def test_separately_selected_core_requires_owned_index(self) -> None:
+        """Require the selected Core to own the distribution index."""
         manifest = make_core_manifest(version="1.3.1", source={}, files=[])
         (self.core / CORE_MANIFEST_NAME).write_text(
             json.dumps(manifest), encoding="utf-8"
@@ -233,6 +248,7 @@ class DistributionSitesTest(unittest.TestCase):
             self.reader.entities(self.workplace, core_root=self.core)
 
     def test_missing_owned_index_fails_discovery(self) -> None:
+        """Reject discovery if the owned index is missing."""
         self.index.unlink()
         with self.assertRaisesRegex(
             ValueError, "cannot read installed Core update index"
@@ -240,6 +256,7 @@ class DistributionSitesTest(unittest.TestCase):
             self.reader.entities(self.workplace)
 
     def test_matching_hash_requires_matching_recorded_size(self) -> None:
+        """Require the index size as well as its matching digest."""
         manifest_path = self.core / CORE_MANIFEST_NAME
         manifest = json.loads(manifest_path.read_bytes())
         actual_size = manifest["files"][0]["size"]
@@ -251,6 +268,7 @@ class DistributionSitesTest(unittest.TestCase):
                     self.reader.entities(self.workplace, core_root=self.core)
 
     def test_installed_index_must_resolve_inside_its_core(self) -> None:
+        """Keep the installed index within the owning Core directory."""
         outside = self.core.parent / "other-updates"
         self.index.parent.rename(outside)
         if os.name == "nt":
@@ -267,6 +285,7 @@ class DistributionSitesTest(unittest.TestCase):
             self.reader.entities(self.workplace)
 
     def test_source_checkout_without_manifest_reads_its_index(self) -> None:
+        """Allow source checkout discovery before a manifest is present."""
         (self.core / CORE_MANIFEST_NAME).unlink()
         (self.core / "VERSION").write_text("1.3.1", encoding="utf-8")
         (record,) = self.reader.entities(self.workplace)

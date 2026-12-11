@@ -142,6 +142,8 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 class UpdateCandidateDiscoveryTests(unittest.TestCase):
+    """Exercise discovery with the installed subject's release policy."""
+
     def _workplace(self) -> Path:
         directory = tempfile.TemporaryDirectory(prefix="pf-update-discovery-")
         self.addCleanup(directory.cleanup)
@@ -201,6 +203,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         return candidate
 
     def test_uses_highest_release_allowed_by_policy(self) -> None:
+        """Choose the highest release permitted by each source policy."""
         scenarios: tuple[
             tuple[
                 str, Mapping[str, str | bool], tuple[str, ...], str | None, str | None
@@ -249,6 +252,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
                     self.assertEqual(payload["conflicts"], expected_conflicts)
 
     def test_strict_semver_on_mixed_channel_and_legacy_cache(self) -> None:
+        """Reject invalid SemVer in mixed feeds and legacy caches."""
         workplace = self._workplace()
         _make_workplace(workplace, source_policy={"allow_major": False})
         _write_stable_manifest(
@@ -275,6 +279,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         )
 
     def test_previously_staged_invalid_release_cannot_verify_or_apply(self) -> None:
+        """Refuse verification and apply for an invalid staged version."""
         workplace = self._workplace()
         _make_workplace(workplace)
         _write_stable_manifest(workplace, _release(workplace, "1.1.0"))
@@ -294,6 +299,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
             self.assertEqual(registry.read_bytes(), installed)
 
     def test_invalid_installed_version_and_pin_report_a_conflict(self) -> None:
+        """Report conflicts for invalid installed versions and pins."""
         for bad_installed in (False, True):
             with self.subTest(bad_installed=bad_installed):
                 workplace = self._workplace()
@@ -316,6 +322,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
                 self.assertIn(expected, report["conflicts"][0]["reason"])
 
     def test_installed_policy_overrides_source_policy(self) -> None:
+        """Prefer installed-subject update policy over source defaults."""
         workplace = self._workplace()
         _make_workplace(
             workplace,
@@ -329,6 +336,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertIs(candidate["update_policy"]["allow_major"], True)
 
     def test_source_channel_and_subject_filter_manifest_versions(self) -> None:
+        """Filter feed records by subject and the configured channel."""
         workplace = self._workplace()
         _make_workplace(workplace, channel="beta")
         other_id = "acme.other-package"
@@ -359,6 +367,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self._candidate(self._dry_run(workplace), "1.1.0", channel="beta")
 
     def test_missing_local_manifest_reports_site_conflict(self) -> None:
+        """Expose an absent local manifest as a site conflict."""
         workplace = self._workplace()
         _make_workplace(workplace)
         payload = self._dry_run(workplace)
@@ -370,6 +379,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertRegex(conflict["reason"], r"(?i)manifest|no such file|not found")
 
     def test_missing_required_hash_leaves_candidate_visible(self) -> None:
+        """Keep a release visible when its required hash is absent."""
         workplace = self._workplace()
         _make_workplace(workplace)
         release = _release(workplace, "1.1.0")
@@ -384,6 +394,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertEqual(candidate["reason"], "sha256 required before stage/apply")
 
     def test_refresh_persists_derived_sites_cache_and_notifications(self) -> None:
+        """Persist derived sites, candidates and notifications after refresh."""
         workplace = self._workplace()
         _make_workplace(workplace)
         release = {

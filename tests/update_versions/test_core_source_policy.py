@@ -14,9 +14,12 @@ from tools.update_smoke_helpers import require_ok, run_pf, write_json
 
 
 class StagedCorePolicyTest(unittest.TestCase):
+    """Check repository policy on staged Core updates."""
+
     def test_current_policy_is_checked_before_verification_or_installation(
         self,
     ) -> None:
+        """Apply the current source policy before verification or installation."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             workplace = root / "workplace"
