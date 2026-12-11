@@ -352,10 +352,13 @@ def main():
         migration.rollback_entry(interrupted, receipt["transaction"], apply=True)
 
         if os.name == "nt":
+            from processforge_core.common.windows_system import windows_system_directory
+
             link, target = base / "redirected", base / "outside"
             target.mkdir()
+            cmd = windows_system_directory() / "cmd.exe"
             created = subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                [str(cmd), "/d", "/c", "mklink", "/J", str(link), str(target)],
                 capture_output=True,
             )
             assert created.returncode == 0, created.stderr

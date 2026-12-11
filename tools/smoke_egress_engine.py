@@ -309,8 +309,11 @@ def run_checks():
             target = f.project.parent / "outside"
             target.mkdir()
             (target / "unit.txt").write_bytes(b"Public text.")
+            from processforge_core.common.windows_system import windows_system_directory
+
+            cmd = windows_system_directory() / "cmd.exe"
             result = subprocess.run(
-                ["cmd", "/d", "/c", "mklink", "/J", str(original), str(target)],
+                [str(cmd), "/d", "/c", "mklink", "/J", str(original), str(target)],
                 capture_output=True,
             )
             assert result.returncode == 0

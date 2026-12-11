@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import patch
 from uuid import uuid4
@@ -885,16 +886,26 @@ def test_current_snapshot_while_archived_collection_writer(harness: Harness) -> 
 def test_current_python_decode_overrun_is_unknown(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Expire the current snapshot deadline during Python record decoding."""
     import processforge_core.executions.sqlite_repository as module
 
     harness.start()
     original = module._record
+    deadline = time.monotonic() + 5.0
+    decoded = False
 
-    def delayed(row: SqlRow) -> ExecutionRecord:
-        time.sleep(0.02)
-        return original(row)
+    def decode_then_expire(row: SqlRow) -> ExecutionRecord:
+        nonlocal decoded
+        record = original(row)
+        decoded = True
+        return record
 
-    monkeypatch.setattr(module, "_record", delayed)
-    snapshot = harness.repo.current(deadline=time.monotonic() + 0.01)
+    def clock() -> float:
+        return deadline if decoded else time.monotonic()
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(module, "_record", decode_then_expire)
+    snapshot = harness.repo.current(deadline=deadline)
+    assert decoded
     assert not snapshot.complete and not snapshot.readiness.ready
     assert snapshot.readiness.reason == "database_deadline_exceeded"

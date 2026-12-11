@@ -35,6 +35,8 @@ def store_snapshot(
 
 
 class AuthoringJournalStore:
+    """Read and persist snapshots of an authoring transaction."""
+
     def read(self, path: Path) -> dict[str, Any]:
         history = owner(path.parents[2])
         with history.connection() as con:

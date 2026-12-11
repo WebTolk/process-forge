@@ -157,6 +157,9 @@ def check_links(pf, root: Path) -> None:
         else:
             created.append(file_link)
         if os.name == "nt":
+            from processforge_core.common.windows_system import windows_system_directory
+
+            cmd = windows_system_directory() / "cmd.exe"
             for name, target in (
                 ("flow-junction", project / ".pf"),
                 ("cycle-junction", project),
@@ -164,7 +167,7 @@ def check_links(pf, root: Path) -> None:
                 junction = project / name
                 # Creation only: cleanup uses Python on this exact owned link.
                 result = subprocess.run(
-                    ["cmd", "/c", "mklink", "/J", str(junction), str(target)],
+                    [str(cmd), "/d", "/c", "mklink", "/J", str(junction), str(target)],
                     capture_output=True,
                     text=True,
                     timeout=15,

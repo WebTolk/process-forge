@@ -1353,6 +1353,7 @@ def private_redirect_refused() -> None:
         target.mkdir(parents=True)
         link = agent / "attempts"
         if os.name == "nt":
+            from processforge_core.common.windows_system import windows_system_directory
 
             def quote(value: Path) -> str:
                 return "'" + str(value).replace("'", "''") + "'"
@@ -1364,8 +1365,11 @@ def private_redirect_refused() -> None:
                 + quote(target)
                 + " | Out-Null"
             )
+            powershell = (
+                windows_system_directory() / "WindowsPowerShell/v1.0/powershell.exe"
+            )
             created = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
                 capture_output=True,
                 text=True,
                 timeout=20,

@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedResourceSnapshotReader:
+    """Read the retained resource snapshot for preparation."""
+
     flow_root: Callable[[], Callable[[Path], Path]] = field(repr=False, compare=False)
     snapshot_paths: Callable[[], Callable[[Path], tuple[Path, Path]]] = field(
         repr=False, compare=False

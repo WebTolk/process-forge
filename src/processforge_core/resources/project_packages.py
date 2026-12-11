@@ -17,6 +17,8 @@ from .snapshot import WorkspacePathReferenceReader, _PackageRootResolution
 
 @dataclass
 class PackageRootResolution:
+    """Report a package root's resolved path, status and warnings."""
+
     root_id: str
     original_path: str
     resolved_path: Path
@@ -28,6 +30,8 @@ class PackageRootResolution:
 
 @dataclass(frozen=True)
 class ProjectPackageCatalogReader:
+    """Read the package roots and packages available to a project."""
+
     distribution_root: Path
 
     def root_from_entry(

@@ -7,30 +7,40 @@ from typing import Any, Callable, Protocol
 
 
 class CompletionWorkSelector(Protocol):
+    """Select the run and assignment named in a completion request."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
     ) -> tuple[dict[str, Any], dict[str, Any]] | None: ...
 
 
 class CompletionStateReader(Protocol):
+    """Read the state of the Work selected for completion."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
     ) -> dict[str, Any]: ...
 
 
 class CompletionReadinessReader(Protocol):
+    """Read readiness for a run's completion under the selected session."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
     ) -> dict[str, Any]: ...
 
 
 class CompletionIntentReader(Protocol):
+    """Read a retained completion intent and its validation result."""
+
     def __call__(
         self, run: dict[str, Any], assignment: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, str | None]: ...
 
 
 class CompletionTransition(Protocol):
+    """Apply the final Work transition with its evidence and notes."""
+
     def __call__(
         self,
         *,
@@ -45,6 +55,8 @@ class CompletionTransition(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class WorkCompletionRequestService:
+    """Resolve and submit a completion request for the selected Work."""
+
     work_selector: Callable[[], CompletionWorkSelector] = field(
         repr=False, compare=False
     )

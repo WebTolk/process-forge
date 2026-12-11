@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class CompletionDocumentService:
+    """Render completion summaries and write the associated project records."""
+
     project_root: Path = field(repr=False, compare=False)
     run_path: Callable[[str], Path] = field(repr=False, compare=False)
     has_task_index: Callable[[], bool] = field(repr=False, compare=False)

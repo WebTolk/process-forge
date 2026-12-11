@@ -65,6 +65,8 @@ def tool_snapshot_record(
 
 
 class PreparedRegistryPathResolver(Protocol):
+    """Resolve a registry path reference against a project and Workplace."""
+
     def __call__(
         self,
         project_root: Path,
@@ -76,6 +78,8 @@ class PreparedRegistryPathResolver(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedRegistryResourceReader:
+    """Read declared registry resources while preparing an attempt."""
+
     selection: Callable[[], PreparedResourceSelectionPolicy] = field(
         repr=False, compare=False
     )

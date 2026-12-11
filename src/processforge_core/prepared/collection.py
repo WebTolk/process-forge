@@ -156,6 +156,8 @@ def _prepared_attempt(
 
 @dataclass(frozen=True)
 class CollectionRecoveryRequired:
+    """Identify an attempt that requires collection recovery and give its reason."""
+
     attempt: int
     reason: str
 
@@ -323,6 +325,8 @@ class CollectionRecoveryStore:
 
 @dataclass(frozen=True)
 class CapturedAttempt:
+    """Identify a captured attempt by its durable receipt."""
+
     attempt: int
     receipt_id: str
 
@@ -372,6 +376,8 @@ _CAPTURE_READ_ERRORS = (
 
 @dataclass(frozen=True)
 class CapturedAttemptReader:
+    """Read capture evidence for a selected worker attempt."""
+
     project_root: Path
 
     def read(

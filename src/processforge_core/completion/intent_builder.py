@@ -11,6 +11,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class CompletionIntentBuilder:
+    """Build a completion intent from the selected Work and its evidence."""
+
     project_root: Path = field(repr=False, compare=False)
     accumulated_evidence: Callable[[dict[str, Any]], list[dict[str, Any]]] = field(
         repr=False, compare=False

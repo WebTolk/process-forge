@@ -13,6 +13,7 @@ import unittest
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -31,8 +32,9 @@ def outcome(call):
         return ("error", type(exc).__name__, getattr(exc, "code", None), str(exc))
 
 
-def cases():
-    result = []
+def cases() -> list[tuple[str, list[Any], dict[str, Any]]]:
+    """Build readiness cases with both normal and partial legacy records."""
+    result: list[tuple[str, list[Any], dict[str, Any]]] = []
     statuses = [
         "ready",
         "present",
@@ -173,7 +175,7 @@ def cases():
         "diagnostic": {"code": "changed", "nested": [1]},
     }
     ready = {"id": "y", "satisfied": True}
-    for args in [
+    requirement_cases: list[list[Any]] = [
         [[], [], [], [], []],
         [
             [bad, ready],
@@ -195,7 +197,8 @@ def cases():
         [[{"id": "x"}], [], [], [], []],
         [[], [], [], [{"id": "x", "required": True}], []],
         [[], [], [], [], [{"id": "auto"}]],
-    ]:
+    ]
+    for args in requirement_cases:
         result.append(("_stage_requirements", args, {}))
     for item in [
         bad,
@@ -208,20 +211,23 @@ def cases():
 
 
 def counted(service_type, counts):
-    class Counted(service_type):
+    """Instrument calls on the selected current or historical service class."""
+
+    class CountedCallbacks:
         def _evidence_file_diagnostic(self, item):
             counts["diagnostic"] += 1
             return item.get("_diagnostic") if isinstance(item, dict) else None
 
         def _string_list(self, value):
             counts["strings"] += 1
-            return super()._string_list(value)
+            return service_type._string_list(self, value)
 
         def _requirement_blocker(self, *args):
             counts["blocker"] += 1
-            return super()._requirement_blocker(*args)
+            return service_type._requirement_blocker(self, *args)
 
-    return Counted(Path("project"), Path("work"), SimpleNamespace())
+    counted_type = type("Counted", (CountedCallbacks, service_type), {})
+    return counted_type(Path("project"), Path("work"), SimpleNamespace())
 
 
 def run_case(service_type, method, args, kwargs):
@@ -344,9 +350,10 @@ class ReadinessTests(unittest.TestCase):
         )
 
     def test_diagnostic_priority_and_copy_reference_contract(self):
+        """Check evidence copies and diagnostic references independently."""
         diagnostic = {"code": "evidence_file_changed", "nested": [1]}
         p = policy(lambda item: diagnostic)
-        record = {
+        record: dict[str, Any] = {
             "kind": "artifact",
             "id": "x",
             "status": "failed",
@@ -413,7 +420,7 @@ class ReadinessTests(unittest.TestCase):
             diagnostic = {"code": "override"}
             trace = []
 
-            class Override(cls):
+            class OverriddenCallbacks:
                 def _requirement_blocker(self, *args):
                     trace.append(("blocker", args[0]))
                     return marker
@@ -426,7 +433,8 @@ class ReadinessTests(unittest.TestCase):
                     trace.append(("diagnostic", item["id"]))
                     return diagnostic
 
-            instance = Override(Path("project"), Path("work"), SimpleNamespace())
+            override_type = type("Override", (OverriddenCallbacks, cls), {})
+            instance = override_type(Path("project"), Path("work"), SimpleNamespace())
             requirements = instance._stage_requirements(
                 [{"id": "x", "satisfied": False}], [], [], [], []
             )
@@ -449,14 +457,15 @@ class ReadinessTests(unittest.TestCase):
         ]:
             error = ContextContractError("required_failure")
 
-            class Override(cls):
+            class FailingCallbacks:
                 def _evidence_file_diagnostic(self, item):
                     raise error
 
                 def _requirement_blocker(self, *args):
                     raise error
 
-            instance = Override(Path("project"), Path("work"), SimpleNamespace())
+            override_type = type("Override", (FailingCallbacks, cls), {})
+            instance = override_type(Path("project"), Path("work"), SimpleNamespace())
             for call in [
                 lambda: instance._requirement_state(
                     "artifact", "x", [{"kind": "artifact", "id": "x"}]
@@ -496,8 +505,9 @@ class ReadinessTests(unittest.TestCase):
                 p.blocker("missing", "artifact_id", {"id": "x"}),
                 {"code": "missing", "artifact_id": "x"},
             )
+        callback_field = "file_diagnostic"
         with self.assertRaises(FrozenInstanceError):
-            p.file_diagnostic = lambda item: None
+            setattr(p, callback_field, lambda item: None)
 
     def test_live_validation_consumer_rejects_changed_and_missing_files(self):
         import hashlib

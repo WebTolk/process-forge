@@ -375,8 +375,11 @@ def conflict_checks(base, contract, source):
     outside = base / "outside"
     outside.mkdir()
     if os.name == "nt":
+        from processforge_core.common.windows_system import windows_system_directory
+
+        cmd = windows_system_directory() / "cmd.exe"
         out = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(root / ".pf"), str(outside)],
+            [str(cmd), "/d", "/c", "mklink", "/J", str(root / ".pf"), str(outside)],
             capture_output=True,
         )
         assert out.returncode == 0, "junction fixture unavailable"

@@ -23,6 +23,8 @@ HEAVY_RESOURCE_KINDS = {
 
 
 class ResourceRecordService:
+    """Apply resource load and indexing policies to catalog records."""
+
     def load_policy(self, kind: str, requested: str | None = None) -> str:
         if requested:
             return requested

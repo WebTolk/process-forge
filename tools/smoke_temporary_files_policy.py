@@ -49,9 +49,14 @@ def publish(root, report):
 
 @contextmanager
 def directory_link(path, target):
+    """Create and remove a single directory link in the test fixture."""
     if os.name == "nt":
+        from processforge_core.common.windows_system import windows_system_directory
+
+        cmd = windows_system_directory() / "cmd.exe"
         result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(path), str(target)], capture_output=True
+            [str(cmd), "/d", "/c", "mklink", "/J", str(path), str(target)],
+            capture_output=True,
         )
         assert result.returncode == 0, "native junction fixture unavailable"
     else:
@@ -287,8 +292,10 @@ def runtime_fixture(roots, config):
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
     runtime._project_errors = {}
+    from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.runtime.schedule import RuntimeSchedule
 
+    runtime._inspector_observations = InspectorObservations()
     runtime._schedule = RuntimeSchedule()
     runtime._scheduler_errors = {}
     runtime.known_project_roots = lambda: roots

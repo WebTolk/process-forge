@@ -10,6 +10,8 @@ from .plans import AuthoringPlan
 
 
 class AuthoringInputService:
+    """Resolve authoring inputs and select the requested apply mode."""
+
     def __init__(self) -> None:
         self.inputs = ContextContractInputs()
 

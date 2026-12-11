@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class CompletionIntentReplayService:
+    """Replay the file and event effects retained in a completion intent."""
+
     assignment_path: Callable[[str], Path] = field(repr=False, compare=False)
     run_path: Callable[[str], Path] = field(repr=False, compare=False)
     flow_root: Callable[[], Path] = field(repr=False, compare=False)

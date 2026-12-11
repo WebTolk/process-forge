@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class RunCompletionPolicy:
+    """Determine whether evidence and gates allow a run to complete."""
+
     accumulated_evidence: Callable[[dict[str, Any]], list[dict[str, Any]]] = field(
         repr=False, compare=False
     )

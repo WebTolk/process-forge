@@ -15,12 +15,16 @@ if TYPE_CHECKING:
 
 
 class PreparedKnowledgeRootResolver(Protocol):
+    """Resolve the authorized root and reference for a knowledge resource."""
+
     def __call__(
         self, project: Path, workplace: Path | None, row: dict[str, Any]
     ) -> tuple[Path, dict[str, Any]]: ...
 
 
 class PreparedKnowledgeMaterialCapture(Protocol):
+    """Capture knowledge material within the resolved resource root."""
+
     def __call__(
         self,
         row: dict[str, Any],
@@ -34,6 +38,8 @@ class PreparedKnowledgeMaterialCapture(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedKnowledgeResourceReader:
+    """Select and read knowledge resources for a prepared attempt."""
+
     selection: Callable[[], PreparedResourceSelectionPolicy] = field(
         repr=False, compare=False
     )

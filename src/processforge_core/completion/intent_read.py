@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class CompletionIntentReadService:
+    """Read and validate the completion intent for a bound Work selection."""
+
     run_path: Callable[[str], Path] = field(repr=False, compare=False)
     intent_path: Callable[[str], Path] = field(repr=False, compare=False)
     valid_id: Callable[[str], bool] = field(repr=False, compare=False)

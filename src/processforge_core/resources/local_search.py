@@ -56,11 +56,15 @@ POLICY_MODES = {"fulltext", "metadata", "none"}
 
 @dataclass(frozen=True)
 class LocalSearchError(Exception):
+    """Report a local resource search failure by code."""
+
     code: str
 
 
 @dataclass(frozen=True)
 class IndexSource:
+    """Describe a source path and its local indexing filters."""
+
     path: str
     mode: str
     include: tuple[str, ...]
@@ -70,6 +74,8 @@ class IndexSource:
 
 @dataclass(frozen=True)
 class AuthorizedResource:
+    """Carry catalog metadata for a resource allowed in local search."""
+
     resource_id: str
     package_id: str
     kind: str

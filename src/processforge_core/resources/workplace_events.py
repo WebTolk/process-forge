@@ -14,6 +14,8 @@ from processforge_core.history.store import History
 
 
 class WorkplaceResourceEventJournal:
+    """Record resource events in the selected Workplace journal."""
+
     def __init__(
         self, documents: YamlDocumentReader, telemetry: TelemetryEventService
     ) -> None:

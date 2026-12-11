@@ -270,6 +270,8 @@ def _reference(root: Path, project: Path, value: Any, attempt: int) -> None:
 
 @dataclass(frozen=True)
 class Publication:
+    """Hold a retry publication's intent and before and after documents."""
+
     directory: Path
     intent: dict[str, Any]
     raw: bytes

@@ -8,6 +8,8 @@ from typing import Any, Callable, NoReturn
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedResourceSelectionPolicy:
+    """Select eligible prepared resources and reject revoked records."""
+
     matcher: Callable[[], Callable[[dict[str, Any], Any], bool]] = field(
         repr=False, compare=False
     )
