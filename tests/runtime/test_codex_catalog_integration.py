@@ -60,6 +60,7 @@ with (profile / "requests.log").open("a", encoding="utf-8") as calls:
 
 
 def model(name: str, efforts: list[str] | None) -> dict[str, object]:
+    """Construct a synthetic model with its advertised reasoning efforts."""
     result = {
         "id": name,
         "model": name,
@@ -75,6 +76,7 @@ def model(name: str, efforts: list[str] | None) -> dict[str, object]:
 
 @pytest.fixture
 def configured_agent(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    """Write and configure a disposable app server for catalogue integration."""
     server = tmp_path / "app_server.py"
     server.write_text(APP_SERVER, encoding="utf-8")
     if os.name == "nt":
@@ -100,6 +102,7 @@ def configured_agent(tmp_path: Path) -> tuple[dict[str, str], Path]:
 
 
 def catalog(profile: Path, pages: list[list[dict[str, object]]]) -> None:
+    """Write the fixture runtime driver catalogue."""
     document = {
         "pages": pages,
         "config": {
@@ -112,6 +115,7 @@ def catalog(profile: Path, pages: list[list[dict[str, object]]]) -> None:
 
 
 def describe(environment: dict[str, str], *arguments: str) -> str:
+    """Capture the real CLI driver's describe command."""
     result = subprocess.run(
         [sys.executable, "-B", str(ROOT / "bin/pf.py"), *arguments],
         cwd=ROOT,
@@ -127,6 +131,7 @@ def describe(environment: dict[str, str], *arguments: str) -> str:
 
 
 def test_live_describe_reads_pages_and_effective_configuration(configured_agent):
+    """Read paged models and effective configuration through the live command."""
     environment, profile = configured_agent
     catalog(
         profile,
@@ -167,6 +172,7 @@ def test_live_describe_reads_pages_and_effective_configuration(configured_agent)
 def test_static_subdirectory_uses_its_executable_and_project_configuration(
     configured_agent,
 ):
+    """Use the static subdirectory executable with project configuration."""
     environment, profile = configured_agent
     project = profile / "project"
     wrapper_cwd = project / "subdir"
@@ -199,6 +205,7 @@ def test_static_subdirectory_uses_its_executable_and_project_configuration(
 
 
 def test_describe_without_catalog_and_other_drivers_do_not_spawn(configured_agent):
+    """Keep catalogue probes inactive for other drivers and ordinary describes."""
     environment, profile = configured_agent
 
     ordinary = describe(
@@ -214,6 +221,7 @@ def test_describe_without_catalog_and_other_drivers_do_not_spawn(configured_agen
 
 
 def test_unavailable_agent_has_distinct_status(configured_agent):
+    """Report a distinct status when the configured agent is unavailable."""
     environment, profile = configured_agent
     environment["PF_CODEX_EXECUTABLE"] = str(profile / "missing-codex")
 
@@ -229,6 +237,7 @@ def test_unavailable_agent_has_distinct_status(configured_agent):
 def test_mcp_describe_passes_through_the_registered_native_action(
     configured_agent, monkeypatch
 ):
+    """Route MCP describe through the registered native action."""
     environment, profile = configured_agent
     catalog(profile, [[model("model-A", []), model("model-C", None)]])
     for key in ("PF_CODEX_EXECUTABLE", "CODEX_HOME"):
@@ -285,6 +294,7 @@ def test_retry_replays_exact_intent_after_catalog_pair_returns(
     monkeypatch,
     capsys,
 ):
+    """Replay the exact original launch intent when the model pair returns."""
     import processforge as core
 
     environment, profile = configured_agent
@@ -341,6 +351,7 @@ def test_new_ready_codex_attempt_needs_probe_before_start_registration(
     monkeypatch,
     capsys,
 ):
+    """Probe a new ready Codex attempt before registering its launch."""
     import processforge as core
 
     environment, profile = configured_agent

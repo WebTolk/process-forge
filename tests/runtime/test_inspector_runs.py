@@ -22,6 +22,7 @@ from processforge_core.work.inspector_runs import InspectorRunDiscovery
 
 @pytest.fixture
 def run_reads(monkeypatch: pytest.MonkeyPatch) -> Counter[Path]:
+    """Record each run document read made by Inspector."""
     original = Path.read_text
     reads: Counter[Path] = Counter()
 
@@ -80,6 +81,7 @@ def _settle_headers() -> None:
 def test_warm_discovery_body_reads_follow_freshness_policy(
     tmp_path: Path, run_reads: Counter[Path]
 ) -> None:
+    """Read warmed run bodies according to the terminal freshness policy."""
     statuses = ("completed", "cancelled", "failed")
     history = [
         _write_run(tmp_path, f"history-{index:03}", statuses[index % len(statuses)])
@@ -109,6 +111,7 @@ def test_warm_discovery_body_reads_follow_freshness_policy(
 def test_discovers_atomic_publication_and_status_changes(
     tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
+    """Discover atomic run publication and changes in lifecycle status."""
     changed = _write_run(tmp_path, "changed", "completed  ")
     cancelled = _write_run(tmp_path, "to-cancel", "open")
     published = _run_path(tmp_path, "new-run")
@@ -148,6 +151,7 @@ def test_discovers_atomic_publication_and_status_changes(
 def test_reconciles_invalid_missing_and_legacy_documents(
     tmp_path: Path, run_reads: Counter[Path]
 ) -> None:
+    """Reconcile malformed, absent and legacy run documents during discovery."""
     broken = _write_run(tmp_path, "broken", "completed")
     removed = _write_run(tmp_path, "removed", "failed")
     unknown = _write_run(tmp_path, "unknown", "unrecognized")
@@ -173,6 +177,7 @@ def test_terminal_observation_expires_even_when_metadata_matches(
     run_reads: Counter[Path],
     reusable_clock: None,
 ) -> None:
+    """Expire terminal observations even when the file metadata still matches."""
     path = _write_run(tmp_path, "history", "failed")
     sibling = _write_run(tmp_path, "sibling", "open")
     ttl = inspector_runs._MAX_OBSERVATION_AGE_SECONDS
@@ -202,6 +207,7 @@ def test_in_place_change_with_restored_mtime_is_seen(
     run_reads: Counter[Path],
     clock: str,
 ) -> None:
+    """Observe an in-place edit after the previous modification time is restored."""
     path = _write_run(tmp_path, "edited", "failed")
     sibling = _write_run(tmp_path, "sibling", "open")
     if clock == "posix-same-tick":
@@ -229,6 +235,7 @@ def test_in_place_change_with_restored_mtime_is_seen(
 def test_denied_content_read_is_seen_when_stat_is_accessible(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reusable_clock: None
 ) -> None:
+    """Propagate a refused run-content read when metadata is accessible."""
     path = _write_run(tmp_path, "history", "completed")
     discovery = InspectorRunDiscovery()
     assert discovery.active_run_ids(tmp_path) == []
@@ -250,6 +257,7 @@ def test_denied_content_read_is_seen_when_stat_is_accessible(
 def test_unresolvable_header_does_not_hide_an_active_sibling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep an active sibling visible when one run header cannot be resolved."""
     loop = _write_run(tmp_path, "loop", "completed")
     _write_run(tmp_path, "sibling", "open")
     original_stat = Path.stat
@@ -270,6 +278,7 @@ def test_race_with_replacement_does_not_record_a_terminal_observation(
     run_reads: Counter[Path],
     reusable_clock: None,
 ) -> None:
+    """Skip a terminal observation when its file is replaced during a read."""
     path = _write_run(tmp_path, "racing", "completed")
     read_text = Path.read_text
 
@@ -297,6 +306,7 @@ def test_denied_metadata_excludes_only_that_run_and_drops_its_observation(
     run_reads: Counter[Path],
     reusable_clock: None,
 ) -> None:
+    """Drop only the observation for a run whose metadata is denied."""
     path = _write_run(tmp_path, "history", "completed")
     sibling = _write_run(tmp_path, "sibling", "open")
     discovery = InspectorRunDiscovery()
@@ -324,6 +334,7 @@ def test_missing_file_identity_reverts_to_a_live_read(
     run_reads: Counter[Path],
     reusable_clock: None,
 ) -> None:
+    """Fall back to reading the current file when identity is unavailable."""
     path = _write_run(tmp_path, "history", "completed")
     discovery = InspectorRunDiscovery()
     assert discovery.active_run_ids(tmp_path) == []
@@ -345,6 +356,7 @@ def test_missing_file_identity_reverts_to_a_live_read(
 def test_project_isolation_canonical_root_and_restart(
     tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
+    """Keep observations scoped to canonical project roots and Inspector lifetime."""
     first, second = (tmp_path / name for name in ("first", "second"))
     history = _write_run(first, "same-id", "completed")
     live = _write_run(second, "same-id", "open")
@@ -369,6 +381,7 @@ def test_project_isolation_canonical_root_and_restart(
 def test_cache_is_bounded_without_thrashing_on_overflow(
     tmp_path: Path, run_reads: Counter[Path], reusable_clock: None
 ) -> None:
+    """Bound cached observations while retaining useful entries at capacity."""
     first, second = (tmp_path / name for name in ("first", "second"))
     history = [_write_run(first, f"run-{index}", "completed") for index in range(5)]
     other = _write_run(second, "other", "completed")

@@ -106,8 +106,15 @@ class RunTaskInputReader:
         """Return the observed status and the identifier of an active Run."""
         from ..process_execution import ACTIVE_RUN_STATUSES
 
-        data = self._yaml_documents.load_fields(
-            path, ("id", "status", "__yaml_error__")
+        try:
+            is_run_file = path.is_file()
+        except PermissionError:
+            return "", None
+        if not is_run_file:
+            return "", None
+        data = self._yaml_documents.load_text(
+            path.read_text(encoding="utf-8", errors="replace"),
+            ("id", "status", "__yaml_error__"),
         )
         if yaml_error(data):
             return "", None

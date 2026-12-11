@@ -23,6 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_native_inspector_repeats_and_recovers(tmp_path: Path) -> None:
+    """Repeat native inspection and recover from a transient failure."""
     fixture = make_fixture(tmp_path, active_runs=2)
     work, idle = fixture.works
     protected = capture_worker(fixture, work)

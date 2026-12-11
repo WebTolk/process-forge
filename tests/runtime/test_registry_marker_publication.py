@@ -45,6 +45,7 @@ def _assert_reacquired(gate: Path) -> None:
 
 
 def test_legacy_publication_retains_native_bytes_and_guard(tmp_path: Path) -> None:
+    """Preserve the legacy marker bytes and native guard during publication."""
     gate = tmp_path / "café"
     marker = tmp_path / ".café.lock"
     owner = registry.prepare_registry_owner()
@@ -64,6 +65,7 @@ def test_legacy_publication_retains_native_bytes_and_guard(tmp_path: Path) -> No
 def test_normal_exit_preserves_byte_distinct_marker(
     tmp_path: Path, change: str
 ) -> None:
+    """Retain a different marker written before normal owner exit."""
     gate = tmp_path / "registry"
     marker = tmp_path / ".registry.lock"
     owner = registry.prepare_registry_owner()
@@ -81,6 +83,7 @@ def test_normal_exit_preserves_byte_distinct_marker(
 def test_publication_expiry_unwinds_with_exact_marker_identity(
     tmp_path: Path, change: str | None
 ) -> None:
+    """Unwind expired publication using the exact marker identity."""
     gate = tmp_path / "registry"
     marker = tmp_path / ".registry.lock"
     original_fsync = os.fsync
@@ -126,6 +129,7 @@ def test_publication_expiry_unwinds_with_exact_marker_identity(
 
 
 def test_failed_publication_removes_incomplete_marker(tmp_path: Path) -> None:
+    """Remove an incomplete marker after publication fails."""
     gate = tmp_path / "registry"
     marker = tmp_path / ".registry.lock"
     original_fsync = os.fsync

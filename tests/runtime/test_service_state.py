@@ -31,6 +31,7 @@ from processforge_core.runtime_service_state import (
 
 
 def snapshot(root: Path, count: int = 1000) -> dict[str, Any]:
+    """Build a Runtime state with a configurable volume of diagnostic records."""
     identifiers = [f"run-{i:04d}-" + "длинный-id-" * 8 for i in range(count)]
     return {
         "schema_version": 2,
@@ -73,10 +74,12 @@ def snapshot(root: Path, count: int = 1000) -> dict[str, Any]:
 
 
 def control(path: Path) -> dict[str, Any]:
+    """Read the saved Runtime control document."""
     return json.loads(path.read_bytes())
 
 
 def active_slot(path: Path) -> Path:
+    """Resolve the active diagnostic slot named by the control document."""
     return path.with_name(
         f"service-details.{control(path)['_runtime_state_details']['slot']}.json"
     )
@@ -86,6 +89,7 @@ def active_slot(path: Path) -> Path:
 def test_large_actual_service_save_keeps_admission_and_full_status(
     tmp_path: Path, count: int
 ) -> None:
+    """Save a large state and preserve admission fields and diagnostic details."""
     state = snapshot(tmp_path, count)
     service.save_service_state(tmp_path, SimpleNamespace(), state)
     path = service.service_path(tmp_path)
@@ -109,6 +113,7 @@ def test_large_actual_service_save_keeps_admission_and_full_status(
 def test_lifecycle_fence_does_not_depend_on_diagnostic_volume(
     tmp_path: Path, status: str
 ) -> None:
+    """Read lifecycle ownership independently of diagnostic volume."""
     state = snapshot(tmp_path)
     state["status"] = status
     RuntimeServiceStateStore().write(service.service_path(tmp_path), state)
@@ -120,6 +125,7 @@ def test_lifecycle_fence_does_not_depend_on_diagnostic_volume(
 
 
 def test_repeated_publication_reuses_only_two_slots(tmp_path: Path) -> None:
+    """Alternate between two slots across repeated diagnostic publications."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     state = snapshot(tmp_path, 250)
@@ -141,6 +147,7 @@ def test_repeated_publication_reuses_only_two_slots(tmp_path: Path) -> None:
 def test_failed_publication_preserves_accepted_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str
 ) -> None:
+    """Keep the accepted state after a diagnostic publication fails."""
     path = service.service_path(tmp_path)
     writer = RuntimeServiceStateWriter()
     store = RuntimeServiceStateStore(writer)
@@ -166,6 +173,7 @@ def test_failed_publication_preserves_accepted_snapshot(
 
 
 def test_child_exit_before_control_commit_keeps_old_data(tmp_path: Path) -> None:
+    """Keep the old state when a child exits before committing control."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     before = snapshot(tmp_path, 250)
@@ -198,6 +206,7 @@ store.write(path,state)
 
 
 def test_oversized_control_refuses_before_any_write(tmp_path: Path) -> None:
+    """Refuse an oversized control document before writing any state."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     before = snapshot(tmp_path, 250)
@@ -210,6 +219,7 @@ def test_oversized_control_refuses_before_any_write(tmp_path: Path) -> None:
 
 
 def test_legacy_large_snapshot_roundtrip_and_owner_conversion(tmp_path: Path) -> None:
+    """Read a large legacy snapshot and convert its Runtime ownership record."""
     path = service.service_path(tmp_path)
     state = snapshot(tmp_path)
     RuntimeServiceStateWriter().write(path, state)
@@ -223,6 +233,7 @@ def test_legacy_large_snapshot_roundtrip_and_owner_conversion(tmp_path: Path) ->
 
 @pytest.mark.parametrize("kind", ["unknown_file", "directory"])
 def test_unknown_slot_is_preserved(tmp_path: Path, kind: str) -> None:
+    """Preserve a diagnostic slot with unrecognized ownership."""
     path = service.service_path(tmp_path)
     path.parent.mkdir(parents=True)
     other = path.with_name("service-details.0.json")
@@ -247,6 +258,7 @@ def test_unknown_slot_is_preserved(tmp_path: Path, kind: str) -> None:
 def test_bad_diagnostics_never_splice_into_control(
     tmp_path: Path, corruption: str
 ) -> None:
+    """Keep invalid diagnostic details out of the accepted control record."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     store.write(path, snapshot(tmp_path, 250))
@@ -293,6 +305,7 @@ def test_bad_diagnostics_never_splice_into_control(
 def test_invalid_reference_is_not_a_path_or_legacy_downgrade(
     tmp_path: Path, reference: Any
 ) -> None:
+    """Reject invalid references without path lookup or legacy fallback."""
     path = service.service_path(tmp_path)
     RuntimeServiceStateWriter().write(
         path, {"status": "ready", "_runtime_state_details": reference}
@@ -304,6 +317,7 @@ def test_invalid_reference_is_not_a_path_or_legacy_downgrade(
 def test_public_offline_status_keeps_all_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the full saved diagnostics in a public offline status response."""
     state = snapshot(tmp_path)
     state["status"] = "stopped"
     state["health"] = "stopped"
@@ -328,6 +342,7 @@ def test_public_offline_status_keeps_all_diagnostics(
 def test_public_status_ipc_failure_preserves_saved_details(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve saved details when the live status transport fails."""
     state = snapshot(tmp_path)
     path = service.service_path(tmp_path)
     RuntimeServiceStateStore().write(path, state)
@@ -370,6 +385,7 @@ def _status_files(root: Path) -> dict[str, bytes]:
 def test_cold_runtime_token_callers_preserve_one_credential(
     tmp_path: Path, mode: str
 ) -> None:
+    """Give concurrent first-time callers one shared Runtime credential."""
     code = """
 import json,os,sys
 from pathlib import Path
@@ -512,6 +528,7 @@ else:
 def test_existing_runtime_token_avoids_guard_and_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Read an existing Runtime token without taking a guard or writing files."""
     path = service.token_path(tmp_path)
     service.write_json_atomic(path, {"schema_version": 1, "token": "fixture-existing"})
     before = _status_files(tmp_path)
@@ -529,6 +546,8 @@ def test_existing_runtime_token_avoids_guard_and_writes(
 def test_runtime_token_publication_failure_releases_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Release the token publication guard when a write fails."""
+
     def refuse(*_args: Any, **_kwargs: Any) -> None:
         raise PermissionError("fixture token publication refusal")
 
@@ -563,6 +582,7 @@ def test_runtime_token_publication_failure_releases_guard(
 def test_runtime_token_guard_refusal_does_not_publish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the token unpublished when its guard cannot be acquired."""
     from contextlib import contextmanager
 
     @contextmanager
@@ -622,6 +642,7 @@ def test_public_status_preserves_matching_live_lifecycle(
     bad_details: bool,
     entry: str,
 ) -> None:
+    """Keep live lifecycle details when their Runtime owner matches."""
     state = snapshot(tmp_path, 250)
     state.update(status=stored_status, health=stored_status, endpoint="")
     path = service.service_path(tmp_path)
@@ -678,6 +699,7 @@ def test_public_status_keeps_offline_and_unqualified_owner_conservative(
     fixture: str,
     entry: str,
 ) -> None:
+    """Report offline and unqualified lifecycle ownership conservatively."""
     state: dict[str, Any] = {}
     if fixture not in {"empty", "unknown-lock"}:
         state = snapshot(tmp_path, 250)
@@ -733,6 +755,7 @@ def test_public_status_keeps_offline_and_unqualified_owner_conservative(
 def test_stale_cleanup_uses_same_store_and_preserves_details(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Clean stale Runtime state through the same store and keep its details."""
     from contextlib import nullcontext
 
     path = service.service_path(tmp_path)
@@ -766,6 +789,7 @@ def test_rejected_authorization_fences_diagnostics(
     header: str,
     denied: bool,
 ) -> None:
+    """Prevent diagnostic mutations after authorization fails."""
     import pf_native_control as native
 
     runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
@@ -859,6 +883,7 @@ def test_rejected_authorization_fences_diagnostics(
 def test_valid_authorization_keeps_fast_path_without_native_prelease(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the authorized fast path free of a separate native lease."""
     import pf_native_control as native
 
     runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
@@ -975,6 +1000,7 @@ def _runtime_after_shutdown_publication_failure(
 def test_failed_shutdown_publication_can_retry_through_http_entry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    """Retry failed shutdown publication through the real HTTP entry point."""
     runtime = _runtime_after_shutdown_publication_failure(tmp_path, monkeypatch, phase)
     accepted = _status_files(tmp_path)
     assert _runtime_post(runtime, "/event", {}) == (503, {"error": "runtime_stopping"})
@@ -1008,6 +1034,7 @@ def test_failed_shutdown_publication_can_retry_through_http_entry(
 def test_shutdown_retry_revalidates_owner_and_busy_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str, refusal: str
 ) -> None:
+    """Revalidate Runtime ownership and the busy guard at shutdown retry."""
     runtime = _runtime_after_shutdown_publication_failure(tmp_path, monkeypatch, phase)
     payload = {"require_idle": True, "expected_instance_id": runtime.instance_id}
     if refusal == "wrong-instance":
@@ -1046,6 +1073,7 @@ def test_malformed_shutdown_retry_fences_error_diagnostics(
     malformed: str,
     denied: bool,
 ) -> None:
+    """Fence diagnostic error writes after a malformed shutdown retry."""
     import pf_native_control as native
 
     runtime = _runtime_after_shutdown_publication_failure(tmp_path, monkeypatch, phase)
@@ -1123,6 +1151,7 @@ def test_malformed_shutdown_retry_fences_error_diagnostics(
 
 
 def test_actual_guarded_shutdown_publishes_compact_stopping(tmp_path: Path) -> None:
+    """Publish compact stopping state through the real guarded shutdown."""
     runtime = object.__new__(service.RuntimeProcess)
     runtime.workplace_root = tmp_path
     runtime.core = SimpleNamespace()
@@ -1155,6 +1184,7 @@ def test_actual_guarded_shutdown_publishes_compact_stopping(tmp_path: Path) -> N
 def test_rotated_slot_retries_same_owner_but_never_changes_owner(
     tmp_path: Path,
 ) -> None:
+    """Retry a rotated slot for the same owner and reject an owner change."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     first = snapshot(tmp_path, 250)
@@ -1172,6 +1202,7 @@ def test_rotated_slot_retries_same_owner_but_never_changes_owner(
 
 
 def test_concurrent_status_reads_do_not_mix_generations(tmp_path: Path) -> None:
+    """Keep concurrent public reads within one control generation."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     state = snapshot(tmp_path, 250)
@@ -1239,6 +1270,7 @@ def test_concurrent_status_reads_do_not_mix_generations(tmp_path: Path) -> None:
 def test_native_open_control_handle_preserves_snapshot_and_releases(
     tmp_path: Path,
 ) -> None:
+    """Keep the accepted Windows snapshot until its native handle is released."""
     path = service.service_path(tmp_path)
     store = RuntimeServiceStateStore()
     initial = {**snapshot(tmp_path, 10), "generation": 0}
@@ -1266,6 +1298,7 @@ def test_native_open_control_handle_preserves_snapshot_and_releases(
 
 
 def test_monitor_uses_compact_control_without_diagnostics(tmp_path: Path) -> None:
+    """Read compact control through Monitor without loading diagnostics."""
     import processforge as core
 
     now = datetime.now(timezone.utc)
@@ -1328,6 +1361,7 @@ def test_monitor_uses_compact_control_without_diagnostics(tmp_path: Path) -> Non
 
 
 def test_actual_redirected_slot_is_preserved(tmp_path: Path) -> None:
+    """Preserve a diagnostic slot redirected at the filesystem level."""
     path = service.service_path(tmp_path)
     path.parent.mkdir(parents=True)
     destination = path.with_name("service-details.0.json")
