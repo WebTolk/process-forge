@@ -1,3 +1,5 @@
+"""Match project hints to the rules declared by classifiers."""
+
 from __future__ import annotations
 
 import re

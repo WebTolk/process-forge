@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that ProcessForge development requires an explicit project type."""
+
 from __future__ import annotations
 
 import argparse

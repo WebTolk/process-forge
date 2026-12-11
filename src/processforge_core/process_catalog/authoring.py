@@ -1,3 +1,5 @@
+"""Build process definitions from validated authoring inputs."""
+
 from __future__ import annotations
 
 from typing import Any

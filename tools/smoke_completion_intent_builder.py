@@ -1,3 +1,5 @@
+"""Check that worker completion builds the expected durable intent."""
+
 from __future__ import annotations
 
 import argparse

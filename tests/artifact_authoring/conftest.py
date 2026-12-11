@@ -1,3 +1,5 @@
+"""Configure the shared fixtures for artifact authoring tests."""
+
 from __future__ import annotations
 
 import sys

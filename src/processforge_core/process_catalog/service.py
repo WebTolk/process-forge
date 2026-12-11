@@ -1,3 +1,5 @@
+"""Read and resolve admitted process definitions from local catalogs."""
+
 from __future__ import annotations
 
 import logging

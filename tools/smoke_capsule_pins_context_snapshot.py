@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that an assignment capsule pins the selected context snapshot."""
+
 from __future__ import annotations
 
 import tempfile

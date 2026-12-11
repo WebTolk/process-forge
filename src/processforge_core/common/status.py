@@ -1,3 +1,5 @@
+"""Aggregate component check results into one status."""
+
 from __future__ import annotations
 
 

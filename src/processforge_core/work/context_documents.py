@@ -1,3 +1,5 @@
+"""Read the declarations required to build and check a Work context."""
+
 from __future__ import annotations
 
 import fnmatch

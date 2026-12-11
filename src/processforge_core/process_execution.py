@@ -1,3 +1,5 @@
+"""Resolve process selection, stage obligations and execution fingerprints."""
+
 from __future__ import annotations
 
 import contextlib

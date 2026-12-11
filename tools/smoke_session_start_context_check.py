@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check project context freshness at the entry to a session."""
+
 from __future__ import annotations
 
 import tempfile

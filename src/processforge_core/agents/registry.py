@@ -1,3 +1,5 @@
+"""Store Workplace agent registrations and append agent ledger events."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

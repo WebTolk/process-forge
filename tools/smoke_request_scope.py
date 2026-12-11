@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check the scope assigned to public requests and their artifacts."""
+
 from __future__ import annotations
 
 import argparse

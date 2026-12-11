@@ -1,3 +1,5 @@
+"""Check the validation rules for a persisted completion intent."""
+
 from __future__ import annotations
 
 import argparse

@@ -1,3 +1,5 @@
+"""Describe catalog context and references to process definitions."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -1,3 +1,5 @@
+"""Read persisted chat transcripts and their session metadata."""
+
 from __future__ import annotations
 
 import json

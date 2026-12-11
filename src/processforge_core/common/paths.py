@@ -1,3 +1,5 @@
+"""Render relative paths and check path containment and patterns."""
+
 from __future__ import annotations
 
 import fnmatch

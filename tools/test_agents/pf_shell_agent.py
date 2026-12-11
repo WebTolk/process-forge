@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Provide a deterministic test agent for the PF shell driver."""
+
 from __future__ import annotations
 
 import argparse

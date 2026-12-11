@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that project process references follow the current layout."""
+
 from __future__ import annotations
 
 import re

@@ -1,3 +1,5 @@
+"""Provide Work fixtures for process execution and transition smoke checks."""
+
 from __future__ import annotations
 
 import tempfile

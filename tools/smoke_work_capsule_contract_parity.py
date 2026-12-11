@@ -1,3 +1,5 @@
+"""Compare the Work capsule contract exposed by its supported interfaces."""
+
 from __future__ import annotations
 
 import argparse

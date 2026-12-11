@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check timeout scaling for commands that validate a release archive."""
+
 from __future__ import annotations
 
 import argparse

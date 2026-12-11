@@ -1,3 +1,5 @@
+"""Check Work boundary guidance without changing execution permissions."""
+
 from __future__ import annotations
 
 import argparse

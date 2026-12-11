@@ -1,3 +1,5 @@
+"""Represent authoring writes and post-commit effects and render their plan."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

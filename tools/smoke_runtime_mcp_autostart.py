@@ -1,3 +1,5 @@
+"""Check native registration for starting the Runtime MCP service."""
+
 from __future__ import annotations
 
 import json

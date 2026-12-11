@@ -1,3 +1,5 @@
+"""Build and serialize the example documents used in process authoring."""
+
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,3 +1,5 @@
+"""Compare scoped search results with native SQLite full-text ranking."""
+
 from __future__ import annotations
 
 import sqlite3

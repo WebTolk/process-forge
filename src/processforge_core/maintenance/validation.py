@@ -1,3 +1,5 @@
+"""Validate update documents against their schema and source contracts."""
+
 from __future__ import annotations
 
 import re

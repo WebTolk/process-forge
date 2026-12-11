@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that applying an update marks affected project snapshots stale."""
+
 from __future__ import annotations
 
 import tempfile

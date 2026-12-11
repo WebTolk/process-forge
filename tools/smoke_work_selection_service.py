@@ -1,3 +1,5 @@
+"""Check exact Work selection and how ambiguity is reported."""
+
 from __future__ import annotations
 
 import argparse

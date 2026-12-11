@@ -1,3 +1,5 @@
+"""Validate update providers, artifact locations and source registries."""
+
 from __future__ import annotations
 
 import re
@@ -6,6 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from processforge_core.common.checks import Check, check
+from processforge_core.common.values import as_dict, as_list
 
 UPDATE_SUBJECT_TYPES = {
     "*",
@@ -40,7 +43,8 @@ class UpdateSourceContractPolicy:
     def requires_https(
         self, source: dict[str, Any], defaults: dict[str, Any] | None = None
     ) -> bool:
-        trust = source.get("trust") if isinstance(source.get("trust"), dict) else {}
+        """Resolve the transport requirement from source trust and registry defaults."""
+        trust = as_dict(source.get("trust"))
         if "require_https" in trust:
             return bool(trust.get("require_https"))
         if defaults and "require_https" in defaults:
@@ -48,6 +52,7 @@ class UpdateSourceContractPolicy:
         return True
 
     def remote_url_shape(self, url: str, *, require_https: bool) -> tuple[bool, str]:
+        """Check the scheme and host of a published remote provider location."""
         if CONTROL_CHAR_RE.search(url) or any(char.isspace() for char in url):
             return False, "must not contain whitespace or control characters"
         parsed = urlparse(url)
@@ -63,6 +68,7 @@ class UpdateSourceContractPolicy:
     def artifact_url_shape(
         self, url: str, artifact: dict[str, Any]
     ) -> tuple[bool, str]:
+        """Validate a local or remote artifact URL under its trust policy."""
         if CONTROL_CHAR_RE.search(url) or any(char.isspace() for char in url):
             return False, "must not contain whitespace or control characters"
         parsed = urlparse(url)
@@ -84,6 +90,7 @@ class UpdateSourceContractPolicy:
     def append_env_checks(
         self, checks: list[Check], source: dict[str, Any], label: str
     ) -> None:
+        """Report headers and query parameters that lack a supported secret reference."""
         for field in ("headers_env", "query_env", "custom_headers_env"):
             values = source.get(field)
             if values is None:
@@ -111,6 +118,7 @@ class UpdateSourceContractPolicy:
         require_subjects: bool = False,
         require_priority: bool = False,
     ) -> None:
+        """Record violations of one source's provider and subject contract."""
         if not isinstance(source, dict):
             checks.append(check("FAIL", f"{label} must be an object"))
             return
@@ -258,6 +266,7 @@ class UpdateSourceContractPolicy:
         self.append_env_checks(checks, source, label)
 
     def validate_registry(self, data: dict[str, Any], path: Path) -> list[Check]:
+        """Validate the registry structure and reject duplicate source IDs."""
         checks: list[Check] = []
         if not data:
             return [check("FAIL", f"{path} missing or invalid")]
@@ -269,9 +278,7 @@ class UpdateSourceContractPolicy:
             checks.append(
                 check("FAIL", "update source registry product must be processforge")
             )
-        defaults = (
-            data.get("defaults") if isinstance(data.get("defaults"), dict) else {}
-        )
+        defaults = as_dict(data.get("defaults"))
         sources = data.get("sources")
         if not isinstance(sources, list):
             checks.append(
@@ -302,7 +309,8 @@ class UpdateSourceContractPolicy:
         return checks
 
     def sorted_sources(self, data: dict[str, Any]) -> list[dict[str, Any]]:
-        sources = data.get("sources") if isinstance(data.get("sources"), list) else []
+        """Return enabled sources first, ordered by priority and declaration order."""
+        sources = as_list(data.get("sources"))
         indexed = [
             (index, source)
             for index, source in enumerate(sources)

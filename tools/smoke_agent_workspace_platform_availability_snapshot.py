@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check platform availability in the snapshot supplied to an agent."""
+
 from __future__ import annotations
 
 import tempfile

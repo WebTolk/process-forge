@@ -318,6 +318,7 @@ def test_private_cancel_before_reservation_has_no_physical_history(
 def test_native_wrapper_authenticated_tree_receipts(
     isolated_path: Path, descendant: bool
 ) -> None:
+    """Keep authenticated tree receipts available while a descendant stays alive."""
     import hashlib
     import sys
     import time
@@ -372,8 +373,30 @@ def test_native_wrapper_authenticated_tree_receipts(
         )
     )
     script = "import time; time.sleep(0.2)"
+    descendant_ready = attempt / "descendant-ready"
+    descendant_release = attempt / "descendant-release"
     if descendant:
-        script = "import subprocess,sys; subprocess.Popen([sys.executable, '-B', '-c', 'import time; time.sleep(5)'])"
+        descendant_script = (
+            "import sys\n"
+            "import time\n"
+            "from pathlib import Path\n"
+            "ready, release = map(Path, sys.argv[1:])\n"
+            "ready.touch()\n"
+            "deadline = time.monotonic() + 30\n"
+            "while not release.exists() and time.monotonic() < deadline:\n"
+            "    time.sleep(0.05)\n"
+        )
+        descendant_args = [
+            "-B",
+            "-c",
+            descendant_script,
+            str(descendant_ready),
+            str(descendant_release),
+        ]
+        script = (
+            "import subprocess, sys\n"
+            f"subprocess.Popen([sys.executable, *{descendant_args!r}])"
+        )
     wrapper = Path(prepared_executor.__file__)
     argv = [
         sys.executable,
@@ -406,19 +429,39 @@ def test_native_wrapper_authenticated_tree_receipts(
         )
         try:
             if descendant:
-                time.sleep(2.5)
+                linux = sys.platform.startswith("linux")
+                process_receipt = attempt / "process.json"
+                deadline = time.monotonic() + 12
+                while (
+                    child.poll() is None
+                    and time.monotonic() < deadline
+                    and (
+                        not descendant_ready.is_file()
+                        or (linux and not process_receipt.is_file())
+                    )
+                ):
+                    time.sleep(0.02)
+                assert descendant_ready.is_file(), (
+                    attempt / "wrapper.stderr"
+                ).read_text()
                 assert child.poll() is None
-                if sys.platform.startswith("linux"):
+                if linux:
                     from processforge_core.executions.model import ProcessIdentity
 
+                    assert process_receipt.is_file(), (
+                        attempt / "wrapper.stderr"
+                    ).read_text()
                     identity = ProcessIdentity(
-                        **json.loads((attempt / "process.json").read_text())["process"]
+                        **json.loads(process_receipt.read_text())["process"]
                     )
                     assert prepared_executor.owned_tree_absent(identity) is False
                 else:
                     assert not (attempt / "exit.json").exists()
+                descendant_release.touch()
             assert child.wait(timeout=12) == 0, (attempt / "wrapper.stderr").read_text()
         finally:
+            if descendant:
+                descendant_release.touch()
             if child.poll() is None:
                 child.kill()
                 child.wait()

@@ -1,3 +1,5 @@
+"""Validate updater documents against the corresponding public schemas."""
+
 from __future__ import annotations
 
 import json

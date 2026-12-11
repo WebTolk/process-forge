@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check discovery of a project-local knowledge package index."""
+
 from __future__ import annotations
 
 import tempfile

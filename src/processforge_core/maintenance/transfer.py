@@ -1,3 +1,5 @@
+"""Fetch update manifests and stage artifacts through supported transports."""
+
 from __future__ import annotations
 
 import shutil

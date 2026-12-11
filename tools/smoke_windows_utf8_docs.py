@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check UTF-8 document handling through the Windows entry points."""
+
 from __future__ import annotations
 
 from pathlib import Path

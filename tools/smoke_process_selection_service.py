@@ -1,3 +1,5 @@
+"""Check the process selections returned from the effective catalog."""
+
 from __future__ import annotations
 
 import argparse

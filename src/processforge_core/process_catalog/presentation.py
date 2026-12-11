@@ -1,3 +1,5 @@
+"""Render process authoring data for human inspection."""
+
 from __future__ import annotations
 
 from typing import Any

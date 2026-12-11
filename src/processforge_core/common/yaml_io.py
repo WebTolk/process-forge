@@ -1,3 +1,5 @@
+"""Load and write YAML documents and report structured read failures."""
+
 from __future__ import annotations
 
 import re

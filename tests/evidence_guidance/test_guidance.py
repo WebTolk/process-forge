@@ -1,3 +1,5 @@
+"""Check evidence requirements, aliases and selection of matching records."""
+
 from __future__ import annotations
 
 import copy

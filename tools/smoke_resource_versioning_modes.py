@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check how resource version policies affect context resolution."""
+
 from __future__ import annotations
 
 import tempfile

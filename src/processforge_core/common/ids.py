@@ -1,3 +1,5 @@
+"""Normalize record IDs and derive stable public identity digests."""
+
 from __future__ import annotations
 
 import hashlib

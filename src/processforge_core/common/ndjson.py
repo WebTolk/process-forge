@@ -1,3 +1,5 @@
+"""Read newline-delimited JSON rows and retain their line-level parse errors."""
+
 from __future__ import annotations
 
 import json

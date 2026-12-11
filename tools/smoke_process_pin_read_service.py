@@ -1,3 +1,5 @@
+"""Check how an active Work reads its pinned process definition."""
+
 from __future__ import annotations
 
 import argparse

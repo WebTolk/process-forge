@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that project discovery excludes registered knowledge roots."""
+
 from __future__ import annotations
 
 import sys

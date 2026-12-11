@@ -1,3 +1,5 @@
+"""Resolve the project-local locations of Work documents and attempts."""
+
 from __future__ import annotations
 
 import re

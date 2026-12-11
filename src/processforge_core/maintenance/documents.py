@@ -1,3 +1,5 @@
+"""Resolve and read the documents used by update discovery and delivery."""
+
 from __future__ import annotations
 
 import json

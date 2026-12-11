@@ -1,3 +1,5 @@
+"""Resolve project coordination mode and bind its Work executor."""
+
 from __future__ import annotations
 
 import json

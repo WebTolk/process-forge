@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check lock ownership during project context snapshot operations."""
+
 from __future__ import annotations
 
 import tempfile

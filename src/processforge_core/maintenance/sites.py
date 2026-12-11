@@ -1,3 +1,5 @@
+"""Resolve update site identities, locations and effective policies."""
+
 from __future__ import annotations
 
 import hashlib

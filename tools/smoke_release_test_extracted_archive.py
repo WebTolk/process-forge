@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check the release test route through an extracted archive."""
+
 from __future__ import annotations
 
 import sys

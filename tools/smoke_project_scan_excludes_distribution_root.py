@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that project discovery excludes the distribution root."""
+
 from __future__ import annotations
 
 import sys

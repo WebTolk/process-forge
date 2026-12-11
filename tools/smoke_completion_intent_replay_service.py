@@ -1,3 +1,5 @@
+"""Check replay of a durable completion intent after interruption."""
+
 from __future__ import annotations
 
 import argparse

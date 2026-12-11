@@ -8,6 +8,7 @@ import os
 import stat
 import sys
 import tempfile
+from collections.abc import Hashable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypeVar, cast
@@ -27,8 +28,11 @@ _Config = TypeVar("_Config", bound=PFConfig | ProjectPFConfig)
 
 
 class _Loader(yaml.SafeLoader):
-    def construct_mapping(self, node, deep=False):
-        result = {}
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Hashable, Any]:
+        """Accept only distinct string keys in configuration mappings."""
+        result: dict[Hashable, Any] = {}
         for key_node, value_node in node.value:
             key = self.construct_object(key_node, deep=deep)
             if not isinstance(key, str) or key in result:
@@ -119,7 +123,11 @@ class YamlConfigStore:
                 for token in yaml.scan(text)
             ):
                 raise InvalidConfiguration("configuration_alias_forbidden")
-            value = yaml.load(text, Loader=_Loader)
+            loader = _Loader(text)
+            try:
+                value = loader.get_single_data()
+            finally:
+                loader.dispose()
             config = cast(_Config, model.from_dict(value))
             return config, _presence(value)
         except (UnicodeError, yaml.YAMLError, RecursionError) as exc:

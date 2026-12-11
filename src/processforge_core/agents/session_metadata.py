@@ -1,3 +1,5 @@
+"""Write the project and worker metadata attached to an agent session."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

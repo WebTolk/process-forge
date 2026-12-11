@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that timed-out release tests retain command trace evidence."""
+
 from __future__ import annotations
 
 import sys

@@ -1,3 +1,5 @@
+"""Validate the declared outputs for Work assignments."""
+
 from __future__ import annotations
 
 import hashlib

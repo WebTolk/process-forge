@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that pinned inputs and terminal evidence protect Work history."""
+
 from __future__ import annotations
 
 import copy

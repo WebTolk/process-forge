@@ -1,3 +1,5 @@
+"""Resolve the coordination requirements declared by a process."""
+
 from __future__ import annotations
 
 from typing import Any

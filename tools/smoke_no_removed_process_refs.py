@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check public files for references to removed process definitions."""
+
 from __future__ import annotations
 
 from pathlib import Path

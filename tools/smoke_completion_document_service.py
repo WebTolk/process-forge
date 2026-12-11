@@ -1,3 +1,5 @@
+"""Check how completion documents are read from retained worker state."""
+
 from __future__ import annotations
 
 import argparse

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check consistent YAML file discovery across the supported catalogs."""
+
 from __future__ import annotations
 
 import argparse

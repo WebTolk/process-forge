@@ -1,3 +1,5 @@
+"""Check how the completion reader selects a persisted intent."""
+
 from __future__ import annotations
 
 import argparse

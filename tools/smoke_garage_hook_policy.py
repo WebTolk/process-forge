@@ -12,6 +12,8 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from types import ModuleType
+from typing import ClassVar
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -23,7 +25,9 @@ from smoke_workplace_configuration import cli
 
 from processforge_core.agents.hook_admission import collect_hooks
 from processforge_core.agents.presence import AgentPresenceReader
+from processforge_core.bootstrap import RuntimeBootstrap
 from processforge_core.configuration import (
+    ConfigService,
     InvalidConfiguration,
     PFConfig,
     ProjectPFConfig,
@@ -35,8 +39,20 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PolicyTests(unittest.TestCase):
+    """Verify hook admission and persistence under the effective project policy."""
+
+    temporary: ClassVar[tempfile.TemporaryDirectory[str]]
+    workplace: ClassVar[Path]
+    project: ClassVar[Path]
+    runtime: ClassVar[RuntimeBootstrap]
+    core: ClassVar[ModuleType]
+    host: ClassVar[ModuleType]
+    device: ClassVar[ConfigService]
+    overrides: ClassVar[ConfigService]
+
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls) -> None:
+        """Create an isolated Workplace and select its configuration services."""
         cls.temporary = tempfile.TemporaryDirectory(prefix="pf-garage-policy-")
         cls.workplace, cls.project = setup_basic_project(
             Path(cls.temporary.name), "project", garage_hooks=False
@@ -51,10 +67,12 @@ class PolicyTests(unittest.TestCase):
         )
 
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
+        """Remove the policy-test Workplace and project."""
         cls.temporary.cleanup()
 
-    def setUp(self):
+    def setUp(self) -> None:
+        """Reset the effective hook policy before each isolated session."""
         self.device.reset("runtime.garage_hooks")
         if self.overrides.read().exists:
             self.overrides.delete()
@@ -103,7 +121,8 @@ class PolicyTests(unittest.TestCase):
                 self.assertEqual(
                     effective.runtime.metrics, global_config.runtime.metrics
                 )
-        for invalid in (0, 1, "true", [], {}, None):
+        invalid_values: tuple[object, ...] = (0, 1, "true", [], {}, None)
+        for invalid in invalid_values:
             with self.assertRaises(InvalidConfiguration):
                 PFConfig().with_changes({"runtime.garage_hooks": invalid})
             if invalid is not None:
@@ -372,6 +391,7 @@ class PolicyTests(unittest.TestCase):
         worker = DEFAULT_ADAPTER_REGISTRY.resolve(
             {"provider": "processforge", "adapter": "pf-codex-exec-worker"}
         )
+        assert worker is not None, "the native worker adapter must be registered"
         self.assertFalse(worker.can_register_session(self.envelope()))
 
     def test_runtime_rechecks_live_policy_and_does_not_claim_a_bound_start(self):

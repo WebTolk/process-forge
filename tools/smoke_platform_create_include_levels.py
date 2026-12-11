@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check the supported include levels when creating platform contracts."""
+
 from __future__ import annotations
 
 import subprocess

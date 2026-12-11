@@ -1,3 +1,5 @@
+"""Exercise evidence guidance and transition failures through CLI and MCP."""
+
 from __future__ import annotations
 
 import copy

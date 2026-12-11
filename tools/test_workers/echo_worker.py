@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Provide a test worker that records its inputs and exits predictably."""
+
 from __future__ import annotations
 
 import argparse

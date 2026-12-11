@@ -1,3 +1,5 @@
+"""Check that rejected transitions preserve the current Work state."""
+
 from __future__ import annotations
 
 import argparse

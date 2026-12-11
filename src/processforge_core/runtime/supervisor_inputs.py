@@ -1,3 +1,5 @@
+"""Read the runtime state and policy inputs needed by the supervisor."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field

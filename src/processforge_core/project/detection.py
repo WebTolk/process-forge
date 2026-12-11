@@ -1,3 +1,5 @@
+"""Detect project traits and evaluate the applicable classifiers."""
+
 from __future__ import annotations
 
 import re

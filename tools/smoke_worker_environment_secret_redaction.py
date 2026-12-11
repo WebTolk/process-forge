@@ -1,3 +1,5 @@
+"""Check that worker environment reports redact secret values."""
+
 from __future__ import annotations
 
 import json

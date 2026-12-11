@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check the configured actions for current and stale project context."""
+
 from __future__ import annotations
 
 import tempfile

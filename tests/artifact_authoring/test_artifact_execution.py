@@ -1,3 +1,5 @@
+"""Verify that artifact review findings survive a governed Work transition."""
+
 from __future__ import annotations
 
 import json

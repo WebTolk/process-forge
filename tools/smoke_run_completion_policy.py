@@ -1,3 +1,5 @@
+"""Check when stage evidence permits the current process run to complete."""
+
 from __future__ import annotations
 
 import argparse
