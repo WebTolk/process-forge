@@ -4,11 +4,12 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from pf_runtime import mcp_server
 
@@ -16,10 +17,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
-    requests = []
-    expected = []
+    """Check JSON-RPC validation and notification silence on the native wire."""
+    requests: list[str] = []
+    expected: list[tuple[object, int | None]] = []
 
-    def case(value, code=None):
+    def case(value: object, code: int | None = None) -> None:
         requests.append(json.dumps(value))
         expected.append(
             (
@@ -33,7 +35,7 @@ def main() -> int:
 
     requests.append("{bad-json")
     expected.append((None, -32700))
-    for value in (
+    invalid_requests: tuple[object, ...] = (
         [],
         None,
         1,
@@ -41,9 +43,11 @@ def main() -> int:
         {"jsonrpc": "2.0", "id": 3, "method": 4},
         {"jsonrpc": "2.0", "id": True, "method": "initialize"},
         {"jsonrpc": "2.0", "id": {}, "method": "initialize"},
-    ):
+    )
+    for value in invalid_requests:
         case(value, -32600)
-    for params in ([], None, "bad", 2):
+    invalid_params: tuple[object, ...] = ([], None, "bad", 2)
+    for params in invalid_params:
         case(
             {
                 "jsonrpc": "2.0",
@@ -53,7 +57,7 @@ def main() -> int:
             },
             -32602,
         )
-    for arguments in (
+    invalid_arguments: tuple[object, ...] = (
         [],
         None,
         "bad",
@@ -61,7 +65,8 @@ def main() -> int:
         {"limit": 101},
         {"roles": ["invalid"]},
         {"unknown": 1},
-    ):
+    )
+    for arguments in invalid_arguments:
         case(
             {
                 "jsonrpc": "2.0",
@@ -80,7 +85,8 @@ def main() -> int:
         },
         -32602,
     )
-    for evidence in ([3], [True], [None], [[]]):
+    invalid_evidence: tuple[list[object], ...] = ([3], [True], [None], [[]])
+    for evidence in invalid_evidence:
         case(
             {
                 "jsonrpc": "2.0",
@@ -104,15 +110,18 @@ def main() -> int:
         },
         -32602,
     )
-    for method, params in (
+    notifications: tuple[tuple[str, dict[str, Any]], ...] = (
         ("initialize", {}),
         ("tools/list", {}),
         ("no-such-method", {}),
         ("tools/call", {"name": "pf.session_chat", "arguments": {}}),
         ("tools/call", {"name": "pf.work.start", "arguments": []}),
-    ):
+    )
+    for method, notification_params in notifications:
         requests.append(
-            json.dumps({"jsonrpc": "2.0", "method": method, "params": params})
+            json.dumps(
+                {"jsonrpc": "2.0", "method": method, "params": notification_params}
+            )
         )
     case({"jsonrpc": "2.0", "id": "sentinel", "method": "tools/list"})
     with tempfile.TemporaryDirectory(prefix="pf-mcp-validation-") as raw:
@@ -120,7 +129,8 @@ def main() -> int:
         (workplace / "workplace.yaml").write_text(
             "schema_version: 1\nid: fixture-workplace\n", encoding="utf-8"
         )
-        result = subprocess.run(
+        # Feed synthetic frames to the checked source MCP server over stdin.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools/pf_runtime/mcp_server.py"),
@@ -146,12 +156,17 @@ def main() -> int:
                 assert response.get("error", {}).get("code") == code, response
         # Supplement the real wire proof with a dispatch counter: invalid
         # mutation arguments must not reach business logic, notifications do.
-        calls = []
+        calls: list[tuple[object, ...]] = []
+
+        def record_dispatch(*args: object, **_kwargs: object) -> dict[str, Any]:
+            calls.append(args)
+            return {}
+
         original = mcp_server.tool_result
         try:
-            mcp_server.tool_result = lambda *args: calls.append(args) or {}
+            mcp_server.tool_result = record_dispatch
             runtime = SimpleNamespace(core=SimpleNamespace())
-            notification = {
+            notification: dict[str, Any] = {
                 "jsonrpc": "2.0",
                 "method": "tools/call",
                 "params": {

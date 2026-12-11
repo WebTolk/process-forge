@@ -10,6 +10,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import yaml
@@ -47,11 +48,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(condition: bool, message: str) -> None:
+    """Raise an assertion with the fixture diagnostic if a check fails."""
     if not condition:
         raise AssertionError(message)
 
 
 def check_reason(result: dict, expected: str, label: str) -> None:
+    """Check that an invalid contract returns the expected public reason."""
     check(
         result.get("status") in {"blocked", "legacy"}
         and result.get("reason") == expected,
@@ -60,6 +63,7 @@ def check_reason(result: dict, expected: str, label: str) -> None:
 
 
 def write_yaml(path: Path, value: dict) -> None:
+    """Write the fixture mapping as YAML under its project."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(value, allow_unicode=True, sort_keys=False), encoding="utf-8"
@@ -67,9 +71,12 @@ def write_yaml(path: Path, value: dict) -> None:
 
 
 def register_run_member(project: Path, run_doc: dict, task: dict) -> dict:
+    """Persist the selected assignment as a member of its Run."""
     run_path = project / ".pf" / "runs" / str(run_doc["id"]) / "run.yaml"
     persisted = core.load_yaml_document(run_path)
-    tasks = persisted.get("tasks") if isinstance(persisted.get("tasks"), list) else []
+    tasks = persisted.get("tasks")
+    if not isinstance(tasks, list):
+        tasks = []
     if not any(
         isinstance(item, dict) and item.get("id") == task["id"] for item in tasks
     ):
@@ -92,6 +99,7 @@ def contract_fields(
     *,
     pin: dict | None = None,
 ) -> dict:
+    """Build contract fields from the registered fixture Run and assignment."""
     run_record = register_run_member(project, run_doc, task)
     snapshot_path, _ = core.project_context_snapshot_paths(project)
     snapshot = core.load_yaml_document(snapshot_path)
@@ -108,6 +116,7 @@ def contract_fields(
 
 
 def capsule_for(fields: dict, task: dict, pin: dict) -> dict:
+    """Construct a capsule matching the supplied execution contract fields."""
     contract = fields["execution_contract"]
     return {
         "capsule": {"id": contract["identity"]["context_id"]},
@@ -130,34 +139,38 @@ def validate(
     *,
     require_ready: bool = False,
 ) -> dict:
+    """Validate the fixture capsule using the real Core contract validator."""
     return validate_execution_contract(
         project, task_path, task, capsule, core, require_ready=require_ready
     )
 
 
 def check_run_membership() -> None:
+    """Check strict Run membership for governed and compatibility containers."""
     task = {"id": "worker", "run_id": "container", "process": "worker-process"}
+    member = {"id": "worker", "assignment": ".pf/assignments/worker.yaml"}
     for process in ("task-batch-execution", "multi-agent-task-orchestration"):
         run = {
             "id": "container",
             "process": process,
-            "tasks": [{"id": "worker", "assignment": ".pf/assignments/worker.yaml"}],
+            "tasks": [member],
         }
         check(
             _run_matches(run, task),
             f"native compatibility container rejected its worker: {process}",
         )
-        for invalid in (
+        invalid_runs: tuple[dict[str, Any], ...] = (
             {**run, "process_execution": {}},
             {**run, "process": "unrelated-process"},
             {**run, "id": "other-run"},
             {**run, "tasks": []},
-            {**run, "tasks": run["tasks"] * 2},
+            {**run, "tasks": [member, member]},
             {
                 **run,
                 "tasks": [{"id": "worker", "assignment": ".pf/assignments/other.yaml"}],
             },
-        ):
+        )
+        for invalid in invalid_runs:
             check(
                 not _run_matches(invalid, task),
                 f"invalid Run membership accepted: {invalid}",
@@ -176,15 +189,19 @@ def check_run_membership() -> None:
 
 
 def main() -> None:
+    """Compare Work capsule behavior across the supported source interfaces."""
     check_run_membership()
     checks: list[str] = [
         "compatibility containers preserve strict governed and unique Run membership"
     ]
     skipped: list[str] = []
     original_process = copy.deepcopy(support.PROCESS)
+    stages = support.PROCESS["stages"]
+    if not isinstance(stages, list):
+        raise AssertionError("Expected process fixture stages")
     support.PROCESS["parameters"] = {"process_source": "original"}
-    support.PROCESS["stages"][0]["parameters"] = {"stage_source": "prepare-original"}
-    support.PROCESS["stages"][1]["parameters"] = {"stage_source": "build-original"}
+    stages[0]["parameters"] = {"stage_source": "prepare-original"}
+    stages[1]["parameters"] = {"stage_source": "build-original"}
 
     try:
         with tempfile.TemporaryDirectory(prefix="pf-work-contract-parity-") as scratch:
@@ -900,7 +917,7 @@ def main() -> None:
                     clone_governed, governed_task_path, count_intent, core
                 )
                 check(
-                    count_blockers
+                    bool(count_blockers)
                     and count_blockers[0]["code"] == "required_source_budget_exceeded",
                     "source-count budget was not enforced",
                 )

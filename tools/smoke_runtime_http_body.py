@@ -22,19 +22,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TrackedReader(io.BytesIO):
-    def __init__(self, body: bytes):
-        super().__init__(body)
-        self.calls: list[int] = []
+    """Track reads and reject sizes outside the allowed request body range."""
 
-    def read(self, size: int = -1) -> bytes:
+    def __init__(self, body: bytes):
+        """Initialize the fixture reader with the supplied bytes."""
+        super().__init__(body)
+        self.calls: list[int | None] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        """Record each bounded read requested by the HTTP handler."""
         self.calls.append(size)
-        if not 0 <= size <= service.MAX_BODY_BYTES:
+        if size is None or not 0 <= size <= service.MAX_BODY_BYTES:
             raise AssertionError(f"unbounded body read: {size}")
         return super().read(size)
 
 
 class RuntimeHttpBodyTests(unittest.TestCase):
+    """Check request framing against the real Runtime HTTP adapter."""
+
     def setUp(self):
+        """Build a test handler with in-memory state and controlled ingress."""
         # Construct only the real HTTP adapter; never initialize/start a Runtime.
         self.runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
         self.runtime.workplace_root = ROOT
@@ -54,12 +61,16 @@ class RuntimeHttpBodyTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def inert(self, length: str | None, body: bytes):
+        """Create an inert HTTP handler with the selected header and body."""
         handler = self.handler.__new__(self.handler)
-        handler.headers = {} if length is None else {"Content-Length": length}
+        handler.headers = http.client.HTTPMessage()
+        if length is not None:
+            handler.headers["Content-Length"] = length
         handler.rfile = TrackedReader(body)
         return handler
 
     def test_valid_lengths_and_byte_boundaries(self):
+        """Accept valid lengths and preserve byte-based framing boundaries."""
         unicode_body = json.dumps({"text": "Привет"}, ensure_ascii=False).encode(
             "utf-8"
         )
@@ -85,6 +96,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                 self.assertEqual(handler.rfile.calls, [size] if size else [])
 
     def test_rejected_lengths_never_read(self):
+        """Refuse invalid lengths before reading the body."""
         invalid = [
             "-1",
             "-0",
@@ -112,6 +124,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                 self.assertEqual(handler.rfile.calls, [])
 
     def test_short_body_is_rejected_before_json(self):
+        """Reject a truncated body before attempting JSON decoding."""
         for length, body in [("3", b"{}"), ("20", b'{"ok":true}'), ("1", b"")]:
             with self.subTest(length=length):
                 handler = self.inert(length, body)
@@ -120,6 +133,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                 self.assertEqual(handler.rfile.calls, [int(length)])
 
     def test_json_number_and_object_contract(self):
+        """Require a JSON object with finite numbers and preserve valid values."""
         valid = b'{"float":1.25,"large":1e308,"tiny":1e-4000,"int":123456789012345678901234567890,"bool":true,"null":null,"strings":["NaN","Infinity","1e9999"],"duplicate":1,"duplicate":2}'
         self.assertEqual(
             self.inert(str(len(valid)), valid).read_body(), json.loads(valid)
@@ -152,6 +166,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                     self.inert(str(len(body)), body).read_body()
 
     def test_authorization_and_stopping_precede_body_read(self):
+        """Check authorization and Runtime lifecycle before reading any body."""
         for authorization, stopping, shutdown_check, status, error in [
             (None, "ready", False, 401, "unauthorized"),
             ("Bearer wrong", "ready", False, 401, "unauthorized"),
@@ -173,16 +188,20 @@ class RuntimeHttpBodyTests(unittest.TestCase):
         self.ingest.assert_not_called()
 
     def test_actual_http_handler_dispatch_and_recovery(self):
+        """Check recovery and dispatch over an isolated loopback connection."""
         completed = threading.Event()
+        original_post = self.handler.do_POST
 
-        class CompletedHandler(self.handler):
-            def do_POST(self):
-                try:
-                    super().do_POST()
-                finally:
-                    completed.set()
+        def observed_post(handler):
+            try:
+                original_post(handler)
+            finally:
+                completed.set()
 
-        with ThreadingHTTPServer(("127.0.0.1", 0), CompletedHandler) as server:
+        with (
+            patch.object(self.handler, "do_POST", observed_post),
+            ThreadingHTTPServer(("127.0.0.1", 0), self.handler) as server,
+        ):
             thread = threading.Thread(
                 target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
             )
@@ -201,7 +220,7 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                     if authorization:
                         headers.append("Authorization: " + authorization)
                     with socket.create_connection(
-                        server.server_address, timeout=5
+                        ("127.0.0.1", server.server_port), timeout=5
                     ) as connection:
                         connection.sendall(
                             ("\r\n".join(headers) + "\r\n\r\n").encode("latin-1") + body
@@ -238,14 +257,14 @@ class RuntimeHttpBodyTests(unittest.TestCase):
                     (401, {"error": "unauthorized"}),
                 )
                 body = '{"text":"Привет","number":1.25}'.encode("utf-8")
-                for length, raw, expected in [
+                for frame_length, raw, expected in [
                     (None, b"", {}),
                     ("0", b"", {}),
                     (str(len(body)), body, json.loads(body)),
                 ]:
-                    with self.subTest(length=length):
+                    with self.subTest(length=frame_length):
                         self.assertEqual(
-                            post(length, raw), (200, {"payload": expected})
+                            post(frame_length, raw), (200, {"payload": expected})
                         )
                 self.assertEqual(self.ingest.call_count, 3)
             finally:
