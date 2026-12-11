@@ -3986,6 +3986,7 @@ RELEASE_GENERATED_SUFFIXES = {".pyc", ".pyo"}
 
 
 def release_required_path_exists(root: Path, archive_path: str) -> bool:
+    """Check that the requested release entry exists under the source root."""
     return (root / archive_path).exists()
 
 
@@ -4013,6 +4014,7 @@ def release_agent_entry_checks(root: Path) -> list[Check]:
 
 
 def release_checks(root: Path) -> list[Check]:
+    """Collect the source layout and inventory checks for a release."""
     checks: list[Check] = []
     patterns = _release_source_policy.release_ignore_patterns(root)
     public_support_policy = _context_contract_inputs.documents.policy(
@@ -4171,6 +4173,7 @@ def release_checks(root: Path) -> list[Check]:
 
 
 def public_release_checks(root: Path) -> list[Check]:
+    """Check the public release inventory and generated archive metadata."""
     checks: list[Check] = []
     dist = root / "dist"
     stale: list[str] = []
@@ -4223,11 +4226,14 @@ def public_release_checks(root: Path) -> list[Check]:
 
 
 def command_release_check(args: argparse.Namespace) -> int:
+    """Run the release source checks for the selected root."""
     root = Path(args.root).expanduser().resolve()
     return print_checks(release_checks(root))
 
 
 def safe_remove_generated_path(path: Path, root: Path) -> bool:
+    """Remove a generated release path after validating its location."""
+
     def retry_readonly_removal(func: Any, target: str, _exc_info: Any) -> None:
         """Retry an approved generated-file removal after clearing Windows ReadOnly.
 
@@ -4263,6 +4269,7 @@ def safe_remove_generated_path(path: Path, root: Path) -> bool:
 
 
 def command_clean(args: argparse.Namespace) -> int:
+    """Clean the selected generated release artifacts."""
     root = Path(args.root).expanduser().resolve()
     if not args.release:
         print(
@@ -4282,6 +4289,7 @@ def command_clean(args: argparse.Namespace) -> int:
 
 
 def command_examples_check(args: argparse.Namespace) -> int:
+    """Verify that shipped examples contain their required files."""
     root = Path(args.root).expanduser().resolve()
     examples = root / "examples"
     checks: list[Check] = []
@@ -4385,6 +4393,7 @@ class ReleaseCommandResult:
 
 
 def format_command(command: list[str]) -> str:
+    """Render the command arguments for release diagnostics."""
     return format_subprocess_command(command)
 
 
@@ -4398,6 +4407,7 @@ def run_release_command(
     layer: str = "public",
     public_gate: bool = True,
 ) -> ReleaseCommandResult:
+    """Run a named release check and retain its timing and output."""
     started_at = _core_common_clock.now_utc()
     started = time.perf_counter()
     print(f"RUN {label}:")
@@ -4485,6 +4495,7 @@ def run_release_command(
 
 
 def print_release_command_output(result: ReleaseCommandResult) -> None:
+    """Print the release check result and any failure diagnostics."""
     print(f"{result.status} {result.label}")
     print(f"  finished_at: {result.finished_at}")
     print(f"  elapsed_seconds: {result.elapsed_seconds:.2f}")
@@ -4506,6 +4517,7 @@ def write_release_test_report(
     elapsed_seconds: float,
     trace_smokes: bool = False,
 ) -> None:
+    """Record release checks and command evidence in the local report."""
     report_dir = root / ".pf" / "runtime" / "release-test"
     report_dir.mkdir(parents=True, exist_ok=True)
     data = {
@@ -4588,6 +4600,7 @@ def write_release_test_report(
 
 
 def positive_timeout_scale(args: argparse.Namespace) -> float | None:
+    """Read a finite positive multiplier for release check timeouts."""
     raw_timeout_scale = getattr(args, "timeout_scale", 1.0)
     timeout_scale = float(1.0 if raw_timeout_scale is None else raw_timeout_scale)
     if not math.isfinite(timeout_scale) or timeout_scale <= 0:
@@ -4597,6 +4610,7 @@ def positive_timeout_scale(args: argparse.Namespace) -> float | None:
 
 
 def command_release_test(args: argparse.Namespace) -> int:
+    """Run the selected release checks and record their outcome."""
     root = Path(args.root).expanduser().resolve()
     timeout_scale = positive_timeout_scale(args)
     if timeout_scale is None:
@@ -4737,6 +4751,7 @@ def command_release_test(args: argparse.Namespace) -> int:
 
 
 def command_dev_test(args: argparse.Namespace) -> int:
+    """Run the local dogfooding checks with the selected timeout."""
     root = Path(args.root).expanduser().resolve()
     runner = root / ".pf" / "dogfooding" / "run_dogfooding_tests.py"
     if not runner.is_file():
@@ -4769,6 +4784,7 @@ def command_dev_test(args: argparse.Namespace) -> int:
 
 
 def command_version(args: argparse.Namespace) -> int:
+    """Print the loaded Core, spec, and schema bundle versions."""
     print(f"ProcessForge {CORE_PROPERTIES.loaded.version}")
     print(f"Spec: {CORE_PROPERTIES.spec_version}")
     print(f"Schema bundle: {CORE_PROPERTIES.schema_bundle_version}")
@@ -4776,6 +4792,7 @@ def command_version(args: argparse.Namespace) -> int:
 
 
 def official_release_pack_entries(root: Path) -> list[dict[str, Any]]:
+    """Build release manifest entries for the shipped official packs."""
     entries: list[dict[str, Any]] = []
     official_root = root / "packs" / "official"
     if not official_root.is_dir():
@@ -4796,6 +4813,7 @@ def official_release_pack_entries(root: Path) -> list[dict[str, Any]]:
 
 
 def release_zip_datetime(source_epoch: int) -> tuple[int, int, int, int, int, int]:
+    """Convert the source epoch into a UTC ZIP timestamp."""
     moment = datetime.fromtimestamp(source_epoch, timezone.utc)
     return (
         moment.year,
@@ -4857,6 +4875,7 @@ def release_core_manifest(
     source: dict[str, Any] | None,
     generated_at: str | None = None,
 ) -> dict[str, Any]:
+    """Build the installed Core manifest from the selected release files."""
     from processforge_core.maintenance.update import (
         CORE_MANIFEST_NAME,
         make_core_manifest,
@@ -4885,6 +4904,7 @@ def write_release_zip(
     source_epoch: int,
     extra_entries: list[tuple[str, bytes]] | None = None,
 ) -> list[dict[str, Any]]:
+    """Write the release ZIP and collect the resulting file inventory."""
     manifest_files: list[dict[str, Any]] = []
     zip_datetime = release_zip_datetime(source_epoch)
     entries: list[tuple[str, Path | None, bytes | None]] = [
@@ -4936,6 +4956,7 @@ def release_manifest_payload(
     frozen_payload: dict[str, bytes] | None = None,
     properties: CoreProperties | None = None,
 ) -> dict[str, Any]:
+    """Build release metadata from the archive and its source provenance."""
     properties = properties or CoreProperties.from_distribution(root)
     if frozen_payload is None:
         official_packs = official_release_pack_entries(root)
@@ -4984,6 +5005,7 @@ def release_manifest_payload(
 
 
 def command_release_pack(args: argparse.Namespace) -> int:
+    """Package a release from the selected source root."""
     root = Path(args.root).expanduser().resolve()
     properties = CoreProperties.from_distribution(root)
     if properties.loaded.version == "unknown":
