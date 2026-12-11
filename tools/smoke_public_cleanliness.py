@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
@@ -19,7 +19,9 @@ tools/__pycache__/
 
 
 def run(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Validate the public file inventory of the selected fixture root."""
+    # Use the current interpreter and the checked public-file validator.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(VALIDATOR), "--root", str(root)],
         text=True,
         encoding="utf-8",
@@ -32,6 +34,7 @@ def run(root: Path) -> subprocess.CompletedProcess[str]:
 def require(
     result: subprocess.CompletedProcess[str], expected: int, label: str
 ) -> None:
+    """Check the validator result and surface its failure details."""
     if result.returncode != expected:
         raise AssertionError(
             f"{label}: expected {expected}, got {result.returncode}: {result.stdout}{result.stderr}"
@@ -39,6 +42,7 @@ def require(
 
 
 def main() -> None:
+    """Run public-cleanliness checks against isolated file inventories."""
     with tempfile.TemporaryDirectory(prefix="processforge-public-cleanliness-") as temp:
         root = Path(temp)
         (root / "tools").mkdir()

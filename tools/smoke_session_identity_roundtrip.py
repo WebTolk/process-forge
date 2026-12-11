@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
@@ -27,7 +27,9 @@ PF = ROOT / "tools" / "processforge.py"
 
 
 def cli(*args: str, expect: int = 0) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Invoke the checked CLI and verify the specified fixture result."""
+    # Route fixture actions to the checked source CLI with the current interpreter.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -46,6 +48,7 @@ def cli(*args: str, expect: int = 0) -> subprocess.CompletedProcess[str]:
 def presence_payload(
     agent_id: str, session_id: str, project: Path
 ) -> dict[str, object]:
+    """Construct a presence record for the exact fixture session identity."""
     import processforge_core.common.clock as _core_common_clock
 
     now = _core_common_clock.now_utc()
@@ -62,6 +65,7 @@ def presence_payload(
 
 
 def check_core_presence(workplace: Path, root: Path) -> None:
+    """Check independent Core presence reads and exact session matching."""
     from processforge_core.agents.presence import AgentPresenceReader
 
     reader = AgentPresenceReader(workplace)
@@ -87,11 +91,12 @@ def check_core_presence(workplace: Path, root: Path) -> None:
 
     isolated = AgentPresenceReader(root / "reader-cases")
     assert isolated.paths() == [] and isolated.records() == [] and isolated.find() == {}
+    future = {"tag": "alpha"}
     payload = {
         "agent_id": "reader-agent",
         "session_id": "Opaque/Session",
         "project_id": "one",
-        "future": {"tag": "alpha"},
+        "future": future,
     }
     canonical = isolated.path("reader-agent", "Opaque/Session")
     legacy = isolated.directory / "reader-agent" / "opaque-session.json"
@@ -105,7 +110,7 @@ def check_core_presence(workplace: Path, root: Path) -> None:
     assert not isolated.find(session_id="opaque/session")
     assert not isolated.find(project_id="other")
     before = canonical.stat()
-    payload["future"]["tag"] = "omega"
+    future["tag"] = "omega"
     canonical.write_text(json.dumps(payload), encoding="utf-8")
     assert canonical.stat().st_size == before.st_size
     os.utime(canonical, ns=(before.st_atime_ns, before.st_mtime_ns))
@@ -143,7 +148,8 @@ assert len(reader.records()) >= 4
 assert not any(name == 'processforge' or name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: copied Core presence reader without CLI or Host')
 """
-    result = subprocess.run(
+    # Check the copied package with a fixed session probe.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-I", "-B", "-c", source, str(package), str(workplace)],
         cwd=package,
         text=True,
@@ -156,6 +162,7 @@ print('PASS: copied Core presence reader without CLI or Host')
 
 
 def check_core_chat(workplace: Path, project: Path, root: Path) -> None:
+    """Check independent Core transcript readers and session fallback behavior."""
     from pf_runtime.host import _is_session_end_fallback_duplicate
 
     from processforge_core.chat.transcripts import ChatTranscriptReader
@@ -318,7 +325,8 @@ assert not reader.messages('case-session')
 assert not any(name == 'processforge' or name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: copied Core chat reader without CLI or Host')
 """
-    result = subprocess.run(
+    # Check the copied package with a fixed conversation probe.
+    probe_result = subprocess.run(  # nosec B603
         [sys.executable, "-I", "-B", "-c", source, str(package), str(project)],
         cwd=package,
         text=True,
@@ -326,11 +334,12 @@ print('PASS: copied Core chat reader without CLI or Host')
         capture_output=True,
         timeout=30,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    print(result.stdout.strip())
+    assert probe_result.returncode == 0, probe_result.stdout + probe_result.stderr
+    print(probe_result.stdout.strip())
 
 
 def main() -> int:
+    """Round-trip session identity through CLI, Core and the source MCP server."""
     with tempfile.TemporaryDirectory(prefix="pf-session-identity-") as raw:
         root = Path(raw)
         workplace = root / "workplace"
@@ -407,7 +416,8 @@ def main() -> int:
                 "method": "tools/call",
                 "params": {"name": "pf.session_context", "arguments": {}},
             }
-            wire = subprocess.run(
+            # Use the checked fixture server and pass its request over stdin.
+            wire = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     str(ROOT / "tools/pf_runtime/mcp_server.py"),

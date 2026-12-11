@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import importlib.abc
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import uuid
@@ -388,7 +388,8 @@ def run(scratch):
     """Run the independent Core and source consumer probes."""
     # A pure Core interpreter cannot later become a sealed trusted entry.
     # Keep its transport prohibition in a separate, real source probe.
-    source_probe = subprocess.run(
+    # Use the current interpreter for the checked source probe.
+    source_probe = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-I",
@@ -419,7 +420,8 @@ def run(scratch):
     probe = copied / "probe.py"
     probe.write_text(Path(__file__).read_text(encoding="utf8"), encoding="utf8")
     assert not (copied / "tools").exists()
-    result = subprocess.run(
+    # Use the copied fixture probe in an isolated interpreter.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-I", "-B", str(probe), "--core-only", str(copied / "src")],
         cwd=copied,
         capture_output=True,

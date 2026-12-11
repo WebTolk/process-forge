@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
@@ -400,7 +400,8 @@ assert 'processforge' not in sys.modules
 assert not any(name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: isolated Core')
 """
-    result = subprocess.run(
+    # Run the fixed discovery probe with the current interpreter.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", code],
         cwd=ROOT,
         capture_output=True,
@@ -408,7 +409,8 @@ print('PASS: isolated Core')
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    listed = subprocess.run(
+    # Exercise the checked source CLI with fixed catalogue arguments.
+    listed = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -431,7 +433,8 @@ print('PASS: isolated Core')
     payload = json.loads(listed.stdout)
     assert payload["returned"] == 1
     assert payload["provenance"]["version"] == pf.CORE_PROPERTIES.loaded.version
-    partial = subprocess.run(
+    # Verify the checked CLI refuses the fixture's partial Work selection.
+    partial = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",

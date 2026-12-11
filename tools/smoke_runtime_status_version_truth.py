@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
@@ -17,9 +17,11 @@ from processforge_core.common.properties import CoreProperties  # noqa: E402
 
 
 def main() -> int:
+    """Verify offline Runtime status reports its actual source version."""
     with tempfile.TemporaryDirectory(prefix="pf-runtime-truth-") as raw:
         workplace = Path(raw) / "workplace"
-        subprocess.run(
+        # Initialize the disposable Workplace through the checked source CLI.
+        subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(PF),
@@ -35,7 +37,8 @@ def main() -> int:
             capture_output=True,
             timeout=120,
         )
-        result = subprocess.run(
+        # Read status through the same fixture CLI.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(PF),
