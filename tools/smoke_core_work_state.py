@@ -9,7 +9,7 @@ import io
 import itertools
 import json
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
@@ -113,6 +113,7 @@ class NormalizedTests(unittest.TestCase):
     """Supply a normalized assignment to Work-state fixture tests."""
 
     def setUp(self):
+        """Normalize the retained contract for Work state fixture reads."""
         self.normalization = patch(
             "processforge_core.work.context.normalized_assignment_contract",
             return_value=copy.deepcopy(NORMALIZED),
@@ -125,6 +126,7 @@ class FixtureTests(NormalizedTests):
     """Check Work-state output and retained record details."""
 
     def test_ready_shape_and_unknown_fields_preserved(self):
+        """Preserve unknown fields in the ready-state response."""
         service = fixture()
         service.run["future"] = {"value": [1]}
         service.assignment["future"] = {"value": [2]}
@@ -139,6 +141,7 @@ class FixtureTests(NormalizedTests):
         self.assertEqual((service.run, service.assignment, service.process), before)
 
     def test_missing_and_explicit_selectors(self):
+        """Check missing Work and resolve exact explicit selector inputs."""
         self.assertEqual(fixture("missing").state()["action"], "start_recommended")
         for selectors in (
             {"run_id": "r"},
@@ -151,6 +154,7 @@ class FixtureTests(NormalizedTests):
                 )
 
     def test_ambiguity_and_context_guard_before_process_read(self):
+        """Refuse ambiguous or invalid context before reading the process."""
         self.assertEqual(
             fixture("ambiguous").state()["reason"], "work_selection_ambiguous"
         )
@@ -164,6 +168,7 @@ class FixtureTests(NormalizedTests):
             )
 
     def test_completion_and_stage_override(self):
+        """Resolve completion action with the selected stage override."""
         service = fixture()
         service.process["stage_completion"] = {
             "evidence_required": True,
@@ -179,6 +184,7 @@ class FixtureTests(NormalizedTests):
         self.assertEqual(service.state()["action"], "work_ready")
 
     def test_invalid_outcome_remains_incomplete(self):
+        """Preserve incomplete state when a stage outcome is invalid."""
         service = fixture()
         service.process["stages"][0]["outcomes"] = {"bad": "unknown"}
         state = service.state()
@@ -187,6 +193,7 @@ class FixtureTests(NormalizedTests):
         self.assertEqual(state["allowed_outcomes"], [])
 
     def test_blockers_and_terminal_precedence(self):
+        """Keep terminal state authoritative over prior blockers."""
         service = fixture()
         service.assignment["stage_execution"] = {
             "blockers": [{"code": "operator"}, "ignored"]
@@ -207,6 +214,7 @@ class FixtureTests(NormalizedTests):
         self.assertEqual(service.state()["action"], "work_terminal")
 
     def test_stage_blocked_fallback_and_default_contract_reason(self):
+        """Report blocked stages with fallback readiness diagnostics."""
         service = fixture()
         service.assignment["stage_status"] = "blocked"
         self.assertEqual(
@@ -219,6 +227,7 @@ class FixtureTests(NormalizedTests):
         )
 
     def test_permission_readiness_stays_separate(self):
+        """Keep permission failures separate from contract readiness."""
         from processforge_core.work.context import ContextContractError
 
         with patch(
@@ -233,6 +242,7 @@ class FixtureTests(NormalizedTests):
         )
 
     def test_differential_original_state(self):
+        """Compare Work state with the selected retained implementation."""
         if BASELINE is None:
             self.skipTest("pass --baseline for differential characterization")
         namespace = dict(vars(execution))
@@ -294,8 +304,10 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(assignment["stage_execution"]["blockers"][0]["detail"], [1])
 
     def test_policy_isolated_import_without_cli_or_host(self):
+        """Import and use the state policy without importing CLI or Host."""
         script = f"import sys; sys.path.insert(0, {str(ROOT / 'src')!r}); from processforge_core.work.state import WorkStatePolicy; assert WorkStatePolicy().decide({{}}, {{}}, {{}}, []).action == 'work_ready'; assert 'processforge' not in sys.modules; assert 'pf_runtime.host' not in sys.modules"
-        result = subprocess.run(
+        # Execute an isolated import assertion using the checked source tree.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-I", "-B", "-c", script], capture_output=True, text=True
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -305,6 +317,7 @@ class ObserverTests(NormalizedTests):
     """Check diagnostic observers and their effect on Work-state responses."""
 
     def test_profiles_noop_result_and_duration(self):
+        """Keep state results stable across diagnostic profiles and spans."""
         expected = fixture().state()
         for profile in ("off", "normal", "diagnostic", "trace"):
             records: list[dict[str, Any]] = []
@@ -338,6 +351,7 @@ class ObserverTests(NormalizedTests):
             self.assertEqual(d._IDENTITY.get(), {})
 
     def test_validation_trace_span(self):
+        """Emit a validation span for the trace profile."""
         records: list[dict[str, Any]] = []
         fixture(observer=logger("trace", sinks=[records.append])).state()
         validation = next(
@@ -347,6 +361,7 @@ class ObserverTests(NormalizedTests):
         self.assertEqual(validation["identity"]["stage_id"], "read")
 
     def test_original_exception_and_frozen_exception(self):
+        """Propagate original errors including frozen context exceptions."""
         from processforge_core.work.context import ContextContractError
 
         for exception in (
@@ -370,6 +385,8 @@ class ObserverTests(NormalizedTests):
             self.assertEqual(d._IDENTITY.get(), {})
 
     def test_sink_failure_preserves_result_and_exception(self):
+        """Keep the Work outcome when the optional diagnostic sink fails."""
+
         def fail(record):
             raise PermissionError("optional sink unavailable")
 
@@ -386,6 +403,7 @@ class ObserverTests(NormalizedTests):
         self.assertGreater(observer.health["sink_failures"], 0)
 
     def test_ambient_observer_not_captured_at_construction(self):
+        """Resolve ambient diagnostic observation only during the request."""
         service = fixture()
         records: list[dict[str, Any]] = []
         observer = logger(sinks=[records.append])
@@ -406,6 +424,7 @@ class ObserverTests(NormalizedTests):
         self.assertEqual(completed["identity"]["run_id"], "r")
 
     def test_reused_observer_threads_and_missing_work_do_not_leak(self):
+        """Keep reused observer context isolated across threads and missing Work."""
         records: list[dict[str, Any]] = []
         observer = logger(sinks=[records.append])
 
@@ -431,6 +450,7 @@ class ObserverTests(NormalizedTests):
         self.assertIsNone(records[-1]["identity"]["stage_id"])
 
     def test_noop_does_not_create_project_files(self):
+        """Read a no-op Work state without creating project files."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as raw:
             root = Path(raw)
             service = fixture(project=str(root))
@@ -445,6 +465,7 @@ class CompositionTests(unittest.TestCase):
     """Exercise Work-state service construction and injected dependencies."""
 
     def test_constructor_and_factory_no_io(self):
+        """Construct the service and factory without project I/O."""
         dependency = object()
         observer = logger(sinks=[])
         with (
@@ -469,6 +490,7 @@ class CompositionTests(unittest.TestCase):
         )
 
     def test_bootstrap_additive_method_preserves_fields(self):
+        """Add the Work state factory without changing Runtime bootstrap fields."""
         core = ModuleType("fake")
         runtime = RuntimeBootstrap(
             Path("p"), core, ModuleType("host"), ModuleType("service")
@@ -482,6 +504,7 @@ class CompositionTests(unittest.TestCase):
         self.assertIs(service.observer, observer)
 
     def test_installed_shaped_package_import_without_cli(self):
+        """Construct the Work state service from an isolated copied Core."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as raw:
             target = Path(raw) / "src/processforge_core"
             shutil.copytree(
@@ -490,7 +513,8 @@ class CompositionTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
             script = f"import sys; sys.path.insert(0, {str(target.parent)!r}); from pathlib import Path; from processforge_core.composition import build_process_execution_service; from processforge_core.work.state import WorkStatePolicy; service=build_process_execution_service(Path('.'), None, object()); assert service.observer is None; assert WorkStatePolicy().decide({{}}, {{}}, {{}}, []).action=='work_ready'; assert 'processforge' not in sys.modules; assert 'pf_runtime.host' not in sys.modules"
-            result = subprocess.run(
+            # Execute the fixed import checks against the copied package.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-I", "-B", "-c", script],
                 cwd=target.parent,
                 capture_output=True,
@@ -503,6 +527,7 @@ class AdapterTests(NormalizedTests):
     """Check Work-state output through the CLI and Runtime adapters."""
 
     def test_cli_factory_and_output_parity(self):
+        """Check CLI factory injection and state output parity."""
         import processforge as core
         from pf_cli.commands.work import WorkStateCommand
 
@@ -556,6 +581,7 @@ class AdapterTests(NormalizedTests):
         self.assertEqual(completed["identity"]["request_id"], "cli-request")
 
     def test_mcp_factory_selectors_and_guard(self):
+        """Check MCP selectors and guard ordering through the real factory."""
         from pf_runtime import mcp_server, session_read
 
         from processforge_core.configuration import DeviceConfigurationSource
@@ -621,6 +647,7 @@ class AdapterTests(NormalizedTests):
                         )
 
     def test_host_factory_shared_payload_and_denied_guard(self):
+        """Share the Core Work payload with Host and preserve denied selections."""
         from pf_runtime import host
 
         service = fixture()
@@ -674,6 +701,7 @@ class AdapterTests(NormalizedTests):
 
 
 def main():
+    """Run Work state checks with optional retained comparison."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)

@@ -9,7 +9,7 @@ import io
 import json
 import os
 import statistics
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def config(**kwargs):
+    """Build diagnostic configuration for the selected fixture limits."""
     if (
         kwargs.get("profile") in {"diagnostic", "trace"}
         or kwargs.get("threshold") == "debug"
@@ -47,6 +48,7 @@ def config(**kwargs):
 
 
 def rejected(fn):
+    """Require the supplied diagnostic operation to raise."""
     try:
         fn()
     except (ValueError, OSError):
@@ -209,8 +211,10 @@ def levels_config_privacy(root):
 
 
 def failure_correlation_journal(root):
+    """Correlate diagnostic sink failure with retained journal activity."""
     workplace, root = root / "journal-workplace", root / "journal-project"
-    subprocess.run(
+    # Initialize only the fixture Workplace through the checked source CLI.
+    subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "bin/pf.py"),
@@ -342,6 +346,7 @@ def failure_correlation_journal(root):
 
 
 def protocol(root):
+    """Check hook output and shared CLI and MCP diagnostic behavior."""
     script = f"""import sys;sys.path.insert(0,{str(ROOT / "tools")!r});from pf_runtime import codex_hooks as h
 def fail(payload): raise OSError("token=synthetic-hook-token")
 h.dispatch=fail
@@ -349,7 +354,8 @@ raise SystemExit(h.main())
 """
     for debug in ("0", "1"):
         for hook in ("Stop", "SubagentStop", "SessionStart"):
-            result = subprocess.run(
+            # Feed the fixed hook script a synthetic event through stdin.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", script],
                 cwd=root,
                 input=json.dumps({"hook_event_name": hook}),
@@ -363,7 +369,8 @@ raise SystemExit(h.main())
                 "{}" if hook in {"Stop", "SubagentStop"} else ""
             ), result
             assert "synthetic-hook-token" not in result.stderr
-        result = subprocess.run(
+        # Give the checked hook parser an intentionally malformed fixture event.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", str(ROOT / "tools/pf_runtime/codex_hooks.py")],
             cwd=root,
             input="{bad-json",
@@ -378,7 +385,8 @@ raise SystemExit(h.main())
         json.dumps({"schema_version": 1, "sink": "jsonl", "locked": ["sink"]}),
         encoding="utf-8",
     )
-    locked = subprocess.run(
+    # Run the fixed hook script with the fixture's locked diagnostic policy.
+    locked = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", script],
         cwd=root,
         input=json.dumps({"hook_event_name": "Stop", "cwd": str(root)}),
@@ -408,7 +416,8 @@ raise SystemExit(h.main())
                 time.time() + 600, timezone.utc
             ).isoformat()
         env = {**os.environ, "PF_DIAGNOSTICS": json.dumps(settings)}
-        cli = subprocess.run(
+        # Check context through the source CLI against the fixture project.
+        cli = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -435,7 +444,8 @@ raise SystemExit(h.main())
                 "arguments": {"project_root": str(root), "query": "needle"},
             },
         }
-        wire = subprocess.run(
+        # Send one fixture request to the source MCP backend over stdin.
+        wire = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -480,6 +490,7 @@ raise SystemExit(h.main())
 
 
 def storage_export_performance(root):
+    """Measure bounded diagnostic retention, export and write throughput."""
     limits = config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2)
     logger = d.Logger(limits, root=root / ".pf/runtime/diagnostics")
     with _observe_jsonl() as events:
@@ -624,6 +635,7 @@ def storage_export_performance(root):
 
 
 def multiprocess_storage(root):
+    """Check concurrent diagnostic storage through isolated children."""
     # Nonblocking file-lock contention can use this OSError subtype on POSIX.
     # Exercise it on every host without selecting a different product backend.
     contention = d.Logger(config(), root=root / "contention-control")
@@ -640,7 +652,8 @@ def multiprocess_storage(root):
     target = root / "concurrent-storage"
     script = f"import sys;sys.path[:0]=[{str(ROOT / 'tools')!r},{str(ROOT / 'src')!r}];import smoke_diagnostics as s;s._storage_worker()"
     workers = [
-        subprocess.Popen(
+        # Run the fixed storage worker with a scratch path and fixture label.
+        subprocess.Popen(  # nosec B603
             [sys.executable, "-B", "-c", script, str(target), name],
             cwd=root,
             stdout=subprocess.PIPE,
@@ -1413,7 +1426,8 @@ def windows_parallel_admission(root):
         trial.mkdir()
         target = trial / "storage"
         workers = [
-            subprocess.Popen(
+            # Run the fixed worker in one of the tested admission modes.
+            subprocess.Popen(  # nosec B603
                 [sys.executable, "-B", "-c", script, str(target), identity, mode],
                 cwd=trial,
                 stdin=subprocess.PIPE,
@@ -1511,6 +1525,7 @@ def _admission_owner():
 
 
 def windows_owner_recovery(root):
+    """Recover after a controlled Windows diagnostic lock owner exits."""
     if os.name != "nt":
         return {"status": "not_applicable"}
     script = f"import sys;sys.path[:0]=[{str(ROOT / 'tools')!r},{str(ROOT / 'src')!r}];import smoke_diagnostics as s;s._admission_owner()"
@@ -1518,7 +1533,8 @@ def windows_owner_recovery(root):
     for mode in ("byte", "mutex"):
         target = root / mode
         target.mkdir(parents=True)
-        worker = subprocess.Popen(
+        # Start the controlled child whose lock ownership the fixture checks.
+        worker = subprocess.Popen(  # nosec B603
             [sys.executable, "-B", "-c", script, str(target), mode],
             cwd=target,
             stdin=subprocess.PIPE,
@@ -1624,6 +1640,7 @@ def windows_owner_recovery(root):
 
 
 def mcp_project_binding(root):
+    """Verify diagnostic output follows the selected project's MCP context."""
     from pf_runtime import mcp_server, session_read
     from smoke_hook_sqlite_support import event_path, history_records
 
@@ -1732,6 +1749,7 @@ def mcp_project_binding(root):
 
 
 def main():
+    """Run diagnostics checks in an isolated project and Workplace."""
     with tempfile.TemporaryDirectory(prefix="pf-diagnostics-") as raw:
         root = Path(raw)
         (root / ".pf").mkdir()

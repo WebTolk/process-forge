@@ -9,7 +9,7 @@ import io
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -131,7 +131,8 @@ def main():
     """Exercise monitor lifecycle, terminal rendering and the public CLI."""
     # Native PID observation avoids process-list subprocess startup latency.
     assert monitor.pid_alive(os.getpid()) is True
-    child = subprocess.Popen(
+    # Create one controlled, short-lived process for the PID check.
+    child = subprocess.Popen(  # nosec B603
         [sys.executable, "-B", "-c", "pass"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -589,7 +590,8 @@ def main():
                 str(workplace),
             ]
             for flags in [["--json"], ["--once", "--ascii", "--no-color"], []]:
-                result = subprocess.run(
+                # Run the checked monitor against the test's loopback endpoint.
+                result = subprocess.run(  # nosec B603
                     command + flags,
                     cwd=ROOT,
                     capture_output=True,
@@ -609,14 +611,16 @@ def main():
                 assert hashes(root) == before
             assert paths == ["/readyz"] * 3
             for value in ["nan", "inf", "0", "61"]:
-                result = subprocess.run(
+                # Pass invalid interval values to the same fixture monitor.
+                result = subprocess.run(  # nosec B603
                     command + ["--interval", value],
                     capture_output=True,
                     text=True,
                     timeout=12,
                 )
                 assert result.returncode == 2 and result.stdout == ""
-            result = subprocess.run(
+            # Read fixture diagnostics through the checked monitor entry point.
+            result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -651,7 +655,8 @@ def main():
                 assert json.loads(captured.getvalue())["kind"] == "pf.runtime.monitor"
             assert hashes(root) == before
         missing = root / "absent"
-        result = subprocess.run(
+        # Check offline monitor behavior with a missing fixture Workplace.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",

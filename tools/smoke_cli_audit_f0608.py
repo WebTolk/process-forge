@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -17,7 +17,9 @@ import processforge as pf  # noqa: E402
 
 
 def run_python(code: str, *, timeout: float = 10.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Capture a bounded Python child result for the fixture assertions."""
+    # Run a fixture script with the current interpreter and checked working tree.
+    return subprocess.run(  # nosec B603
         [sys.executable, "-c", code],
         cwd=ROOT,
         text=True,
@@ -29,10 +31,12 @@ def run_python(code: str, *, timeout: float = 10.0) -> subprocess.CompletedProce
 
 
 def lock_path(path: Path) -> Path:
+    """Find the lock file associated with the selected fixture target."""
     return path.with_name(f".{path.name}.lock")
 
 
 def lock_child_code(target: Path, *, abandon: bool = False) -> str:
+    """Build the child script that acquires a lock and may leave it behind."""
     target_text = repr(str(target))
     return f"""
 import os, sys, time
@@ -50,6 +54,7 @@ lock.__exit__(None, None, None)
 
 
 def legacy_lock_child_code(target: Path) -> str:
+    """Build the child script that writes a legacy live-owner lock record."""
     target_text = repr(str(target))
     return f"""
 import json, os, sys
@@ -65,6 +70,7 @@ lock.unlink(missing_ok=True)
 
 
 def wait_ready(process: subprocess.Popen[str]) -> None:
+    """Wait for the child's readiness line before testing lock contention."""
     line = process.stdout.readline() if process.stdout else ""
     if line.strip() != "READY":
         output = process.stderr.read() if process.stderr else ""
@@ -72,8 +78,10 @@ def wait_ready(process: subprocess.Popen[str]) -> None:
 
 
 def smoke_live_old_lock_contention(root: Path) -> None:
+    """Respect a live legacy lock even when its recorded age is stale."""
     target = root / "live-old.yaml"
-    owner = subprocess.Popen(
+    # Hold the fixture lock using the fixed legacy owner program.
+    owner = subprocess.Popen(  # nosec B603
         [sys.executable, "-c", legacy_lock_child_code(target)],
         cwd=ROOT,
         stdin=subprocess.PIPE,
@@ -116,8 +124,10 @@ assert time.monotonic() - started < 1.5, 'live-owner refusal exceeded lock opera
 
 
 def smoke_reacquire_after_owner_death(root: Path) -> None:
+    """Reacquire a lock after its real owner process exits."""
     target = root / "dead-owner.yaml"
-    owner = subprocess.Popen(
+    # Run the fixed owner program against the fixture lock.
+    owner = subprocess.Popen(  # nosec B603
         [sys.executable, "-c", lock_child_code(target, abandon=True)],
         cwd=ROOT,
         stdout=subprocess.PIPE,
@@ -136,6 +146,7 @@ def smoke_reacquire_after_owner_death(root: Path) -> None:
 
 
 def smoke_exception_and_foreign_release(root: Path) -> None:
+    """Keep the primary error and refuse release by a foreign owner."""
     target = root / "cleanup.yaml"
     try:
         with pf.registry_file_lock(target, timeout_seconds=1, stale_after_seconds=0):
@@ -178,6 +189,7 @@ def smoke_exception_and_foreign_release(root: Path) -> None:
 
 
 def write_coordination_fixture(root: Path) -> tuple[Path, Path]:
+    """Create the temporary Workplace and its project presence records."""
     workplace = root / "workplace"
     project = root / "project"
     (workplace / "runtime" / "agent-presence" / "agent-1").mkdir(parents=True)
@@ -207,6 +219,7 @@ def write_coordination_fixture(root: Path) -> tuple[Path, Path]:
 
 
 def smoke_presence_and_public_mode(root: Path) -> None:
+    """Check presence state before applying a public Workplace mode change."""
     empty = root / "empty-workplace"
     from processforge_core.project.coordination_state import (
         ProjectCoordinationStateService,
@@ -259,6 +272,7 @@ def smoke_presence_and_public_mode(root: Path) -> None:
 
 
 def smoke_plan_default_parity(root: Path) -> None:
+    """Compare CLI plan validation with standalone default configuration."""
     plan = {"run": {"id": "run"}, "workers": [{"id": "worker-a"}]}
     from processforge_core.work.orchestration_config import OrchestrationConfigService
 
@@ -280,7 +294,8 @@ def smoke_plan_default_parity(root: Path) -> None:
         "schema_version: 1\nproject:\n  id: cli-plan-test\n"
     )
     plan_path.write_text(json.dumps(plan), encoding="utf-8")
-    result = subprocess.run(
+    # Validate the locally generated plan through the checked CLI.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "tools/processforge.py"),
@@ -307,9 +322,11 @@ def smoke_plan_default_parity(root: Path) -> None:
 
 
 def smoke_parallel_recovery(root: Path) -> None:
+    """Recover an abandoned lock with concurrent writers and preserve updates."""
     target = root / "parallel.yaml"
     # Obtain a real dead PID and leave an aged record for simultaneous reapers.
-    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    # Create a short-lived child to supply an exited fixture PID.
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])  # nosec B603
     dead.wait(timeout=10)
     lock_path(target).write_text(
         json.dumps({"pid": dead.pid, "created_at": "2000-01-01T00:00:00Z"})
@@ -334,7 +351,8 @@ for _ in range(8):
             marker.unlink()
 """
     children = [
-        subprocess.Popen(
+        # Run the fixed contention loop against the fixture registry.
+        subprocess.Popen(  # nosec B603
             [sys.executable, "-c", code],
             cwd=ROOT,
             stdout=subprocess.PIPE,
@@ -357,6 +375,7 @@ for _ in range(8):
 
 
 def smoke_public_director_mode(root: Path) -> None:
+    """Exercise public director mode with active and offline project sessions."""
     workplace, project = write_coordination_fixture(root / "public-mode")
     command = [
         sys.executable,
@@ -370,7 +389,8 @@ def smoke_public_director_mode(root: Path) -> None:
         "--json",
     ]
     before = (workplace / "workplace.yaml").read_bytes()
-    result = subprocess.run(
+    # Invoke the checked CLI against the fixture Workplace.
+    result = subprocess.run(  # nosec B603
         command, cwd=ROOT, capture_output=True, text=True, timeout=30
     )
     assert (
@@ -381,7 +401,8 @@ def smoke_public_director_mode(root: Path) -> None:
     presence = workplace / "runtime/agent-presence/agent-1/session-1.json"
     presence.write_text(json.dumps({"status": "offline", "project_root": str(project)}))
     presence.with_name("corrupt.json").write_text("{bad")
-    result = subprocess.run(
+    # Repeat the same command after changing only the fixture presence record.
+    result = subprocess.run(  # nosec B603
         command, cwd=ROOT, capture_output=True, text=True, timeout=30
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -394,6 +415,7 @@ def smoke_public_director_mode(root: Path) -> None:
 
 
 def main() -> int:
+    """Run isolated CLI coordination and registry lock checks."""
     with tempfile.TemporaryDirectory(prefix="pf-cli-f0608-") as temp:
         raw = Path(temp)
         smoke_live_old_lock_contention(raw)
