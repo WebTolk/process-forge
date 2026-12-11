@@ -1,6 +1,13 @@
+"""Normalize values from project documents and resource registries."""
+
 from __future__ import annotations
 
 from typing import Any
+
+
+def as_dict(value: object) -> dict[Any, Any]:
+    """Keep a dictionary or return an empty dictionary for other inputs."""
+    return value if isinstance(value, dict) else {}
 
 
 def as_list(value: Any) -> list[Any]:

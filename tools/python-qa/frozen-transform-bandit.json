@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "src/processforge_core/maintenance/storage_migration.py",
+      "sha256": "sha256:fd430dec864bd5820ce0542d8b17b0736f6bfe6da627c56cffdb3e7d63f5e679",
+      "findings": [
+        {
+          "rule": "B608",
+          "line": 368,
+          "column": 16,
+          "severity": "MEDIUM",
+          "confidence": "MEDIUM"
+        }
+      ],
+      "reason": "The parity query quotes each table and column identifier read from the SQLite schema."
+    },
+    {
+      "path": "src/processforge_core/executions/sqlite_repository.py",
+      "sha256": "sha256:db2106fe30687259dd60b2cfb2e2489c3dc2b3ee446f17d85d747b3055c3e00a",
+      "findings": [
+        {
+          "rule": "B608",
+          "line": 41,
+          "column": 4,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 220,
+          "column": 16,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 247,
+          "column": 16,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 276,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 396,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 668,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 819,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 847,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 931,
+          "column": 24,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        },
+        {
+          "rule": "B608",
+          "line": 958,
+          "column": 20,
+          "severity": "MEDIUM",
+          "confidence": "LOW"
+        }
+      ],
+      "reason": "Column and predicate fragments are fixed schema constants. Record and filter values are bound through SqlStatement parameters."
+    }
+  ]
+}

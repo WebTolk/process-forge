@@ -7,6 +7,7 @@ from typing import Any
 
 from processforge_core.common.ids import safe_id
 from processforge_core.common.release_identity import ReleaseKey, release_key
+from processforge_core.common.values import as_dict, as_list
 from processforge_core.maintenance.sites import UpdateSitePolicy
 
 
@@ -20,22 +21,15 @@ class UpdateVersionSelectionPolicy:
     def latest(
         self, update_index: dict[str, Any], channel: str
     ) -> dict[str, Any] | None:
-        channels = (
-            update_index.get("channels", {})
-            if isinstance(update_index.get("channels"), dict)
-            else {}
-        )
+        """Find the record referenced by the channel's latest SemVer."""
+        channels = as_dict(update_index.get("channels"))
         latest = None
         channel_data = channels.get(channel)
         if isinstance(channel_data, dict):
             latest = channel_data.get("latest")
         elif isinstance(channel_data, str):
             latest = channel_data
-        versions = (
-            update_index.get("versions")
-            if isinstance(update_index.get("versions"), list)
-            else []
-        )
+        versions = as_list(update_index.get("versions"))
         if latest is not None and release_key(latest) is None:
             raise ValueError("channel latest version is not valid SemVer 2.0.0")
         for item in versions:
@@ -50,26 +44,22 @@ class UpdateVersionSelectionPolicy:
     def normalize(
         self, raw: dict[str, Any], site: dict[str, Any], channel: str
     ) -> list[dict[str, Any]]:
-        subject = site.get("subject") if isinstance(site.get("subject"), dict) else {}
-        manifest_subject = (
-            raw.get("subject") if isinstance(raw.get("subject"), dict) else {}
-        )
+        """Combine channel and subject entries into the update candidate format."""
+        subject = as_dict(site.get("subject"))
+        manifest_subject = as_dict(raw.get("subject"))
         subject_type = str(manifest_subject.get("type") or subject.get("type") or "")
         subject_id = str(manifest_subject.get("id") or subject.get("id") or "")
-        source = site.get("source") if isinstance(site.get("source"), dict) else site
+        site_source = site.get("source")
+        source = site_source if isinstance(site_source, dict) else site
         source_id = str(source.get("id") or site.get("site_id") or "update-site")
         manifest_url = self._update_site_policy.location(source, "provider")
         site_changelog = str(source.get("changelog_url") or "")
         versions: list[dict[str, Any]] = []
 
-        channels = raw.get("channels") if isinstance(raw.get("channels"), dict) else {}
+        channels = as_dict(raw.get("channels"))
         channel_data = channels.get(channel)
         if isinstance(channel_data, dict):
-            for item in (
-                channel_data.get("versions", [])
-                if isinstance(channel_data.get("versions"), list)
-                else []
-            ):
+            for item in as_list(channel_data.get("versions")):
                 if not isinstance(item, dict):
                     continue
                 versions.append(
@@ -95,18 +85,12 @@ class UpdateVersionSelectionPolicy:
                             item.get("migration_required", False)
                         ),
                         "notes": item.get("notes"),
-                        "post_update_doctor": item.get("post_update_doctor")
-                        if isinstance(item.get("post_update_doctor"), list)
-                        else [],
-                        "update_policy": item.get("update_policy")
-                        if isinstance(item.get("update_policy"), dict)
-                        else {},
+                        "post_update_doctor": as_list(item.get("post_update_doctor")),
+                        "update_policy": as_dict(item.get("update_policy")),
                     }
                 )
 
-        for manifest_subject_item in (
-            raw.get("subjects", []) if isinstance(raw.get("subjects"), list) else []
-        ):
+        for manifest_subject_item in as_list(raw.get("subjects")):
             if not isinstance(manifest_subject_item, dict):
                 continue
             normalized_subject = {
@@ -124,32 +108,18 @@ class UpdateVersionSelectionPolicy:
                 and normalized_subject["id"] != subject_id
             ):
                 continue
-            for item in (
-                manifest_subject_item.get("versions", [])
-                if isinstance(manifest_subject_item.get("versions"), list)
-                else []
-            ):
+            for item in as_list(manifest_subject_item.get("versions")):
                 if not isinstance(item, dict):
                     continue
                 item_channels = item.get("channels")
                 if isinstance(item_channels, list) and channel not in item_channels:
                     continue
-                artifacts = (
-                    item.get("artifacts")
-                    if isinstance(item.get("artifacts"), list)
-                    else []
-                )
+                artifacts = as_list(item.get("artifacts"))
                 artifact = next(
                     (entry for entry in artifacts if isinstance(entry, dict)), {}
                 )
-                migration = (
-                    item.get("migration")
-                    if isinstance(item.get("migration"), dict)
-                    else {}
-                )
-                release = (
-                    item.get("release") if isinstance(item.get("release"), dict) else {}
-                )
+                migration = as_dict(item.get("migration"))
+                release = as_dict(item.get("release"))
                 versions.append(
                     {
                         "subject": normalized_subject,
@@ -172,12 +142,8 @@ class UpdateVersionSelectionPolicy:
                         ),
                         "migration_required": bool(migration.get("required", False)),
                         "notes": item.get("notes"),
-                        "post_update_doctor": item.get("post_update_doctor")
-                        if isinstance(item.get("post_update_doctor"), list)
-                        else [],
-                        "update_policy": item.get("update_policy")
-                        if isinstance(item.get("update_policy"), dict)
-                        else {},
+                        "post_update_doctor": as_list(item.get("post_update_doctor")),
+                        "update_policy": as_dict(item.get("update_policy")),
                     }
                 )
         return versions
