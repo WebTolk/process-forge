@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pf_runtime.raw_ingress_kernel import (
     NativeAgentEvent,
+    PathContainmentError,
     RawIngressError,
     RawIngressKernel,
     contained_path,
@@ -99,7 +100,7 @@ def check() -> None:
             raise AssertionError("oversized payload was accepted")
         try:
             contained_path(root, "..", "escape")
-        except Exception:
+        except PathContainmentError:
             pass
         else:
             raise AssertionError("path traversal was accepted")

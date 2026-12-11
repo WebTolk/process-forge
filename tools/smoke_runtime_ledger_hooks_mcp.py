@@ -9,11 +9,10 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 import uuid
 from pathlib import Path
 
+from pf_runtime.loopback_http import LoopbackHttpClient, loopback_endpoint_url
 from processforge_subprocess import diagnostic_text, run_command
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -440,22 +439,15 @@ def main() -> int:
             time.sleep(0.1)
         else:
             raise AssertionError("Runtime did not publish an endpoint")
-        try:
-            urllib.request.urlopen(
-                urllib.request.Request(
-                    str(state["endpoint"]).rstrip("/") + "/shutdown",
-                    data=b"{}",
-                    method="POST",
-                ),
-                timeout=3,
-            )
-        except urllib.error.HTTPError as exc:
-            if exc.code != 401:
-                raise AssertionError(
-                    f"unauthorized shutdown returned {exc.code}"
-                ) from exc
-        else:
-            raise AssertionError("Runtime accepted an unauthorized shutdown")
+        status, _ = LoopbackHttpClient().request(
+            "POST",
+            loopback_endpoint_url(str(state["endpoint"]), "/shutdown"),
+            headers={"Content-Type": "application/json"},
+            body=b"{}",
+            timeout=3,
+        )
+        if status != 401:
+            raise AssertionError(f"unauthorized shutdown returned {status}")
         pf("runtime", "stop", "--workplace", str(workplace), "--timeout", "10")
     finally:
         shutil.rmtree(root, ignore_errors=True)

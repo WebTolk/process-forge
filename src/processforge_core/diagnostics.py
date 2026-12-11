@@ -682,7 +682,8 @@ class Logger:
                 _stderr_stream().write(
                     "PF diagnostic_delivery_failed: optional serious record lost; inspect diagnostics health.\n"
                 )
-            except Exception:
+            except Exception:  # nosec B110
+                # The health counters already retain the failed delivery.
                 pass
 
     def log(
@@ -1065,7 +1066,8 @@ def for_project(
             _stderr_stream().write(
                 "PF diagnostic_setup_failed: optional diagnostics disabled.\n"
             )
-        except Exception:
+        except Exception:  # nosec B110
+            # The null logger allows the project operation to proceed.
             pass
         return NULL
 
@@ -1115,7 +1117,8 @@ def _for_project(
                     _stderr_stream().write(
                         "PF diagnostics_config_invalid: optional diagnostics disabled; inspect configuration.\n"
                     )
-                except Exception:
+                except Exception:  # nosec B110
+                    # The cached logger retains the configuration errors.
                     pass
             while len(_CACHE) > 32:
                 _CACHE.popitem(last=False)

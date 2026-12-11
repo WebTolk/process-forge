@@ -16,7 +16,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -41,15 +42,25 @@ BASELINE = None
 SCRATCH = None
 
 
+def _require_work_pair(
+    selected: tuple[dict[str, Any], dict[str, Any]] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if selected is None:
+        raise AssertionError("The fixture run and assignment were not selected")
+    return selected
+
+
 class MemoryRecords:
+    """Return mutable fixture documents and record each Work read."""
+
     def __init__(self):
-        self.run = {
+        self.run: dict[str, Any] = {
             "id": "r",
             "status": "open",
             "tasks": [{"id": "a"}],
             "future": {"values": [1]},
         }
-        self.assignment = {
+        self.assignment: dict[str, Any] = {
             "id": "a",
             "run_id": "r",
             "status": "open",
@@ -99,17 +110,26 @@ class ReadScenario(ProcessExecutionService):
 
 
 class CompositionTests(unittest.TestCase):
+    """Check that the composition reads Work through its declared dependencies."""
+
     def test_factory_bootstrap_construction_performs_no_io(self):
-        class UnusableCore:
+        """Construct services before any Core dependencies or files are read."""
+
+        class UnusableCore(ModuleType):
             def __getattr__(self, name):
                 raise AssertionError("No core access during construction: " + name)
 
-        core = UnusableCore()
+        core = UnusableCore("unused_core")
         with patch.object(Path, "is_file", side_effect=AssertionError("No file probe")):
             service = build_process_execution_service(Path("project"), None, core)
             self.assertIsInstance(service.records, YamlWorkRecordReader)
-            runtime = RuntimeBootstrap(Path("distribution"), core, None, None)
-            records, observer = MemoryRecords(), object()
+            runtime = RuntimeBootstrap(
+                Path("distribution"),
+                core,
+                UnusableCore("unused_runtime_module"),
+                UnusableCore("unused_server_module"),
+            )
+            records, observer = MemoryRecords(), d.NULL
             injected = runtime.process_execution_service(
                 Path("project"), None, records=records, observer=observer
             )
@@ -168,6 +188,8 @@ assert 'processforge_core._legacy_processforge' not in sys.modules
 
 
 class InjectedReadTests(unittest.TestCase):
+    """Exercise exact Work selectors against an injected record reader."""
+
     def setUp(self):
         self.records = MemoryRecords()
         self.service = ReadScenario(
@@ -192,12 +214,12 @@ class InjectedReadTests(unittest.TestCase):
                 ("assignment", "a"),
             ],
         )
+        selected = _require_work_pair(selected)
         self.assertEqual(selected[0]["future"], {"values": [1]})
         selected[1]["future"]["values"].clear()
         self.records.assignment["future"]["values"].append(3)
-        self.assertEqual(
-            self.service._select_work(assignment_id="a")[1]["future"]["values"], [2, 3]
-        )
+        current = _require_work_pair(self.service._select_work(assignment_id="a"))
+        self.assertEqual(current[1]["future"]["values"], [2, 3])
 
     def test_falsey_port_canonical_pair_uses_four_live_reads(self):
         self.records.run["process"] = self.records.assignment["process"] = "p"
@@ -261,7 +283,7 @@ class InjectedReadTests(unittest.TestCase):
                 run_id="r", assignment_id="a", context_id="a-capsule"
             )
             self.assertEqual(expected["action"], "work_ready")
-            events = []
+            events: list[dict[str, Any]] = []
             config = d.resolve_config(
                 (
                     "invocation",
@@ -371,15 +393,16 @@ class LiveReaderTests(unittest.TestCase):
             self.assignment_path("alias"),
             {"id": "a", "run_id": "a-poison", "process": "p", "status": "open"},
         )
-        run, task = self.service._select_work(run_id="r", assignment_id="a")
+        run, task = _require_work_pair(
+            self.service._select_work(run_id="r", assignment_id="a")
+        )
         self.assertEqual((run["id"], task["id"], task["run_id"]), ("r", "a", "r"))
         self.assertEqual(
             (run["future"], task["future"]), ({"values": [1]}, {"values": [2]})
         )
         # Assignment-only selection retains historical first-match semantics.
-        self.assertEqual(
-            self.service._select_work(assignment_id="a")[0]["id"], "a-poison"
-        )
+        historical, _ = _require_work_pair(self.service._select_work(assignment_id="a"))
+        self.assertEqual(historical["id"], "a-poison")
         self.assertNotIn("processforge", sys.modules)
         self.assertNotIn("processforge_core._legacy_processforge", sys.modules)
 
@@ -400,9 +423,10 @@ class LiveReaderTests(unittest.TestCase):
             return original(path, *args, **kwargs)
 
         with patch.object(Path, "read_text", read):
-            self.assertEqual(
-                self.service._select_work(run_id="r", assignment_id="a")[1]["id"], "a"
+            _, selected = _require_work_pair(
+                self.service._select_work(run_id="r", assignment_id="a")
             )
+            self.assertEqual(selected["id"], "a")
             for selectors in ({"assignment_id": "a"}, {"run_id": "r"}, {}):
                 with self.assertRaises(OSError) as caught:
                     self.service._select_work(**selectors)
@@ -427,8 +451,10 @@ class LiveReaderTests(unittest.TestCase):
             return value
 
         with request_scope(), patch.object(YamlDocumentReader, "load", load):
-            selected = self.service._select_work(run_id="r", assignment_id="a")
-        self.assertEqual(selected[1]["status"], "done")
+            _, selected = _require_work_pair(
+                self.service._select_work(run_id="r", assignment_id="a")
+            )
+        self.assertEqual(selected["status"], "done")
         self.assertEqual(calls, [self.run_path(), self.assignment_path()] * 2)
 
     def test_final_canonical_identity_change_or_deletion_is_rejected(self):
@@ -821,7 +847,7 @@ class LiveReaderTests(unittest.TestCase):
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
-        tasks = (
+        tasks: tuple[dict[str, Any], ...] = (
             {},
             {"future": [1]},
             {"id": None},
@@ -829,7 +855,7 @@ class LiveReaderTests(unittest.TestCase):
             {"id": "a", "status": "done"},
             {"id": "a", "objective": ["legacy"]},
         )
-        runs = (
+        runs: tuple[dict[str, Any], ...] = (
             {"id": "r", "status": "open"},
             {"status": "completed"},
             {"id": None},

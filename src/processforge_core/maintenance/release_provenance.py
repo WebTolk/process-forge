@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from processforge_core.common.git import git_executable
 from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -23,8 +24,9 @@ class ReleaseGitProvenance:
         self._source_policy = source_policy
 
     def git_release_output(self, root: Path, *args: str) -> str:
+        """Return the successful Git output from the selected source checkout."""
         result = subprocess.run(
-            ["git", *args],
+            [git_executable(), *args],
             cwd=root,
             text=True,
             encoding="utf-8",

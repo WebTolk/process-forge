@@ -97,7 +97,7 @@ def _transaction_temporaries(root: Path):
                 try:
                     if primary is not None:
                         primary.add_note(code)
-                except Exception:
+                except Exception:  # nosec B110
                     pass
                 try:
                     from .. import diagnostics
@@ -115,7 +115,7 @@ def _transaction_temporaries(root: Path):
                         },
                         component="agent_entry",
                     )
-                except Exception:
+                except Exception:  # nosec B110
                     pass
 
 

@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
+sys.path.insert(0, str(ROOT / "src"))
+from processforge_core.common.git import git_executable  # noqa: E402
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -27,8 +29,9 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def git(*args: str) -> str:
+    """Read Git provenance from the fixture's source checkout."""
     result = subprocess.run(
-        ["git", *args],
+        [git_executable(), *args],
         cwd=ROOT,
         text=True,
         encoding="utf-8",

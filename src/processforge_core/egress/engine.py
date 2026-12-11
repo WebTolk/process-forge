@@ -498,7 +498,8 @@ class Session:
                     self.diagnostics(
                         {"event": "egress_receipt", "status": receipt["status"]}
                     )
-                except Exception:
+                except Exception:  # nosec B110
+                    # The delivery result and its audit entry are already durable.
                     pass
             if response is None:
                 raise EgressError("delivery_unknown")

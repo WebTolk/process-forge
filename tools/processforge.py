@@ -3872,13 +3872,16 @@ def command_project_init_repair(args: argparse.Namespace) -> int:
 
 
 def gitignore_effectively_protects(project_root: Path, entry: str) -> bool | None:
+    """Ask Git whether a project-relative path is effectively ignored."""
+    from processforge_core.common.git import git_executable
+
     if not (project_root / ".git").exists():
         return None
     probe = entry.rstrip("/")
     if not probe:
         return None
     result = subprocess.run(
-        ["git", "check-ignore", "--quiet", "--", probe],
+        [git_executable(), "check-ignore", "--quiet", "--", probe],
         cwd=project_root,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -20655,9 +20658,10 @@ def artifact_manifest_from_zip(archive_path: Path) -> dict[str, Any]:
             }
         ]
         for name in preferred + names:
+            raw = archive.read(name)
             try:
-                text = archive.read(name).decode("utf-8")
-            except Exception:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
                 continue
             data = _update_document_reader.text(text)
             if data.get("id"):

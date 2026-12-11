@@ -10,6 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "tools" / "processforge.py"
+sys.path.insert(0, str(ROOT / "src"))
+from processforge_core.common.git import git_executable  # noqa: E402
 
 
 def cli(
@@ -46,7 +48,7 @@ def main() -> int:
             "--apply",
         )
         subprocess.run(
-            ["git", "init", "-q"],
+            [git_executable(), "init", "-q"],
             cwd=project,
             check=True,
             stdout=subprocess.DEVNULL,

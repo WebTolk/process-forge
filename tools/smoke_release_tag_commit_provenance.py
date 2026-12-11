@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import sys
 from pathlib import Path
 
 from release_metadata_contract import (
@@ -16,7 +17,11 @@ from release_metadata_contract import (
 
 
 def main() -> int:
+    """Check that the public sidecar identifies the tagged source commit."""
     root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root / "src"))
+    from processforge_core.common.git import git_executable
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(root))
     parser.add_argument("--manifest")
@@ -30,7 +35,7 @@ def main() -> int:
     )
     sidecar = load_json(manifest)
     tagged = subprocess.run(
-        ["git", "rev-list", "-n", "1", args.tag],
+        [git_executable(), "rev-list", "-n", "1", args.tag],
         cwd=root,
         text=True,
         encoding="utf-8",
