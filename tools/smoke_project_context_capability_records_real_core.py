@@ -16,12 +16,14 @@ import tempfile
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any, NoReturn
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def raises(kind, message, call):
+    """Check that a callable raises the expected exception and message."""
     try:
         call()
     except kind as exc:
@@ -32,9 +34,10 @@ def raises(kind, message, call):
 
 
 def check_capabilities(capabilities):
+    """Check capability record shape, membership, order and error propagation."""
     checks = []
     marker = {"provider": "same object"}
-    providers = {
+    providers: dict[str, object] = {
         "none": None,
         "false": False,
         "zero": 0,
@@ -87,12 +90,13 @@ def check_capabilities(capabilities):
                 events.append(self.phase + ":" + item)
                 yield item
 
-    class Providers(dict):
+    class Providers(dict[str, object]):
         def __iter__(self):
             events.append("providers:iter")
             return super().__iter__()
 
-        def get(self, key):
+        def get(self, key: str, /, *defaults: Any) -> Any:
+            assert not defaults
             events.append("get:" + key)
             return marker
 
@@ -127,8 +131,9 @@ def check_capabilities(capabilities):
 
     key = HashKey()
 
-    class MembershipProviders(dict):
-        def get(self, value):
+    class MembershipProviders(dict[HashKey, object]):
+        def get(self, value: HashKey, /, *defaults: Any) -> Any:
+            assert not defaults
             assert value is key
             events.append("providers:get")
             return marker
@@ -139,8 +144,9 @@ def check_capabilities(capabilities):
     assert row["id"] is key and row["provider"] is None and row["status"] == "missing"
     checks.append("membership_before_get_and_capability_identity")
 
-    class MutatingProviders(dict):
-        def get(self, key):
+    class MutatingProviders(dict[str, object]):
+        def get(self, key: str, /, *defaults: Any) -> Any:
+            assert not defaults
             if key == "first":
                 self.pop("gone")
                 self["late"] = marker
@@ -172,8 +178,9 @@ def check_capabilities(capabilities):
 
     events.clear()
 
-    class GetFailure(dict):
-        def get(self, key):
+    class GetFailure(dict[str, object]):
+        def get(self, key: str, /, *defaults: Any) -> NoReturn:
+            assert not defaults
             events.append("get:" + key)
             raise ValueError("missing get still called")
 
@@ -228,7 +235,10 @@ def check_capabilities(capabilities):
 
 
 class NoTransportImports(importlib.abc.MetaPathFinder):
+    """Reject dependencies on the CLI, Runtime and legacy Python façade."""
+
     def find_spec(self, fullname, path=None, target=None):
+        """Refuse restricted module imports during the isolated Core probe."""
         if fullname in {
             "processforge",
             "processforge_core._legacy_processforge",
@@ -240,6 +250,7 @@ class NoTransportImports(importlib.abc.MetaPathFinder):
 
 
 def core_only(src):
+    """Exercise the readiness policy with only the copied Core on the import path."""
     sys.path.insert(0, str(src))
     guard = NoTransportImports()
     sys.meta_path.insert(0, guard)
@@ -247,11 +258,9 @@ def core_only(src):
         from processforge_core.project.readiness import ProjectContextReadinessPolicy
 
         owner = ProjectContextReadinessPolicy()
-        assert (
-            Path(sys.modules[ProjectContextReadinessPolicy.__module__].__file__)
-            .resolve()
-            .is_relative_to(src.resolve())
-        )
+        module_path = sys.modules[ProjectContextReadinessPolicy.__module__].__file__
+        assert module_path is not None
+        assert Path(module_path).resolve().is_relative_to(src.resolve())
         checks = check_capabilities(owner.capabilities)
         assert "processforge" not in sys.modules
         assert "processforge_core._legacy_processforge" not in sys.modules
@@ -264,6 +273,7 @@ def core_only(src):
 
 
 def consumer_failures(scratch):
+    """Probe provider failures through real Work, context and CLI consumers."""
     # Load the real source facade only after the independent Core import checks.
     # No Runtime, MCP, registration, Work start, or capsule write is performed.
     sys.path.insert(0, str(ROOT / "tools"))
@@ -295,8 +305,9 @@ def consumer_failures(scratch):
     class ProviderFailure(ValueError):
         pass
 
-    class Providers(dict):
-        def get(self, key):
+    class Providers(dict[str, object]):
+        def get(self, key: str, /, *defaults: Any) -> NoReturn:
+            assert not defaults
             events.append(key)
             raise ProviderFailure("capability provider failure")
 
@@ -374,6 +385,7 @@ def consumer_failures(scratch):
 
 
 def run(scratch):
+    """Run the independent Core and source consumer probes."""
     # A pure Core interpreter cannot later become a sealed trusted entry.
     # Keep its transport prohibition in a separate, real source probe.
     source_probe = subprocess.run(
@@ -427,6 +439,7 @@ def run(scratch):
 
 
 def main():
+    """Dispatch a controlled capability probe or create a disposable test fixture."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--scratch", type=Path, help="Existing parent for disposable test files."

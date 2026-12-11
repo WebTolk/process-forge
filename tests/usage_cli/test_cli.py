@@ -31,10 +31,17 @@ ROOT = Path(__file__).resolve().parents[2]
 NOW = datetime(2026, 10, 22, 12, tzinfo=timezone.utc)
 
 
+def _capture_directory(capture: ManagedUsageCapture) -> Path:
+    directory = capture.directory
+    assert directory is not None, "Expected an attempt evidence directory"
+    return directory
+
+
 class SyntheticCliTests(unittest.TestCase):
     """Exercise real service/repository composition with synthetic source files."""
 
     def setUp(self) -> None:
+        """Create two disposable projects in one Workplace."""
         environment = patch.dict(
             os.environ,
             {
@@ -91,6 +98,7 @@ class SyntheticCliTests(unittest.TestCase):
         UsageCommandParser(execute=UsageCommand().execute).register(sub.add_parser)
 
     def invoke(self, name: str, *extra: str, project: int = 0) -> tuple[int, dict]:
+        """Run a usage command and decode its JSON response."""
         args = self.parser.parse_args(
             ["usage", name, "--project-root", str(self.projects[project]), *extra]
         )
@@ -100,6 +108,7 @@ class SyntheticCliTests(unittest.TestCase):
         return code, json.loads(output.getvalue())
 
     def import_source(self, project: int = 0, value: int = 100) -> tuple[Path, Path]:
+        """Import synthetic usage and return its source and binding paths."""
         project_id = ("a", "b")[project]
         path = self.root / f"{project_id}.jsonl"
         path.write_text(
@@ -142,6 +151,7 @@ class SyntheticCliTests(unittest.TestCase):
         return path, binding
 
     def test_absent_store_query_does_not_create_identity_or_db(self) -> None:
+        """Keep identity and database files absent when querying an empty store."""
         code, data = self.invoke("summary")
         self.assertEqual(code, 0)
         self.assertEqual(data["status"], "unavailable")
@@ -149,6 +159,7 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertFalse((self.workplace / "data").exists())
 
     def test_shared_store_scope_summary_details_and_replay(self) -> None:
+        """Compare project and Workplace totals and verify replay deduplication."""
         path, binding = self.import_source(0, 100)
         self.import_source(1, 200)
         first = WorkplaceAccounting.discover(self.projects[0])
@@ -181,9 +192,11 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertEqual(replayed["collection"]["stored"], 0)
 
     def test_invalid_timestamp_import_returns_json_and_keeps_prefix(self) -> None:
+        """Report invalid timestamps as JSON and preserve the original source prefix."""
         path, binding = self.import_source()
         prefix = path.read_bytes()
-        for bad_timestamp in (None, 123, [], {}):
+        invalid_timestamps: tuple[object, ...] = (None, 123, [], {})
+        for bad_timestamp in invalid_timestamps:
             with self.subTest(timestamp=bad_timestamp):
                 path.write_bytes(
                     prefix
@@ -204,10 +217,12 @@ class SyntheticCliTests(unittest.TestCase):
                 self.assertEqual(self.invoke("summary")[1]["totals"]["total"], 110)
 
     def test_managed_invocation_cannot_choose_workplace_scope(self) -> None:
+        """Refuse Workplace-wide accounting queries during a managed invocation."""
         with patch.dict(os.environ, {"PF_TASK_ID": "task"}):
             self.assertEqual(self.invoke("summary", "--scope", "workplace")[0], 1)
 
     def test_managed_invocation_cannot_switch_project_or_workplace(self) -> None:
+        """Keep managed usage queries bound to the injected project and Workplace."""
         with patch.dict(
             os.environ, {"PF_TASK_ID": "task", "PF_PROJECT_ROOT": str(self.projects[0])}
         ):
@@ -223,6 +238,7 @@ class SyntheticCliTests(unittest.TestCase):
             )
 
     def test_wrong_project_binding_does_not_create_store(self) -> None:
+        """Refuse a mismatched source binding before initializing the store."""
         binding = self.root / "bad.json"
         binding.write_text(
             json.dumps(
@@ -239,6 +255,7 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertFalse((self.workplace / "data").exists())
 
     def test_no_project_name_or_installation_fallback(self) -> None:
+        """Require an explicit project ID before discovering the accounting store."""
         (self.projects[0] / ".pf" / "process-forge.yaml").write_text(
             "project: {}\n", encoding="utf-8"
         )
@@ -249,6 +266,7 @@ class SyntheticCliTests(unittest.TestCase):
             WorkplaceAccounting.discover(self.projects[1])
 
     def test_read_queries_do_not_run_creating_repository_constructor(self) -> None:
+        """Read accounting data without constructing a writable repository."""
         self.import_source()
         with patch(
             "processforge_core.accounting.storage.SQLiteAccountingRepository.__init__",
@@ -259,6 +277,7 @@ class SyntheticCliTests(unittest.TestCase):
     def test_missing_origin_does_not_create_a_second_origin_for_existing_store(
         self,
     ) -> None:
+        """Refuse to regenerate the origin of an existing accounting store."""
         self.import_source()
         composition = WorkplaceAccounting.discover(self.projects[0])
         (composition.directory / "identity.json").unlink()
@@ -267,6 +286,7 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertFalse((composition.directory / "identity.json").exists())
 
     def test_driver_capture_real_subprocess_synthetic_receipt_failed_exit(self) -> None:
+        """Collect synthetic subprocess JSON despite the child's nonzero exit."""
         output = self.root / "report.txt"
         environment = {
             "PF_RUN_ID": "run",
@@ -292,9 +312,10 @@ class SyntheticCliTests(unittest.TestCase):
             ],
             1,
         )
-        self.assertTrue((capture.directory / "codex.jsonl").is_file())
+        self.assertTrue((_capture_directory(capture) / "codex.jsonl").is_file())
 
     def test_metadata_io_does_not_skew_execution_clock_pair(self) -> None:
+        """Measure execution time without including receipt metadata writes."""
         capture = ManagedUsageCapture(self.projects[0], self.root / "report", "model")
         self.assertIsNotNone(capture.begin())
         seconds = [0.0]
@@ -319,7 +340,7 @@ class SyntheticCliTests(unittest.TestCase):
             capture.start_execution()
             seconds[0] += 10
             capture.finish()
-        timing = json.loads((capture.directory / "timing.json").read_text())
+        timing = json.loads((_capture_directory(capture) / "timing.json").read_text())
         self.assertEqual(timing["elapsed_seconds"], 10)
         self.assertEqual(
             (
@@ -342,6 +363,7 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertEqual(clipped["execution_seconds"], 6)
 
     def test_driver_accounting_failure_keeps_raw_and_exit(self) -> None:
+        """Keep raw usage and child exit status when accounting fails."""
         with (
             patch.dict(
                 os.environ,
@@ -366,13 +388,15 @@ class SyntheticCliTests(unittest.TestCase):
             )
             capture.finish()
         self.assertEqual(result.returncode, 17)
-        evidence = json.loads((capture.directory / "collection-error.json").read_text())
+        directory = _capture_directory(capture)
+        evidence = json.loads((directory / "collection-error.json").read_text())
         self.assertNotIn("PRIVATE PATH", json.dumps(evidence))
-        self.assertEqual((capture.directory / "codex.jsonl").read_text().strip(), "{}")
+        self.assertEqual((directory / "codex.jsonl").read_text().strip(), "{}")
 
     def test_interrupted_capture_has_unknown_duration_and_partial_coverage(
         self,
     ) -> None:
+        """Expose partial coverage and unknown timing after an interrupted capture."""
         with patch.dict(
             os.environ,
             {"PF_AGENT_RUN_DIR": str(self.root / "attempt"), "PF_WORKER_ATTEMPT": "4"},
@@ -388,19 +412,21 @@ class SyntheticCliTests(unittest.TestCase):
         self.assertIsNone(data["totals"]["input_total"])
         self.assertEqual(data["coverage"]["unknown_duration"], 1)
         self.assertEqual(data["coverage"]["declared_sources"]["partial"], 1)
+        directory = _capture_directory(capture)
         replay = self.invoke(
             "replay",
             "--file",
-            str(capture.directory / "codex.jsonl"),
+            str(directory / "codex.jsonl"),
             "--binding",
-            str(capture.directory / "binding.json"),
+            str(directory / "binding.json"),
             "--timing",
-            str(capture.directory / "timing.json"),
+            str(directory / "timing.json"),
         )
         self.assertEqual(replay[0], 0)
         self.assertEqual(self.invoke("summary")[1]["coverage"]["activity_intervals"], 1)
 
     def test_existing_attempt_evidence_not_overwritten(self) -> None:
+        """Preserve attempt evidence when the same attempt is started again."""
         with patch.dict(
             os.environ,
             {"PF_AGENT_RUN_DIR": str(self.root / "attempt"), "PF_WORKER_ATTEMPT": "3"},
@@ -409,19 +435,21 @@ class SyntheticCliTests(unittest.TestCase):
             first.begin()
             first.receipt.write(b"{}\n")
             first.finish()
-            before = {p.name: p.read_bytes() for p in first.directory.iterdir()}
+            directory = _capture_directory(first)
+            before = {p.name: p.read_bytes() for p in directory.iterdir()}
             second = ManagedUsageCapture(
                 self.projects[0], self.root / "report", "model"
             )
             self.assertIsNone(second.begin())
             second.finish()
             self.assertEqual(
-                before, {p.name: p.read_bytes() for p in first.directory.iterdir()}
+                before, {p.name: p.read_bytes() for p in directory.iterdir()}
             )
 
     def test_worker_main_preserves_json_report_heartbeat_exit_on_accounting_error(
         self,
     ) -> None:
+        """Preserve the report, heartbeat and exit evidence after accounting failure."""
         output = self.root / "final-report.md"
         heartbeat = self.root / "heartbeat.json"
         exit_path = self.root / "exit.json"
@@ -449,6 +477,9 @@ class SyntheticCliTests(unittest.TestCase):
             self.assertIn("--json", command)
             self.assertEqual(command[command.index("-o") + 1], str(output))
             self.assertEqual(kwargs["stdin"], subprocess.PIPE)
+            receipt = kwargs["stdout"]
+            assert isinstance(receipt, io.BufferedWriter)
+            write_receipt = receipt.write
 
             class Child:
                 native_job = None
@@ -456,7 +487,7 @@ class SyntheticCliTests(unittest.TestCase):
 
                 def communicate(child, payload):
                     self.assertIsInstance(payload, bytes)
-                    kwargs["stdout"].write(
+                    write_receipt(
                         b'{"type":"turn.completed","usage":{"output_tokens":2}}\n'
                     )
                     output.write_text("synthetic final report", encoding="utf-8")
@@ -498,6 +529,7 @@ class SyntheticCliTests(unittest.TestCase):
     def test_bad_limits_and_half_open_window_rejected_before_missing_store(
         self,
     ) -> None:
+        """Validate limits and half-open time windows before looking up the store."""
         self.assertEqual(self.invoke("summary", "--limit", "0")[0], 1)
         self.assertEqual(self.invoke("summary", "--start", "2026-10-22T12:00:00")[0], 1)
         self.assertEqual(

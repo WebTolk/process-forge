@@ -11,6 +11,7 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,8 +35,12 @@ from processforge_core.operations.catalogue import (  # noqa: E402
     WorkFacts,
 )
 
+if TYPE_CHECKING:
+    from processforge_core.process_execution import ProcessExecutionService
+
 
 def metadata_parity() -> dict[str, int]:
+    """Compare the catalogue with registered CLI actions and MCP schemas."""
     parser = pf.build_parser()
     rows = {item.action_id: item.detail_payload() for item in cli_descriptors(parser)}
     expected = {}
@@ -94,6 +99,8 @@ def metadata_parity() -> dict[str, int]:
 
 
 def synthetic_parser() -> argparse.ArgumentParser:
+    """Build a parser with handlers that must stay inert during discovery."""
+
     def forbidden(*args, **kwargs):
         raise AssertionError("discovery invoked a handler or converter")
 
@@ -135,6 +142,7 @@ def synthetic_parser() -> argparse.ArgumentParser:
 
 
 def metadata_privacy_and_isolation() -> None:
+    """Hide private defaults and preserve discovery metadata without dispatch."""
     rows = cli_descriptors(synthetic_parser())
     catalogue = ActionCatalog(rows, version="test")
     parent = catalogue.query(operation="describe", action_id="cli:overview")["action"]
@@ -198,6 +206,7 @@ def metadata_privacy_and_isolation() -> None:
 
 
 def requests_and_provenance() -> None:
+    """Validate requests and compare deterministic catalogue provenance."""
     catalogue = ActionCatalog(
         cli_descriptors(synthetic_parser()), version="test-version"
     )
@@ -237,7 +246,7 @@ def requests_and_provenance() -> None:
     def forbidden_parser():
         raise AssertionError("invalid request reached parser construction")
 
-    for patch in (
+    invalid_patches: tuple[dict[str, Any], ...] = (
         {"operation": "execute"},
         {"operation": []},
         {"surface": "shell"},
@@ -249,18 +258,20 @@ def requests_and_provenance() -> None:
         {"offset": False},
         {"query": "q" * 257},
         {"operation": "describe", "action_id": ""},
-    ):
+    )
+    for patch in invalid_patches:
         request = {"operation": "list", **patch}
         assert (
             catalog_payload(forbidden_parser, version="test", **request)["status"]
             == "blocked"
         )
+    unexpected_arguments: dict[str, Any] = {"arbitrary_command": "forbidden"}
     try:
         catalog_payload(
             forbidden_parser,
             operation="list",
             version="test",
-            arbitrary_command="forbidden",
+            **unexpected_arguments,
         )
     except TypeError:
         pass
@@ -290,8 +301,9 @@ def requests_and_provenance() -> None:
 
 
 def exact_cli_work_selection() -> None:
-    calls = []
-    state = {
+    """Read exactly the selected Work and reflect successive state changes."""
+    calls: list[str | dict[str, Any]] = []
+    state: dict[str, Any] = {
         "run": {"id": "r"},
         "assignment": {"id": "a"},
         "context": {"id": "c", "validation": {"status": "valid"}},
@@ -304,10 +316,14 @@ def exact_cli_work_selection() -> None:
             calls.append(selectors)
             return deepcopy(state)
 
+    def require_flow_root(path: Path) -> Path:
+        calls.append("flow")
+        return path
+
     command = ActionsCommand(
         parser_factory=synthetic_parser,
-        execution_factory=lambda *_: Native(),
-        require_flow_root=lambda path: calls.append("flow"),
+        execution_factory=lambda *_: cast("ProcessExecutionService", Native()),
+        require_flow_root=require_flow_root,
         dump_yaml=lambda payload: json.dumps(payload),
         version="test",
     )
@@ -372,6 +388,7 @@ def exact_cli_work_selection() -> None:
 
 
 def isolated_core_and_cli() -> None:
+    """Probe Core and CLI discovery in isolated interpreters."""
     code = """
 import sys
 from pathlib import Path
@@ -440,6 +457,7 @@ print('PASS: isolated Core')
 
 
 def main() -> int:
+    """Run the discovery checks and print the verified action counts."""
     counts = metadata_parity()
     metadata_privacy_and_isolation()
     requests_and_provenance()
