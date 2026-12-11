@@ -26,6 +26,8 @@ from processforge_core.work.consistency import RunTaskInputReader
 
 @dataclass(frozen=True)
 class PendingCompletion:
+    """Hold durable paths and an interrupted completion's bound selection."""
+
     project: Path
     workplace: Path
     selection: dict[str, str]
@@ -33,6 +35,7 @@ class PendingCompletion:
 
     @property
     def intent_path(self) -> Path:
+        """Locate the selected run's retained completion intent."""
         return (
             self.project
             / ".pf/runs"
@@ -42,6 +45,7 @@ class PendingCompletion:
 
     @property
     def assignment_path(self) -> Path:
+        """Locate the selected assignment's durable record."""
         return (
             self.project
             / ".pf/assignments"
@@ -50,12 +54,14 @@ class PendingCompletion:
 
     @property
     def run_path(self) -> Path:
+        """Locate the durable run record beside its completion intent."""
         return self.intent_path.parent / "run.yaml"
 
 
 def pending_completion(
     root: Path, monkeypatch: pytest.MonkeyPatch, checkpoint: str = "assignment-before"
 ) -> PendingCompletion:
+    """Pause a completion transaction at the selected replay boundary."""
     service, selection, project, workplace = make_work(root)
     final_stage(service, selection)
     intent_path = project / ".pf/runs" / selection["run_id"] / "completion-intent.yaml"
@@ -109,6 +115,7 @@ def pending_completion(
 
 
 def events(case: PendingCompletion) -> list[dict[str, Any]]:
+    """Read the fixture's completion events from its runtime store."""
     runtime = RunTaskInputReader().event_runtime_paths(case.project)[0]
     assert runtime.resolve().is_relative_to(case.project.resolve())
     provider = build_configuration_provider(
@@ -121,6 +128,7 @@ def events(case: PendingCompletion) -> list[dict[str, Any]]:
 
 
 def durable_bytes(case: PendingCompletion) -> dict[str, bytes]:
+    """Capture the exact bytes of all durable records for comparison."""
     return {
         prefix + "/" + path.relative_to(root).as_posix(): path.read_bytes()
         for prefix, root in [
@@ -133,12 +141,14 @@ def durable_bytes(case: PendingCompletion) -> dict[str, bytes]:
 
 
 def write_document(path: Path, value: dict[str, Any]) -> None:
+    """Write a fixture document as stable UTF-8 JSON."""
     path.write_text(
         json.dumps(value, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )
 
 
 def write_intent(case: PendingCompletion, intent: dict[str, Any]) -> None:
+    """Refresh the stored intent fingerprint before writing its fixture."""
     intent["fingerprint"] = canonical_fingerprint(
         {key: value for key, value in intent.items() if key != "fingerprint"}
     )
@@ -146,6 +156,7 @@ def write_intent(case: PendingCompletion, intent: dict[str, Any]) -> None:
 
 
 def recovered(case: PendingCompletion, entrypoint: str = "complete") -> None:
+    """Replay a valid intent through the selected public entry point."""
     service = core.process_execution_service(case.project, str(case.workplace))
     result = getattr(service, entrypoint)(
         **case.selection, outcome="ignored-invalid-retry", notes="ignored retry"
@@ -165,6 +176,7 @@ def recovered(case: PendingCompletion, entrypoint: str = "complete") -> None:
 def refuse_then_restore(
     case: PendingCompletion, original: dict[Path, bytes], entrypoint: str
 ) -> None:
+    """Require refusal to preserve current state, then replay restored records."""
     service = core.process_execution_service(case.project, str(case.workplace))
     before_events = events(case)
     before = durable_bytes(case)
@@ -197,6 +209,7 @@ def refuse_then_restore(
 def test_terminal_intent_refuses_incompatible_current_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corruption: str, entrypoint: str
 ) -> None:
+    """Reject a terminal intent when current Work records are incompatible."""
     case = pending_completion(tmp_path, monkeypatch)
     original = {
         path: path.read_bytes() for path in [case.assignment_path, case.run_path]
@@ -249,6 +262,7 @@ def test_terminal_intent_refuses_incompatible_current_records(
 def test_terminal_intent_refuses_corrupted_events(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corruption: str
 ) -> None:
+    """Reject a terminal intent whose retained event records were corrupted."""
     case = pending_completion(tmp_path, monkeypatch)
     original = {case.intent_path: case.intent_path.read_bytes()}
     intent = copy.deepcopy(case.intent)
@@ -304,6 +318,7 @@ def test_terminal_intent_refuses_corrupted_events(
 def test_terminal_intent_refuses_inconsistent_final_payload(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corruption: str
 ) -> None:
+    """Reject a terminal intent with inconsistent final documents."""
     case = pending_completion(tmp_path, monkeypatch)
     original = {case.intent_path: case.intent_path.read_bytes()}
     intent = copy.deepcopy(case.intent)
@@ -331,5 +346,6 @@ def test_terminal_intent_refuses_inconsistent_final_payload(
 def test_terminal_intent_accepts_valid_partial_replay(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, checkpoint: str
 ) -> None:
+    """Replay a terminal intent from each valid partial-commit checkpoint."""
     case = pending_completion(tmp_path, monkeypatch, checkpoint)
     recovered(case)

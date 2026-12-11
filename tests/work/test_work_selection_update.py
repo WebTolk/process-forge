@@ -18,6 +18,7 @@ from tests.work.test_work_repository import DELETE, Harness, P
 
 @pytest.fixture
 def h(request):
+    """Create a Work store for mutation and legacy parity checks."""
     from pathlib import Path
     from uuid import uuid4
 
@@ -27,6 +28,7 @@ def h(request):
 
 
 def oracle(harness):
+    """Collect current Work facts for the independent legacy comparison."""
     runs, assignments = [], {}
     for row in harness.read(
         "SELECT * FROM work_entities ORDER BY source_order,entity_id"
@@ -47,6 +49,7 @@ def oracle(harness):
 
 
 def assert_legacy_equal(harness):
+    """Compare indexed selection with the legacy result in the same scope."""
     facts = oracle(harness)
     # The caller owns the read transaction and the real SqlSession capability.
     with harness.db.read() as sql:
@@ -146,6 +149,7 @@ def assert_legacy_equal(harness):
     ],
 )
 def test_status_sets_and_fallbacks_differential(h, run_status, task_status):
+    """Compare indexed effects with legacy status sets and fallback rules."""
     edits = [
         (
             "run",
@@ -186,6 +190,7 @@ def test_status_sets_and_fallbacks_differential(h, run_status, task_status):
 
 
 def test_bootstrap_empty_missing_synthetic_and_nondict_rows(h):
+    """Preserve selection behavior for empty and synthetic bootstrap records."""
     h.repo.apply(
         h.plan(
             [
@@ -256,6 +261,7 @@ def test_bootstrap_empty_missing_synthetic_and_nondict_rows(h):
 
 
 def test_assignment_alias_invalid_run_and_indexed_fanout(h):
+    """Check assignment aliases, invalid runs and indexed fanout."""
     h.repo.apply(
         h.plan(
             [
@@ -295,6 +301,7 @@ def test_assignment_alias_invalid_run_and_indexed_fanout(h):
 
 
 def test_randomized_member_assignment_run_arithmetic(h):
+    """Check membership and status counters under seeded random mutations."""
     h.seed()
     rng = random.Random(43134)
     for i in range(45):
@@ -355,6 +362,7 @@ def test_randomized_member_assignment_run_arithmetic(h):
 
 
 def test_before_edge_and_counter_corruption_rollback(h):
+    """Roll back mutations made against corrupted edges or counters."""
     h.seed()
     plan = h.plan([("assignment", "a", {"id": "a", "status": "open"})])
     h.execute("UPDATE work_selection_edges SET current_status_raw='unexpected'")
@@ -372,6 +380,7 @@ def test_before_edge_and_counter_corruption_rollback(h):
 
 
 def test_missing_read_revisions_member_history_and_revision_overflow(h):
+    """Reject missing proof, invalid member history and revision overflow."""
     h.seed()
     plan = h.plan([("assignment", "a", {"id": "a", "status": "open"})])
     incomplete = replace(
@@ -393,6 +402,7 @@ def test_missing_read_revisions_member_history_and_revision_overflow(h):
 
 
 def test_bounded_mutation_vm_steps_as_history_grows(h):
+    """Keep SQL mutation work bounded as archived history grows."""
     h.seed()
     observations = []
     for target in (0, 31, 255):

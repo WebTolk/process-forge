@@ -20,6 +20,7 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows lifetime only")
 def test_sole_exclusive_binary_noninheritable_descriptor(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Open one exclusive binary descriptor with inheritance disabled."""
     original_open, original_link = os.open, os.link
     opened: list[tuple[int, int]] = []
     ordinary_reader: list[int | None] = []
@@ -78,6 +79,7 @@ def test_verify_actual_staged_disk_bytes_and_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Verify staged bytes and identity from the actual Windows file."""
     case = writer(kind, tmp_path)
     accepted = None
     if existing:
@@ -124,6 +126,7 @@ def test_verify_actual_staged_disk_bytes_and_identity(
 def test_primary_identity_across_close_and_cleanup_double_faults(
     kind: str, fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the first exception across stream close and cleanup failures."""
     case = writer(kind, tmp_path)
     primary = Cancel("primary-" + fault)
     with monkeypatch.context() as patch:
@@ -149,6 +152,7 @@ def test_primary_identity_across_close_and_cleanup_double_faults(
 def test_external_duplicate_delays_kernel_cleanup_without_retry(
     kind: str, primary_fault: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave external duplicate handles to finish native cleanup."""
     case = writer(kind, tmp_path)
     original = os.fsync
     duplicates: list[int] = []
@@ -183,6 +187,7 @@ def test_external_duplicate_delays_kernel_cleanup_without_retry(
 def test_close_error_cannot_double_close_reused_descriptor(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve a reused descriptor when handling the original close error."""
     case = writer(kind, tmp_path)
     factory = capsule.tempfile.NamedTemporaryFile
     replacement: list[int] = []

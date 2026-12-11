@@ -56,6 +56,8 @@ _PREFIX = "verify processforge project onboarding"
 
 
 class SelectionEdge(TypedDict):
+    """Represent one indexed run-to-assignment edge in the fixture."""
+
     p: str
     r: str
     ordinal: int
@@ -88,30 +90,36 @@ class Facts(WorkMetadataReadPass):
     """In-memory source port shared by real legacy readers."""
 
     def __init__(self, runs, assignments, pending=()):
+        """Snapshot legacy runs and assignments with marked pending records."""
         super().__init__(Path("."))
         self.run_documents = copy.deepcopy(runs)
         self.assignments = copy.deepcopy(assignments)
         self.pending = set(pending)
 
     def runs(self):
+        """Yield legacy run documents in their stored traversal order."""
         for folder, run in sorted(self.run_documents):
             yield Path("runs") / folder / "run.yaml", copy.deepcopy(run)
 
     def assignment(self, identifier):
+        """Return a fresh copy of the selected fixture assignment."""
         return copy.deepcopy(self.assignments.get(identifier, {}))
 
     load_assignment = assignment
 
     def load_run(self, run_id):
+        """Find the fixture run by its declared identifier."""
         for _folder, run in self.run_documents:
             if run.get("id") == run_id:
                 return copy.deepcopy(run)
         return {}
 
     def assignment_exists(self, identifier):
+        """Check whether the fixture contains the requested assignment."""
         return identifier in self.assignments
 
     def catalog(self):
+        """Build the legacy catalog from the fixture's record readers."""
         service = WorkRecordCatalogService(
             record_reader=lambda: self,
             inventory_factory=lambda: lambda root, loader: self,
@@ -131,6 +139,7 @@ class Facts(WorkMetadataReadPass):
         return service.records(include_historical=True)
 
     def current(self):
+        """Build a current Work reader with the fixture metadata provider."""
         return CurrentWorkService(Path("."), work_metadata=lambda: self)
 
 
@@ -153,6 +162,7 @@ class ObservedDriver(SQLiteDriver):
 
 @pytest.fixture(autouse=True)
 def stores(request, tmp_path_factory, monkeypatch):
+    """Create disposable SQLite stores under the configured test root."""
     base = request.config.getoption("basetemp")
     root = (Path(base) if base else tmp_path_factory.getbasetemp()).resolve()
     tmp_path = root / uuid4().hex
@@ -174,6 +184,7 @@ class FixtureStore:
     """Own setup transport and a real Database operation, never emulate SqlSession."""
 
     def __init__(self):
+        """Create an isolated selection store and open its fixture writer."""
         self.driver = ObservedDriver()
         self.database = Database(
             self.driver,
@@ -193,6 +204,7 @@ class FixtureStore:
 
     @property
     def session(self):
+        """Enter the scoped read session when it is first requested."""
         if self.operation is None:
             self.setup.commit()
             self.operation = self.database.read()
@@ -200,11 +212,13 @@ class FixtureStore:
         return self._session
 
     def end_read(self):
+        """Release the fixture's scoped read operation."""
         if self.operation is not None:
             self.operation.__exit__(None, None, None)
             self.operation = None
 
     def close(self):
+        """Release the read session and close the fixture database."""
         self.end_read()
         self.setup.close()
 
@@ -394,6 +408,7 @@ def _task(identifier, run, status="open", **extra):
 
 @pytest.fixture
 def mixed():
+    """Build mixed active, historical and ambiguous Work fixtures."""
     return Facts(
         [
             _run(
@@ -480,6 +495,7 @@ def _current_tuple(row):
 
 
 def test_catalog_and_current_match_actual_legacy_services(mixed):
+    """Compare indexed catalog and current selection with legacy services."""
     connection, queries = _open(mixed)
     try:
         expected = [row for row in mixed.catalog() if row["active"]]
@@ -516,6 +532,7 @@ def test_catalog_and_current_match_actual_legacy_services(mixed):
 
 
 def test_objective_history_matches_real_catalog_and_current(mixed):
+    """Match objective history to the live catalog and current selection."""
     connection, queries = _open(mixed)
     try:
         for objective in (
@@ -564,6 +581,7 @@ def test_objective_history_matches_real_catalog_and_current(mixed):
 
 
 def test_duplicate_membership_exact_lookup_and_run_ambiguity(mixed):
+    """Distinguish duplicate membership from ambiguous run-only lookup."""
     connection, queries = _open(mixed)
     try:
         keys = queries.run_choice(run_id="c-run")
@@ -590,6 +608,7 @@ def test_duplicate_membership_exact_lookup_and_run_ambiguity(mixed):
 
 
 def test_assignment_lookup_uses_source_order_not_run_id():
+    """Select assignments in source traversal order despite sorted run IDs."""
     facts = Facts(
         [
             ("z-folder", dict(id="a-run", status="open", tasks=[{"id": "shared"}])),
@@ -661,6 +680,7 @@ def _edit_run(connection, identifier, *, status=None, objective=None, updated=No
 
 
 def test_run_fallback_and_bootstrap_flips_do_not_rewrite_edges():
+    """Read run fallback and bootstrap changes without rewriting membership."""
     facts = Facts(
         [
             _run(
@@ -730,6 +750,8 @@ def test_run_fallback_and_bootstrap_flips_do_not_rewrite_edges():
 
 
 def test_preferred_objective_session_and_first_traversal_ties():
+    """Use session affinity and traversal order for objective ranking ties."""
+
     def candidate(run, ordinal, assignment, updated, created, session):
         return SelectionCandidate(
             SelectionRowKey(_P, run, ordinal),
@@ -779,6 +801,7 @@ def test_preferred_objective_session_and_first_traversal_ties():
 
 
 def test_current_active_objective_uses_first_traversal_not_preferred():
+    """Use traversal order for current objectives with several active matches."""
     facts = Facts(
         [
             _run("a-run", tasks=[{"id": "a"}]),
@@ -808,6 +831,7 @@ def test_current_active_objective_uses_first_traversal_not_preferred():
 
 
 def test_constructor_is_cold_and_session_owns_snapshot(monkeypatch):
+    """Construct the query service cold and keep its session snapshot."""
     connection = _new_store()
     session = connection.session
     statements: list[str] = []
@@ -840,6 +864,7 @@ def test_constructor_is_cold_and_session_owns_snapshot(monkeypatch):
     ],
 )
 def test_each_entry_point_rechecks_session_lifetime(operation):
+    """Reject each public query after its owning session closes."""
     connection, queries = _open(Facts([], {}))
     connection.end_read()
     try:
@@ -866,6 +891,7 @@ def test_each_entry_point_rechecks_session_lifetime(operation):
     ],
 )
 def test_incomplete_or_unregistered_canonical_state_refuses(mutation, code):
+    """Refuse incomplete or unregistered canonical selection state."""
     connection = _new_store()
     _encode(connection, Facts([_run("r", tasks=[{"id": "a"}])], {"a": _task("a", "r")}))
     connection.execute(mutation)
@@ -880,6 +906,7 @@ def test_incomplete_or_unregistered_canonical_state_refuses(mutation, code):
 
 
 def test_all_queries_are_read_only_and_do_not_own_transaction(mixed):
+    """Read selection state without writes or transaction ownership."""
     connection, queries = _open(mixed)
     before = connection.total_changes
     statements: list[str] = []
@@ -902,6 +929,7 @@ def test_all_queries_are_read_only_and_do_not_own_transaction(mixed):
 
 
 def test_host_read_denial_fails_without_bypassing_authority():
+    """Propagate a hosted read denial without opening an alternate session."""
     connection, queries = _open(Facts([], {}))
 
     def authorize(action, table, column, database, trigger):
@@ -919,6 +947,7 @@ def test_host_read_denial_fails_without_bypassing_authority():
 
 
 def test_session_thread_boundary_and_detached_immutable_results(mixed):
+    """Confine session reads to their thread and return detached results."""
     connection, queries = _open(mixed)
     result = queries.catalog_active()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -933,6 +962,7 @@ def test_session_thread_boundary_and_detached_immutable_results(mixed):
 
 
 def test_reads_inside_authorized_repository_transaction():
+    """Allow selection reads in an authorized repository transaction."""
     store = _new_store()
     with store.database.transaction() as session:
         session.execute(
@@ -948,12 +978,14 @@ def test_reads_inside_authorized_repository_transaction():
 
 @pytest.mark.parametrize("value", [None, 1, True, [], {}, "bad\x00value", "\ud800"])
 def test_malformed_text_is_typed_error(value):
+    """Reject malformed objective text with a typed selection error."""
     with pytest.raises(SelectionError, match="selection_input_invalid"):
         normalize_objective(value)
 
 
 @pytest.mark.parametrize("selector", ["", "../run", "BAD", "a_b"])
 def test_invalid_selector_rejected_before_db_access(selector):
+    """Validate selectors before touching the database."""
     connection = _new_store()
     queries = CanonicalSelectionQueries(connection.session, project_uuid=_P)
     connection.end_read()
@@ -962,6 +994,7 @@ def test_invalid_selector_rejected_before_db_access(selector):
 
 
 def test_project_partition_and_candidate_validation(mixed):
+    """Validate candidate identities within the selected project partition."""
     connection, queries = _open(mixed)
     try:
         foreign = CanonicalSelectionQueries(connection.session, project_uuid="other")
@@ -980,6 +1013,7 @@ def test_project_partition_and_candidate_validation(mixed):
 
 
 def test_invalid_pending_membership_fails_closed():
+    """Refuse pending membership when its assignment cannot be verified."""
     connection = _new_store()
     _encode(connection, Facts([_run("r", tasks=[{"id": "missing"}])], {}))
     _insert(
@@ -1054,6 +1088,7 @@ def _history_fixture(n, *, open_looking=False, many_edges=False):
 
 @pytest.mark.parametrize("many_edges", [False, True])
 def test_active_queries_bound_visited_work_at_4096_4097(many_edges):
+    """Bound rows visited by active queries across the 4096-row boundary."""
     measurements = []
     for n in (0, 4096, 4097):
         connection, queries = _open(_history_fixture(n, many_edges=many_edges))
@@ -1074,6 +1109,7 @@ def test_active_queries_bound_visited_work_at_4096_4097(many_edges):
 
 
 def test_closed_runs_open_assignments_separate_active_output_cost():
+    """Keep active output cost separate from history with open-looking tasks."""
     connection, queries = _open(_history_fixture(4097, open_looking=True))
     try:
         steps, catalog = _vm_steps(connection, queries.catalog_active)
@@ -1087,6 +1123,7 @@ def test_closed_runs_open_assignments_separate_active_output_cost():
 
 
 def test_historical_objective_does_not_scan_unrelated_history():
+    """Search objective history without walking unrelated archived entries."""
     costs = []
     for n in (0, 4096, 4097):
         facts = _history_fixture(n)
@@ -1109,6 +1146,7 @@ def test_historical_objective_does_not_scan_unrelated_history():
 
 
 def test_catalog_active_output_has_no_4096_cap():
+    """Return all active catalog entries above the 4096-visit threshold."""
     facts = _history_fixture(4097, open_looking=True)
     for folder, run in facts.run_documents:
         if folder.startswith("h-"):
@@ -1122,6 +1160,7 @@ def test_catalog_active_output_has_no_4096_cap():
 
 
 def test_run_choice_visits_two_members_not_full_large_run():
+    """Resolve run ambiguity after visiting two members of a large run."""
     costs = []
     for n in (2, 4096, 4097):
         connection, queries = _open(_history_fixture(n, many_edges=True))
@@ -1138,6 +1177,7 @@ def test_run_choice_visits_two_members_not_full_large_run():
 
 
 def test_schema_descriptor_is_immutable_and_contains_final_indexes():
+    """Expose the final selection indexes in a frozen schema descriptor."""
     schema = selection_schema()
     assert schema.namespace == "work_selection" and schema.version == 1
     assert schema == selection_schema()

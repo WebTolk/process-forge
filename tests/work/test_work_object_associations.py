@@ -32,6 +32,7 @@ BINDING = StoreBinding(P, "a" * 32, P, 2)
 
 @pytest.mark.parametrize("version", (True, 2))
 def test_unknown_or_noninteger_history_descriptor_version_fails_closed(h, version):
+    """Reject unknown or noninteger history descriptor versions."""
     h.repo.apply(plan(h))
     row = h.read("SELECT body FROM work_history")[0]
     doc = json.loads(row["body"])
@@ -46,6 +47,7 @@ def test_unknown_or_noninteger_history_descriptor_version_fails_closed(h, versio
 
 
 def test_real_directory_redirection_prepare_refused(h):
+    """Refuse object preparation through native directory redirection."""
     root = h.db.target.path.parent
     target = root / "redirected"
     target.mkdir()
@@ -64,6 +66,7 @@ def test_real_directory_redirection_prepare_refused(h):
 
 
 def test_metadata_lookup_preserves_real_body_denial(h):
+    """Return metadata while preserving the original body-read denial."""
     proposed = plan(h)
     h.repo.apply(proposed)
     exact = h.repo.lookup_association(EntityKey("run", "r"), 1, "source", 0)
@@ -82,6 +85,7 @@ def test_metadata_lookup_preserves_real_body_denial(h):
 
 
 def test_precommit_failure_rolls_back_all_associations(h, monkeypatch):
+    """Roll back every association if commit fails before publication."""
     proposed = plan(h)
     before = h.dump()
 
@@ -105,6 +109,7 @@ def test_precommit_failure_rolls_back_all_associations(h, monkeypatch):
 
 
 def test_stale_entity_proof_with_current_catalog_has_no_partial_association(h):
+    """Reject stale entity proof atomically even with a current catalog."""
     h.repo.apply(h.plan([("run", "r", {"id": "r"})]))
     proposed = plan(h)
     h.repo.apply(h.plan([("run", "r", {"id": "r", "objective": "changed"})]))
@@ -125,10 +130,12 @@ def test_stale_entity_proof_with_current_catalog_has_no_partial_association(h):
 
 @pytest.fixture
 def h(tmp_path):
+    """Provide an isolated repository for object association checks."""
     return Harness(tmp_path)
 
 
 def prepare(h, raw=RAW, binding=BINDING):
+    """Prepare a verified object with the supplied bytes and binding."""
     ref = ObjectRef(
         "sha256", hashlib.sha256(raw).hexdigest(), len(raw), "text/plain", "raw.v1"
     )
@@ -152,6 +159,7 @@ def prepare(h, raw=RAW, binding=BINDING):
 
 
 def plan(h, *, obj=None, key="key", name="r", role="source", revision=None):
+    """Build a mutation that attaches the prepared object to its run."""
     obj = obj or prepare(h)
     base = h.plan([("run", name, {"id": name, "status": "open"})], key=key)
     expected = next(
@@ -176,6 +184,7 @@ def plan(h, *, obj=None, key="key", name="r", role="source", revision=None):
 
 
 def test_atomic_commit_metadata_lookup_and_replay_without_body_io(h, monkeypatch):
+    """Commit associations atomically and replay them without body reads."""
     proposed = plan(h)
     h.reset()
     accepted = h.repo.apply(proposed)
@@ -216,6 +225,7 @@ def test_atomic_commit_metadata_lookup_and_replay_without_body_io(h, monkeypatch
 
 
 def test_one_blob_multiple_roles_entities_revisions_and_later_metadata(h):
+    """Reuse a stored blob across roles, entities and revisions."""
     obj = prepare(h)
     first = plan(h, obj=obj)
     other = replace(
@@ -242,6 +252,7 @@ def test_one_blob_multiple_roles_entities_revisions_and_later_metadata(h):
     [("project_id", "foreign"), ("store_id", "b" * 32), ("generation", 3)],
 )
 def test_foreign_prepared_binding_rolls_back(h, field, value):
+    """Roll back an association prepared for a foreign binding."""
     obj = prepare(h, binding=replace(BINDING, **{field: value}))
     proposed = plan(h, obj=obj)
     before = h.dump()
@@ -264,6 +275,7 @@ def test_foreign_prepared_binding_rolls_back(h, field, value):
     ),
 )
 def test_invalid_association_compositions_have_no_partial_rows(h, failure):
+    """Reject invalid association sets without leaving partial rows."""
     proposed = plan(h)
     use = proposed.uses[0]
     before = h.dump()
@@ -314,6 +326,7 @@ def test_invalid_association_compositions_have_no_partial_rows(h, failure):
     ),
 )
 def test_unsafe_targets_refused_before_sql(h, path):
+    """Reject unsafe object targets before opening a SQL session."""
     proposed = plan(h)
     h.reset()
     with pytest.raises(MutationError, match="mutation_target_invalid"):
@@ -332,6 +345,7 @@ def test_unsafe_targets_refused_before_sql(h, path):
     ),
 )
 def test_existing_physical_metadata_conflict_is_atomic(h, column, value):
+    """Keep stored associations unchanged on conflicting physical metadata."""
     first = plan(h)
     h.repo.apply(first)
     # Use a new empty entity to allow an exact existing physical row collision.
@@ -346,6 +360,7 @@ def test_existing_physical_metadata_conflict_is_atomic(h, column, value):
 
 
 def test_failure_at_every_dml_family_retains_only_prepared_blob(h, tmp_path):
+    """Retain only the prepared blob when an association write fails."""
     h.repo.apply(plan(h))
     writes = h.driver.write_count
     assert writes >= 9
@@ -364,6 +379,7 @@ def test_failure_at_every_dml_family_retains_only_prepared_blob(h, tmp_path):
 
 
 def test_lost_commit_response_exact_recovery_and_current_gate(h):
+    """Recover the exact lost commit result under the current store binding."""
     proposed = plan(h)
     h.driver.native_commit_failure = True
     accepted = h.repo.apply(proposed)
@@ -376,6 +392,7 @@ def test_lost_commit_response_exact_recovery_and_current_gate(h):
 
 
 def test_concurrent_writers_cas_leaves_no_partial_association(h):
+    """Resolve concurrent writers atomically through compare-and-swap."""
     a = plan(h, key="a")
     b = replace(
         a,
@@ -398,6 +415,7 @@ def test_concurrent_writers_cas_leaves_no_partial_association(h):
 
 
 def test_prepare_failure_and_constructor_cannot_assert_durability(h):
+    """Require a successful prepare before asserting object durability."""
     with pytest.raises(MutationError, match="mutation_prepare_required"):
         PreparedObject()
     ref = ObjectRef(
@@ -434,6 +452,7 @@ def test_prepare_failure_and_constructor_cannot_assert_durability(h):
 
 @pytest.mark.parametrize("growth", (4096, 4097, 100000))
 def test_fixed_changed_set_exact_seek_under_history_growth(h, growth):
+    """Read a fixed changed set without walking the growing history."""
     h.repo.apply(plan(h))
     h.repo.apply(h.plan([("run", "archive", {"id": "archive"})]))
     archived = h.read("SELECT * FROM work_history WHERE entity_id='archive'")[0]
