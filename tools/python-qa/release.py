@@ -512,6 +512,64 @@ def _docstring_evidence(root: Path, log: Path) -> dict[str, Any]:
     }
 
 
+def _frozen_mypy_reviews(root: Path) -> dict[tuple[str, int, str], dict[str, str]]:
+    attributes = {"WinDLL", "WinError", "get_last_error", "open_osfhandle", "O_BINARY"}
+    reviews: dict[tuple[str, int, str], dict[str, str]] = {}
+    for path, review, findings in _reviewed_transform_files(
+        root, "frozen-transform-mypy.json", "project-event-migration-v2.json"
+    ):
+        for finding in findings:
+            line, attribute = finding["line"], finding["attribute"]
+            if type(line) is not int or line < 1 or attribute not in attributes:
+                raise ValueError("Invalid frozen mypy finding")
+            key = (path, line, attribute)
+            if key in reviews:
+                raise ValueError("Duplicate frozen mypy finding")
+            reviews[key] = review
+    return reviews
+
+
+def _typecheck_evidence(root: Path, log: Path) -> dict[str, Any]:
+    lines = log.read_text(encoding="utf-8").strip().splitlines()
+    errors = [line for line in lines if line.startswith("error:") or ": error:" in line]
+    approved = []
+    summary = re.fullmatch(
+        r"Found (\d+) errors? in \d+ files? \(checked \d+ source files?\)",
+        lines[-1] if lines else "",
+    )
+    if system() == "Linux" and summary and int(summary[1]) == len(errors):
+        repository = root.resolve()
+        reviews = _frozen_mypy_reviews(root)
+        for error in errors:
+            match = re.fullmatch(
+                r'(.+?\.py):(\d+): error: Module has no attribute "(\w+)"\s+\[attr-defined\]',
+                error,
+            )
+            if match is None:
+                continue
+            path = (root / match[1]).resolve()
+            if not path.is_relative_to(repository):
+                continue
+            relative = path.relative_to(repository).as_posix()
+            line, attribute = int(match[2]), match[3]
+            review = reviews.pop((relative, line, attribute), None)
+            if review is not None:
+                approved.append(
+                    {
+                        "path": relative,
+                        "rule": "attr-defined",
+                        "line": line,
+                        "attribute": attribute,
+                        **review,
+                    }
+                )
+    return {
+        "findings": len(errors),
+        "approved_findings": approved,
+        "remaining_findings": len(errors) - len(approved),
+    }
+
+
 def _evidence(
     operation: str, directory: Path, log: Path, expected_audit: dict[str, str]
 ) -> dict[str, Any]:
@@ -595,6 +653,8 @@ def _check(
             evidence = _security_evidence(root, log)
         elif operation == "docstrings":
             evidence = _docstring_evidence(root, log)
+        elif operation == "typecheck":
+            evidence = _typecheck_evidence(root, log)
         else:
             evidence = _evidence(operation, directory, log, expected_audit)
     except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError):
@@ -606,7 +666,7 @@ def _check(
         result["evidence"] = evidence
     if operation == "security" and evidence["scan_errors"]:
         result["status"] = "incomplete"
-    elif operation in {"docstrings", "security"}:
+    elif operation in {"docstrings", "security", "typecheck"}:
         if evidence["remaining_findings"]:
             result["status"] = "failed"
         elif exit_code == 1 and evidence["approved_findings"]:

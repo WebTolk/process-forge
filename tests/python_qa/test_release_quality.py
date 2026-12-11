@@ -107,13 +107,18 @@ class ReleaseQualityTests(unittest.TestCase):
     def _check_json(
         self, operation: str, diagnostic_output: object, exit_code: int
     ) -> dict[str, Any]:
+        return self._check_output(operation, json.dumps(diagnostic_output), exit_code)
+
+    def _check_output(
+        self, operation: str, diagnostic_output: str, exit_code: int
+    ) -> dict[str, Any]:
         runner = Mock()
         runner.plan.return_value = Mock(
             command=(operation,), directory=self.source, environment={}
         )
 
         def scan(command, *, stdout, **_kwargs):
-            stdout.write(json.dumps(diagnostic_output).encode("utf-8"))
+            stdout.write(diagnostic_output.encode("utf-8"))
             return CompletedProcess(command, exit_code)
 
         with patch.object(release_quality.subprocess, "run", side_effect=scan):
@@ -248,7 +253,7 @@ class ReleaseQualityTests(unittest.TestCase):
             self._security_check([finding], exit_code=2)["status"], "failed"
         )
 
-    def _docstring_review_fixture(self) -> tuple[Path, dict[str, Any]]:
+    def _frozen_transform_fixture(self) -> tuple[Path, str]:
         transform = self.source / "src/frozen.py"
         transform.parent.mkdir()
         transform.write_bytes(b"def transform():\n    return 'legacy'\n")
@@ -268,6 +273,11 @@ class ReleaseQualityTests(unittest.TestCase):
             (schema / descriptor).write_text(
                 json.dumps({"transform_files": files}), encoding="utf-8"
             )
+        return transform, digest
+
+    def _docstring_review_fixture(self) -> tuple[Path, dict[str, Any]]:
+        transform, digest = self._frozen_transform_fixture()
+        relative = transform.relative_to(self.source).as_posix()
         review = self.source / "tools/python-qa/frozen-transform-docstrings.json"
         review.parent.mkdir(parents=True)
         review.write_text(
@@ -342,6 +352,74 @@ class ReleaseQualityTests(unittest.TestCase):
         self.assertEqual(
             self._check_json("docstrings", [finding], 2)["status"], "failed"
         )
+
+    def _typecheck_review_fixture(self) -> tuple[Path, str]:
+        transform, digest = self._frozen_transform_fixture()
+        relative = transform.relative_to(self.source).as_posix()
+        review = self.source / "tools/python-qa/frozen-transform-mypy.json"
+        review.parent.mkdir(parents=True)
+        review.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "files": [
+                        {
+                            "path": relative,
+                            "sha256": digest,
+                            "reason": "The POSIX path returns before this Win32 call.",
+                            "findings": [{"line": 1, "attribute": "WinDLL"}],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return transform, (
+            f'{relative}:1: error: Module has no attribute "WinDLL"  [attr-defined]\n'
+        )
+
+    def test_typecheck_review_applies_only_to_exact_linux_finding(self) -> None:
+        """Preserve the exact diagnostic and accept its reviewed Linux occurrence."""
+        _, finding = self._typecheck_review_fixture()
+        summary = "Found 1 error in 1 file (checked 1 source file)\n"
+        with patch.object(release_quality, "system", return_value="Linux"):
+            result = self._check_output("typecheck", finding + summary, 1)
+        self.assertEqual((result["status"], result["exit_code"]), ("passed", 1))
+        evidence = result["evidence"]
+        self.assertEqual((evidence["findings"], evidence["remaining_findings"]), (1, 0))
+        self.assertEqual(evidence["approved_findings"][0]["attribute"], "WinDLL")
+
+        with patch.object(release_quality, "system", return_value="Windows"):
+            result = self._check_output("typecheck", finding + summary, 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"]["remaining_findings"], 1)
+
+    def test_typecheck_review_keeps_new_diagnostics_and_incomplete_scans(self) -> None:
+        """Leave other mypy diagnostics, duplicates, and incomplete scans open."""
+        _, finding = self._typecheck_review_fixture()
+        summary = "Found 1 error in 1 file (checked 1 source file)\n"
+        scenarios = (
+            (finding.replace("WinDLL", "WinError") + summary, 1),
+            (finding.replace(":1:", ":2:") + summary, 1),
+            (finding + finding + summary.replace("1 error", "2 errors"), 1),
+            (finding, 1),
+            (finding + summary, 2),
+        )
+        with patch.object(release_quality, "system", return_value="Linux"):
+            for output, exit_code in scenarios:
+                with self.subTest(output=output, exit_code=exit_code):
+                    result = self._check_output("typecheck", output, exit_code)
+                    self.assertEqual(result["status"], "failed")
+
+    def test_typecheck_review_requires_the_published_bytes(self) -> None:
+        """Refuse a review after the protected source bytes change."""
+        transform, finding = self._typecheck_review_fixture()
+        transform.write_bytes(b"def transform():\n    return 'different'\n")
+        summary = "Found 1 error in 1 file (checked 1 source file)\n"
+        with patch.object(release_quality, "system", return_value="Linux"):
+            result = self._check_output("typecheck", finding + summary, 1)
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
 
     def _qualify(
         self, *, step_result: str, final_status: str = ""
