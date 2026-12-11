@@ -15,6 +15,7 @@ RELEASE_SHA256 = "464329c6ad2da66ccc6a73bba2321f9df5fbea99215154732d2037015589f2
 
 
 def run(distribution, *arguments, expect=0):
+    """Run a command against the selected distribution and check its exit."""
     env = dict(
         os.environ,
         PYTHONPATH=os.pathsep.join(str(distribution / p) for p in ("src", "tools")),
@@ -34,6 +35,7 @@ def run(distribution, *arguments, expect=0):
 
 
 def exercise(project, workplace, phase):
+    """Write or verify the project records for the selected migration phase."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration import ConfigurationProvider, PFConfig
     from processforge_core.process_event_journal import ProcessEventJournal
@@ -93,6 +95,7 @@ def exercise(project, workplace, phase):
 
 
 def qualify_receipt_recovery(released: Path, candidate: Path, scratch: Path) -> None:
+    """Check candidate reads after each released receipt recovery scenario."""
     fixture = Path(__file__).with_name("qualify_journal_recovery.py")
 
     for scenario in (
@@ -162,6 +165,7 @@ def qualify_receipt_recovery(released: Path, candidate: Path, scratch: Path) -> 
 
 
 def qualify(archive, scratch):
+    """Migrate the published database layout inside a disposable project."""
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == RELEASE_SHA256
     scratch.mkdir(parents=True, exist_ok=False)
     released = scratch / "released"
