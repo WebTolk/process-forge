@@ -16,6 +16,7 @@ from processforge_core.prepared import retry_publication as rp
 def test_flush_close_failure_before_link(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
+    """Leave the raw destination absent when flush or close fails before linking."""
     target = tmp_path / ".pf/runtime/agent-runs/r/t/attempts/1/raw.json"
     target.parent.mkdir(parents=True)
     real_open = Path.open
@@ -61,6 +62,7 @@ def test_flush_close_failure_before_link(
 def test_cleanup_failure_is_visible_and_final_survives(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, primary: bool
 ) -> None:
+    """Report staging cleanup failure while preserving published raw bytes."""
     target = tmp_path / ".pf/runtime/agent-runs/r/t/attempts/1/raw.json"
     target.parent.mkdir(parents=True)
     real_link, real_unlink = os.link, Path.unlink
@@ -94,6 +96,7 @@ def test_cleanup_failure_is_visible_and_final_survives(
 def test_cleanup_never_unlinks_replaced_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave a replacement staging file untouched during cleanup."""
     target = tmp_path / ".pf/runtime/agent-runs/r/t/attempts/1/raw.json"
     target.parent.mkdir(parents=True)
     real_link = os.link
@@ -117,6 +120,7 @@ def test_cleanup_never_unlinks_replaced_staging(
 def test_exact_existing_sync_failure_remains_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Propagate a sync failure even when the published bytes already match."""
     target = tmp_path / ".pf/runtime/agent-runs/r/t/attempts/1/raw.json"
     target.parent.mkdir(parents=True)
     rp.publish_raw_once(tmp_path, target, b"raw")

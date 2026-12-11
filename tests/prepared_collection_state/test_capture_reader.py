@@ -22,6 +22,7 @@ from .test_verifier import rewrite_prepared, rewrite_receipt, verify
 
 @pytest.fixture
 def captured(accepted):
+    """Create accepted collection evidence for the captured-attempt tests."""
     f = accepted
     f["state"].update(
         status="completed",
@@ -41,6 +42,7 @@ def captured(accepted):
 
 
 def files(project):
+    """Record each fixture file's bytes relative to the project root."""
     return {
         path.relative_to(project).as_posix(): path.read_bytes()
         for path in project.rglob("*")
@@ -49,6 +51,7 @@ def files(project):
 
 
 def current_refusal(f, monkeypatch):
+    """Create a current selection mismatch by changing the prepared stage."""
     changed = copy.deepcopy(f["document"]["input"])
     changed["stage"] = {"id": "different-stage"}
     with monkeypatch.context() as patch:
@@ -60,6 +63,7 @@ def current_refusal(f, monkeypatch):
 
 
 def assert_recovery_observed(f, monkeypatch):
+    """Require recovery to be observed without changing retained evidence."""
     reader = CapturedAttemptReader(f["project"])
     store = CollectionRecoveryStore(f["project"])
     before = files(f["project"])
@@ -81,6 +85,7 @@ def assert_recovery_observed(f, monkeypatch):
 
 @contextmanager
 def guarded_history(f, monkeypatch):
+    """Fail if history verification touches output bodies or metadata."""
     outputs = {f["report"], f["report"].with_name("optional.md")}
     original = {name: getattr(Path, name) for name in ("open", "stat", "lstat")}
 
@@ -103,6 +108,7 @@ def guarded_history(f, monkeypatch):
 
 
 def assert_metadata_miss(f, monkeypatch, *, recovery_expected=True):
+    """Require an ambiguous metadata read to leave project state unchanged."""
     before = files(f["project"])
     task, state = copy.deepcopy(f["task"]), copy.deepcopy(f["state"])
     error = current_refusal(f, monkeypatch)
@@ -131,6 +137,7 @@ def assert_metadata_miss(f, monkeypatch, *, recovery_expected=True):
 
 
 def duplicate_key(raw, key, first):
+    """Insert a duplicate JSON member while keeping the original raw key."""
     needle = json.dumps(key).encode() + b":"
     replacement = needle + b" " + json.dumps(first).encode() + b", " + needle
     changed = raw.replace(needle, replacement, 1)
@@ -153,6 +160,7 @@ def duplicate_key(raw, key, first):
 def test_duplicate_capture_keys_preserve_original_ids_but_require_recovery(
     captured, monkeypatch, target, key, first
 ):
+    """Keep original capture IDs while requiring recovery for duplicate keys."""
     f = captured
     original_id = f["receipt"]["receipt_id"]
     path = f[target]
@@ -165,6 +173,7 @@ def test_duplicate_capture_keys_preserve_original_ids_but_require_recovery(
 
 
 def test_unknown_receipt_fields_do_not_suppress_refusal(captured, monkeypatch):
+    """Keep a current refusal when a receipt has an unknown field."""
     f = captured
     receipt = copy.deepcopy(f["receipt"])
     receipt["unexpected"] = True
@@ -178,6 +187,7 @@ def test_unknown_receipt_fields_do_not_suppress_refusal(captured, monkeypatch):
 def test_rehashed_immutable_binding_changes_require_recovery(
     captured, monkeypatch, field
 ):
+    """Require recovery when a rehashed prepared record changes its binding."""
     f = captured
     f["document"]["input"][field]["unexpected"] = True
     rewrite_prepared(f)
@@ -190,6 +200,7 @@ def test_rehashed_immutable_binding_changes_require_recovery(
 def test_ambiguous_prepared_identity_cannot_create_recovery_authority(
     captured, monkeypatch, syntax
 ):
+    """Refuse recovery authority for ambiguous prepared identity."""
     f = captured
     raw = f["path"].read_bytes()
     if syntax == "duplicate":
@@ -209,6 +220,7 @@ def test_ambiguous_prepared_identity_cannot_create_recovery_authority(
 def test_extra_prepared_reference_keys_do_not_create_recovery_authority(
     captured, monkeypatch
 ):
+    """Reject extra prepared reference keys before deriving recovery authority."""
     f = captured
     f["state"]["prepared_input"]["unexpected"] = True
     f["receipt"]["prepared_input"] = copy.deepcopy(f["state"]["prepared_input"])
@@ -219,6 +231,7 @@ def test_extra_prepared_reference_keys_do_not_create_recovery_authority(
 
 
 def test_ambiguous_recovery_marker_is_not_read_or_overwritten(captured, monkeypatch):
+    """Leave an ambiguous recovery marker unread and unchanged."""
     f = captured
     f["completion_path"].unlink()
     assert_metadata_miss(f, monkeypatch)
@@ -262,6 +275,7 @@ def test_ambiguous_recovery_marker_is_not_read_or_overwritten(captured, monkeypa
 def test_invalid_saved_pins_do_not_suppress_current_refusal(
     captured, monkeypatch, mutation
 ):
+    """Keep a current refusal when the saved acceptance pins are invalid."""
     f = captured
     original = {
         name: f[name].read_bytes() for name in ("receipt_path", "completion_path")
@@ -330,6 +344,7 @@ def test_invalid_saved_pins_do_not_suppress_current_refusal(
 
 
 def test_rehashed_prepared_outputs_cannot_weaken_capsule(captured, monkeypatch):
+    """Keep capsule output requirements when prepared outputs are rehashed."""
     f = captured
     f["document"]["input"]["outputs"]["required_outputs"] = []
     f["receipt"]["outputs"] = [
@@ -345,6 +360,7 @@ def test_rehashed_prepared_outputs_cannot_weaken_capsule(captured, monkeypatch):
 def test_valid_history_ignores_current_stage_and_output_bodies(
     captured, monkeypatch, report_action
 ):
+    """Observe accepted history independently of the current stage and reports."""
     f = captured
     f["task"]["stage"] = "stage-b"
     if report_action == "modified":

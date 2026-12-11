@@ -22,6 +22,7 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="real Windows handle ide
 
 @pytest.fixture
 def owned_root() -> Path:
+    """Create a native scratch directory for Windows identity checks."""
     base = Path(os.environ["PF_TEST_SCRATCH_ROOT"])
     assert base.is_absolute()
     root = base / uuid4().hex
@@ -31,17 +32,20 @@ def owned_root() -> Path:
 
 
 def record(root: Path, name: str, value: Any) -> None:
+    """Write a native test receipt into the case directory."""
     (root / (name + ".json")).write_text(
         json.dumps(value, indent=2, default=str), encoding="utf-8"
     )
 
 
 def identity(path: Path) -> tuple[int, int]:
+    """Return the device and inode of the path without following links."""
     info = path.lstat()
     return info.st_dev, info.st_ino
 
 
 def kernel_api() -> Any:
+    """Bind the Win32 calls used to inspect file handles in the fixture."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = [
         wintypes.LPCWSTR,
@@ -64,6 +68,7 @@ def kernel_api() -> Any:
 
 
 def test_recorded_file_identity_disposes_first_time(owned_root: Path) -> None:
+    """Dispose a recorded file on the first attempt using its exact identity."""
     resource = disposal.create_owned_file(owned_root / "result")
     resource.path.write_bytes(b"recorded file payload")
     assert resource.identity == identity(resource.path)
@@ -80,6 +85,7 @@ def test_recorded_file_identity_disposes_first_time(owned_root: Path) -> None:
 def test_recorded_nested_directory_disposes_first_time(
     owned_root: Path, private: bool
 ) -> None:
+    """Dispose a recorded directory and its nested entries by identity."""
     resource = disposal.create_owned_directory(owned_root, private=private)
     assert resource.identity == identity(resource.path)
     nested = resource.path / "a/b"
@@ -111,6 +117,7 @@ def test_recorded_nested_directory_disposes_first_time(
 def test_mismatched_recorded_identity_preserves_resource(
     owned_root: Path, kind: str, field: int
 ) -> None:
+    """Preserve a file or directory whose recorded identity does not match."""
     if kind == "file":
         resource = disposal.create_owned_file(owned_root / "result")
         marker = resource.path
@@ -134,6 +141,7 @@ def test_mismatched_recorded_identity_preserves_resource(
 def test_handle_identity_closes_only_noninheritable_duplicate(
     owned_root: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    """Read identity through a noninheritable duplicate and keep the original."""
     import msvcrt
 
     path = owned_root / "object"
@@ -186,6 +194,7 @@ def test_handle_identity_closes_only_noninheritable_duplicate(
 def test_directory_guard_uses_exact_identity_and_keeps_rename_excluded(
     owned_root: Path,
 ) -> None:
+    """Hold a directory by exact identity while excluding renames."""
     directory = owned_root / "directory"
     directory.mkdir()
     expected = identity(directory)
@@ -207,6 +216,7 @@ def test_directory_guard_uses_exact_identity_and_keeps_rename_excluded(
 def test_exact_handle_identity_does_not_allow_hardlink_deletion(
     owned_root: Path,
 ) -> None:
+    """Refuse a multiply linked file even when the handle identity matches."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     resource.path.write_bytes(b"linked payload")
     alias = owned_root / "alias"
@@ -220,6 +230,7 @@ def test_exact_handle_identity_does_not_allow_hardlink_deletion(
 def test_exact_handle_identity_does_not_allow_wrong_kind_deletion(
     owned_root: Path,
 ) -> None:
+    """Refuse cleanup when the handle's type differs from the expected kind."""
     resource = disposal.release_owned(disposal.create_owned_directory(owned_root))
     with pytest.raises(ValueError, match="^unsafe_path$"):
         disposal._windows_delete(replace(resource, kind="file"))
@@ -227,6 +238,7 @@ def test_exact_handle_identity_does_not_allow_wrong_kind_deletion(
 
 
 def test_junction_is_refused_even_with_its_exact_identity(owned_root: Path) -> None:
+    """Refuse a junction even when its own recorded identity matches."""
     resource = disposal.release_owned(disposal.create_owned_directory(owned_root))
     resource.path.rmdir()
     target = owned_root / "foreign"

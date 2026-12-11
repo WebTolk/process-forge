@@ -62,6 +62,7 @@ def _death_worker(sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch) -> None
 def test_process_death_keeps_exact_scratch_and_replays_n(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain scratch and replay the same retry after process death."""
     from pf_native_control import spawn_owned
 
     proof = tmp_path / "proof.json"

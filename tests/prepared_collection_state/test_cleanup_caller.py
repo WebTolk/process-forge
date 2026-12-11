@@ -128,6 +128,7 @@ def caller(accepted, monkeypatch):
 
 
 def release(f):
+    """Release accepted scratch using the fixture's current collection facts."""
     scratch.release_accepted_scratch(
         f["project"],
         f["task"],
@@ -140,6 +141,7 @@ def release(f):
 
 
 def test_stage_advance_artifact_only_release_and_disposal_replay(caller):
+    """Replay disposal after stage advance and artifact-only scratch release."""
     f = caller
     receipt_bytes = f["receipt_path"].read_bytes()
     release(f)
@@ -176,6 +178,7 @@ def test_stage_advance_artifact_only_release_and_disposal_replay(caller):
     ],
 )
 def test_release_refuses_observation_drift(caller, monkeypatch, when, change):
+    """Refuse scratch release when the observed state changes."""
     f = caller
 
     def mutate(*args):
@@ -220,6 +223,7 @@ def test_release_refuses_observation_drift(caller, monkeypatch, when, change):
 def test_current_authority_required_even_after_release(
     caller, monkeypatch, prior_release, denial
 ):
+    """Check the current grant even if scratch was already released."""
     f = caller
     if prior_release:
         release(f)
@@ -247,6 +251,7 @@ def test_current_authority_required_even_after_release(
 
 @pytest.mark.parametrize("absence", [True, False, None])
 def test_legacy_attempt_bound_absence_is_independent(caller, absence):
+    """Check absence independently for a legacy attempt with an exact binding."""
     f = caller
     f["repository"] = f["record"] = None
     f["absent"] = absence
@@ -260,6 +265,7 @@ def test_legacy_attempt_bound_absence_is_independent(caller, absence):
 
 
 def test_legacy_absence_rechecked_after_authorization(caller, monkeypatch):
+    """Check legacy absence again after deciding whether release is allowed."""
     f = caller
     f["repository"] = f["record"] = None
 
@@ -275,6 +281,7 @@ def test_legacy_absence_rechecked_after_authorization(caller, monkeypatch):
 
 @pytest.mark.parametrize("collection", ["pending", "failed", "refused"])
 def test_completion_marker_does_not_reconcile_sql(caller, collection):
+    """Keep SQL collection state independent of the completion marker."""
     f = caller
     f["record"].collection = f["current_record"].collection = collection
     with pytest.raises(ValueError, match="accepted_scratch_execution_changed"):
@@ -284,6 +291,7 @@ def test_completion_marker_does_not_reconcile_sql(caller, collection):
 
 
 def test_sql_record_from_another_attempt_cannot_authorize_release(caller):
+    """Refuse a SQL collection record for another attempt as release proof."""
     f = caller
     f["record"].key = f["current_record"].key = ExecutionKey(
         "project", "run", "task", 2

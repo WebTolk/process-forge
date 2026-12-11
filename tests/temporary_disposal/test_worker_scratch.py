@@ -19,12 +19,14 @@ from processforge_core.work.context import managed_scratch_namespace, scope_allo
 
 @pytest.fixture
 def project():
+    """Create an isolated project with a worker scratch directory."""
     root = Path(os.environ["PF_TEST_SCRATCH_ROOT"]) / uuid4().hex
     (root / ".pf/tmp").mkdir(parents=True)
     return root
 
 
 def document(project):
+    """Build a worker input and its temporary storage scope."""
     namespace = ".pf/tmp/worker-owned"
     identity = {
         "kind": "work",
@@ -62,6 +64,7 @@ def document(project):
 
 
 def test_directory_real_nested_success_and_idempotence(project):
+    """Dispose a nested worker scratch tree and allow a repeated cleanup."""
     resource = disposal.create_owned_directory(project / ".pf/tmp")
     (resource.path / "nested").mkdir()
     (resource.path / "nested/payload").write_bytes(b"payload")
@@ -83,6 +86,7 @@ def test_directory_real_nested_success_and_idempotence(project):
     ],
 )
 def test_directory_needed_holds(project, held):
+    """Keep a scratch directory while a declared consumer needs it."""
     resource = disposal.create_owned_directory(project / ".pf/tmp")
     assert disposal.dispose_owned(replace(resource, use=held)).result == "needed"
     assert resource.path.is_dir()
@@ -90,6 +94,7 @@ def test_directory_needed_holds(project, held):
 
 
 def test_directory_reparse_and_identity_refusal(project, monkeypatch):
+    """Refuse directories with reparse attributes or a mismatched identity."""
     resource = disposal.release_owned(
         disposal.create_owned_directory(project / ".pf/tmp")
     )
@@ -103,6 +108,7 @@ def test_directory_reparse_and_identity_refusal(project, monkeypatch):
 
 
 def test_directory_failure_has_bounded_truthful_residual(project, monkeypatch):
+    """Report the residual tree accurately after a directory disposal failure."""
     resource = disposal.release_owned(
         disposal.create_owned_directory(project / ".pf/tmp")
     )
@@ -139,6 +145,7 @@ def test_directory_failure_has_bounded_truthful_residual(project, monkeypatch):
 def test_empty_metadata_or_ambiguous_grants_allocate_nothing(
     project, mutation, artifact_only
 ):
+    """Allocate no scratch for missing metadata or ambiguous scope grants."""
     doc = document(project)
     scope = doc["input"]["scope"]
     action = "write_artifact" if artifact_only else "write_product"
@@ -172,6 +179,7 @@ def test_empty_metadata_or_ambiguous_grants_allocate_nothing(
 
 @pytest.mark.parametrize("artifact_only", [False, True])
 def test_real_producer_schema_consumer_release_collection(project, artifact_only):
+    """Exercise scratch metadata through schema validation, use and cleanup."""
     import runpy
 
     doc = document(project)
@@ -224,6 +232,7 @@ def test_real_producer_schema_consumer_release_collection(project, artifact_only
 
 
 def test_failed_use_before_retry_and_valid_retention(project):
+    """Keep scratch through failed use and preserve explicitly retained files."""
     doc = document(project)
     scratch.allocate_scratch(project, doc)
     resource = scratch.read_attempt_resources(project, doc)
@@ -271,6 +280,7 @@ def test_failed_use_before_retry_and_valid_retention(project):
     ],
 )
 def test_tampered_metadata_never_adopted(project, change):
+    """Reject altered scratch metadata without adopting the referenced path."""
     doc = document(project)
     doc["input"]["scope"]["allowed_actions"] = ["read", "write_artifact"]
     doc["input"]["scope"]["forbidden_actions"] = ["write_product"]
@@ -305,6 +315,7 @@ def test_tampered_metadata_never_adopted(project, change):
 
 
 def test_old_input_environment_unchanged(project):
+    """Preserve existing environment values for inputs with no scratch record."""
     doc = document(project)
     assert scratch.scratch_environment(doc, {"TEMP": "existing"}) == {
         "TEMP": "existing"
@@ -317,6 +328,7 @@ def test_old_input_environment_unchanged(project):
 def test_controller_failure_cleanup_precedes_retry_and_outside_locks(
     project, monkeypatch
 ):
+    """Clean up a failed controller before retry and outside state locks."""
     from contextlib import contextmanager
     from types import SimpleNamespace
 
@@ -385,6 +397,7 @@ def test_controller_failure_cleanup_precedes_retry_and_outside_locks(
 
 
 def test_preparation_failure_finalizes_after_outer_scope_and_preserves_primary(project):
+    """Dispose after the outer scope exits and propagate the preparation error."""
     doc = document(project)
     original = RuntimeError("command preparation failed")
     allocated = None
@@ -413,6 +426,7 @@ def test_preparation_failure_finalizes_after_outer_scope_and_preserves_primary(p
     ],
 )
 def test_private_record_rejects_boolean_numeric_equivalence(project, field, value):
+    """Reject booleans in private scratch records where integers are required."""
     doc = document(project)
     scratch.allocate_scratch(project, doc)
     record = json.loads(scratch._attempt(project, doc["identity"]).read_bytes())
@@ -517,6 +531,7 @@ def _opened_directory_model(monkeypatch, platform, identities, *, query_failure=
     "scenario", ["same", "replaced", "query_error", "body_error", "unbound"]
 )
 def test_directory_opened_identity_before_yield_pure(monkeypatch, platform, scenario):
+    """Report the opened directory identity before yielding access."""
     from processforge_core.maintenance import temporary_files
 
     identity = (7, (1 << 80) + 19)
@@ -561,6 +576,7 @@ def test_directory_opened_identity_before_yield_pure(monkeypatch, platform, scen
 @pytest.mark.parametrize("platform", ["posix", "nt"])
 @pytest.mark.parametrize("scenario", ["legitimate", "replaced", "nested_replaced"])
 def test_directory_disposal_opened_identity_pure(monkeypatch, platform, scenario):
+    """Use the opened directory identity throughout the cleanup decision."""
     import stat
     from contextlib import contextmanager
     from types import SimpleNamespace

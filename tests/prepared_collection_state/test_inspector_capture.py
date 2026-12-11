@@ -22,6 +22,7 @@ from .test_verifier import rewrite_prepared
 
 @pytest.fixture
 def verifications(captured, monkeypatch):
+    """Record verification reads made by the captured-attempt memo."""
     calls = []
     verify = collection.CapturedAttemptReader._read
 
@@ -34,6 +35,7 @@ def verifications(captured, monkeypatch):
 
 
 def observe(memo, fixture):
+    """Read the fixture's selected run through the inspector memo."""
     return memo.read(
         fixture["project"], fixture["task"], fixture["state"], run_id="run"
     )
@@ -42,6 +44,7 @@ def observe(memo, fixture):
 def test_same_history_reuses_verification_only_in_that_instance(
     captured, monkeypatch, verifications
 ):
+    """Reuse verified history within the memo that performed the read."""
     memo = inspector_capture.InspectorCaptureMemo()
     with guarded_history(captured, monkeypatch):
         first = observe(memo, captured)
@@ -58,6 +61,7 @@ def test_same_history_reuses_verification_only_in_that_instance(
     "proof", ["receipt_path", "completion_path", "path", "capsule_path"]
 )
 def test_same_size_corruption_with_restored_mtime_is_seen(captured, proof):
+    """Detect changed bytes even when size and modification time match."""
     memo = inspector_capture.InspectorCaptureMemo()
     assert observe(memo, captured) is not None
 
@@ -75,6 +79,7 @@ def test_same_size_corruption_with_restored_mtime_is_seen(captured, proof):
 
 
 def test_windows_unchanged_token_requires_fresh_receipt(captured, monkeypatch):
+    """Reread the receipt when the Windows change token is unchanged."""
     monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(
         inspector_capture, "file_change_time", lambda *_: 133_444_736_000_123_456
@@ -107,6 +112,7 @@ def test_windows_unchanged_token_requires_fresh_receipt(captured, monkeypatch):
 
 
 def test_identical_replacement_requires_verification(captured, verifications):
+    """Verify an identical file again when its identity has changed."""
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
     assert first is not None
@@ -126,6 +132,7 @@ def test_identical_replacement_requires_verification(captured, verifications):
 def test_unsettled_timestamp_requires_current_proof_bytes(
     captured, monkeypatch, first_age_ms
 ):
+    """Read current proof bytes while the file timestamp is unsettled."""
     stamp = 1_700_000_000_012_345_678
     observed = stamp + first_age_ms * 1_000_000
     monkeypatch.setattr(change_clock, "sys", SimpleNamespace(platform="linux"))
@@ -143,6 +150,7 @@ def test_unsettled_timestamp_requires_current_proof_bytes(
 
 
 def test_redirected_attempt_directory_cannot_reuse_proof(captured):
+    """Refuse to reuse proof for an attempt directory redirected elsewhere."""
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
     assert first is not None
@@ -169,6 +177,7 @@ def test_redirected_attempt_directory_cannot_reuse_proof(captured):
 
 
 def test_incomplete_and_missing_proof_is_reconciled_again(captured, verifications):
+    """Retry reconciliation when proof was incomplete or missing."""
     memo = inspector_capture.InspectorCaptureMemo()
     completion = captured["completion_path"]
     original = completion.read_bytes()
@@ -185,6 +194,7 @@ def test_incomplete_and_missing_proof_is_reconciled_again(captured, verification
 
 
 def test_inaccessible_proof_is_never_reused(captured, monkeypatch, verifications):
+    """Refuse to reuse memoized proof when access is lost."""
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
     assert first is not None
@@ -206,6 +216,7 @@ def test_inaccessible_proof_is_never_reused(captured, monkeypatch, verifications
 def test_proof_that_changes_during_verification_does_not_seed_memo(
     captured, monkeypatch, verifications
 ):
+    """Avoid caching proof that changes while it is being verified."""
     memo = inspector_capture.InspectorCaptureMemo()
     receipt = captured["receipt_path"]
     original = receipt.read_bytes()
@@ -224,6 +235,7 @@ def test_proof_that_changes_during_verification_does_not_seed_memo(
 
 
 def test_new_attempt_with_its_own_proof_is_observed(captured, verifications):
+    """Observe a new attempt using its own capture evidence."""
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
     assert first is not None and first.attempt == 1
@@ -250,6 +262,7 @@ def test_new_attempt_with_its_own_proof_is_observed(captured, verifications):
 
 
 def test_current_selection_and_project_identity_are_required(captured, tmp_path):
+    """Scope memoized proof to the current selection and project."""
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
     assert first is not None
@@ -279,6 +292,7 @@ def test_current_selection_and_project_identity_are_required(captured, tmp_path)
 
 
 def test_prepared_context_must_match_verified_capsule(captured):
+    """Require prepared context to agree with the verified capsule."""
     memo = inspector_capture.InspectorCaptureMemo()
     assert observe(memo, captured) is not None
     captured["document"]["identity"]["context_id"] = "different-context"
@@ -291,6 +305,7 @@ def test_prepared_context_must_match_verified_capsule(captured):
 def test_historical_v1_without_assignment_pin_remains_observable(
     captured, verifications
 ):
+    """Read historical version 1 capture without an assignment pin."""
     del captured["task"]["process_execution"]
     captured["state"]["attempt"] = "1"
     memo = inspector_capture.InspectorCaptureMemo()
@@ -303,6 +318,7 @@ def test_historical_v1_without_assignment_pin_remains_observable(
 def test_proof_exceeding_memo_budget_is_still_verified(
     captured, monkeypatch, verifications
 ):
+    """Verify proof that exceeds the memo budget without caching it."""
     monkeypatch.setattr(inspector_capture, "_MAX_CACHED_BYTES", 1)
     memo = inspector_capture.InspectorCaptureMemo()
     first = observe(memo, captured)
