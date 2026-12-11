@@ -20,6 +20,7 @@ from processforge_core.work.state import WorkStatePolicy
 
 
 def validator(root: Path) -> EvidenceValidationService:
+    """Build a file-backed validator for evidence normalization and diagnostics."""
     return EvidenceValidationService(
         project_root=root,
         now_utc=lambda: "fixture-time",
@@ -29,6 +30,7 @@ def validator(root: Path) -> EvidenceValidationService:
 
 
 def readiness(material: EvidenceValidationService) -> StageReadinessPolicy:
+    """Construct readiness matching with the selected file diagnostics."""
     return StageReadinessPolicy(
         file_diagnostic=material.diagnostic,
         string_list=lambda values: values or [],
@@ -38,6 +40,7 @@ def readiness(material: EvidenceValidationService) -> StageReadinessPolicy:
 
 
 def current_state() -> dict[str, Any]:
+    """Build incomplete Work state with its evidence requirements."""
     return {
         "action": "work_incomplete",
         "stage": {"id": "build"},
@@ -71,6 +74,7 @@ def current_state() -> dict[str, Any]:
 def test_contract_preserves_every_kind_and_identifier_alias(
     kind: str, kinds: list[str], keys: list[str]
 ) -> None:
+    """Preserve evidence kind and identifier aliases in the contract."""
     contract = evidence_contract(kind)
     assert contract["kinds"] == kinds and contract["id_keys"] == keys
     for record_kind in kinds:
@@ -85,6 +89,7 @@ def test_contract_preserves_every_kind_and_identifier_alias(
 
 
 def test_gate_identifier_precedence_and_requirement_alias_alternatives() -> None:
+    """Apply established gate identifier precedence and alias choices."""
     assert not evidence_matches(
         "gate", "required", {"kind": "gate", "gate_id": "other", "id": "required"}
     )
@@ -116,6 +121,7 @@ def test_gate_identifier_precedence_and_requirement_alias_alternatives() -> None
 def test_status_membership_and_latest_matching_record(
     kind: str, status: str, tmp_path: Path
 ) -> None:
+    """Use the latest matching evidence and enforce supported statuses."""
     policy = readiness(validator(tmp_path))
     record = {
         "kind": evidence_contract(kind)["kinds"][0],
@@ -141,6 +147,7 @@ def test_status_membership_and_latest_matching_record(
 def test_every_generated_example_normalizes_and_satisfies_real_matcher(
     tmp_path: Path,
 ) -> None:
+    """Normalize generated examples and verify them with the evidence matcher."""
     material = validator(tmp_path)
     matcher = readiness(material)
     state = current_state()
@@ -175,6 +182,7 @@ def test_every_generated_example_normalizes_and_satisfies_real_matcher(
 def test_not_applicable_needs_both_reason_and_support(
     tmp_path: Path, reason: Any, support: Any
 ) -> None:
+    """Require explanation and support for an inapplicable evidence record."""
     records, blockers = validator(tmp_path).normalize(
         {
             "kind": "gate",
@@ -190,6 +198,7 @@ def test_not_applicable_needs_both_reason_and_support(
 
 
 def test_path_digest_diagnostics_survive_guidance_and_retry(tmp_path: Path) -> None:
+    """Keep path and digest diagnostics through guidance and retry."""
     material = validator(tmp_path)
     matcher = readiness(material)
     path = tmp_path / "result.md"
@@ -233,6 +242,7 @@ def test_path_digest_diagnostics_survive_guidance_and_retry(tmp_path: Path) -> N
 
 
 def test_wrong_kind_id_field_and_supplemental_evidence_are_advisory() -> None:
+    """Give advisory guidance for mismatched and supplemental evidence."""
     state = current_state()
     state["evidence"] = [
         {"kind": "gate", "id": "change", "status": "approved"},
@@ -253,6 +263,7 @@ def test_wrong_kind_id_field_and_supplemental_evidence_are_advisory() -> None:
 
 
 def test_next_gate_templates_are_conditional_and_follow_each_offered_outcome() -> None:
+    """Describe next-stage gates conditionally for each offered outcome."""
     state = current_state()
     state["evidence"] = [
         {"kind": "gate", "gate_id": "verify-entry", "status": "approved"}
@@ -298,6 +309,7 @@ def test_next_gate_templates_are_conditional_and_follow_each_offered_outcome() -
 def test_terminal_invalid_or_blocked_work_has_no_actionable_templates(
     field: str, value: Any
 ) -> None:
+    """Hide actionable evidence templates for terminal or refused Work."""
     state = current_state()
     state[field] = value
     guidance = EvidenceGuidancePolicy().project(state, process={})
@@ -305,6 +317,7 @@ def test_terminal_invalid_or_blocked_work_has_no_actionable_templates(
 
 
 def test_handoff_completion_uses_notes_and_stage_attestation_when_needed() -> None:
+    """Require handoff notes and stage attestation when completion needs them."""
     incomplete = WorkStatePolicy().completion_requirements(
         {
             "stage_completion": {

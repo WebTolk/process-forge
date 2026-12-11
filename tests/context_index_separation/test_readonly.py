@@ -15,6 +15,7 @@ import pytest
 
 @pytest.fixture
 def index_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Import the checked local search implementation from source."""
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "src"))
     return importlib.import_module("processforge_core.resources.local_search")
 
@@ -41,6 +42,7 @@ def _seed(module: ModuleType, root: Path) -> tuple[Path, dict[str, Any]]:
 def test_disappearing_index_is_never_recreated(
     index_module: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave a disappearing index absent during the current read."""
     database, snapshot = _seed(index_module, tmp_path)
     original = Path.is_file
     removed = False
@@ -64,6 +66,7 @@ def test_disappearing_index_is_never_recreated(
 def test_busy_reader_returns_without_default_wait(
     index_module: ModuleType, tmp_path: Path, operation: str
 ) -> None:
+    """Return promptly when the index reader encounters a busy database."""
     database, snapshot = _seed(index_module, tmp_path)
     connection = sqlite3.connect(database)
     try:
@@ -101,6 +104,7 @@ def test_busy_reader_returns_without_default_wait(
 def test_normal_readers_preserve_database_bytes_and_results(
     index_module: ModuleType, tmp_path: Path, name: str
 ) -> None:
+    """Read ordinary index results without changing the database bytes."""
     root = tmp_path / name
     database, snapshot = _seed(index_module, root)
     before = hashlib.sha256(database.read_bytes()).hexdigest()
@@ -119,6 +123,7 @@ def test_normal_readers_preserve_database_bytes_and_results(
 def test_missing_index_has_no_filesystem_side_effects(
     index_module: ModuleType, tmp_path: Path
 ) -> None:
+    """Observe a missing index without creating files."""
     snapshot = {"local_search_resources": []}
     before = set(tmp_path.rglob("*"))
     assert (
@@ -138,6 +143,7 @@ def test_missing_index_has_no_filesystem_side_effects(
 def test_readers_observe_committed_wal_contents(
     index_module: ModuleType, tmp_path: Path
 ) -> None:
+    """Read committed index values still present in the WAL."""
     database, snapshot = _seed(index_module, tmp_path)
     writer = sqlite3.connect(database)
     try:

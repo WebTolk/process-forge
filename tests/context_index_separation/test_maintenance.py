@@ -44,6 +44,7 @@ class MaintenanceTests(unittest.TestCase):
     """Keep all fixtures local and exercise actual application execution paths."""
 
     def setUp(self) -> None:
+        """Create an isolated Workplace and maintenance receipt fixtures."""
         base = Path(os.environ.get("PF_MAINTENANCE_TEST_TMP", tempfile.gettempdir()))
         self.root = base / f"maintenance-{uuid.uuid4().hex}"
         self.root.mkdir()
@@ -69,6 +70,7 @@ class MaintenanceTests(unittest.TestCase):
     def service(
         self, backend: ResourceIndexBackend | None = None
     ) -> WorkplaceIndexMaintenanceService:
+        """Build the maintenance owner with the selected backend fixture."""
         if backend is None:
             backend = Mock()
             backend.maintenance_tick.return_value = self.tick
@@ -78,12 +80,14 @@ class MaintenanceTests(unittest.TestCase):
         )
 
     def state(self) -> dict[str, Any]:
+        """Read the Workplace's persisted index maintenance state."""
         value: dict[str, Any] = json.loads(
             maintenance_state_path(self.workplace).read_text(encoding="utf-8")
         )
         return value
 
     def test_construction_is_cold(self) -> None:
+        """Construct the maintenance owner without loading backend or catalog."""
         factory = Mock(side_effect=AssertionError("cold factory"))
         with patch(_CATALOGUE, side_effect=AssertionError("cold catalogue")):
             WorkplaceIndexMaintenanceService(self.workplace, backend_factory=factory)
@@ -92,6 +96,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(self.workplace.exists())
 
     def test_running_precedes_backend_and_complete_follows_report(self) -> None:
+        """Persist running state before the tick and complete after the report."""
         backend = Mock()
 
         def tick(*, verify_files: bool) -> dict[str, Any]:
@@ -118,6 +123,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(len(history), 2)
 
     def test_default_composition_reads_live_fixture_catalogue(self) -> None:
+        """Read the live Workplace catalog through the default composition."""
         self.workplace.mkdir()
         distribution = self.root / "distribution"
         distribution.mkdir()
@@ -163,6 +169,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(service.run()["results"][0]["document_count"], 2)
 
     def test_backend_failure_is_safe_and_next_workplace_pass_retries(self) -> None:
+        """Report a safe backend failure and allow the next maintenance attempt."""
         backend = Mock()
         backend.maintenance_tick.side_effect = OSError(str(self.root / "secret.md"))
         with patch(_CATALOGUE):
@@ -178,6 +185,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(len(list(history.glob("*.json"))), 4)
 
     def test_failed_tick_is_not_complete_even_if_after_claims_fresh(self) -> None:
+        """Refuse completion when the backend action failed despite fresh metadata."""
         for action in ("failed_refresh", "unknown_action"):
             self.tick["action"] = action
             with patch(_CATALOGUE):
@@ -186,12 +194,14 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(self.state()["status"], "failed")
 
     def test_partial_failure_count_is_not_complete(self) -> None:
+        """Keep maintenance incomplete while any indexed file failed."""
         self.tick["after"]["failed_file_count"] = 1
         with patch(_CATALOGUE):
             self.assertEqual(self.service().run()["results"][0]["status"], "degraded")
         self.assertEqual(self.state()["status"], "failed")
 
     def test_untrusted_backend_diagnostics_do_not_disclose_paths(self) -> None:
+        """Redact private paths from untrusted maintenance diagnostics."""
         private = str(self.root / "private.md")
         self.tick["action"] = private
         self.tick["after"].update(
@@ -209,6 +219,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.state()["status"], "failed")
 
     def test_atomic_replace_failure_retains_prior_state(self) -> None:
+        """Preserve prior maintenance state when atomic replacement fails."""
         from processforge_core.resources import index_maintenance
 
         path = self.root / "previous.json"
@@ -222,6 +233,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [path])
 
     def test_same_process_competing_writer_cannot_enter(self) -> None:
+        """Refuse concurrent maintenance by another writer in the same process."""
         from processforge_core.resources import index_maintenance
 
         with index_maintenance._writer_lock(self.workplace):
@@ -234,6 +246,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertFalse(maintenance_state_path(self.workplace).exists())
 
     def test_initial_durable_write_failure_prevents_backend(self) -> None:
+        """Skip the backend if recording the initial running state fails."""
         backend = Mock()
         with patch(_ATOMIC_WRITE, side_effect=OSError("private write location")):
             result = self.service(backend).run()
@@ -244,6 +257,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertIsNone(result["report"])
 
     def test_report_write_failure_prevents_complete(self) -> None:
+        """Keep maintenance incomplete when writing its report fails."""
         from processforge_core.resources import index_maintenance
 
         original = index_maintenance._atomic_write
@@ -261,6 +275,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.state()["status"], "failed")
 
     def test_final_state_failure_retains_incomplete_running(self) -> None:
+        """Retain the running record if persisting completion fails."""
         from processforge_core.resources import index_maintenance
 
         original = index_maintenance._atomic_write
@@ -281,6 +296,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.state()["status"], "running")
 
     def test_scoped_success_cannot_clear_incomplete_workplace(self) -> None:
+        """Keep pending Workplace-wide work after a scoped refresh succeeds."""
         path = maintenance_state_path(self.workplace)
         path.parent.mkdir(parents=True)
         for previous in ("failed", "running"):
@@ -293,6 +309,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(self.state()["error"], "search_maintenance_incomplete")
 
     def test_scoped_backend_exception_keeps_identity_and_durable_failure(self) -> None:
+        """Preserve scoped backend exception identity and persist its failure."""
         backend = Mock()
         failure = LocalSearchError("fixture_error")
         backend.refresh.side_effect = failure
@@ -304,6 +321,7 @@ class MaintenanceTests(unittest.TestCase):
         self.assertEqual(self.state()["status"], "failed")
 
     def test_cross_process_lock_is_bounded_and_crash_releasing(self) -> None:
+        """Bound cross-process lock waiting and release on owner process exit."""
         script = """
 import sys, time
 from pathlib import Path
@@ -367,6 +385,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
         )
 
     def test_cli_apply_refusal_has_no_factory_or_filesystem_effect(self) -> None:
+        """Refuse an unconfirmed CLI request before factory or filesystem access."""
         factory = Mock(side_effect=AssertionError("apply required"))
         command = WorkplaceIndexMaintenanceCommand(maintenance_factory=factory)
         output = io.StringIO()
@@ -385,6 +404,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
         self.assertFalse(self.workplace.exists())
 
     def test_cli_registration_and_explicit_call_use_same_owner(self) -> None:
+        """Use the same maintenance owner through registration and direct CLI."""
         service = self.service()
         command = WorkplaceIndexMaintenanceCommand(
             maintenance_factory=lambda root: service
@@ -412,6 +432,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
                 parser.parse_args(["search-index-maintain", "--apply"])
 
     def test_cli_text_success_and_failure_keep_portable_diagnostics(self) -> None:
+        """Report portable text diagnostics across CLI success and failure."""
         for successful in (True, False):
             with self.subTest(successful=successful):
                 row = {"scope": "workplace", "status": "ok" if successful else "error"}
@@ -447,6 +468,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
                 service.run.assert_called_once_with(reason="manual")
 
     def test_cli_missing_target_refuses_before_constructing_owner(self) -> None:
+        """Require a Workplace target before constructing the maintenance owner."""
         factory = Mock(side_effect=AssertionError("no target"))
         command = WorkplaceIndexMaintenanceCommand(maintenance_factory=factory)
         with redirect_stdout(io.StringIO()) as output:
@@ -460,6 +482,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
         self.assertFalse(self.workplace.exists())
 
     def test_cli_factory_failure_never_exposes_private_exception_text(self) -> None:
+        """Sanitize private text in a CLI maintenance factory failure."""
         factory = Mock(side_effect=OSError(str(self.root / "private-secret")))
         command = WorkplaceIndexMaintenanceCommand(maintenance_factory=factory)
         with redirect_stdout(io.StringIO()) as output:
@@ -476,6 +499,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
         self.assertFalse(self.workplace.exists())
 
     def test_legacy_cli_parameters_stdout_and_verification_are_retained(self) -> None:
+        """Preserve legacy CLI options, verification behavior and standard output."""
         cases = (
             (
                 SearchIndexRefreshCommand,
@@ -526,6 +550,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
                 self.assertEqual(self.state()["scope"], "project")
 
     def test_legacy_cli_stale_guard_precedes_factory_and_writer(self) -> None:
+        """Check stale project state before opening the factory or writer."""
         for command_type in (
             SearchIndexRefreshCommand,
             SearchIndexRebuildCommand,
@@ -548,6 +573,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
             self.assertFalse(self.workplace.exists())
 
     def test_legacy_tick_failure_stdout_and_default_verify_are_retained(self) -> None:
+        """Keep legacy failed-tick output and default file verification."""
         backend = Mock()
         backend.maintenance_tick.return_value = {
             "action": "failed_refresh",
@@ -577,6 +603,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
         self.assertEqual(self.state()["status"], "failed")
 
     def test_scoped_cli_busy_refusal_is_bounded_and_does_not_call_backend(self) -> None:
+        """Refuse a busy scoped writer promptly without invoking the backend."""
         from processforge_core.resources.index_maintenance import _writer_lock
 
         lock = _writer_lock(self.workplace)
@@ -609,6 +636,7 @@ service.run_scoped(root, {"snapshot": {"checksum": "child"}}, operation="refresh
             lock.close()
 
     def test_unknown_coordination_error_code_cannot_expose_raw_details(self) -> None:
+        """Map unknown maintenance error codes to the public failure code."""
         error = IndexMaintenanceError("secret-reason-with-content")
         self.assertEqual(error.code, "search_maintenance_failed")
         self.assertEqual(str(error), "search_maintenance_failed")
