@@ -84,16 +84,19 @@ def emit(value):
 
 
 def sha(raw: bytes) -> str:
+    """Hash the supplied fixture bytes with SHA-256."""
     return hashlib.sha256(raw).hexdigest()
 
 
 def put(root: Path, relative: str, raw: bytes) -> None:
+    """Write a fixture file relative to its distribution root."""
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
 
 
 def old_manifest(files: dict[str, bytes], *, version: str = "1.0.0") -> bytes:
+    """Encode the installed manifest for the old fixture inventory."""
     return (
         json.dumps(
             {
@@ -114,6 +117,7 @@ def old_manifest(files: dict[str, bytes], *, version: str = "1.0.0") -> bytes:
 
 
 def archive_bytes(build: Any) -> bytes:
+    """Build an in-memory archive from the supplied fixture files."""
     import io
 
     stream = io.BytesIO()
@@ -128,6 +132,7 @@ def archive_bytes(build: Any) -> bytes:
 
 @pytest.fixture(scope="module")
 def sealed() -> Any:
+    """Prepare the sealed release inputs shared by the update scenarios."""
     base = QA / uuid.uuid4().hex
     base.mkdir(parents=True)
     spec = importlib.util.spec_from_file_location(
@@ -188,12 +193,15 @@ def sealed() -> Any:
 
 @dataclass
 class Harness:
+    """Run update probes against a disposable candidate and installed Core."""
+
     root: Path
     target: Path
     archive: Path
     manager: Path
 
     def run(self, body: str, *, timeout: int = 30) -> dict[str, Any]:
+        """Execute a Python probe in the fixture distribution."""
         script = self.root / ("probe-" + uuid.uuid4().hex + ".py")
         script.write_text(PREAMBLE + "\n" + textwrap.dedent(body), encoding="utf-8")
         return self.command(
@@ -214,6 +222,7 @@ class Harness:
     def command(
         self, command: list[str], label: str, *, timeout: int = 30
     ) -> dict[str, Any]:
+        """Run a fixture command and check its expected exit status."""
         result = subprocess.run(
             command,
             cwd=self.root,
@@ -247,6 +256,7 @@ class Harness:
         return json.loads((self.root / "probe-result.json").read_text(encoding="utf-8"))
 
     def snapshot(self) -> dict[str, bytes]:
+        """Capture the contents of the fixture's owned and private paths."""
         names = {*OLD, *NEW, *PRIVATE, "processforge-core.manifest.json"}
         return {
             name: (self.target / name).read_bytes()
@@ -255,6 +265,7 @@ class Harness:
         }
 
     def assert_no_apply(self, before: dict[str, bytes]) -> None:
+        """Verify that a refused apply preserved the target and left no intent."""
         assert self.snapshot() == before
         assert not (self.target / "runtime/core-update/in-progress.json").exists()
         assert not (self.target / "runtime/core-update/last-apply.json").exists()
@@ -263,6 +274,7 @@ class Harness:
 
 @pytest.fixture
 def fixture(sealed: Any) -> Harness:
+    """Create an isolated installed target for one update test."""
     root = sealed["base"] / uuid.uuid4().hex
     target = root / "target"
     target.mkdir(parents=True)
@@ -280,6 +292,7 @@ def fixture(sealed: Any) -> Harness:
 def test_actual_external_sealed_cli_updates_manifest_only_target(
     fixture: Harness,
 ) -> None:
+    """Update an external target whose ownership is recorded by its manifest."""
     script = """
 import json, subprocess, sys
 from pathlib import Path
@@ -325,6 +338,7 @@ assert result.returncode==0,result.stdout+result.stderr
 def test_core_update_refuses_stale_channel_baseline(
     fixture: Harness, operation: str
 ) -> None:
+    """Refuse a channel update against a stale candidate baseline."""
     before = fixture.snapshot()
     command = [
         sys.executable,
@@ -359,6 +373,7 @@ def test_core_update_refuses_stale_channel_baseline(
 def test_distribution_version_matches_manifest_on_both_routes(
     sealed: Any, fixture: Harness, version_file: bytes | None
 ) -> None:
+    """Match distribution version and manifest on both update routes."""
     native = sealed["native"]
     payload = {
         path: (ROOT / path).read_bytes()
@@ -423,6 +438,7 @@ def test_distribution_version_matches_manifest_on_both_routes(
 def test_partial_release_without_version_can_apply(
     sealed: Any, fixture: Harness
 ) -> None:
+    """Apply a partial release whose manifest omits its version."""
     native = sealed["native"]
     partial = native.build_publication(
         {native.LEAF: (ROOT / native.LEAF).read_bytes(), native.INVENTORY: b"", **NEW},
@@ -441,6 +457,7 @@ def test_partial_release_without_version_can_apply(
 def test_channel_installs_verified_bytes_after_download_path_changes(
     sealed: Any, fixture: Harness
 ) -> None:
+    """Keep installing the verified bytes after the download path changes."""
     native = sealed["native"]
     shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
     prepare_workplace(fixture)
@@ -515,6 +532,7 @@ def channel_update(*, dry_run):
 def test_channel_help_and_plan_deadlines(
     sealed: Any, fixture: Harness, phase: str
 ) -> None:
+    """Check channel help and planning deadlines."""
     prepare_workplace(fixture)
     launcher = """
     import sys
@@ -562,6 +580,7 @@ emit(channel_update(dry_run=True))
 def test_linux_channel_installer_preserves_filesystem_permissions(
     sealed: Any, fixture: Harness
 ) -> None:
+    """Preserve filesystem permissions through the Linux channel updater."""
     native = sealed["native"]
     shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
     prepare_workplace(fixture)
@@ -728,6 +747,7 @@ emit({"ordinary": ordinary, "plan": channel_update(dry_run=True),
 def test_channel_apply_timeout_stops_writer_before_resume(
     sealed: Any, fixture: Harness, confirmation: str
 ) -> None:
+    """Stop the updater on timeout before any resumed writes."""
     native = sealed["native"]
     saved_installer = os.environ.get("PF_TEST_SAVED_INSTALLER")
     if saved_installer is not None:
@@ -1024,6 +1044,7 @@ finally:
 def test_managed_update_runtime_start_deadline_and_detach(
     sealed: Any, fixture: Harness, startup: str
 ) -> None:
+    """Check the Runtime startup deadline and process detachment."""
     native = sealed["native"]
     shutil.copytree(fixture.manager, fixture.target, dirs_exist_ok=True)
     prepare_workplace(fixture)
@@ -1130,6 +1151,7 @@ finally:
 def test_removed_owned_file_becomes_directory(
     fixture: Harness, sealed: Any, locally_modified: bool
 ) -> None:
+    """Check file-to-directory replacement for a previously owned path."""
     ancestor = fixture.target / "removed.txt"
     if locally_modified:
         ancestor.write_bytes(b"local ancestor bytes\n")
@@ -1152,6 +1174,7 @@ def test_removed_owned_file_becomes_directory(
 
 
 def test_unowned_file_cannot_become_directory(fixture: Harness, sealed: Any) -> None:
+    """Preserve an unowned file that conflicts with a new directory."""
     fixture.archive.write_bytes(
         archive_bytes(sealed["incoming"]({"unknown.txt/child.txt": b"new child\n"}))
     )
@@ -1167,6 +1190,7 @@ def test_unowned_file_cannot_become_directory(fixture: Harness, sealed: Any) -> 
 def test_same_root_file_update_refuses_without_writes(
     fixture: Harness, direct: bool
 ) -> None:
+    """Reject applying a file update to the running source root."""
     fixture.target = fixture.manager
     before = fixture.snapshot()
     body = """
@@ -1202,6 +1226,7 @@ emit(result)
 
 
 def recovery_cli(fixture: Harness, *options: str) -> tuple[int, dict[str, Any]]:
+    """Run a recovery action through the distribution CLI."""
     command = [
         sys.executable,
         "-I",
@@ -1239,6 +1264,7 @@ def recovery_cli(fixture: Harness, *options: str) -> tuple[int, dict[str, Any]]:
 
 
 def evidence_snapshot(fixture: Harness) -> dict[str, str]:
+    """Hash the current recovery evidence under the selected target."""
     return {
         p.relative_to(fixture.target).as_posix(): sha(p.read_bytes())
         for p in fixture.target.rglob("*")
@@ -1249,6 +1275,7 @@ def evidence_snapshot(fixture: Harness) -> dict[str, str]:
 def test_confirmed_public_repair_preserves_preimages_and_failure(
     fixture: Harness,
 ) -> None:
+    """Preserve preimages and failure evidence after confirmed repair."""
     progress = failed_update(fixture)
     backup = Path(progress["backup_dir"])
     saved = {
@@ -1301,6 +1328,7 @@ def test_confirmed_public_repair_preserves_preimages_and_failure(
     ],
 )
 def test_recovery_refusals_preserve_all_bytes(fixture: Harness, fault: str) -> None:
+    """Keep target and evidence bytes intact through a refused recovery."""
     progress = failed_update(fixture)
     backup = Path(progress["backup_dir"])
     journal = fixture.target / "runtime/core-update/in-progress.json"
@@ -1352,6 +1380,7 @@ def test_recovery_refusals_preserve_all_bytes(fixture: Harness, fault: str) -> N
 
 
 def test_recovery_accepts_write_before_journal_publication(fixture: Harness) -> None:
+    """Resume after a durable payload write precedes journal publication."""
     changed = fixture.target / "changed.txt"
     if os.name == "posix":
         changed.chmod(0o751)
@@ -1397,6 +1426,7 @@ finally:
 def test_unreadable_staged_payload_preserves_preimage_and_can_resume(
     fixture: Harness,
 ) -> None:
+    """Preserve preimages and resume after restoring a staged payload."""
     changed = fixture.target / "changed.txt"
     changed.chmod(0o440)
     manifest = fixture.target / "processforge-core.manifest.json"
@@ -1449,6 +1479,7 @@ finally:
 def test_recovery_failure_can_be_resumed_without_replacing_backups(
     fixture: Harness,
 ) -> None:
+    """Resume again while preserving the original backups."""
     original = failed_update(fixture)
     result = fixture.run("""
 from processforge_core.maintenance.update import resume_file_update
@@ -1480,6 +1511,7 @@ finally:
 def test_actual_preimages_missing_owned_and_private_data_survive(
     fixture: Harness,
 ) -> None:
+    """Preserve private data and record both present and absent preimages."""
     preimages = {
         "same.txt": b"local unchanged release path\n",
         "changed.txt": b"local changed path\n",
@@ -1515,6 +1547,7 @@ def test_actual_preimages_missing_owned_and_private_data_survive(
 def test_failed_file_operations_leave_truthful_recovery_journal(
     fixture: Harness, stage: str
 ) -> None:
+    """Record accurate recovery progress when a file operation fails."""
     original_manifest = (
         fixture.target / "processforge-core.manifest.json"
     ).read_bytes()
@@ -1559,6 +1592,7 @@ emit(result)
 def test_historical_enrollment_markers_are_preserved_without_adoption(
     fixture: Harness, name: str, kind: str
 ) -> None:
+    """Keep historical enrollment markers without adopting the target."""
     marker = fixture.target / "runtime" / name
     marker.parent.mkdir(exist_ok=True)
     marker.mkdir() if kind == "empty_directory" else marker.write_bytes(
@@ -1572,6 +1606,7 @@ def test_historical_enrollment_markers_are_preserved_without_adoption(
 
 
 def test_managed_caller_cannot_fall_back_to_unbound_target(fixture: Harness) -> None:
+    """Require the managed caller to use its bound update target."""
     before = fixture.snapshot()
     result = fixture.run("""
 from dataclasses import replace
@@ -1587,6 +1622,7 @@ emit(invoke(force_local_modifications=True))
 def test_archive_path_replacement_cannot_change_frozen_input(
     fixture: Harness, sealed: Any
 ) -> None:
+    """Apply the verified bytes after the original archive path changes."""
     expected_hash = sha(fixture.archive.read_bytes())
     (fixture.root / "replacement.zip").write_bytes(
         archive_bytes(
@@ -1610,6 +1646,7 @@ emit(invoke())
 def test_staged_manifest_must_match_the_captured_archive(
     fixture: Harness, sealed: Any
 ) -> None:
+    """Reject a staged manifest that differs from the verified archive."""
     before = fixture.snapshot()
     replacement = sealed["incoming"]({"changed.txt": b"different release\n"})
     (fixture.root / "alternate.zip").write_bytes(archive_bytes(replacement))
@@ -1629,6 +1666,7 @@ def test_staged_manifest_must_match_the_captured_archive(
     "fault", ["not_zip", "tampered_payload", "duplicate_member", "unsealed"]
 )
 def test_invalid_archive_preserves_target(fixture: Harness, fault: str) -> None:
+    """Preserve the target if archive validation fails."""
     if fault == "not_zip":
         fixture.archive.write_bytes(b"not a ZIP")
     elif fault == "unsealed":
@@ -1679,6 +1717,7 @@ def test_invalid_archive_preserves_target(fixture: Harness, fault: str) -> None:
 def test_manifest_cannot_claim_private_or_runtime_paths(
     fixture: Harness, sealed: Any, relative: str, which: str
 ) -> None:
+    """Reject manifest claims on private and Runtime paths."""
     if which == "old":
         put(fixture.target, relative, b"protected\n")
         (fixture.target / "processforge-core.manifest.json").write_bytes(
@@ -1701,6 +1740,7 @@ def test_manifest_cannot_claim_private_or_runtime_paths(
 def test_old_owned_entry_templates_are_backed_up_and_removed(
     fixture: Harness, missing: bool, version: str
 ) -> None:
+    """Back up and remove obsolete templates owned by the older release."""
     released = {
         ".pf/AGENTS.md": b"public startup template\n",
         ".pf/hooks.yaml": b"schema_version: 1\n",
@@ -1734,6 +1774,7 @@ def test_old_owned_entry_templates_are_backed_up_and_removed(
 def test_apply_refuses_legacy_project_manifest_removal_without_workplace(
     fixture: Harness, relative: str
 ) -> None:
+    """Require a Workplace before removing a legacy project manifest."""
     canonical = ".pf/process-forge.yaml"
     manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
     put(fixture.target, canonical, manifest)
@@ -1763,6 +1804,7 @@ def test_apply_refuses_legacy_project_manifest_removal_without_workplace(
 def test_resume_refuses_legacy_project_manifest_removal_and_preserves_proof(
     fixture: Harness,
 ) -> None:
+    """Preserve recovery proof when resume cannot remove the old manifest."""
     relative = ".pf/process-forge.yaml"
     manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
     put(fixture.target, relative, manifest)
@@ -1803,6 +1845,7 @@ emit(invoke())
 def test_legacy_template_disjointness_is_rechecked_at_removal(
     fixture: Harness,
 ) -> None:
+    """Recheck project binding before removing a legacy template."""
     earlier = ".pf/AGENTS.md"
     relative = ".pf/process-forge.yaml"
     released = {earlier: b"public startup template\n", relative: b"schema_version: 1\n"}
@@ -1835,6 +1878,7 @@ emit(invoke())
 
 
 def prepare_legacy_project_template(fixture: Harness) -> str:
+    """Install the old template bytes and register their ownership."""
     relative = ".pf/process-forge.yaml"
     raw = b"schema_version: 1\n"
     put(fixture.target, relative, raw)
@@ -1855,6 +1899,7 @@ RELEASED_TEMPLATE = (
 def prepare_release_project_template(
     fixture: Harness, *, owned: bytes = RELEASED_TEMPLATE
 ) -> tuple[str, str]:
+    """Prepare the released project template and its ownership fixture."""
     path = ".pf/process-forge.yaml"
     put(fixture.target, path, RELEASED_TEMPLATE)
     put(
@@ -1871,6 +1916,7 @@ def prepare_release_project_template(
 def test_removes_pinned_core_template_and_preserves_loose_history(
     fixture: Harness,
 ) -> None:
+    """Remove the owned release template while preserving loose history."""
     relative, configure = prepare_release_project_template(fixture)
     result = fixture.run(configure + "emit(invoke())")
     assert result["ok"], result
@@ -1903,6 +1949,7 @@ def test_removes_pinned_core_template_and_preserves_loose_history(
 def test_pinned_release_template_cannot_remove_project_binding(
     fixture: Harness, marker: str
 ) -> None:
+    """Preserve the live project binding during release template cleanup."""
     relative, configure = prepare_release_project_template(fixture)
     put(fixture.target, f".pf/{marker}", b"")
     before = fixture.snapshot()
@@ -1925,6 +1972,7 @@ def test_pinned_release_template_cannot_remove_project_binding(
 def test_release_template_requires_exact_owned_and_live_bytes(
     fixture: Harness, owned: bytes, live: bytes
 ) -> None:
+    """Require live and recorded bytes to match the release template."""
     relative, configure = prepare_release_project_template(fixture, owned=owned)
     put(fixture.target, relative, live)
     before = fixture.snapshot()
@@ -1939,6 +1987,7 @@ def test_release_template_requires_exact_owned_and_live_bytes(
 def test_resume_rechecks_saved_release_classification_when_live_path_is_absent(
     fixture: Harness,
 ) -> None:
+    """Recheck saved release ownership even if the live path is absent."""
     relative, configure = prepare_release_project_template(fixture)
     result = fixture.run(
         configure
@@ -1997,6 +2046,7 @@ emit({'blocked':True})
 
 
 def test_absent_legacy_project_template_needs_no_unlink(fixture: Harness) -> None:
+    """Treat an absent legacy project template as already removed."""
     relative = prepare_legacy_project_template(fixture)
     (fixture.target / relative).unlink()
     result = fixture.run(
@@ -2016,6 +2066,7 @@ emit(invoke())
 def test_apply_refuses_saved_binding_when_live_manifest_disappears(
     fixture: Harness,
 ) -> None:
+    """Refuse an update if its live bound manifest disappears."""
     relative = prepare_legacy_project_template(fixture)
     manifest = b"schema_version: 1\nproject:\n  id: enrolled-project\n"
     result = fixture.run(
@@ -2068,6 +2119,7 @@ emit(invoke(force_local_modifications=True))
 def test_binding_writer_and_legacy_unlink_are_serialized(
     fixture: Harness, resume: bool, writer_first: bool
 ) -> None:
+    """Serialize legacy template removal with project binding writes."""
     relative = prepare_legacy_project_template(fixture)
     result = fixture.run(
         """
@@ -2190,6 +2242,7 @@ emit({'update':result,'sequence':sequence})
 def test_legacy_binding_inspection_and_file_io_report_distinct_failures(
     fixture: Harness, fault: str, code: str
 ) -> None:
+    """Report binding inspection and filesystem failures distinctly."""
     relative = prepare_legacy_project_template(fixture)
     result = fixture.run(
         """
@@ -2250,6 +2303,7 @@ emit(invoke())
 def test_public120_manifest_cannot_claim_other_private_state(
     fixture: Harness, relative: str
 ) -> None:
+    """Reject unrelated private state in a public 1.2.0 manifest."""
     put(fixture.target, relative, b"private state\n")
     (fixture.target / "processforge-core.manifest.json").write_bytes(
         old_manifest({**OLD, relative: b"private state\n"}, version="1.2.0")
@@ -2283,6 +2337,7 @@ def directory_link(path: Path, target: Path) -> None:
 def test_collisions_and_link_boundaries_preserve_foreign_objects(
     fixture: Harness, kind: str
 ) -> None:
+    """Keep foreign files and links intact when an update collides."""
     if kind == "unowned_file":
         put(fixture.target, "added.txt", b"foreign collision\n")
     elif kind == "unowned_directory":
@@ -2308,6 +2363,7 @@ def test_collisions_and_link_boundaries_preserve_foreign_objects(
 
 
 def prepare_workplace(fixture: Harness) -> None:
+    """Prepare the Workplace manifest for the update fixture."""
     manifest = {
         "schema_version": 1,
         "workplace": {
@@ -2326,6 +2382,7 @@ def prepare_workplace(fixture: Harness) -> None:
 def test_known_workplace_live_pid_blocks_without_endpoint_contact(
     fixture: Harness, owner_record: str
 ) -> None:
+    """Block a live Workplace PID without contacting its endpoint."""
     prepare_workplace(fixture)
     before = fixture.snapshot()
     result = fixture.run(
@@ -2353,6 +2410,7 @@ emit(invoke(workplace_root=workplace))
 def test_confirmed_runtime_exit_is_not_reinterpreted_after_pid_reuse(
     fixture: Harness,
 ) -> None:
+    """Preserve proof of Runtime exit when the numeric PID is reused."""
     prepare_workplace(fixture)
     result = fixture.run("""
 import pf_runtime.service as service
@@ -2382,6 +2440,7 @@ emit(result)
 def test_runtime_record_change_stops_update_and_retains_reason(
     fixture: Harness,
 ) -> None:
+    """Stop the update and retain the reason if its Runtime record changes."""
     prepare_workplace(fixture)
     result = fixture.run("""
 import pf_runtime.service as service
@@ -2417,6 +2476,7 @@ emit(result)
 def test_runtime_singleton_mutex_is_held_during_update_and_released(
     fixture: Harness,
 ) -> None:
+    """Hold the Runtime singleton mutex while applying the update."""
     prepare_workplace(fixture)
     result = fixture.run(
         """
@@ -2460,6 +2520,7 @@ emit(result)
 def test_update_does_not_lock_a_foreign_runtime_path(
     fixture: Harness, linked: str
 ) -> None:
+    """Preserve an unrelated Runtime lock path during the update."""
     prepare_workplace(fixture)
     workplace = fixture.root / "workplace"
     foreign = fixture.root / "foreign-runtime"
@@ -2487,6 +2548,7 @@ def test_update_does_not_lock_a_foreign_runtime_path(
 def test_uncertain_or_active_windows_pid_refuses_before_apply(
     fixture: Harness, observation: str, owner_record: str
 ) -> None:
+    """Refuse a Windows update when the Runtime PID is active or uncertain."""
     prepare_workplace(fixture)
     before = fixture.snapshot()
     result = fixture.run(
@@ -2538,6 +2600,7 @@ emit(result)
 def test_offline_workplace_with_valid_manifest_can_apply(
     fixture: Harness, known_absent_pid: bool
 ) -> None:
+    """Apply a file update to an offline Workplace with a valid manifest."""
     prepare_workplace(fixture)
     result = fixture.run(
         """
@@ -2583,6 +2646,7 @@ emit(result)
 
 
 def test_real_file_mutex_excludes_contender_until_release(fixture: Harness) -> None:
+    """Keep a real contender out until the file mutex is released."""
     body = """
 import subprocess,time
 from processforge_core.runtime.execution_admission import registry_file_lock
@@ -2610,6 +2674,7 @@ emit({'serialized':True,'result':result['result']})
 
 
 def test_actual_same_root_cli_refuses_without_mutation(fixture: Harness) -> None:
+    """Refuse a same-root update through the actual CLI."""
     fixture.target = fixture.manager
     before = fixture.snapshot()
     result = fixture.run("""
@@ -2630,6 +2695,7 @@ emit(json.loads(result.stdout)['error'])
 def test_update_does_not_consult_retired_enrollment_metadata(
     fixture: Harness, name: str
 ) -> None:
+    """Keep update selection independent of retired enrollment metadata."""
     result = fixture.run(
         """
 original=Path.lstat
@@ -2649,6 +2715,7 @@ emit(result)
 def test_foreign_control_file_collision_is_never_deleted(
     fixture: Harness, collision: str
 ) -> None:
+    """Preserve a foreign file that collides with an update control file."""
     token = "f" * 32
     relative = (
         f"runtime/core-update/archive-{token}.zip"
@@ -2670,6 +2737,7 @@ emit(invoke())
 
 
 def test_linked_update_control_directory_refuses_cleanly(fixture: Harness) -> None:
+    """Refuse a linked control directory while preserving its destination."""
     foreign = fixture.root / "foreign-control"
     put(foreign, "keep", b"foreign control evidence\n")
     link = fixture.target / "runtime/core-update"
