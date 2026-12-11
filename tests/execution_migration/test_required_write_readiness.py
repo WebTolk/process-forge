@@ -26,6 +26,7 @@ from .test_automatic import legacy_root as legacy_root
 
 @pytest.fixture
 def old_project(legacy_root: Path) -> Path:
+    """Provide a legacy project whose execution storage needs migration."""
     project = legacy_root / "project"
     flow = project / ".pf"
     write_yaml_file(flow / "process-forge.yaml", {"project": {"id": "old-project"}})
@@ -46,10 +47,12 @@ def old_project(legacy_root: Path) -> Path:
 
 
 def files(project: Path) -> dict[Path, bytes]:
+    """Read the exact bytes of each ordinary project file."""
     return {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
 
 
 def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+    """Fail if ordinary mutation is reached before SQL readiness."""
     pytest.fail("ordinary mutation reached before SQL readiness")
 
 
@@ -57,6 +60,7 @@ def forbidden(*_args: Any, **_kwargs: Any) -> Any:
 def test_required_forge_refuses_work_before_storage_or_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, project_mode: str
 ) -> None:
+    """Refuse Work before touching storage or files when forge mode is required."""
     from processforge_core.maintenance import first_write
     from processforge_core.process_execution import ProcessExecutionService
     from processforge_core.project.coordination_state import (
@@ -131,6 +135,7 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
     rebind: bool,
     expected_reason: str,
 ) -> None:
+    """Recheck project ownership after waiting for Workplace admission."""
     from processforge_core.maintenance import first_write, fresh_project
     from processforge_core.process_execution import ProcessExecutionService
     from processforge_core.project.coordination_state import (
@@ -252,6 +257,7 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
 def test_work_admission_uses_the_declared_project_workplace(
     tmp_path: Path, flow_style: bool, base: str
 ) -> None:
+    """Use the Workplace declared by the project for Work admission."""
     from processforge_core.project.coordination_state import (
         ProjectCoordinationStateService,
     )
@@ -343,6 +349,7 @@ def test_legacy_workplace_command_change_expires_public_context(
 
 
 def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
+    """Invoke Work start through the real MCP adapter with fixture inputs."""
     from pf_runtime import host, mcp_server
 
     response = mcp_server.respond(
@@ -385,6 +392,7 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Refuse legacy storage before any ordinary mutation."""
     before = files(old_project)
     for name in (
         "_retry_pending",
@@ -454,6 +462,7 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
 def test_actual_cli_refuses_unmigrated_project_without_private_paths(
     old_project: Path, operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse an unmigrated project in the CLI without exposing private paths."""
     source = Path(core.__file__).resolve().parents[1]
     before = files(old_project)
     arguments = (
@@ -555,6 +564,7 @@ def test_typed_storage_refusal_matches_in_cli_and_mcp(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """Return the same typed storage refusal in the CLI and MCP."""
     from processforge_core.maintenance import first_write
 
     workplace = old_project.parent / "workplace"
@@ -603,6 +613,7 @@ def test_index_reports_uncertain_writers_without_changing_error_code(
     backend_result: bool,
     status: str,
 ) -> None:
+    """Report uncertain writers without altering the public index error code."""
     from pf_cli.commands.search_maintenance import WorkplaceIndexMaintenanceCommand
 
     from processforge_core.executions.model import ExecutionError
@@ -644,6 +655,7 @@ def test_index_reports_uncertain_writers_without_changing_error_code(
 def test_ordinary_write_never_invokes_legacy_migration(
     old_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep ordinary writes from invoking the legacy migration engine."""
     monkeypatch.setattr(
         StorageMigrationService,
         "ensure_ready",
@@ -659,6 +671,7 @@ def test_ordinary_write_never_invokes_legacy_migration(
 def test_storage_io_failure_has_typed_path_free_boundary(
     old_project: Path, monkeypatch: pytest.MonkeyPatch, check_receipt: bool
 ) -> None:
+    """Report storage I/O failure through a typed public boundary."""
     from processforge_core.maintenance import first_write, fresh_project
 
     failure = PermissionError("private storage path")
@@ -682,6 +695,7 @@ def test_storage_io_failure_has_typed_path_free_boundary(
 def test_unexpected_storage_failure_propagates_without_retry(
     old_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Propagate unexpected storage failure without retrying the write."""
     from processforge_core.maintenance import first_write
 
     failure = RuntimeError("programming defect")

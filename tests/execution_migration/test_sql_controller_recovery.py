@@ -27,6 +27,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def sql_work(native_root: Path):
+    """Create an isolated SQL project with a disposable worker controller."""
     cli = str(publish(native_root))
     workplace, project = native_root / "workplace", native_root / "project"
     successful(
@@ -114,6 +115,7 @@ def sql_work(native_root: Path):
 
 
 def prepare(sql_work, *, pause: bool, timeout: int) -> Path:
+    """Prepare the fixture's SQL worker attempt."""
     root, cli, project, worker, runtime, _database = sql_work
     driver = RuntimeDriverDefinitionPolicy().default_documents()["generic-shell"]
     driver["id"] = "recovery-shell"
@@ -150,6 +152,7 @@ def prepare(sql_work, *, pause: bool, timeout: int) -> Path:
 
 
 def assert_absent(sql_work, attempt: Path, *, outcome: str | None = None) -> None:
+    """Verify that the worker and its retained tree are absent."""
     root, cli, _project, worker, runtime, database = sql_work
     facts = json.loads((attempt / "native-tree.json").read_bytes())
     job = native.reopen_job(facts, pid=facts["pid"], identity=facts["identity"])
@@ -173,6 +176,7 @@ def assert_absent(sql_work, attempt: Path, *, outcome: str | None = None) -> Non
 
 @pytest.mark.parametrize("tamper", [False, True])
 def test_fresh_sql_stop_before_first_wrapper_receipt(sql_work, tamper: bool) -> None:
+    """Stop a fresh SQL worker before its first wrapper receipt."""
     root, cli, project, worker, _runtime, _database = sql_work
     attempt = prepare(sql_work, pause=True, timeout=60)
     successful(root, "detached-start", cli, "worker-run", "start", *worker, "--detach")
@@ -208,6 +212,7 @@ def test_fresh_sql_stop_before_first_wrapper_receipt(sql_work, tamper: bool) -> 
 
 @pytest.mark.parametrize("pause", [False, True])
 def test_fresh_sql_detached_deadline_is_reconciled(sql_work, pause: bool) -> None:
+    """Reconcile a detached worker after the controller deadline."""
     root, cli, _project, worker, _runtime, _database = sql_work
     attempt = prepare(sql_work, pause=pause, timeout=3)
     successful(root, "detached-start", cli, "worker-run", "start", *worker, "--detach")
@@ -223,6 +228,7 @@ def test_fresh_sql_detached_deadline_is_reconciled(sql_work, pause: bool) -> Non
 
 @pytest.mark.parametrize("pause", [False, True])
 def test_fresh_sql_wait_deadline_confirms_tree_absence(sql_work, pause: bool) -> None:
+    """Verify native tree absence after the SQL wait deadline."""
     root, cli, _project, worker, _runtime, _database = sql_work
     attempt = prepare(sql_work, pause=pause, timeout=3)
     result = run(root, "wait-timeout", cli, "worker-run", "start", *worker, "--wait")

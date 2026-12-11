@@ -34,6 +34,7 @@ from .test_fresh_project_domains import project as project
 
 
 def store_host(project, *, confirmed=False):
+    """Construct the real migration host for the fixture storage target."""
     return build_storage_migration_host(
         project_root=project,
         workplace_root=None,
@@ -44,6 +45,7 @@ def store_host(project, *, confirmed=False):
 
 
 def released_project(project, *, raw=True):
+    """Create the fixture's released storage generation."""
     receipt = fresh._receipt(project)
     assert receipt is not None
     receipt["schema_version"] = 1
@@ -89,6 +91,7 @@ def released_project(project, *, raw=True):
 
 
 def test_resume_preserves_history_pending_dispatch_and_receipt_locations(project):
+    """Preserve history, pending dispatch and receipt paths during resume."""
     host = released_project(project)
     event_path = target_for(host, "events").target
     raw_path = target_for(host, "raw").target
@@ -192,6 +195,7 @@ def test_resume_preserves_history_pending_dispatch_and_receipt_locations(project
 def test_unimported_legacy_event_blocks_readiness_and_recovers_once(
     project, already_switched, has_raw_journal
 ):
+    """Block until legacy events have been imported and recover only once."""
     host = released_project(project, raw=has_raw_journal)
     if already_switched:
         assert migration.consolidate(host, "apply")["state"] == "ready"
@@ -229,6 +233,7 @@ def test_unimported_legacy_event_blocks_readiness_and_recovers_once(
 
 @pytest.mark.parametrize("damaged", [False, True])
 def test_invalid_or_conflicting_file_remains_recoverable(project, damaged):
+    """Keep invalid or conflicting journal input available for recovery."""
     from processforge_core.sqlite_storage import JournalError
 
     host = released_project(project)
@@ -259,6 +264,7 @@ def test_invalid_or_conflicting_file_remains_recoverable(project, damaged):
 def test_import_restores_history_for_previously_admitted_event(
     project, already_switched
 ):
+    """Restore history for an event that was already admitted."""
     host = released_project(project)
     if already_switched:
         assert migration.consolidate(host, "apply")["state"] == "ready"
@@ -297,6 +303,7 @@ def test_import_restores_history_for_previously_admitted_event(
 
 
 def test_import_resumes_partly_published_lazy_raw_journal(project):
+    """Resume a lazy raw journal whose publication stopped partway through."""
     from processforge_core.maintenance.storage_migration import _slot
 
     host = released_project(project, raw=False)
@@ -427,6 +434,7 @@ def test_imported_verification_order_survives_consolidation(project):
 def test_current_verification_uses_admission_order_after_clock_moves_back(
     tmp_path, record
 ):
+    """Verify event order by admission even if the wall clock moves backwards."""
     journal = ProcessEventJournal()
     events = tmp_path / "events.sqlite3"
     passed: JsonObject = {
@@ -586,6 +594,7 @@ def test_previous_import_requires_provenance_before_ordinary_read(
 
 
 def test_previous_zero_row_import_with_no_ancestor_preserves_live_history(project):
+    """Preserve live history after an empty earlier import without an ancestor."""
     host = released_project(project)
     events = target_for(host, "events").target
     journal = ProcessEventJournal(storage_host=host)
@@ -930,6 +939,7 @@ def test_previous_import_preserves_unrecorded_verification(project, condition):
 def test_previous_replay_must_fit_complete_event_batches(
     tmp_path, attempts, gaps, proven
 ):
+    """Verify prior replay against complete event batches."""
     events = tmp_path / "events.sqlite3"
     journal = ProcessEventJournal()
     assert journal.append(events, {"event_id": "before-import"})
@@ -1019,6 +1029,7 @@ def test_previous_import_receipt_search_does_not_repeat_cycles(tmp_path):
 def test_read_and_inspect_reject_same_signature_with_changed_event_file(
     project, already_switched
 ):
+    """Refuse changed journal bytes even if their file signature matches."""
     host = released_project(project)
     if already_switched:
         assert migration.consolidate(host, "apply")["state"] == "ready"
@@ -1058,6 +1069,7 @@ def test_read_and_inspect_reject_same_signature_with_changed_event_file(
 
 @pytest.mark.parametrize("kind", ["events", "raw"])
 def test_consolidation_checks_both_pinned_journal_identities(project, kind):
+    """Check the pinned identities of both journals during consolidation."""
     host = released_project(project)
     assert migration.consolidate(host, "apply")["state"] == "ready"
     main = target_for(host, "main").target
@@ -1074,6 +1086,7 @@ def test_consolidation_checks_both_pinned_journal_identities(project, kind):
 
 
 def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(project):
+    """Refuse a legacy identity different from the creation receipt."""
     host = released_project(project)
     receipt = fresh._receipt(project)
     assert receipt is not None
@@ -1089,6 +1102,7 @@ def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(p
 def test_public_import_checks_both_creation_ids_before_recording_barriers(
     project, kind
 ):
+    """Verify both creation IDs before recording public import barriers."""
     host = released_project(project)
     receipt = fresh._receipt(project)
     assert receipt is not None
@@ -1145,6 +1159,7 @@ def test_public_import_checks_both_creation_ids_before_recording_barriers(
     ],
 )
 def test_public_import_recovers_unbound_project_after_cutover(project, command):
+    """Recover an unbound project after public journal cutover."""
     host = released_project(project)
     assert migration.consolidate(host, "apply")["state"] == "ready"
     events = target_for(host, "events").target
@@ -1178,6 +1193,7 @@ def test_public_import_recovers_unbound_project_after_cutover(project, command):
 
 
 def test_import_rejects_another_workplace_for_bound_project(project):
+    """Refuse import through a different Workplace for a bound project."""
     workplace = project.parent / "owner"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(
@@ -1191,6 +1207,7 @@ def test_import_rejects_another_workplace_for_bound_project(project):
 
 
 def test_absent_released_raw_store_cannot_be_recreated_after_cutover(project):
+    """Keep an absent released raw journal from being recreated after cutover."""
     host = released_project(project, raw=False)
     assert migration.consolidate(host, "apply")["state"] == "ready"
     target = target_for(host, "raw")
@@ -1209,6 +1226,7 @@ def test_absent_released_raw_store_cannot_be_recreated_after_cutover(project):
 
 
 def test_fresh_archiving_only_materializes_enabled_bodies(project):
+    """Materialize only enabled journal bodies during fresh archiving."""
     initialize(project)
     host = host_for(project)
     journal = RawHookJournal(storage_host=host)
@@ -1233,6 +1251,7 @@ def test_fresh_archiving_only_materializes_enabled_bodies(project):
 
 
 def test_native_ingress_uses_project_raw_override(project):
+    """Apply the project's raw hook logging override to native ingress."""
     from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
 
     from processforge_core.composition import build_configuration_provider
@@ -1282,6 +1301,7 @@ def test_native_ingress_uses_project_raw_override(project):
 
 
 def test_released_writers_remain_available_until_explicit_consolidation(project):
+    """Keep released writers available until consolidation is requested."""
     host = released_project(project, raw=False)
     journal = ProcessEventJournal(storage_host=host)
     path = target_for(host, "events").target

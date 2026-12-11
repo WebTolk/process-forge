@@ -27,7 +27,10 @@ _HAS_PYYAML = find_spec("yaml") is not None
 
 
 class ProjectBootstrapBindingTest(unittest.TestCase):
+    """Check bootstrap binding selection through real Core readers."""
+
     def setUp(self) -> None:
+        """Prepare disposable project and proposed binding paths."""
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
@@ -44,6 +47,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
         force: bool = False,
         repair: bool = False,
     ) -> ProjectBootstrapBinding:
+        """Read the effective binding for the selected bootstrap request."""
         return self.reader.read(
             self.root,
             self.proposed,
@@ -53,6 +57,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
         )
 
     def test_pending_receipt_reads_proposal_without_writing(self) -> None:
+        """Read the proposed binding from a pending receipt without writes."""
         self.assertTrue(create_project_storage_root(self.root))
         receipt_path = self.flow / RECEIPT
         before = receipt_path.read_bytes()
@@ -66,6 +71,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
         self.assertEqual(receipt_path.read_bytes(), before)
 
     def test_non_forced_live_binding_wins_and_rereads_disk(self) -> None:
+        """Read an existing non-forced binding from the current disk state."""
         self.flow.mkdir()
         self.manifest.write_text("project:\n  id: ' live-owner '\n", encoding="utf-8")
         self.local.write_text(
@@ -86,6 +92,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
         )
 
     def test_absolute_reference_keeps_unresolved_spelling(self) -> None:
+        """Preserve unresolved spelling in a supplied absolute reference."""
         manifest = self.root / "alias/../workplace/workplace.yaml"
         self.proposed[self.local] = f"workplace:\n  manifest: '{manifest.as_posix()}'\n"
         self.assertEqual(
@@ -97,6 +104,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
 
     @unittest.skipUnless(_HAS_PYYAML, "requires the PyYAML parsing path")
     def test_live_and_proposed_yaml_errors_keep_their_precedence(self) -> None:
+        """Preserve precedence between live and proposed YAML parse errors."""
         self.flow.mkdir()
         self.manifest.write_text("- scalar\n", encoding="utf-8")
         with self.assertRaisesRegex(MaintenanceError, "^project_identity_required$"):
@@ -119,6 +127,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
             self.read()
 
     def test_invalid_receipt_precedes_yaml(self) -> None:
+        """Reject an invalid receipt before reading the proposed YAML."""
         self.assertTrue(create_project_storage_root(self.root))
         receipt_path = self.flow / RECEIPT
         receipt = json.loads(receipt_path.read_bytes())
@@ -132,6 +141,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
             self.read(force=True)
 
     def test_only_exact_inert_template_is_eligible_for_forced_onboarding(self) -> None:
+        """Allow forced onboarding only for the exact inert template."""
         self.flow.mkdir()
         self.manifest.write_bytes(INERT_LEGACY_PROJECT_TEMPLATE)
         self.assertEqual(self.read(force=True).project_id, "proposed-owner")
@@ -148,6 +158,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
             self.read(force=True)
 
     def test_repair_requires_the_surviving_owner_even_without_force(self) -> None:
+        """Require the surviving owner when repairing without force."""
         self.flow.mkdir()
         self.manifest.write_text("project:\n  id: live-owner\n", encoding="utf-8")
         with self.assertRaisesRegex(MaintenanceError, "^storage_enrollment_conflict$"):
@@ -156,6 +167,7 @@ class ProjectBootstrapBindingTest(unittest.TestCase):
         self.assertEqual(self.read(repair=True).project_id, "live-owner")
 
     def test_missing_pyyaml_uses_the_mapping_fallback_for_both_inputs(self) -> None:
+        """Use the mapping fallback when PyYAML is unavailable for either input."""
         self.flow.mkdir()
         self.local.write_text(
             "workplace:\n  manifest: workplace/workplace.yaml\n",

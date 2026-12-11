@@ -40,6 +40,7 @@ def parser(command: JournalMaintenanceCommand) -> argparse.ArgumentParser:
 
 
 def test_cold_adapters_and_service_construction(harness: Harness) -> None:
+    """Construct migration adapters without storage or filesystem effects."""
     with (
         patch.object(Path, "open", side_effect=AssertionError("unexpected open")),
         patch.object(Path, "mkdir", side_effect=AssertionError("unexpected mkdir")),
@@ -62,6 +63,7 @@ def test_cold_adapters_and_service_construction(harness: Harness) -> None:
 def test_readonly_commands_one_json_no_initialization(
     harness: Harness, operation: str
 ) -> None:
+    """Emit one JSON result for each read-only command without initialization."""
     harness.status("task")
     command = JournalMaintenanceCommand(
         execution_factory=lambda root, offline_confirmed: nullcontext(harness.service)
@@ -79,6 +81,7 @@ def test_readonly_commands_one_json_no_initialization(
 
 
 def test_new_cli_missing_host_factory_fails_closed(harness: Harness) -> None:
+    """Refuse the new CLI route if its native host factory is unavailable."""
     command = JournalMaintenanceCommand()
     args = parser(command).parse_args(
         [
@@ -96,6 +99,7 @@ def test_new_cli_missing_host_factory_fails_closed(harness: Harness) -> None:
 
 
 def test_new_cli_real_success_and_resume(harness: Harness) -> None:
+    """Apply and resume real migration through the public CLI."""
     harness.status("task")
     command = JournalMaintenanceCommand(
         execution_factory=lambda root, offline_confirmed: nullcontext(harness.service)
@@ -140,6 +144,7 @@ def test_new_cli_real_success_and_resume(harness: Harness) -> None:
 
 
 def test_apply_missing_required_arguments_refuses(harness: Harness) -> None:
+    """Refuse apply before migration when required arguments are absent."""
     command = JournalMaintenanceCommand(
         execution_factory=lambda root, offline_confirmed: nullcontext(harness.service)
     )
@@ -158,6 +163,7 @@ def test_apply_missing_required_arguments_refuses(harness: Harness) -> None:
 
 
 def test_resume_parser_requires_exact_selectors_and_apply() -> None:
+    """Require apply intent and exact selectors for parsed resume commands."""
     with pytest.raises(SystemExit) as error:
         parser(JournalMaintenanceCommand()).parse_args(
             ["journal-maintenance", "execution-resume", "--project-root", "project"]
@@ -178,6 +184,7 @@ def test_resume_parser_requires_exact_selectors_and_apply() -> None:
 def test_old_five_parser_operations_unchanged(
     operation: str, options: list[str]
 ) -> None:
+    """Preserve the original five maintenance parser operations."""
     args = parser(JournalMaintenanceCommand()).parse_args(
         ["journal-maintenance", operation, *options, "--json"]
     )
@@ -186,6 +193,7 @@ def test_old_five_parser_operations_unchanged(
 
 
 def test_pending_binding_missing_db_never_legacy_fallback(harness: Harness) -> None:
+    """Keep a pending binding from falling back when its database is missing."""
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_backup", side_effect=InterruptedError()):
         assert harness.apply(plan)["blocked"]
@@ -198,6 +206,7 @@ def test_pending_binding_missing_db_never_legacy_fallback(harness: Harness) -> N
 
 
 def test_execution_namespace_without_binding_refuses(harness: Harness) -> None:
+    """Refuse execution tables that have no matching published binding."""
     SchemaManager().initialize(harness.database, (EXECUTION_SCHEMA,))
     assert (
         harness.service.plan(harness.project)["error"]["code"]
@@ -206,6 +215,7 @@ def test_execution_namespace_without_binding_refuses(harness: Harness) -> None:
 
 
 def test_foreign_and_corrupt_target_not_relabeled(harness: Harness) -> None:
+    """Keep foreign or damaged target files from being relabeled."""
     harness.database.target.path.parent.mkdir()
     harness.database.target.path.write_bytes(b"NOT A PF STORE")
     before = harness.database.target.path.read_bytes()
@@ -214,6 +224,7 @@ def test_foreign_and_corrupt_target_not_relabeled(harness: Harness) -> None:
 
 
 def test_missing_explicit_owner_no_rootname_fallback(harness: Harness) -> None:
+    """Require explicit owner identity instead of deriving it from the path."""
     (harness.flow / "process-forge.yaml").write_text(
         "project:\n  name: no-id\n", encoding="utf-8"
     )
@@ -227,11 +238,13 @@ def test_missing_explicit_owner_no_rootname_fallback(harness: Harness) -> None:
     "outside", ["../escape", "runtime/agent-runs/run/task", "data"]
 )
 def test_evidence_containment(harness: Harness, outside: str) -> None:
+    """Keep migration evidence inside its authorized root."""
     result = harness.service.plan(harness.project, evidence_dir=harness.flow / outside)
     assert result["error"]["code"] == "execution_evidence_unsafe"
 
 
 def test_receipt_drift_and_directory_floor_drift_block(harness: Harness) -> None:
+    """Block when source receipt bytes or the directory floor change."""
     path = harness.status("task")
     receipt = path.parent / "exit.json"
     receipt.write_text('{"schema_version":1,"exit_code":0}', encoding="utf-8")
@@ -241,6 +254,7 @@ def test_receipt_drift_and_directory_floor_drift_block(harness: Harness) -> None
 
 
 def test_live_sources_drift_on_resume_stays_pending(harness: Harness) -> None:
+    """Keep resume pending when the live source no longer matches."""
     path = harness.status("task")
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_verify", side_effect=InterruptedError()):
@@ -251,6 +265,7 @@ def test_live_sources_drift_on_resume_stays_pending(harness: Harness) -> None:
 
 
 def test_committed_resume_does_not_reimport_updated_json(harness: Harness) -> None:
+    """Skip reimport after a committed migration when legacy JSON changes."""
     path = harness.status("task")
     plan = harness.service.plan(harness.project)
     assert harness.apply(plan)["status"] == "ready"
@@ -260,6 +275,7 @@ def test_committed_resume_does_not_reimport_updated_json(harness: Harness) -> No
 
 
 def test_bad_frozen_raw_or_manifest_cannot_cutover(harness: Harness) -> None:
+    """Block cutover for a damaged frozen source or manifest."""
     harness.status("task")
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_import", side_effect=InterruptedError()):
@@ -271,6 +287,7 @@ def test_bad_frozen_raw_or_manifest_cannot_cutover(harness: Harness) -> None:
 
 
 def test_plan_and_binding_identity_tampering_refuses(harness: Harness) -> None:
+    """Refuse tampered plan and binding identity evidence."""
     plan = harness.service.plan(harness.project)
     changed = dict(plan, store_id="b" * 32)
     assert harness.apply(changed)["error"]["code"] == "execution_plan_changed"
@@ -278,6 +295,7 @@ def test_plan_and_binding_identity_tampering_refuses(harness: Harness) -> None:
 
 
 def test_report_failure_after_commit_remains_ready(harness: Harness) -> None:
+    """Keep committed migration ready if writing its report fails."""
     from processforge_core.maintenance import execution_migration as engine
 
     original = engine._atomic
@@ -296,6 +314,7 @@ def test_report_failure_after_commit_remains_ready(harness: Harness) -> None:
 
 
 def test_error_payload_never_leaks_private_host_message(harness: Harness) -> None:
+    """Keep private host diagnostics out of the public error result."""
     command = JournalMaintenanceCommand(
         execution_factory=lambda root, offline_confirmed: nullcontext(harness.service)
     )
@@ -319,6 +338,7 @@ def test_error_payload_never_leaks_private_host_message(harness: Harness) -> Non
 
 
 def test_nested_parent_traversal_evidence_is_rejected(harness: Harness) -> None:
+    """Reject a parent traversal nested inside an evidence path."""
     result = harness.service.plan(
         harness.project, evidence_dir=harness.flow / "maintenance/../runtime"
     )
@@ -326,6 +346,7 @@ def test_nested_parent_traversal_evidence_is_rejected(harness: Harness) -> None:
 
 
 def test_isolated_import_performs_no_filesystem_or_connection_io() -> None:
+    """Keep isolated native imports free of filesystem and SQL operations."""
     # The package entry captures the qualified native publication before Core
     # business imports. Test the cold domain boundary after that required entry.
     program = """
@@ -366,6 +387,7 @@ print('cold')
 def test_receipt_schema_and_explicit_identity_must_match(
     harness: Harness, body: dict[str, object]
 ) -> None:
+    """Match the receipt schema and exact declared execution identity."""
     path = harness.status("task")
     directory = path.parent / "attempts/1"
     directory.mkdir(parents=True)
@@ -374,6 +396,7 @@ def test_receipt_schema_and_explicit_identity_must_match(
 
 
 def test_registered_execution_inspect_without_native(harness: Harness) -> None:
+    """Use the registered inspect route without requiring a native writer."""
     import processforge as cli
 
     args = cli.build_parser().parse_args(
@@ -394,6 +417,7 @@ def test_registered_execution_inspect_without_native(harness: Harness) -> None:
 
 @pytest.mark.parametrize("phase", ["enter", "service", "exit"])
 def test_execution_scope_failure_is_one_json(harness: Harness, phase: str) -> None:
+    """Return one JSON error when execution scope cannot be acquired."""
     from contextlib import AbstractContextManager
 
     from processforge_core.maintenance.execution_migration import (
@@ -445,6 +469,7 @@ def test_execution_scope_failure_is_one_json(harness: Harness, phase: str) -> No
 
 
 def test_maintenance_scope_never_repairs_pending(harness: Harness) -> None:
+    """Keep maintenance-only scope from repairing pending storage."""
     from processforge_core.composition import execution_maintenance_scope
     from processforge_core.project.configuration_inputs import configuration_operation
 
@@ -473,6 +498,7 @@ def test_maintenance_scope_never_repairs_pending(harness: Harness) -> None:
 def test_maintenance_scope_preserves_frozen_primary(
     harness: Harness, phase: str, cleanup: bool, existing_cause: bool
 ) -> None:
+    """Preserve the original error if maintenance cleanup also fails."""
     from contextlib import ExitStack
 
     from processforge_core.composition import execution_maintenance_scope
@@ -531,6 +557,7 @@ def test_maintenance_scope_preserves_frozen_primary(
 
 
 def test_maintenance_scope_cleanup_only_propagates(harness: Harness) -> None:
+    """Propagate a maintenance scope cleanup error when it is the only one."""
     from contextlib import ExitStack
 
     from processforge_core.composition import execution_maintenance_scope

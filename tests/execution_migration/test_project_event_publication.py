@@ -44,6 +44,7 @@ def _canonical(document: dict[str, str]) -> bytes:
 def test_process_interruption_and_recovery(
     tmp_path: Path, entry: str, boundary: str
 ) -> None:
+    """Recover immutable publication after a process interruption."""
     plan = {"store_id": "82e2cf791eab448a8fc766d48ce43eb4"}
     checksum = "sha256:" + hashlib.sha256(_canonical(plan)).hexdigest()
     data = _canonical({**plan, "plan_checksum": checksum}) + b"\n"
@@ -103,6 +104,7 @@ def test_process_interruption_and_recovery(
 def test_competing_publishers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, identical: bool
 ) -> None:
+    """Preserve one accepted result when publishers compete."""
     path = tmp_path / name
     staged = Barrier(2)
     publish_staged = publication._publish_staged
@@ -137,6 +139,7 @@ def test_competing_publishers(
 def test_reuses_complete_historical_bytes_and_rejects_partial_file(
     tmp_path: Path,
 ) -> None:
+    """Reuse complete historical bytes and refuse an incomplete file."""
     path = tmp_path / "plan.json"
     data = b'{"plan_checksum":"sha256:historical","store_id":"legacy"}\n'
     path.write_bytes(data)
@@ -154,6 +157,7 @@ def test_reuses_complete_historical_bytes_and_rejects_partial_file(
 def test_flush_failure_does_not_publish(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep failed staging flushes from publishing the destination."""
     path = tmp_path / "plan.json"
 
     def fail_flush(_descriptor: int) -> None:
@@ -172,6 +176,7 @@ def test_flush_failure_does_not_publish(
 def test_retry_verifies_visible_file_after_sync_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Verify the visible file before retrying after a synchronization error."""
     path = tmp_path / "selector.json"
     data = b"selector\n"
 
@@ -193,6 +198,7 @@ def test_retry_verifies_visible_file_after_sync_error(
 def test_staging_replaced_after_flush_is_preserved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve a replacement staging file after flushing the original."""
     path = tmp_path / "selector.json"
     data = b"selector\n"
     fsync = os.fsync
@@ -216,6 +222,7 @@ def test_staging_replaced_after_flush_is_preserved(
 def test_staging_modified_after_flush_is_never_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse changed staging bytes after their flush."""
     path = tmp_path / "selector.json"
     fsync = os.fsync
 
@@ -234,6 +241,7 @@ def test_staging_modified_after_flush_is_never_published(
 def test_failed_publication_preserves_replacement_and_primary_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep a replacement file and preserve the initial publication error."""
     path = tmp_path / "plan.json"
 
     def fail(staging: Path, destination: Path) -> None:
@@ -257,6 +265,7 @@ def test_failed_publication_preserves_replacement_and_primary_error(
 def test_publication_checks_final_identity_and_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
+    """Verify final publication identity and exact content."""
     path = tmp_path / "selector.json"
     raw = b"selector\n"
     publish_staged = publication._publish_staged
@@ -282,6 +291,7 @@ def test_publication_checks_final_identity_and_bytes(
 def test_checks_final_bytes_after_parent_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Recheck the file content after synchronizing its parent directory."""
     path = tmp_path / "selector.json"
 
     def corrupt_final(destination: Path) -> None:
@@ -300,6 +310,7 @@ def test_checks_final_bytes_after_parent_sync(
 def test_windows_consumed_staging_name_is_never_unlinked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep Windows from unlinking a consumed staging name."""
     path = tmp_path / "plan.json"
     publish_staged = publication._publish_staged
     unlink = Path.unlink
@@ -326,6 +337,7 @@ def test_windows_consumed_staging_name_is_never_unlinked(
 def test_existing_evidence_disappears_at_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Handle the accepted evidence disappearing before opening it."""
     path = tmp_path / "selector.json"
     displaced = tmp_path / "displaced"
     data = b"selector\n"
@@ -349,6 +361,7 @@ def test_existing_evidence_disappears_at_open(
 def test_existing_evidence_disappears_at_final_lookup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Handle the accepted evidence disappearing during final lookup."""
     path = tmp_path / "plan.json"
     displaced = tmp_path / "displaced"
     data = b"plan\n"

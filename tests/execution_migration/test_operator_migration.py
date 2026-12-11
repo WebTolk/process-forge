@@ -31,6 +31,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def legacy(tmp_path: Path) -> Path:
+    """Create an isolated legacy execution project for the operator CLI."""
     project = tmp_path / "project"
     flow = project / ".pf"
     flow.mkdir(parents=True)
@@ -46,6 +47,7 @@ def legacy(tmp_path: Path) -> Path:
 def invoke(
     project: Path, *arguments: str
 ) -> tuple[subprocess.CompletedProcess[str], dict]:
+    """Invoke the migration command and decode its public report."""
     result = subprocess.run(
         [
             sys.executable,
@@ -68,6 +70,7 @@ def invoke(
 
 
 def test_public_offline_import_preserves_snapshot_and_repeat_identity(legacy: Path):
+    """Preserve exact source bytes and repeat identity during offline import."""
     source = legacy / ".pf/runtime/agent-runs/run/task/status.json"
     before = source.read_bytes()
     child, report = invoke(legacy, "--apply", "--offline-confirmed")
@@ -91,6 +94,7 @@ def test_public_offline_import_preserves_snapshot_and_repeat_identity(legacy: Pa
 def test_public_migration_preserves_completed_collection(
     legacy: Path, completion: str
 ) -> None:
+    """Preserve completed collection through public journal migration."""
     status = legacy / ".pf/runtime/agent-runs/run/task/status.json"
     receipt, complete = collection_files(legacy, status, "operator-project")
     if completion == "absent":
@@ -119,6 +123,7 @@ def test_public_migration_preserves_completed_collection(
 
 
 def test_no_confirmation_does_not_start_legacy_migration(legacy: Path):
+    """Keep legacy migration inactive without operator confirmation."""
     child, report = invoke(legacy, "--apply")
     assert child.returncode == 1 and report["blocked"], report
     assert "remediation" not in report
@@ -139,6 +144,8 @@ def test_refusal_before_host_qualification_preserves_only_requested_selector(
     selector: list[str],
     requested: dict,
 ) -> None:
+    """Keep only the requested selector when host qualification refuses."""
+
     def require_journal_import(**_kwargs: object) -> StorageMigrationHost:
         raise MaintenanceError("journal_migration_required")
 
@@ -176,6 +183,7 @@ def test_refusal_before_host_qualification_preserves_only_requested_selector(
 def test_checkpoint_inspection_reads_initializer_without_sql(
     legacy: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Inspect the checkpoint initializer without opening SQL."""
     from processforge_core.database import SQLiteDriver
 
     def unexpected_connection(*_args: Any, **_kwargs: Any) -> Any:
@@ -204,6 +212,7 @@ def test_checkpoint_inspection_reads_initializer_without_sql(
 
 
 def test_operator_confirmation_still_requires_actual_admission(legacy: Path):
+    """Require actual admission after explicit operator confirmation."""
     host = build_storage_migration_host(
         project_root=legacy,
         workplace_root=None,
@@ -222,6 +231,7 @@ def test_operator_confirmation_still_requires_actual_admission(legacy: Path):
 
 
 def test_known_live_runtime_blocks_offline_migration(legacy: Path):
+    """Refuse offline migration while the known Runtime remains live."""
     workplace = legacy.parent / "workplace"
     state = workplace / "runtime/pf-runtime/service.json"
     state.parent.mkdir(parents=True)
@@ -241,6 +251,7 @@ def test_known_live_runtime_blocks_offline_migration(legacy: Path):
 
 
 def test_public_journals_import_before_and_after_storage_identity(tmp_path: Path):
+    """Import public journals across the storage identity upgrade boundary."""
     from maintenance_integration.test_acceptance import _cli, _legacy_sources
 
     project, workplace, events, raw, _event = _legacy_sources(tmp_path)
@@ -338,6 +349,7 @@ raise SystemExit(entry['main'](args))
 
 @pytest.mark.parametrize("phase", ["import", "cutover"])
 def test_offline_execution_resume_after_process_death(legacy: Path, phase: str):
+    """Resume offline execution migration after its process dies."""
     import sqlite3
 
     source = legacy / ".pf/runtime/agent-runs/run/task/status.json"
@@ -422,6 +434,7 @@ def _follow_checkpoint_action(
 
 
 def test_online_event_plan_inspection_matches_resume(request: pytest.FixtureRequest):
+    """Match online event plan inspection with the corresponding resume."""
     from processforge_core.maintenance import project_event_coordinator as online
 
     from .test_project_event_history_resume import CoordinatorTest
@@ -471,6 +484,7 @@ def test_online_event_plan_inspection_matches_resume(request: pytest.FixtureRequ
 def test_first_index_inspection_matches_resume(
     tmp_path: Path, scope: str, monkeypatch: pytest.MonkeyPatch
 ):
+    """Match first-index inspection with the corresponding resume."""
     from processforge_core.maintenance import fresh_project as fresh
     from processforge_core.maintenance.storage_migration import _slot
     from processforge_core.sqlite_storage import adapter_identity_access
@@ -538,6 +552,7 @@ def test_first_index_inspection_matches_resume(
 
 
 def test_offline_uuid_resume_after_process_death(tmp_path: Path):
+    """Resume offline UUID migration after process death."""
     import sqlite3
 
     from maintenance_integration.test_acceptance import _cli, _legacy_sources

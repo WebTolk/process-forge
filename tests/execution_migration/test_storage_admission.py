@@ -131,6 +131,7 @@ def test_migration_application_io_stays_outside_sql_transactions(
 
 @pytest.fixture
 def storage(tmp_path: Path) -> StorageHarness:
+    """Create a disposable target for storage admission checks."""
     fixture = StorageHarness(tmp_path / "storage")
     (fixture.workplace / "workplace.yaml").write_text(
         "id: fixture-workplace\n", encoding="utf-8"
@@ -158,6 +159,7 @@ def storage(tmp_path: Path) -> StorageHarness:
 
 
 def independent_admission(storage: StorageHarness) -> None:
+    """Probe the admission guard independently of the test process."""
     candidate = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -188,6 +190,7 @@ with ExecutionAdmission().start(Path(sys.argv[1]),Path(sys.argv[2]),deadline=tim
 
 
 def seed_history(storage: StorageHarness) -> None:
+    """Seed a sizeable legacy history under the fixture target."""
     storage.create()
     with sqlite3.connect(storage.target.target) as connection:
         for index in range(4096):
@@ -215,6 +218,7 @@ def seed_history(storage: StorageHarness) -> None:
 def test_ordinary_large_legacy_write_refuses_before_any_history_scan(
     storage: StorageHarness, monkeypatch: pytest.MonkeyPatch, state: Any
 ) -> None:
+    """Refuse an ordinary legacy write before scanning its large history."""
     seed_history(storage)
     storage.state = state
     monkeypatch.setattr(
@@ -239,6 +243,7 @@ def test_ordinary_large_legacy_write_refuses_before_any_history_scan(
 def test_real_proven_integrity_and_parity_run_outside_global_admission(
     storage: StorageHarness, monkeypatch: pytest.MonkeyPatch, new_store: bool
 ) -> None:
+    """Run proven integrity and parity checks outside global admission."""
     if not new_store:
         storage.create()
     original = migration._parity
@@ -272,6 +277,7 @@ def test_real_proven_integrity_and_parity_run_outside_global_admission(
 def test_scan_witness_detects_wal_only_commit_after_read_transaction_ends(
     storage: StorageHarness,
 ) -> None:
+    """Detect a WAL-only commit after ending the scan transaction."""
     storage.create()
     descriptor = migration._descriptor()
     with storage.service._scan_target(
@@ -292,6 +298,7 @@ def test_scan_witness_detects_wal_only_commit_after_read_transaction_ends(
 def test_changed_scan_never_publishes_plan_or_ready(
     storage: StorageHarness, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    """Withhold plan and ready publication when the scan witness changes."""
     storage.create()
     original = storage.service._scan_target
     count = 0
@@ -326,6 +333,7 @@ def test_changed_scan_never_publishes_plan_or_ready(
 def test_changed_physical_path_cannot_use_old_open_connection(
     storage: StorageHarness,
 ) -> None:
+    """Refuse to reuse a connection after the physical target changes."""
     storage.create()
     descriptor = migration._descriptor()
     path = storage.target.target
@@ -357,6 +365,7 @@ def test_changed_physical_path_cannot_use_old_open_connection(
 def test_inherited_global_gate_never_starts_a_proven_history_scan(
     storage: StorageHarness, monkeypatch: pytest.MonkeyPatch, state: Any
 ) -> None:
+    """Keep an inherited global gate from starting a proven history scan."""
     storage.create()
     storage.state = state
     monkeypatch.setattr(
@@ -377,6 +386,7 @@ def test_inherited_global_gate_never_starts_a_proven_history_scan(
 def test_busy_target_wait_releases_global_and_inherited_busy_refuses(
     storage: StorageHarness,
 ) -> None:
+    """Release global admission on target waits and refuse inherited waits."""
     entered, release, waiting = threading.Event(), threading.Event(), threading.Event()
     errors: list[BaseException] = []
     original_lock = storage.service.registry_lock
@@ -436,6 +446,7 @@ def test_busy_target_wait_releases_global_and_inherited_busy_refuses(
 def test_inherited_adapter_access_refuses_busy_target_without_long_global_wait(
     storage: StorageHarness,
 ) -> None:
+    """Refuse inherited adapter access to a busy target without a global wait."""
     storage.create()
     entered, release = threading.Event(), threading.Event()
     errors: list[BaseException] = []
