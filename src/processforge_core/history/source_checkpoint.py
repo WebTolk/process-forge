@@ -51,6 +51,8 @@ def _decoded(text: str) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class InitialSources:
+    """Hold the original history sources and their optional Host binding."""
+
     records: dict[str, str]
     host_token: str | None
 

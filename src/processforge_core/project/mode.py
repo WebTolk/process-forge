@@ -20,6 +20,8 @@ def required_forge_blocker(
 
 @dataclass(frozen=True)
 class GarageModeService:
+    """Determine Garage mode from the context and selected session."""
+
     project_root: Path
     workplace_root: Path
     snapshots: ProjectSnapshotReadPort = field(kw_only=True, repr=False, compare=False)

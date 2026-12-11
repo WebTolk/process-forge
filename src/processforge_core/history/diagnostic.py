@@ -46,6 +46,8 @@ def _remove(con, group: int) -> None:
 
 
 class DiagnosticSink:
+    """Persist bounded diagnostic records in a project's history store."""
+
     def __init__(self, project: Path, limits: dict[str, Any]):
         self.owner = History(project, "project")
         self.limits = limits

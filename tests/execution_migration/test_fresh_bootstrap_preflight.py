@@ -47,7 +47,9 @@ def cli(monkeypatch):
 
     def first_event(project, event, **kwargs):
         assert event == "project.onboarding.started"
-        assert fresh._receipt(project)["state"] == "ready"
+        receipt = fresh._receipt(project)
+        assert receipt is not None
+        assert receipt["state"] == "ready"
         manifest = ProjectMetadataReader(project).workplace_manifest()
         workplace = manifest.parent if manifest else None
         assert select_execution_storage(
@@ -204,6 +206,7 @@ def test_legitimate_initialization_and_recovery(tmp_path, cli, state, enrolled):
             files_for(root, workplace),
         )
     after = fresh._receipt(root)
+    assert after is not None
     assert after["state"] == "ready"
     assert after["project_id"] == "fresh-owner"
     if receipt:
@@ -270,7 +273,9 @@ def test_nonforce_candidate_does_not_change_effective_owner(tmp_path, cli):
     with pytest.raises(RuntimeError, match="ready before first event"):
         cli.execute_project_initialization(request_for(cli, root, force=False), files)
     assert manifest.read_bytes() == original
-    assert fresh._receipt(root)["project_id"] == "fresh-owner"
+    receipt = fresh._receipt(root)
+    assert receipt is not None
+    assert receipt["project_id"] == "fresh-owner"
     assert manifest.with_suffix(".yaml.candidate").read_text() == files[manifest]
 
 
@@ -504,10 +509,14 @@ def test_marker_conflicts_preserve_nonidentity_and_entry_bytes(
 def test_pending_binding_types_refuse_before_authoring(
     tmp_path, cli, main_configuration, boundary, version
 ):
+    """Reject an invalid pending binding version before publishing any files."""
     root = tmp_path / "project"
     interrupt_main(root, boundary)
     marker = execution._fresh_initialization(root / ".pf")
-    binding = {**marker["binding"], "schema_version": version}
+    assert marker is not None
+    original_binding = marker["binding"]
+    assert isinstance(original_binding, dict)
+    binding = {**original_binding, "schema_version": version}
     (root / ".pf/data/execution-storage.json").write_text(json.dumps(binding))
     before = bytes_before(root)
     with pytest.raises((MaintenanceError, ExecutionError)):
@@ -536,7 +545,10 @@ def test_pending_target_conflict_refuses_before_authoring(
 
     root = tmp_path / "project"
     interrupt_main(root, boundary)
-    binding = execution._fresh_initialization(root / ".pf")["binding"]
+    marker = execution._fresh_initialization(root / ".pf")
+    assert marker is not None
+    binding = marker["binding"]
+    assert isinstance(binding, dict)
     target = root / ".pf" / binding["target_relative_path"]
     if damage in {"corrupt", "empty"}:
         target.write_bytes(b"not SQLite" if damage == "corrupt" else b"")

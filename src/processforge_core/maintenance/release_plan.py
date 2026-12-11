@@ -11,6 +11,8 @@ from processforge_core.maintenance.release_commands import ReleaseCommand
 
 
 class ReleaseCommandPlanBuilder:
+    """Build the ordered checks for source and public release qualification."""
+
     def release_test_commands(
         self, root: Path, *, clean_first: bool = True, public: bool = False
     ) -> list[ReleaseCommand]:

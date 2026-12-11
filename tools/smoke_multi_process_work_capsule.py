@@ -14,10 +14,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
+from processforge_core.common.values import as_dict, as_list
+
 
 def write_process(
     project: Path, process_id: str, *, transitions: list[dict[str, str]] | None = None
 ) -> None:
+    """Write a one-stage process declaration for the selection fixture."""
     process = {
         "schema_version": 1,
         "id": process_id,
@@ -50,6 +53,7 @@ def write_process(
 
 
 def make_project(*, multi: bool, default: str = "") -> tuple[Path, Path]:
+    """Create an isolated Workplace and refresh its project's process context."""
     root = Path(tempfile.mkdtemp(prefix="pf-multi-process-"))
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     workplace, project = root / "workplace", root / "project"
@@ -116,12 +120,18 @@ def make_project(*, multi: bool, default: str = "") -> tuple[Path, Path]:
 
 
 def assert_case(name: str, condition: bool, payload: object) -> None:
+    """Print a passing case or retain its response in a failure."""
     if not condition:
         raise AssertionError({"case": name, "payload": payload})
     print(f"PASS: {name}")
 
 
+def _work_process_id(state: object) -> object:
+    return as_dict(as_dict(state)["process"])["id"]
+
+
 def main() -> int:
+    """Verify process choices and selected Work bindings through the Garage API."""
     workplace, legacy = make_project(multi=False)
     legacy_context = call_mcp(workplace, "pf.context", {"project_root": str(legacy)})
     legacy_start = call_mcp(
@@ -131,9 +141,9 @@ def main() -> int:
     )
     assert_case(
         "smoke_project_legacy_single_process_compatibility",
-        legacy_context["process"]["default"] == "software-feature-development"
+        as_dict(legacy_context["process"])["default"] == "software-feature-development"
         and legacy_start["action"] == "created_new"
-        and legacy_start["work_state"]["process"]["id"]
+        and _work_process_id(legacy_start["work_state"])
         == "software-feature-development",
         legacy_start,
     )
@@ -186,11 +196,12 @@ def main() -> int:
     )
     project = legacy
     context = call_mcp(workplace, "pf.context", {"project_root": str(project)})
-    allowed = {item["id"] for item in context["process"]["allowed"]}
+    process = as_dict(context["process"])
+    allowed = {as_dict(item)["id"] for item in as_list(process["allowed"])}
     assert_case(
         "smoke_project_multiple_allowed_processes",
         allowed == {"architecture-analysis", "software-feature-development", "testing"}
-        and "stages" not in str(context["process"]),
+        and "stages" not in str(process),
         context,
     )
     choice = call_mcp(
@@ -198,12 +209,13 @@ def main() -> int:
         "pf.work.start",
         {"project_root": str(project), "objective": "Analyze idea"},
     )
+    candidates = [as_dict(item) for item in as_list(choice["candidates"])]
     assert_case(
         "smoke_work_start_multiple_processes_requires_choice",
         choice["action"] == "process_choice_required"
         and choice["default_process"] == "software-feature-development"
-        and {item["id"] for item in choice["candidates"]} == allowed
-        and any(item["default"] for item in choice["candidates"]),
+        and {item["id"] for item in candidates} == allowed
+        and any(item["default"] for item in candidates),
         choice,
     )
     denied = call_mcp(
@@ -245,7 +257,7 @@ def main() -> int:
     assert_case(
         "smoke_work_start_explicit_allowed_process",
         started["action"] == "created_new"
-        and state["process"]["id"] == "architecture-analysis",
+        and _work_process_id(state) == "architecture-analysis",
         started,
     )
     assert_case(
@@ -278,18 +290,18 @@ def main() -> int:
     assert_case(
         "smoke_process_transition_next_work_recommendation",
         completed["action"] == "run_completed"
-        and completed["next"].get("recommended_process")
+        and as_dict(completed["next"]).get("recommended_process")
         == "software-feature-development"
-        and completed["session_continuity"]["recommendation"] == "auto",
+        and as_dict(completed["session_continuity"])["recommendation"] == "auto",
         completed,
     )
     fresh_context = call_mcp(workplace, "pf.context", {"project_root": str(project)})
+    continuation = as_dict(fresh_context.get("continuation"))
     assert_case(
         "smoke_pf_context_exposes_fresh_session_continuation",
-        fresh_context.get("work", {}).get("governed") is False
-        and fresh_context.get("continuation", {}).get("previous_run_id")
-        == started["run_id"]
-        and fresh_context["continuation"]["next"].get("recommended_process")
+        as_dict(fresh_context.get("work")).get("governed") is False
+        and continuation.get("previous_run_id") == started["run_id"]
+        and as_dict(continuation["next"]).get("recommended_process")
         == "software-feature-development",
         fresh_context,
     )
@@ -306,12 +318,12 @@ def main() -> int:
         "smoke_existing_work_start_contract_compatible",
         followup["action"] == "created_new"
         and followup["run_id"] != started["run_id"]
-        and followup["work_state"]["process"]["id"] == "software-feature-development",
+        and _work_process_id(followup["work_state"]) == "software-feature-development",
         followup,
     )
     assert_case(
         "smoke_multi_process_garage_sessionless",
-        followup["session"]["status"] == "absent",
+        as_dict(followup["session"])["status"] == "absent",
         followup,
     )
     assert_case(
@@ -333,7 +345,7 @@ def main() -> int:
     assert_case(
         "smoke_consumed_handoff_not_reoffered",
         followup_done["action"] == "run_completed"
-        and after_followup.get("continuation", {}).get("previous_run_id")
+        and as_dict(after_followup.get("continuation")).get("previous_run_id")
         != started["run_id"],
         after_followup,
     )
@@ -361,7 +373,7 @@ def main() -> int:
     assert_case(
         "smoke_work_start_single_process_auto_select",
         single["action"] == "created_new"
-        and single["work_state"]["process"]["id"] == "testing",
+        and _work_process_id(single["work_state"]) == "testing",
         single,
     )
     return 0

@@ -11,6 +11,8 @@ from .documents import UpdateDocumentReader
 
 
 class UpdateCandidateReader:
+    """Load update candidates from the selected Workplace."""
+
     def __init__(self, distribution_root: Path) -> None:
         self.documents = UpdateDocumentReader(distribution_root)
 

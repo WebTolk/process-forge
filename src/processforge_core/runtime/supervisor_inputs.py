@@ -15,6 +15,8 @@ from processforge_core.work.paths import WorkPaths
 
 
 class SupervisorStateInputs:
+    """Read persisted run plans and project-local Supervisor state."""
+
     def __init__(
         self,
         documents: YamlDocumentReader | None = None,
@@ -50,6 +52,8 @@ class SupervisorStateInputs:
 
 @dataclass(frozen=True)
 class SupervisorInputService(SupervisorStateInputs):
+    """Resolve Supervisor profiles and their project-local inputs."""
+
     distribution_root: Path
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),

@@ -13,23 +13,31 @@ from .metadata import ProjectMetadataReader
 
 
 class ContextResourceReadiness(Protocol):
+    """Evaluate resource readiness against a project context snapshot."""
+
     def __call__(
         self, *, snapshot: dict[str, Any], check: dict[str, Any]
     ) -> dict[str, Any]: ...
 
 
 class ContextModeRead(Protocol):
+    """Read the operating mode for a snapshot and optional session."""
+
     def __call__(
         self, *, snapshot: dict[str, Any], session_id: str
     ) -> dict[str, Any]: ...
 
 
 class ContextDerivedReportRead(Protocol):
+    """Report the state of artifacts derived from a context snapshot."""
+
     def __call__(self, *, snapshot: dict[str, Any]) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ProjectContextReaders:
+    """Supply mode, process, report and boundary reads for project context."""
+
     mode: ContextModeRead
     process_summary: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
     derived_reports: ContextDerivedReportRead
@@ -38,6 +46,8 @@ class ProjectContextReaders:
 
 @dataclass(frozen=True)
 class ProjectContextService:
+    """Assemble the context response for a selected project and Workplace."""
+
     project_root: Path
     workplace_root: Path
     snapshots: ProjectSnapshotReadPort = field(kw_only=True, repr=False, compare=False)

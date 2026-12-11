@@ -34,6 +34,8 @@ class CatalogError(ValueError):
 
 @dataclass(frozen=True)
 class CodexLaunchProfile:
+    """Capture the executable, project and model settings for a Codex run."""
+
     cwd: Path
     project_root: Path
     environment: dict[str, str]

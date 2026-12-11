@@ -24,6 +24,8 @@ ProjectFileGeneration = Callable[[Path, Path, dict[str, Any]], dict[Path, str]]
 
 @dataclass(frozen=True)
 class ProjectInitializationError(Exception):
+    """Report a blocked project initialization or repair by code."""
+
     code: str
 
 
@@ -388,7 +390,8 @@ def repair_project(
             else "rerun with apply: true",
         }
     if action == "migrate_agent_entry":
-        assert isinstance(entry_plan, dict)
+        if not isinstance(entry_plan, dict):
+            raise ProjectInitializationError("plan_invalid")
         migration_plan = entry_plan
         return apply(
             "repair",

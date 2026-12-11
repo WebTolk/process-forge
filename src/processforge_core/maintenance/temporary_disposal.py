@@ -18,6 +18,8 @@ _CREATED = object()
 
 @dataclass(frozen=True)
 class TemporaryUse:
+    """Track remaining consumers and evidence for a temporary resource."""
+
     released: bool = False
     consumers: int = 0
     evidence_finalized: bool = False
@@ -25,6 +27,8 @@ class TemporaryUse:
 
 @dataclass(frozen=True)
 class OwnedTemporary:
+    """Identify a temporary resource by its creation record and boundary."""
+
     resource_id: str
     path: Path
     identity: tuple[int, int]
@@ -36,6 +40,8 @@ class OwnedTemporary:
 
 @dataclass(frozen=True)
 class CleanupReceipt:
+    """Record the outcome and remaining files of a cleanup operation."""
+
     resource_id: str
     result: str
     deleted_files: int = 0

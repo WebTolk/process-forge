@@ -31,6 +31,8 @@ def worker_process_key(
 
 
 class WorkerObservationInputService:
+    """Read worker state and evidence used to reconcile execution."""
+
     def __init__(self) -> None:
         self._work_paths = WorkPaths()
         self._yaml_documents = YamlDocumentReader(fallback=_parse_simple_yaml)

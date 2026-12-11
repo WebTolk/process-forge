@@ -56,15 +56,22 @@ def metadata_key(connection: sqlite3.Connection, domain: str, key: str) -> str:
     return f"{domain}.{key}" if is_project_database(connection) else key
 
 
+def _project_root(context: StorageMigrationContext) -> Path:
+    project = context.project_root
+    if project is None:
+        raise MaintenanceError("storage_project_required")
+    return project
+
+
 def bound_database(
     host: StorageMigrationHost, context: StorageMigrationContext, main: StoreTarget
 ) -> Database | None:
     from .executions.composition import _fresh_initialization
     from .project.metadata import ProjectMetadataReader
 
-    project = context.project_root
-    if project is None or main.scope != "project":
+    if main.scope != "project":
         raise MaintenanceError("storage_project_required")
+    project = _project_root(context)
     flow = ProjectMetadataReader(project).flow_root()
     path = _safe(flow / "data/execution-storage.json")
     if not path.exists():
@@ -113,8 +120,7 @@ def journal_database(
     main = next((t for t in context.targets if t.kind == "main"), None)
     if main is None:
         return None
-    assert context.project_root is not None
-    if not unified_layout(context.project_root):
+    if not unified_layout(_project_root(context)):
         return None
     expected = expected_journal_id(context, selected)
     database = bound_database(host, context, main)
@@ -129,8 +135,7 @@ def creation_journal_id(
     """Return the existing creation receipt's identity for this journal."""
     from .maintenance.fresh_project import _domain, _receipt
 
-    assert context.project_root is not None
-    receipt = _receipt(context.project_root)
+    receipt = _receipt(_project_root(context))
     if receipt is None:
         return None
     if receipt["state"] != "ready":
@@ -149,8 +154,7 @@ def expected_journal_id(context: StorageMigrationContext, target: StoreTarget) -
     created = creation_journal_id(context, target)
     if created is not None:
         return created
-    assert context.project_root is not None
-    flow = ProjectMetadataReader(context.project_root).flow_root()
+    flow = ProjectMetadataReader(_project_root(context)).flow_root()
     plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
     if (
         plan.get("project") != target.owner_id
@@ -169,10 +173,10 @@ def inventory(
     """Expose unified domains to the existing maintenance commands after cutover."""
     from .project.metadata import ProjectMetadataReader
 
-    assert context.project_root is not None
-    if not unified_layout(context.project_root):
+    project = _project_root(context)
+    if not unified_layout(project):
         return []
-    flow = ProjectMetadataReader(context.project_root).flow_root()
+    flow = ProjectMetadataReader(project).flow_root()
     if (
         not (flow / "data/execution-storage.json").is_file()
         or not main.target.is_file()

@@ -58,7 +58,8 @@ class UsageCommand:
                 # Validate before creating a store. Imported origin ids remain
                 # explicit so foreign receipts can replay without identity loss.
                 service = composition.service(create=True)
-                assert service is not None
+                if service is None:
+                    raise AssertionError("Usage collection requires a writable store")
                 result = ProviderCollector().collect(Path(args.file), binding, service)
                 data = result.to_dict()
                 if args.timing:

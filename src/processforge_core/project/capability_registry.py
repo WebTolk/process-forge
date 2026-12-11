@@ -11,6 +11,8 @@ from .metadata import ProjectMetadataReader
 
 @dataclass(frozen=True)
 class CapabilityRegistryReader:
+    """Read project capabilities and values from their declared sources."""
+
     project_root: Path
     answers: AnswersDocumentReader = field(
         default_factory=AnswersDocumentReader,

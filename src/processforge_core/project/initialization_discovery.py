@@ -25,6 +25,8 @@ def registry_text(workplace_manifest: Path, registry_name: str) -> str:
 
 @dataclass(frozen=True)
 class ProjectDiscoveryReader:
+    """Detect and classify a project from its files and classifier rules."""
+
     classifiers: ProjectClassifierSourceReader
     rules: ProjectClassifierRulePolicy = field(
         default_factory=ProjectClassifierRulePolicy
@@ -171,6 +173,8 @@ class ProjectDiscoveryReader:
 
 @dataclass(frozen=True)
 class ProjectResourceMatcher:
+    """Match a project's requirements against available Workplace resources."""
+
     platforms: PlatformContractReader
 
     def match_global_resources(

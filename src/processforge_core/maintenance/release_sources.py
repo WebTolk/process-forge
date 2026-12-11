@@ -78,6 +78,8 @@ RELEASE_ALLOWED_PROJECTION_DIRTY_PATHS = {
 
 
 class ReleaseSourcePolicy:
+    """Apply release source inventory and exclusion rules."""
+
     def release_ignore_patterns(self, root: Path) -> list[str]:
         path = root / ".processforge-releaseignore"
         if not path.is_file():

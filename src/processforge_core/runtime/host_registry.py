@@ -87,6 +87,8 @@ def _object(raw: bytes) -> dict[str, Any]:
 
 
 class HostRegistry:
+    """Resolve the SQLite registry and identity for a Workplace Runtime Host."""
+
     def __init__(self, workplace: Path):
         self.workplace = workplace.absolute()
         self.directory = self.workplace / "runtime/pf-runtime-host"

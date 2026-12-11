@@ -10,6 +10,8 @@ from ..work.inspector_runs import InspectorRunDiscovery
 
 
 class InspectorObservations:
+    """Discover active runs and read their captured execution evidence."""
+
     def __init__(self) -> None:
         self._runs = InspectorRunDiscovery()
         self._capture = InspectorCaptureMemo()

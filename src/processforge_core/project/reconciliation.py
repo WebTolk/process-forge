@@ -11,6 +11,8 @@ from .context_read import ProjectContextCheck
 
 @dataclass(frozen=True)
 class ContextReconciliationService:
+    """Report why a project context requires reconciliation."""
+
     project_root: Path
     workplace_root: Path
     context_checker: Callable[[], ProjectContextCheck] = field(

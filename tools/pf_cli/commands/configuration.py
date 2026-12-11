@@ -120,7 +120,8 @@ class ConfigurationCommand:
             if provider is not None:
                 if args.config_command != "read":
                     effective_snapshot = provider.snapshot(refresh=True)
-                assert effective_snapshot is not None
+                if effective_snapshot is None:
+                    raise AssertionError("A configured provider must return a snapshot")
                 effective = effective_snapshot.config
                 payload.update(
                     scope="project", effective_configuration=effective.to_dict()

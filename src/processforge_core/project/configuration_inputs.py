@@ -296,6 +296,8 @@ def _configuration_scope(
 
 @dataclass(frozen=True)
 class ProjectConfigurationReader:
+    """Bind the device, Workplace and project configuration sources."""
+
     resolver: ConfigurationResolver = field(default_factory=ConfigurationResolver)
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
 

@@ -68,6 +68,8 @@ def contained(path: Path, root: Path) -> None:
 
 
 class Budget:
+    """Bound the volume and duration of a metrics scan."""
+
     def __init__(self, *, entries=512, files=128, bytes_=4 * 1024 * 1024, seconds=1.0):
         self.entries, self.files, self.bytes = entries, files, bytes_
         self.deadline = time.monotonic() + seconds

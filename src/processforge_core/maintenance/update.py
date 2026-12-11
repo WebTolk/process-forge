@@ -30,6 +30,8 @@ WORKPLACE_MIGRATION_KIND = "processforge.workplace_migration"
 
 @dataclass(frozen=True)
 class CoreUpdateError(Exception):
+    """Carry an update failure code and its display message."""
+
     code: str
     message: str
 

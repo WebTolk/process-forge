@@ -42,6 +42,8 @@ UPDATE_SOURCE_LOCAL_KEYS = [
 
 
 class UpdateSitePolicy:
+    """Select distribution update sites and apply their local overrides."""
+
     @staticmethod
     def core_subject(subject: object) -> bool:
         """Recognize the registered distribution and its release-channel identity."""

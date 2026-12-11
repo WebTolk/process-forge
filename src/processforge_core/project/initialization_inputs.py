@@ -15,6 +15,8 @@ META_PROJECT_TYPES = {"agent-workspace", "brownfield-workspace", "meta-workspace
 
 
 class ProjectInitializationInputs:
+    """Normalize the manifest fields used to initialize a project."""
+
     def types_from_manifest(self, manifest_data: dict[str, Any]) -> list[str]:
         raw_project = manifest_data.get("project")
         project = raw_project if isinstance(raw_project, dict) else {}

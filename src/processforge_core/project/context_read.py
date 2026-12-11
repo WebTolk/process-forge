@@ -11,6 +11,8 @@ from typing import Any, Protocol
 
 
 class ProjectContextCheck(Protocol):
+    """Check a project root with an optional explicit Workplace."""
+
     def __call__(
         self,
         project_root: Path,
@@ -21,6 +23,8 @@ class ProjectContextCheck(Protocol):
 
 @dataclass(frozen=True, kw_only=True)
 class ExecutionProjectReadService:
+    """Read project context and control documents for execution."""
+
     project_root: Path
     workplace_root: Path | None
     context_checker: Callable[[], ProjectContextCheck] = field(

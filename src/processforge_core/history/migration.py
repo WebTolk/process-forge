@@ -24,6 +24,8 @@ from .store import History, encode
 
 @dataclass(frozen=True)
 class Source:
+    """Identify a legacy history file and its destination record stream."""
+
     path: Path
     kind: str
     stream: str = ""

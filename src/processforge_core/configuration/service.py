@@ -10,6 +10,8 @@ from .storage import ConfigSnapshot, ConfigStore
 
 
 class ConfigService:
+    """Read and change a stored configuration with revision checks."""
+
     def __init__(
         self, store: ConfigStore, *, defaults: PFConfig | ProjectPFConfig | None = None
     ):

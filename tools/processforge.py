@@ -798,6 +798,8 @@ REQUIRED_PROCESSFORGE_EVENT_TYPES = [
 
 @dataclass
 class WriteResult:
+    """Record the path and outcome of an authoring write."""
+
     path: Path
     status: str
     target: Path
@@ -895,7 +897,8 @@ def stage_authoring_plan(
         backup_path = backup_root / f"{index:04d}.preimage"
         staged_path.parent.mkdir(parents=True, exist_ok=True)
         if write.operation != "delete":
-            assert write.content is not None
+            if write.content is None:
+                raise AssertionError("An authoring write requires content")
             staged_path.write_bytes(write.content)
             staged[write.destination] = staged_path
         journal["writes"].append(
@@ -4363,6 +4366,8 @@ def command_examples_check(args: argparse.Namespace) -> int:
 
 @dataclass
 class ReleaseCommandResult:
+    """Record the timing, exit status and output of a release check."""
+
     label: str
     status: str
     code: int
@@ -7002,7 +7007,8 @@ def compile_execution_context(
     ecp_path.write_text(ensure_trailing_newline(dump_yaml(ecp)), encoding="utf-8")
 
     if write_capsule:
-        assert capsule_path is not None
+        if capsule_path is None:
+            raise AssertionError("Capsule preparation requires a destination path")
         capsule = {
             "schema_version": 1,
             "capsule": {
@@ -14656,7 +14662,8 @@ def prepare_worker_run(
                     request,
                 )
             else:
-                assert allocated is not None
+                if allocated is None:
+                    raise AssertionError("Execution preparation requires an attempt")
                 from processforge_core.executions.projection import canonical_json
 
                 payload = _agent_run_payload(
@@ -15811,7 +15818,8 @@ def _sql_worker_run_start(
                 _codex_admission=admission,
             )
             record = repository.load_latest(run_id, task_id)
-        assert record is not None
+        if record is None:
+            raise AssertionError("The prepared execution record was not persisted")
         state = projected_payload(record)
         if (
             state["status"] not in {"ready", "manual_required"}
@@ -16265,7 +16273,8 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
             )
             print(f"RUNNING: {task_id} pid={proc.pid}")
             return 0
-    assert proc is not None
+    if proc is None:
+        raise AssertionError("Worker launch did not return a child process")
     timed_out = False
     exit_code: int | None
     try:

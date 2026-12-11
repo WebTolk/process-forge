@@ -389,7 +389,8 @@ class SelectionUpdater:
             if current is None:
                 raise MutationError("selection_invariant_failed")
             data = body(current)
-            assert data is not None
+            if data is None:
+                raise MutationError("selection_invariant_failed")
             facts = run_facts(data, string(current, "source_order"))
             old = _counts(before) if before is not None else (0,) * 7
             counts = tuple(integer(old[i] + deltas[r][i]) for i in range(7))

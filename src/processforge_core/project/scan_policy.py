@@ -63,7 +63,8 @@ class ProjectScanPolicy:
         raw_allow_core = configured.get("allow_processforge_core_as_project")
         allow_core = raw_allow_core if isinstance(raw_allow_core, dict) else {}
         default_allow_core = DEFAULT_SCAN_POLICY["allow_processforge_core_as_project"]
-        assert isinstance(default_allow_core, dict)
+        if not isinstance(default_allow_core, dict):
+            raise AssertionError("The default Core scan policy must be a mapping")
         merged_allow_core = dict(default_allow_core)
         merged_allow_core.update(allow_core)
         policy["allow_processforge_core_as_project"] = merged_allow_core

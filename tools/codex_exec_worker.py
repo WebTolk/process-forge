@@ -377,7 +377,8 @@ class ManagedUsageCapture:
                 pass
 
     def _write_json(self, name: str, data: dict[str, Any]) -> None:
-        assert self.directory is not None
+        if self.directory is None:
+            raise AssertionError("Accounting capture requires its receipt directory")
         path = self.directory / name
         from processforge_core.maintenance.temporary_disposal import atomic_staging
 
@@ -487,7 +488,8 @@ class ManagedUsageCapture:
             from processforge_core.accounting.collectors import import_timing
 
             service = self.composition.service(create=True)
-            assert service is not None
+            if service is None:
+                raise AssertionError("Accounting capture requires a writable store")
             # Publish an unknown-duration open revision before optional setup
             # finishes; final revision measures only the subprocess invocation.
             import_timing(self.directory / "timing.json", self.binding, service)
@@ -530,7 +532,8 @@ class ManagedUsageCapture:
             )
 
             service = self.composition.service(create=True)
-            assert service is not None
+            if service is None:
+                raise AssertionError("Accounting capture requires a writable store")
             import_timing(self.directory / "timing.json", self.binding, service)
             result = ProviderCollector().collect(
                 self.directory / "codex.jsonl", self.binding, service
@@ -720,9 +723,11 @@ def _main_in_operation() -> int:
                         while job.active():
                             time.sleep(0.05)
                         job.close()
-                    assert native.returncode is not None
+                    returncode = native.returncode
+                    if returncode is None:
+                        raise AssertionError("The completed child has no exit code")
                     result: subprocess.CompletedProcess[bytes] = (
-                        subprocess.CompletedProcess(command, native.returncode)
+                        subprocess.CompletedProcess(command, returncode)
                     )
                 except BaseException:
                     _terminate_and_wait(native)

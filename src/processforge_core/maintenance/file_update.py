@@ -974,7 +974,8 @@ def apply_file_update(
                     **pin(read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)),
                 }
                 write_json(journal, progress)
-            assert proof is not None
+            if proof is None:
+                refuse()
             check_legacy_removals(plan["removed"], release_owned, proof["initial"])
             validate_current(proof, plan, frozen)
             for relative in plan["removed"]:

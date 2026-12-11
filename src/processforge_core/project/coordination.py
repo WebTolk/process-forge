@@ -29,6 +29,8 @@ DIRECTOR_OFFICE_DEFAULTS = {
 
 @dataclass(frozen=True)
 class ProjectCoordinationReader:
+    """Resolve project and Workplace coordination settings."""
+
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),
     )

@@ -155,6 +155,8 @@ def _confirm_backup(
 
 @dataclass(frozen=True)
 class RegistryEvidence:
+    """Summarize verification of a Runtime Host registry checkpoint."""
+
     bound: bool
     registered: dict[str, str]
     inventory: dict[str, str] | None

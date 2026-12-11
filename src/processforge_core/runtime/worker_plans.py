@@ -14,6 +14,8 @@ from ..work.paths import WorkPaths
 
 
 class WorkerPlanPolicy:
+    """Normalize worker policies and create default task plan data."""
+
     def __init__(
         self,
         *,

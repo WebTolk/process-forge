@@ -17,6 +17,8 @@ ZIP_MINIMUM_EPOCH = 315532800
 
 
 class ReleaseGitProvenance:
+    """Read Git revision and worktree provenance for release manifests."""
+
     def __init__(self, source_policy: ReleaseSourcePolicy) -> None:
         self._source_policy = source_policy
 

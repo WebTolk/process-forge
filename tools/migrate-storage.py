@@ -229,7 +229,10 @@ def _main_in_operation(
             # Host verifies enrollment, effective target/profile/owner and evidence
             # containment. An explicit selector must stay in owner maintenance roots.
             if args.evidence_dir is not None:
-                assert context is not None
+                if context is None:
+                    raise AssertionError(
+                        "Evidence selection requires a storage context"
+                    )
                 from processforge_core.maintenance.storage_migration import (
                     storage_owner_root,
                 )

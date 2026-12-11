@@ -11,6 +11,8 @@ from .metadata import ProjectMetadataReader
 
 
 class ReportProjectionReader:
+    """Extract items from named sections of generated reports."""
+
     def section_items(self, path: Path, marker: str) -> list[str]:
         if not path.is_file():
             return []

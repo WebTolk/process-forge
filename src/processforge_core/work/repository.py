@@ -624,7 +624,8 @@ class SqlWorkRepository:
             "SELECT * FROM work_operations WHERE project_id=? AND operation_id=?",
             (p, plan.operation_id),
         )
-        assert operation is not None
+        if operation is None:
+            raise MutationError("mutation_history_corrupt")
         return replace(self._result(sql, operation), acceptance="accepted")
 
     def _object(self, sql: SqlSession, obj: PreparedObject) -> None:
@@ -711,7 +712,6 @@ class SqlWorkRepository:
             if len(matches) != 1:
                 raise MutationError("mutation_history_corrupt")
             desc = matches[0]
-            assert isinstance(desc, Mapping)
             use = EntityFileUse(
                 self._binding,
                 key,

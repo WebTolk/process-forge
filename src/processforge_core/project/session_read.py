@@ -12,6 +12,8 @@ from .metadata import ProjectMetadataReader
 
 
 class ProjectSessionReadService:
+    """Read status and recent files for project sessions."""
+
     def report_status(self, path: Path) -> str:
         if not path.is_file():
             return "missing"

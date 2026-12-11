@@ -22,6 +22,8 @@ def declared_workplace_id(manifest: Path) -> str | None:
 
 @dataclass(frozen=True)
 class ProjectMetadataReader:
+    """Read project metadata and resolve its file references."""
+
     project_root: Path
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),

@@ -39,6 +39,8 @@ def bind_work_executor(operation: ExitStack, owner: WorkExecutor) -> None:
 
 @dataclass(frozen=True)
 class ProjectCoordinationStateService:
+    """Summarize coordination state from project and session records."""
+
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),
     )

@@ -8,6 +8,8 @@ from collections.abc import Callable, Iterable, Mapping
 
 
 class RuntimeSchedule:
+    """Track when recurring Runtime operations are due."""
+
     PERIODS = {"ledger": 5, "director": 10, "inspector": 5, "projection": 30}
 
     def __init__(

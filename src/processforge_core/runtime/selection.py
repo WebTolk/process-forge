@@ -15,6 +15,8 @@ from .drivers import RuntimeDriverDefinitionPolicy
 
 
 class RuntimeDriverSelectionService:
+    """Resolve a task's Runtime driver from the applicable catalogs."""
+
     def __init__(self, distribution_root: Path) -> None:
         self.catalog = RuntimeDriverCatalogReader(distribution_root)
         self.definition_policy = RuntimeDriverDefinitionPolicy()
