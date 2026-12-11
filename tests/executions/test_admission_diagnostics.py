@@ -5,6 +5,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
+from typing import Any
 
 import pytest
 
@@ -16,7 +17,7 @@ from processforge_core.runtime import execution_admission as module
 @pytest.fixture
 def capture():
     """Record diagnostics in memory with a fixture logger."""
-    records = []
+    records: list[dict[str, Any]] = []
     logger = diag.Logger(sinks=[records.append])
     token = diag._CURRENT.set(logger)
     identity = diag._IDENTITY.set({"request_id": "request", "run_id": "run"})
@@ -37,8 +38,8 @@ def test_normalized_failure_is_correlated_and_sanitized(tmp_path, capture, phase
         "exit": SystemExit("PRIVATE_LOCK_MESSAGE"),
     }[kind]
     if kind == "exit":
-        failure.registry_lock_reason = "contention_timeout"
-        failure.registry_lock_phase = "owner"
+        setattr(failure, "registry_lock_reason", "contention_timeout")
+        setattr(failure, "registry_lock_phase", "owner")
     calls = []
 
     @contextmanager
@@ -110,7 +111,7 @@ def test_inner_business_error_is_same_object_and_not_lock_failure(
 
 def test_nested_failure_logs_only_after_all_gates_release(tmp_path, monkeypatch):
     """Emit nested admission diagnostics after every gate has been released."""
-    events = []
+    events: list[str] = []
 
     @contextmanager
     def lock(path, **options):
@@ -167,6 +168,8 @@ def test_malformed_lock_metadata_does_not_escape_or_change_error(tmp_path, captu
     """Keep malformed lock metadata from escaping or changing the error."""
 
     class Hostile(OSError):
+        registry_lock_reason: dict[str, str]
+
         @property
         def registry_lock_phase(self):
             raise KeyboardInterrupt()

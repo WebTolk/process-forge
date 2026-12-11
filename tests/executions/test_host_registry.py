@@ -90,7 +90,7 @@ def test_real_worker_and_indexed_read_after_legacy_import(
             == 0
         )
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-    statements = []
+    statements: list[str] = []
     connect = SQLiteDriver._connect
 
     def trace(self, *args, **kwargs):
@@ -325,6 +325,7 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
         with pytest.raises(OSError, match="stopped after receipt"):
             flush()
     proof = kernel.result(raw_id)
+    assert proof is not None
     assert proof["routing_status"] == "conversation_flushed" and proof["capture_sha256"]
     transcript = ChatTranscriptReader(project)
     first = transcript.messages(session)

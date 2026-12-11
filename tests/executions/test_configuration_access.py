@@ -7,6 +7,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -473,7 +474,8 @@ def test_cold_builders_do_not_discover_or_touch_files(workspace, monkeypatch):
     assert provider.project_path == workspace / "project/.pf/configuration.yaml"
     assert provider.workplace_path is None
     assert ProjectConfigurationReader().configuration_provider().project_path is None
-    assert RuntimeBootstrap.configuration_provider(object()).project_path is None
+    cold_runtime = cast(RuntimeBootstrap, object())
+    assert RuntimeBootstrap.configuration_provider(cold_runtime).project_path is None
     assert ProcessEventJournal().driver is None
     assert RawHookJournal().driver is None
 
@@ -893,8 +895,10 @@ def test_full_pinned_consumers_do_not_read_yaml(workspace, monkeypatch):
         and RawHookJournal(driver=driver, storage_host=host).count(kernel.database) == 0
     )
     assert list(kernel.records())
-    kernel.finish(receipt.raw_event_id, {"status": "done"})
-    assert kernel.result(receipt.raw_event_id) == {"status": "done"}
+    raw_event_id = receipt.raw_event_id
+    assert raw_event_id is not None
+    kernel.finish(raw_event_id, {"status": "done"})
+    assert kernel.result(raw_event_id) == {"status": "done"}
     assert not list(kernel.records())
     assert kernel.ingest(native).deduplicated
     accounting = WorkplaceAccounting(
@@ -915,11 +919,16 @@ def test_consistency_provider_uses_verification_driver(workspace, monkeypatch):
     """Route consistency checks through the injected verification driver."""
     pinned = _pinned()
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     project = workspace / "project"
     _write(project / ".pf/process-forge.yaml", "project: {id: test}\n")
@@ -1028,11 +1037,16 @@ def test_maintenance_uses_pinned_config_and_legacy_transport(workspace, monkeypa
     source = legacy.read_bytes()
     pinned = _pinned()
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     monkeypatch.setattr(
         YamlConfigStore,
@@ -1056,9 +1070,11 @@ def test_maintenance_uses_pinned_config_and_legacy_transport(workspace, monkeypa
         call[1:] == (5.0, "", False) if call[0] == "" else call[1:3] == (10.0, None)
         for call in driver.calls
     )
-    assert ProcessEventJournal(driver=driver).get(
+    event = ProcessEventJournal(driver=driver).get(
         legacy.with_suffix(".sqlite3"), "legacy"
-    )["unknown"] == {"kept": True}
+    )
+    assert event is not None
+    assert event["unknown"] == {"kept": True}
 
 
 def test_replay_raw_reader_uses_derived_driver(workspace, monkeypatch):
@@ -1069,11 +1085,16 @@ def test_replay_raw_reader_uses_derived_driver(workspace, monkeypatch):
     pinned = _pinned()
     _qualified_transport_stores(project, workplace, pinned)
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     monkeypatch.setattr(
         YamlConfigStore, "read", lambda store: pytest.fail("replay consumer YAML open")
