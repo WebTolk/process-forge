@@ -97,7 +97,10 @@ class Interrupted(BaseException):
 
 
 class CoordinatorTest(unittest.TestCase):
+    """Exercise online migration with an exact historical pending generation."""
+
     def setUp(self) -> None:
+        """Create an isolated project, Workplace and storage target."""
         scratch = self.enterContext(tempfile.TemporaryDirectory(prefix="pf-history-"))
         self.root = Path(scratch).resolve()
         self.project = self.root / "project-a"
@@ -143,16 +146,19 @@ class CoordinatorTest(unittest.TestCase):
 
     @staticmethod
     def write(path: Path, value: JsonObject) -> None:
+        """Write a deterministic JSON document for the migration fixture."""
         path.write_bytes((json.dumps(value, sort_keys=True) + "\n").encode())
 
     @staticmethod
     def append(connection: sqlite3.Connection, event: JsonObject) -> None:
+        """Append a real project event to the configured fixture journal."""
         appended = ProcessEventJournal._append(
             connection, event, lambda record: record["event_id"], True
         )
         assert appended
 
     def publish_control(self) -> None:
+        """Publish current Runtime control ownership for the test process."""
         local_identity = runtime_process_identity(os.getpid())
         self.assertIsNotNone(local_identity)
         owner = {"pid": os.getpid(), "instance_id": "fixture-instance"}
@@ -169,6 +175,7 @@ class CoordinatorTest(unittest.TestCase):
         )
 
     def set_owner(self, owner: str) -> None:
+        """Replace the project document with the selected owner identity."""
         self.write(self.flow / "process-forge.yaml", {"project": {"id": owner}})
 
     def operation(
@@ -178,6 +185,7 @@ class CoordinatorTest(unittest.TestCase):
         configuration: ConfigurationProvider | None = None,
         deadline: float | None = None,
     ) -> JsonObject:
+        """Invoke the real online project-event migration operation."""
         return online.run_online_project_event_migration(
             project_root=self.project,
             workplace_root=self.workplace,
@@ -188,6 +196,7 @@ class CoordinatorTest(unittest.TestCase):
         )
 
     def produce_v1(self, producer: str, checkpoint: str) -> JsonObject:
+        """Create a published v1 checkpoint through its real controller."""
         source = SOURCE
         source_variable = (
             "PF_TEST_RELEASED_V130_SOURCE"
@@ -230,19 +239,24 @@ class CoordinatorTest(unittest.TestCase):
         return plan
 
     def slot(self) -> JsonObject:
+        """Read the currently retained migration slot for the target."""
         return v1._slot(self.flow, self.target) or {}
 
     def directory(self, plan: JsonObject) -> Path:
+        """Resolve the journal directory for the exact migration plan."""
         return v1.StorageMigrationService._journal(self.flow, plan["plan_checksum"])
 
     def checkpoint(self, plan: JsonObject) -> JsonObject:
+        """Read the retained journal checkpoint from disk."""
         return json.loads((self.directory(plan) / "journal.json").read_bytes())
 
     def backup_bytes(self, plan: JsonObject) -> dict[str, bytes]:
+        """Capture exact retained backup bytes for later comparison."""
         bundle = self.directory(plan) / "backup"
         return {path.name: path.read_bytes() for path in bundle.iterdir()}
 
     def identities(self) -> list[tuple[str, str]]:
+        """Read accepted storage identities from the fixture database."""
         with closing(sqlite3.connect(self.path)) as connection:
             return connection.execute(
                 "SELECT name, type FROM sqlite_schema WHERE name IN "
@@ -250,11 +264,13 @@ class CoordinatorTest(unittest.TestCase):
             ).fetchall()
 
     def events(self) -> list[JsonObject]:
+        """Read committed project events from the fixture database."""
         with closing(sqlite3.connect(self.path)) as connection:
             rows = connection.execute("SELECT record FROM events ORDER BY seq")
             return [json.loads(row[0]) for row in rows]
 
     def ready(self, result: JsonObject, plan: JsonObject, data: bytes) -> None:
+        """Check successful binding and publication for this result."""
         self.assertEqual(result["status"], "ready", result["error"])
         self.assertEqual(result["targets"][0]["plan_checksum"], plan["plan_checksum"])
         self.assertEqual(self.slot()["state"], "ready")
@@ -269,6 +285,7 @@ class CoordinatorTest(unittest.TestCase):
             self.assertEqual(identity, (plan["store_id"], "project", "history-a"))
 
     def failure(self, result: JsonObject, code: str, owner: str = "history-a") -> None:
+        """Check the public refusal code and retained migration state."""
         self.assertEqual(result["error"], {"code": code})
         self.assertEqual(
             result["requested_target"], {"kind": "events", "scope": "project"}
@@ -276,6 +293,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(result["selected_target"]["owner_id"], owner)
 
     def test_released_full_target_pending_resumes_online(self) -> None:
+        """Resume a released v1 full-target pending generation online."""
         plan = self.produce_v1("released", "pending")
         original = self.selector.read_bytes()
         with patch.object(online, "uuid4", side_effect=AssertionError("reserved UUID")):
@@ -284,6 +302,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.checkpoint(plan)["state"], "ready")
 
     def test_selected_v1_reuses_its_exact_backup(self) -> None:
+        """Reuse the exact backup for the selected v1 generation."""
         plan = self.produce_v1("selected", "importing")
         data, backup = self.selector.read_bytes(), self.backup_bytes(plan)
         before = self.checkpoint(plan)["backup_manifest_checksum"]
@@ -298,6 +317,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.events(), [_ORIGINAL])
 
     def test_persisted_digest_alone_cannot_supply_historical_authority(self) -> None:
+        """Reject a persisted digest without authorized historical source evidence."""
         plan = self.produce_v1("released", "pending")
         old_data = self.selector.read_bytes()
         changed_device = self.root / "changed-device.yaml"
@@ -330,6 +350,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertFalse(self.pins.exists())
 
     def test_conflicting_other_owner_and_orphan_plan_block_fresh_default(self) -> None:
+        """Refuse fresh initialization on an owner conflict or orphan plan."""
         plan = self.produce_v1("released", "pending")
         data = self.selector.read_bytes()
         self.pins.unlink()
@@ -349,6 +370,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.identities(), [])
 
     def test_competing_v2_selector_cannot_replace_selected_v1(self) -> None:
+        """Keep a selected v1 generation pinned against a competing selector."""
         plan = self.produce_v1("released", "pending")
         original = self.selector.read_bytes()
         contender = dict(plan, migration_id=online.MIGRATION_ID)
@@ -365,6 +387,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.identities(), [])
 
     def test_missing_recorded_backup_is_never_recreated(self) -> None:
+        """Refuse to recreate the recorded backup when it is missing."""
         plan = self.produce_v1("selected", "importing")
         bundle = self.directory(plan) / "backup"
         saved = bundle.with_name("saved-backup")
@@ -380,6 +403,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.identities(), [])
 
     def test_descriptor_with_shortened_inventory_is_rejected(self) -> None:
+        """Refuse a descriptor that omits its published inventory."""
         descriptor = online._online_descriptor()
         descriptor["transform_files"].pop()
         descriptor["transform_checksum"] = _hash(descriptor["transform_files"])
@@ -388,6 +412,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertFalse(self.selector.exists())
 
     def test_current_online_authority_is_required_for_historical_pending(self) -> None:
+        """Verify current authority before resuming historical pending work."""
         plan = self.produce_v1("released", "pending")
         state = json.loads((self.runtime / "service.json").read_bytes())
         state[PROJECT_EVENT_RUNTIME_IDENTITY] = "different-process"
@@ -398,6 +423,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.identities(), [])
 
     def test_v2_publication_checkpoints_resume_without_new_uuid(self) -> None:
+        """Resume v2 publication checkpoints without creating a new UUID."""
         real = online.publish_immutable_bytes
 
         def after_selector(path: Path, data: bytes) -> None:
@@ -428,6 +454,7 @@ class CoordinatorTest(unittest.TestCase):
             self.ready(self.operation(), plan, data)
 
     def test_partial_selector_and_missing_pending_checkpoint_refuse(self) -> None:
+        """Refuse partial selector evidence or an absent pending checkpoint."""
         self.selector.parent.mkdir(parents=True)
         self.selector.write_bytes(b"{")
         with patch.object(online, "uuid4", side_effect=AssertionError("no remint")):
@@ -440,11 +467,13 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.slot()["state"], "pending")
 
     def test_missing_resume_refuses_without_allocating(self) -> None:
+        """Reject resume without an existing allocation or selector."""
         with patch.object(online, "uuid4", side_effect=AssertionError("no remint")):
             self.failure(self.operation(), online._PLAN_MISSING)
         self.assertFalse(self.pins.exists())
 
     def test_expired_deadline_prevents_publication_and_ddl_commit(self) -> None:
+        """Prevent publication and DDL commit when the operation has expired."""
         expired = self.operation("apply", deadline=time.monotonic())
         self.assertEqual(expired["error"], {"code": "storage_deadline_exceeded"})
         self.assertFalse(self.selector.exists())
@@ -475,6 +504,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.backup_bytes(plan), backup)
 
     def test_inherited_project_only_admission_refuses_before_intent(self) -> None:
+        """Refuse inherited project-only admission before writing intent."""
         with ExecutionAdmission().project(self.project):
             with patch.object(
                 online, "wait_registry_file_lock", side_effect=AssertionError
@@ -482,6 +512,7 @@ class CoordinatorTest(unittest.TestCase):
                 self.failure(self.operation("apply"), "storage_activity_unknown")
 
     def test_expiry_during_target_try_never_starts_binding_try(self) -> None:
+        """Stop before binding acquisition if the target wait uses the deadline."""
         real_try = online.try_registry_file_lock
         real_clock = time.monotonic
         target_gate = v1.storage_identity_gate(self.flow)
@@ -519,6 +550,7 @@ class CoordinatorTest(unittest.TestCase):
             self.assertEqual(acquired, "acquired")
 
     def test_v2_apply_and_resume_ignore_unrelated_accounting_identity(self) -> None:
+        """Keep unrelated accounting identity outside the v2 migration binding."""
         accounting = self.workplace / "data/accounting/identity.json"
         accounting.parent.mkdir(parents=True, exist_ok=True)
         self.write(accounting, {"missing": "origin_id"})
@@ -534,6 +566,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(accounting.read_bytes(), unrelated)
 
     def test_released_v1_refuses_if_full_generation_cannot_be_rebuilt(self) -> None:
+        """Refuse v1 resume when the full historical generation is unavailable."""
         self.produce_v1("released", "pending")
         data = self.selector.read_bytes()
         accounting = self.workplace / "data/accounting/identity.json"
@@ -544,6 +577,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.identities(), [])
 
     def test_plan_discovery_releases_workplace_admission(self) -> None:
+        """Release Workplace admission after plan discovery."""
         original_discover = online._Coordinator.discover
         scans = 0
 
@@ -577,6 +611,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertGreaterEqual(scans, 2)
 
     def test_binding_gate_retry_drops_both_admission_leases(self) -> None:
+        """Release both admission leases before retrying the binding gate."""
         binding_gate = project_event_binding_path(self.project)
         target_gate = v1.storage_identity_gate(self.flow)
         contested = threading.Event()
@@ -617,6 +652,7 @@ class CoordinatorTest(unittest.TestCase):
             self.assertEqual(result.result(10)["status"], "ready")
 
     def test_target_gate_miss_never_tries_binding_or_holds_admission(self) -> None:
+        """Skip binding and release admission after a target gate miss."""
         target = v1.storage_identity_gate(self.flow)
         binding = project_event_binding_path(self.project)
         attempt, held, waited, release = (threading.Event() for _ in range(4))
@@ -674,6 +710,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(attempts[:3], [target, target, binding])
 
     def test_binding_writer_wins_before_ddl(self) -> None:
+        """Respect an intervening binding writer before attempting DDL."""
         real_verify = online._Coordinator.backup_checksum
         verified = threading.Event()
         changed = threading.Event()
@@ -706,6 +743,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.backup_bytes(plan), backup)
 
     def test_commit_holds_binding_then_ready_rechecks_original_owner(self) -> None:
+        """Hold binding at commit and recheck the selected owner at readiness."""
         real_ddl = online.add_store_identity
         real_try = execution_admission._registry_lock_try_os_lock
         real_apply = online._Coordinator.apply_identity
@@ -785,6 +823,7 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.backup_bytes(plan), backup)
 
     def test_ready_repair_accepts_new_events_and_preserves_backup(self) -> None:
+        """Preserve the backup and accept later events after ready-state repair."""
         result = self.operation("apply")
         self.assertEqual(result["status"], "ready", result["error"])
         data = self.selector.read_bytes()

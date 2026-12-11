@@ -111,16 +111,19 @@ class Harness:
 
     @property
     def flow(self) -> Path:
+        """Return the project flow directory used by the migration fixture."""
         return self.project / ".pf"
 
     @property
     def evidence(self) -> Path:
+        """Return the fixture directory for retained migration evidence."""
         return self.flow / "maintenance/execution/test"
 
     @contextmanager
     def lock(
         self, path: Path, *, timeout_seconds: float, stale_after_seconds: int
     ) -> Iterator[object]:
+        """Verify the migration lock request and yield a controlled lease."""
         assert timeout_seconds > 0 and stale_after_seconds == 0
         assert path.name == "execution-admission"
         self.depth += 1
@@ -130,6 +133,7 @@ class Harness:
             self.depth -= 1
 
     def proof(self, context: ExecutionMigrationContext) -> MigrationSafety:
+        """Supply a quiescence verdict for the selected migration project."""
         assert context.project_root == self.project
         assert context.project_id == "exact-project" and context.store_id == "a" * 32
         assert context.target_relative_path == "data/pf.sqlite3"
@@ -149,6 +153,7 @@ class Harness:
         attempt: int = 1,
         status: str = "completed",
     ) -> Path:
+        """Write the legacy Run status for the selected task."""
         path = self.flow / "runtime/agent-runs" / run / task / "status.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -163,6 +168,7 @@ class Harness:
         return path
 
     def apply(self, plan: JsonObject | None = None) -> JsonObject:
+        """Apply the engine with the freshly produced fixture plan."""
         return self.service.apply(
             self.project,
             plan or self.service.plan(self.project),
@@ -171,6 +177,7 @@ class Harness:
         )
 
     def resume(self, plan: JsonObject) -> JsonObject:
+        """Resume the fixture migration with its retained selector."""
         return self.service.resume(
             self.project,
             migration_id=MIGRATION_ID,
@@ -180,6 +187,7 @@ class Harness:
         )
 
     def scalar(self, sql: str) -> object:
+        """Read a scalar value from the fixture's target database."""
         with self.database.read() as session:
             row = session.fetch_one(SqlStatement(sql))
             assert row is not None
@@ -241,6 +249,7 @@ def collection_files(project: Path, status: Path, project_id: str) -> tuple[Path
 def test_collection_history_survives_cutover_and_resume(
     harness: Harness, completed: bool
 ) -> None:
+    """Preserve collection history across migration cutover and resume."""
     status = harness.status("task")
     receipt, complete = collection_files(harness.project, status, "exact-project")
     if not completed:
@@ -264,6 +273,7 @@ def test_collection_history_survives_cutover_and_resume(
 
 @pytest.mark.parametrize("change", ["add", "remove", "rewrite"])
 def test_collection_completion_is_frozen(harness: Harness, change: str) -> None:
+    """Keep collection completion stable across replay."""
     status = harness.status("task")
     _, complete = collection_files(harness.project, status, "exact-project")
     raw = complete.read_bytes()
@@ -295,6 +305,7 @@ def test_collection_completion_is_frozen(harness: Harness, change: str) -> None:
 def test_invalid_collection_never_becomes_accepted(
     harness: Harness, damage: str
 ) -> None:
+    """Refuse to accept invalid collection evidence."""
     status = harness.status("task")
     receipt_path, complete = collection_files(harness.project, status, "exact-project")
     receipt = json.loads(receipt_path.read_bytes())
@@ -338,6 +349,7 @@ def test_invalid_collection_never_becomes_accepted(
 
 @pytest.mark.parametrize("count", [0, 1, 257])
 def test_success_exact_bytes_and_one_cutover(harness: Harness, count: int) -> None:
+    """Preserve exact source bytes and publish one cutover."""
     paths = [harness.status(f"task-{i:04}") for i in range(count)]
     originals = {p: p.read_bytes() for p in paths}
     plan = harness.service.plan(harness.project)
@@ -362,6 +374,7 @@ def test_success_exact_bytes_and_one_cutover(harness: Harness, count: int) -> No
 
 
 def test_directory_floor_no_guessed_history(harness: Harness) -> None:
+    """Read the directory allocation floor without inventing attempt history."""
     path = harness.status("task", attempt=3)
     (path.parent / "attempts/19").mkdir(parents=True)
     (path.parent / "attempts/5").mkdir()
@@ -375,6 +388,7 @@ def test_directory_floor_no_guessed_history(harness: Harness) -> None:
 
 
 def test_directory_only_does_not_create_attempt(harness: Harness) -> None:
+    """Keep an attempt directory from creating a historical attempt record."""
     (harness.flow / "runtime/agent-runs/run/task/attempts/7").mkdir(parents=True)
     plan = harness.service.plan(harness.project)
     assert plan["status"] == "planned", plan
@@ -412,6 +426,7 @@ def test_directory_only_does_not_create_attempt(harness: Harness) -> None:
 
 @pytest.mark.parametrize("name", ["01", "٠١", "0", "-1", "+1", "9223372036854775807"])
 def test_ambiguous_directory_blocks(harness: Harness, name: str) -> None:
+    """Block when the attempt directory layout is ambiguous."""
     path = harness.status("task")
     (path.parent / "attempts" / name).mkdir(parents=True)
     result = harness.service.plan(harness.project)
@@ -423,6 +438,7 @@ def test_ambiguous_directory_blocks(harness: Harness, name: str) -> None:
 def test_invalid_or_missing_attempt_never_guessed(
     harness: Harness, bad: object
 ) -> None:
+    """Refuse malformed or absent attempt identity without guessing."""
     path = harness.status("task")
     value = payload("task")
     value["attempt"] = bad
@@ -445,12 +461,14 @@ def test_invalid_or_missing_attempt_never_guessed(
     ],
 )
 def test_strict_source_json(harness: Harness, raw: bytes) -> None:
+    """Validate the exact legacy status bytes as strict JSON."""
     harness.status("task").write_bytes(raw)
     assert harness.service.plan(harness.project)["blocked"] is True
 
 
 @pytest.mark.parametrize("status", ["starting", "running", "future"])
 def test_unknown_current_cannot_skip(harness: Harness, status: str) -> None:
+    """Refuse to skip an unknown current execution state."""
     harness.status("task", status=status)
     result = harness.service.plan(harness.project, skip_terminal_invalid=True)
     assert result["error"]["code"] == "execution_activity_unknown"
@@ -468,6 +486,7 @@ def test_unknown_current_cannot_skip(harness: Harness, status: str) -> None:
 def test_schema_identity_conflicts_always_block(
     harness: Harness, field: str, value: object
 ) -> None:
+    """Block on any conflicting schema identity."""
     path = harness.status("task")
     body = payload("task")
     body[field] = value
@@ -478,6 +497,7 @@ def test_schema_identity_conflicts_always_block(
 def test_skip_only_proved_historical_preserves_exact_quarantine(
     harness: Harness,
 ) -> None:
+    """Quarantine only proven historical data and retain its exact bytes."""
     path = harness.status("task")
     body = payload("task")
     del body["driver_id"]
@@ -495,6 +515,7 @@ def test_skip_only_proved_historical_preserves_exact_quarantine(
 def test_host_proof_not_operator_flag(
     harness: Harness, verdict: Literal["active", "unknown"]
 ) -> None:
+    """Require proof from the host before honoring a skip request."""
     harness.verdict = verdict
     assert (
         harness.service.plan(harness.project)["error"]["code"]
@@ -508,6 +529,7 @@ def test_host_proof_not_operator_flag(
 
 
 def test_no_proof_or_exception_fails_closed(harness: Harness) -> None:
+    """Refuse to proceed when proof is absent or its observation fails."""
     plan = harness.service.plan(harness.project)
     harness.service.safety = None
     assert harness.apply(plan)["error"]["code"] == "execution_safety_unavailable"
@@ -520,6 +542,7 @@ def test_no_proof_or_exception_fails_closed(harness: Harness) -> None:
 
 
 def test_changed_proof_under_cutover_keeps_pending(harness: Harness) -> None:
+    """Keep migration pending if proof changes during cutover."""
     harness.status("task")
     plan = harness.service.plan(harness.project)
     original = harness.service._verify
@@ -537,6 +560,7 @@ def test_changed_proof_under_cutover_keeps_pending(harness: Harness) -> None:
 
 
 def test_manifest_drift_before_freeze(harness: Harness) -> None:
+    """Refuse manifest changes detected before freezing the source inventory."""
     path = harness.status("task")
     plan = harness.service.plan(harness.project)
     path.write_bytes(path.read_bytes() + b" ")
@@ -549,6 +573,7 @@ def test_manifest_drift_before_freeze(harness: Harness) -> None:
     "stage", ["_backup", "_initialize", "_import", "_verify", "_cutover", "_publish"]
 )
 def test_interruption_and_exact_resume(harness: Harness, stage: str) -> None:
+    """Resume an interrupted migration using its original exact snapshot."""
     harness.status("task")
     plan = harness.service.plan(harness.project)
     with patch.object(
@@ -562,6 +587,7 @@ def test_interruption_and_exact_resume(harness: Harness, stage: str) -> None:
 
 
 def test_import_and_checkpoint_rollback_together(harness: Harness) -> None:
+    """Roll the imported batch and checkpoint back as one unit."""
     for i in range(257):
         harness.status(f"task-{i:04}")
     plan = harness.service.plan(harness.project)
@@ -596,6 +622,7 @@ def test_import_and_checkpoint_rollback_together(harness: Harness) -> None:
 
 
 def test_existing_envelope_verified_backup_reuse(harness: Harness) -> None:
+    """Verify the existing envelope before reusing its backup."""
     SchemaManager().initialize(harness.database, ())
     harness.status("task")
     plan = harness.service.plan(harness.project)
@@ -611,6 +638,7 @@ def test_existing_envelope_verified_backup_reuse(harness: Harness) -> None:
 
 
 def test_corrupt_backup_blocks_resume(harness: Harness) -> None:
+    """Refuse resume when the retained backup is corrupt."""
     SchemaManager().initialize(harness.database, ())
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_import", side_effect=InterruptedError()):
@@ -621,6 +649,7 @@ def test_corrupt_backup_blocks_resume(harness: Harness) -> None:
 
 
 def test_replay_conflict_and_no_false_ready(harness: Harness) -> None:
+    """Refuse conflicting replay while keeping the result out of ready state."""
     harness.status("task")
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_verify", side_effect=InterruptedError()):
@@ -638,6 +667,7 @@ def test_replay_conflict_and_no_false_ready(harness: Harness) -> None:
 
 
 def test_explicit_abort_only_before_target_mutation(harness: Harness) -> None:
+    """Allow explicit abort only before mutating the target."""
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, "_backup", side_effect=InterruptedError()):
         assert harness.apply(plan)["blocked"]
@@ -653,6 +683,7 @@ def test_explicit_abort_only_before_target_mutation(harness: Harness) -> None:
 
 
 def test_no_postcutover_rollback(harness: Harness) -> None:
+    """Refuse rollback following a completed migration cutover."""
     plan = harness.service.plan(harness.project)
     assert harness.apply(plan)["status"] == "ready"
     result = harness.service.abort(
@@ -666,6 +697,7 @@ def test_no_postcutover_rollback(harness: Harness) -> None:
 
 
 def test_order_raw_utf8_and_no_output_prepared_reads(harness: Harness) -> None:
+    """Sort by raw UTF-8 bytes and keep prepared reads free of output."""
     for run in ["a", "a-b", "é", "ё"]:
         path = harness.status("task", run=run)
         for name in ["stdout.log", "stderr.log", "report.md", "prepared-input.json"]:
@@ -709,6 +741,7 @@ def test_order_raw_utf8_and_no_output_prepared_reads(harness: Harness) -> None:
 
 
 def test_project_move_preserves_relative_binding_and_identity(harness: Harness) -> None:
+    """Keep storage identity and relative bindings intact after a project move."""
     harness.status("task")
     plan = harness.service.plan(harness.project)
     assert harness.apply(plan)["status"] == "ready"
@@ -726,6 +759,7 @@ def test_project_move_preserves_relative_binding_and_identity(harness: Harness) 
 def test_manifest_memory_and_result_size_are_bounded(
     harness: Harness, floor_only: bool
 ) -> None:
+    """Bound migration manifest memory and the size of its returned result."""
     for i in range(513):
         if floor_only:
             (harness.flow / f"runtime/agent-runs/run/task-{i:04}/attempts/7").mkdir(
@@ -775,6 +809,7 @@ def test_manifest_memory_and_result_size_are_bounded(
 def test_public_codex_heartbeat_preserved(
     harness: Harness, heartbeat: JsonObject, outcome: str
 ) -> None:
+    """Preserve a recognized public Codex heartbeat during migration."""
     path = harness.status("task", status=outcome)
     status = json.loads(path.read_bytes())
     status["driver_id"] = "codex-exec"
@@ -802,6 +837,7 @@ def test_public_codex_heartbeat_preserved(
 def test_public_codex_heartbeat_preserved_after_reprepare(
     harness: Harness, driver: str
 ) -> None:
+    """Keep the recognized public heartbeat after an attempt is re-prepared."""
     path = harness.status("task", attempt=2, status="ready")
     status = json.loads(path.read_bytes()) | {"driver_id": driver}
     path.write_text(json.dumps(status), encoding="utf-8")
@@ -844,6 +880,7 @@ def test_public_codex_heartbeat_preserved_after_reprepare(
 def test_public_codex_heartbeat_requires_own_terminal_task(
     harness: Harness, name: str, change: JsonObject | None, error: str
 ) -> None:
+    """Accept a public heartbeat only for its own terminal task."""
     path = harness.status("task")
     if change is None:
         path.unlink()
@@ -874,6 +911,7 @@ def test_public_codex_heartbeat_requires_own_terminal_task(
 def test_unrecognized_codex_heartbeat_blocks(
     harness: Harness, heartbeat: JsonObject
 ) -> None:
+    """Block on an unrecognized Codex heartbeat."""
     path = harness.status("task")
     status = json.loads(path.read_bytes()) | {"driver_id": "codex-exec"}
     path.write_text(json.dumps(status), encoding="utf-8")
@@ -883,6 +921,7 @@ def test_unrecognized_codex_heartbeat_blocks(
 
 
 def test_codex_fallback_versions_new_heartbeat(harness: Harness) -> None:
+    """Version the fallback worker's new heartbeat record."""
     worker = Path(__file__).resolve().parents[2] / "tools/codex_exec_worker.py"
     path = harness.flow / "heartbeat.json"
     runpy.run_path(str(worker))["write_heartbeat"](path, "completed", {"exit_code": 0})
@@ -896,6 +935,7 @@ def test_codex_fallback_versions_new_heartbeat(harness: Harness) -> None:
 def test_all_inventory_paths_raw_sorted_including_attempt_receipts(
     harness: Harness,
 ) -> None:
+    """Sort the full byte inventory including attempt receipt paths."""
     path = harness.status("task")
     for attempt in ["1", "10", "2"]:
         root = path.parent / "attempts" / attempt
@@ -918,6 +958,7 @@ def test_all_inventory_paths_raw_sorted_including_attempt_receipts(
 def test_committed_resume_verifies_retained_integrity_snapshot(
     harness: Harness,
 ) -> None:
+    """Verify the retained integrity snapshot when resuming committed migration."""
     plan = harness.service.plan(harness.project)
     assert harness.apply(plan)["status"] == "ready"
     (harness.evidence / "verification/database.sqlite3").write_bytes(b"tampered")
@@ -930,6 +971,7 @@ def test_mixed_floor_batches_are_bounded_and_replay_exact(
     harness: Harness,
     snapshots: int,
 ) -> None:
+    """Bound mixed allocation-floor batches and replay them exactly."""
     for i in range(257):
         task = f"task-{i:04}"
         if i < snapshots:
@@ -995,6 +1037,7 @@ def test_mixed_floor_batches_are_bounded_and_replay_exact(
 def test_empty_record_batch_floor_and_checkpoint_rollback_together(
     harness: Harness,
 ) -> None:
+    """Roll back empty-batch floor data and its checkpoint together."""
     for i in range(257):
         (harness.flow / f"runtime/agent-runs/run/task-{i:04}/attempts/7").mkdir(
             parents=True
@@ -1039,6 +1082,7 @@ def test_empty_record_batch_floor_and_checkpoint_rollback_together(
     "stage", ["_backup", "_initialize", "_import", "_verify", "_cutover", "_publish"]
 )
 def test_floor_only_crash_resume(harness: Harness, stage: str) -> None:
+    """Resume after a crash with a directory-only allocation floor."""
     (harness.flow / "runtime/agent-runs/run/task/attempts/7").mkdir(parents=True)
     plan = harness.service.plan(harness.project)
     with patch.object(harness.service, stage, side_effect=InterruptedError("fixture")):
@@ -1060,6 +1104,7 @@ def test_floor_directory_names_are_frozen_even_when_max_unchanged(
     change: str,
     resuming: bool,
 ) -> None:
+    """Freeze floor directory names even when the maximum stays the same."""
     root = harness.flow / "runtime/agent-runs/run/task/attempts"
     (root / "7").mkdir(parents=True)
     (root / "3").mkdir()
@@ -1087,6 +1132,7 @@ def test_floor_directory_names_are_frozen_even_when_max_unchanged(
 def test_missing_status_is_not_quiescence_proof(
     harness: Harness, verdict: Literal["active", "unknown"]
 ) -> None:
+    """Refuse to infer quiescence from a missing status document."""
     (harness.flow / "runtime/agent-runs/run/task/attempts/7").mkdir(parents=True)
     plan = harness.service.plan(harness.project)
     harness.verdict = verdict
@@ -1111,6 +1157,7 @@ def test_missing_status_is_not_quiescence_proof(
 def test_verification_refuses_floor_drift_before_replay(
     harness: Harness, mutation: str
 ) -> None:
+    """Detect allocation floor drift before replaying data."""
     (harness.flow / "runtime/agent-runs/run/task/attempts/7").mkdir(parents=True)
     plan = harness.service.plan(harness.project)
     verify = harness.service._verify
@@ -1129,6 +1176,7 @@ def test_verification_refuses_floor_drift_before_replay(
 def test_floor_only_manifest_never_opens_missing_history_bodies(
     harness: Harness,
 ) -> None:
+    """Keep floor-only inventory from opening absent history bodies."""
     root = harness.flow / "runtime/agent-runs/run/é/attempts/7"
     root.mkdir(parents=True)
     names = {
@@ -1172,6 +1220,7 @@ def test_floor_only_manifest_never_opens_missing_history_bodies(
 
 
 def test_quarantined_snapshot_retains_its_allocation_floor(harness: Harness) -> None:
+    """Preserve the allocation floor for a quarantined source snapshot."""
     source = harness.status("task", attempt=9)
     body = json.loads(source.read_bytes())
     del body["driver_id"]

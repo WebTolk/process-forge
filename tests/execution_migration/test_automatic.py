@@ -33,6 +33,7 @@ _ROOT = Path(__file__).absolute().parents[2]
 def test_actual_host_factory_is_cold_and_defers_before_uuid(
     storage: StorageHarness,
 ) -> None:
+    """Compose the real migration host without writes or early UUID allocation."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.database import SQLiteDriver
 
@@ -71,6 +72,7 @@ def test_actual_host_factory_is_cold_and_defers_before_uuid(
 def test_actual_host_inspect_and_legacy_reads_create_no_guard(
     storage: StorageHarness,
 ) -> None:
+    """Inspect storage and read legacy state without creating a write guard."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.process_event_journal import ProcessEventJournal
 
@@ -91,6 +93,7 @@ def test_actual_host_inspect_and_legacy_reads_create_no_guard(
 def test_actual_host_selected_profile_alias_refuses_unknown_initializer(
     storage: StorageHarness,
 ) -> None:
+    """Refuse an unknown initializer for the selected database profile alias."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration.database import DatabaseConfig, DatabaseProfile
     from processforge_core.maintenance.contracts import MaintenanceError
@@ -141,6 +144,7 @@ def test_actual_host_selected_profile_alias_refuses_unknown_initializer(
 def test_host_refuses_enrollment_mismatch_without_fallback(
     storage: StorageHarness,
 ) -> None:
+    """Refuse an enrollment mismatch before choosing another storage route."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.maintenance.contracts import MaintenanceError
 
@@ -164,6 +168,7 @@ def test_host_refuses_enrollment_mismatch_without_fallback(
 def test_fresh_initialization_uses_alias_and_repairs_same_pending_uuid(
     storage: StorageHarness,
 ) -> None:
+    """Initialize the selected alias and repair only the existing pending UUID."""
     from processforge_core.configuration.database import DatabaseConfig, DatabaseProfile
     from processforge_core.database import SchemaManager
     from processforge_core.executions.composition import (
@@ -213,6 +218,7 @@ def test_fresh_initialization_uses_alias_and_repairs_same_pending_uuid(
 def test_nested_operation_inherits_selected_device_without_source_reread(
     storage: StorageHarness,
 ) -> None:
+    """Inherit the selected device for a nested operation without rereading it."""
     from processforge_core.composition import build_configuration_provider
     from processforge_core.configuration.yaml_store import YamlConfigStore
     from processforge_core.project.configuration_inputs import configuration_operation
@@ -235,12 +241,14 @@ def test_nested_operation_inherits_selected_device_without_source_reread(
 
 @pytest.fixture
 def storage() -> StorageHarness:
+    """Create an isolated storage harness for the automatic migration cases."""
     return StorageHarness(Path(os.environ["PF_W4_TEST_ROOT"]) / uuid4().hex)
 
 
 def test_marker_before_binding_requires_explicit_offline_repair(
     storage: StorageHarness,
 ) -> None:
+    """Require explicit offline repair when the marker precedes its binding."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.executions.composition import (
         _initialize_fresh_execution_storage,
@@ -309,6 +317,7 @@ def test_marker_before_binding_requires_explicit_offline_repair(
 def test_operation_keeps_exact_selector_and_host_without_yaml_reread(
     storage: StorageHarness,
 ) -> None:
+    """Keep the selected device and migration host for the operation."""
     from processforge_core.configuration.yaml_store import YamlConfigStore
     from processforge_core.project.configuration_inputs import (
         configuration_operation,
@@ -347,6 +356,7 @@ def test_operation_keeps_exact_selector_and_host_without_yaml_reread(
 def test_domain_safety_revalidates_selected_owner_before_leaf_proof(
     storage: StorageHarness,
 ) -> None:
+    """Revalidate the selected owner before proving domain safety."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.maintenance.contracts import MaintenanceError
 
@@ -367,6 +377,7 @@ def test_domain_safety_revalidates_selected_owner_before_leaf_proof(
 def test_project_init_pending_uses_coordinator_before_authoring(
     storage: StorageHarness,
 ) -> None:
+    """Resolve pending storage through the coordinator before project authoring."""
     import importlib.util
 
     from processforge_core.executions.composition import (
@@ -409,6 +420,7 @@ def test_project_init_pending_uses_coordinator_before_authoring(
 def test_actual_script_without_injected_factory_is_cold_and_legacy_safe(
     storage: StorageHarness,
 ) -> None:
+    """Keep the real migration script cold and safe for legacy reads."""
     environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     command = [
         sys.executable,
@@ -449,6 +461,7 @@ def test_actual_script_without_injected_factory_is_cold_and_legacy_safe(
 
 
 def test_cold_coordinator_has_no_io_or_uuid(storage: StorageHarness) -> None:
+    """Construct the coordinator without I/O or UUID generation."""
     with (
         patch.object(Path, "open", side_effect=AssertionError("open")),
         patch.object(Path, "mkdir", side_effect=AssertionError("mkdir")),
@@ -465,6 +478,7 @@ def test_cold_coordinator_has_no_io_or_uuid(storage: StorageHarness) -> None:
 def test_first_write_policy_and_retry_without_agent_calls(
     storage: StorageHarness,
 ) -> None:
+    """Apply the first-write policy and retry without invoking an agent."""
     storage.create()
     storage.state = "active"
     with patch.object(
@@ -493,6 +507,7 @@ def test_first_write_policy_and_retry_without_agent_calls(
 def test_flag_empty_or_malformed_proof_cannot_authorize(
     storage: StorageHarness, safety: object
 ) -> None:
+    """Keep empty or malformed proof from authorizing the operation."""
     storage.create()
     with patch.object(storage.service, "safety", return_value=safety):
         assert storage.ensure()["blocked"]
@@ -500,6 +515,7 @@ def test_flag_empty_or_malformed_proof_cannot_authorize(
 
 
 def test_script_inspect_uses_full_real_provider_once(storage: StorageHarness) -> None:
+    """Use the complete native provider once for script inspection."""
     storage.create()
     storage.context.device_config_path.write_text(
         "schema_version: 1\nruntime:\n  metrics:\n    interval_seconds: 9\nlogging:\n  events: false\n",
@@ -547,6 +563,7 @@ def test_script_inspect_uses_full_real_provider_once(storage: StorageHarness) ->
 def test_script_native_policy_has_one_json_no_model(
     storage: StorageHarness, mode: str
 ) -> None:
+    """Return one JSON result for native policy without invoking a model."""
     storage.create()
     namespace = runpy.run_path(str(_ROOT / "tools/migrate-storage.py"))
     output = io.StringIO()
@@ -568,6 +585,7 @@ def test_script_native_policy_has_one_json_no_model(
 
 
 def test_script_parser_and_host_errors_are_bounded(storage: StorageHarness) -> None:
+    """Produce bounded errors for parser and host failures."""
     namespace = runpy.run_path(str(_ROOT / "tools/migrate-storage.py"))
     with pytest.raises(SystemExit) as error:
         namespace["main"]([])
@@ -592,6 +610,7 @@ def test_script_parser_and_host_errors_are_bounded(storage: StorageHarness) -> N
 
 
 def test_evidence_escape_refused_before_mutation(storage: StorageHarness) -> None:
+    """Refuse an escaping evidence destination before modifying storage."""
     storage.create()
     namespace = runpy.run_path(str(_ROOT / "tools/migrate-storage.py"))
     output = io.StringIO()
@@ -618,6 +637,7 @@ def test_evidence_escape_refused_before_mutation(storage: StorageHarness) -> Non
 
 @pytest.mark.parametrize("floor_only", [False, True])
 def test_outer_coordinator_calls_actual_execution_engine(floor_only: bool) -> None:
+    """Invoke the real execution migration engine from the coordinator."""
     harness = Harness(Path(os.environ["PF_W4_TEST_ROOT"]) / uuid4().hex)
     source = None if floor_only else harness.status("task", attempt=3)
     original = None if source is None else source.read_bytes()
@@ -702,6 +722,7 @@ def test_public_script_actual_current_factory_result(storage: StorageHarness) ->
 def test_script_rejects_snapshot_errors_before_host_factory(
     storage: StorageHarness,
 ) -> None:
+    """Refuse snapshot failures before constructing the migration host."""
     namespace = runpy.run_path(str(_ROOT / "tools/migrate-storage.py"))
     output = io.StringIO()
 
@@ -729,6 +750,7 @@ def test_script_rejects_snapshot_errors_before_host_factory(
 def test_missing_identity_first_write_refuses_without_side_effects(
     legacy_root, operation
 ):
+    """Refuse an identity-less first write without side effects."""
     from contextlib import nullcontext
 
     import processforge as core
@@ -773,6 +795,7 @@ def test_missing_identity_first_write_refuses_without_side_effects(
 def test_missing_identity_never_defers_fenced_or_foreign_storage(
     legacy_root, state, operation
 ):
+    """Refuse deferred initialization for fenced or foreign storage."""
     import sqlite3
     from contextlib import nullcontext
 
