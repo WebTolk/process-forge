@@ -78,6 +78,7 @@ class MemorySnapshots:
         self.document = {"snapshot": {"id": "memory"}, "unknown": ["retained"]}
 
     def __bool__(self):
+        """Exercise a supplied Garage snapshot loader whose truth value is false."""
         return False
 
     def load(self, path=None):

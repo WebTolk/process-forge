@@ -13,6 +13,7 @@ from typing import Any
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_EVENT_MIGRATION_DESCRIPTOR = "project-event-migration-v2.json"
+PROJECT_EVENT_RUNTIME_DESCRIPTOR = "project-event-migration-v3.json"
 
 REQUIRED_FILES = [
     "AGENTS.md",
@@ -28,6 +29,7 @@ REQUIRED_FILES = [
     "VERSION",
     "requirements.txt",
     "checksums/processforge.sha256",
+    f"schemas/{PROJECT_EVENT_RUNTIME_DESCRIPTOR}",
     "docs/concepts/file-first-processes.md",
     "docs/concepts/workplace-layer.md",
     "docs/concepts/project-flow-layer.md",
@@ -677,8 +679,9 @@ def has_yaml_key(text: str, key: str) -> bool:
 
 
 def load_yaml(path: Path) -> Any:
+    """Load a public YAML document with the schema validator's safe loader."""
     try:
-        import yaml  # type: ignore
+        import yaml
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "PyYAML is required for schema validation of YAML files"
@@ -933,6 +936,24 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
             "src/processforge_core/runtime_service_state.py",
             "src/processforge_platforms/linux_process_identity.py",
         ]
+    elif path.name == PROJECT_EVENT_RUNTIME_DESCRIPTOR:
+        # Version 3 binds the Windows runtime implementation. It keeps the
+        # published migration ID and leaves existing plans and receipts valid.
+        predecessor = root / "schemas" / PROJECT_EVENT_MIGRATION_DESCRIPTOR
+        expected = {
+            "migration_id": "r02-project-events-v2",
+            "descriptor_version": 3,
+            "min_reader_capability": "storage-identity-v1",
+            "min_writer_capability": "storage-identity-v1",
+            "legacy_descriptor_checksum": "sha256:"
+            + hashlib.sha256(predecessor.read_bytes()).hexdigest(),
+        }
+        paths = [
+            "src/processforge_core/runtime/__init__.py",
+            "src/processforge_core/runtime/execution_admission.py",
+            "src/processforge_core/runtime/windows_admission.py",
+            "src/processforge_platforms/windows_system.py",
+        ]
     else:
         expected = {
             "migration_id": "r02-storage-v1",
@@ -1006,21 +1027,23 @@ def validate_json_schemas(root: Path) -> None:
             raise ValueError("duplicate object key")
         return data
 
+    project_event_descriptors = {
+        PROJECT_EVENT_MIGRATION_DESCRIPTOR,
+        PROJECT_EVENT_RUNTIME_DESCRIPTOR,
+    }
+    migration_descriptors = project_event_descriptors | {
+        "execution-migration-v1.json",
+        "storage-migration-v1.json",
+    }
     for path in sorted((root / "schemas").glob("*.json")):
         strict_keys = (
-            unique_json_object
-            if path.name == PROJECT_EVENT_MIGRATION_DESCRIPTOR
-            else None
+            unique_json_object if path.name in project_event_descriptors else None
         )
         try:
             data = json.loads(read_text(path), object_pairs_hook=strict_keys)
         except ValueError as exc:
             fail(f"{path.relative_to(root)} is invalid JSON: {exc}")
-        if path.name in {
-            "execution-migration-v1.json",
-            PROJECT_EVENT_MIGRATION_DESCRIPTOR,
-            "storage-migration-v1.json",
-        }:
+        if path.name in migration_descriptors:
             validate_migration_descriptor(root, path, data)
             continue
         for key in ("$schema", "title", "type"):

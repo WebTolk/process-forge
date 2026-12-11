@@ -8377,8 +8377,11 @@ def _registry_lock_owner_alive(owner: dict[str, Any]) -> bool | None:
         except (AttributeError, OSError, TypeError, ValueError):
             pass
         try:
-            result = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            from processforge_platforms.windows_system import windows_system_directory
+
+            tasklist = windows_system_directory() / "tasklist.exe"
+            result = subprocess.run(  # nosec B603
+                [str(tasklist), "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,

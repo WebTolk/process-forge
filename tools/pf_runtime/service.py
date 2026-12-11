@@ -428,10 +428,14 @@ def cleanup_stale_runtime(workplace_root: Path, core: Any) -> None:
 
 
 def terminate_owned_process(pid: int, core: Any, timeout: float) -> bool:
+    """Request termination of the already verified process and wait for exit."""
     try:
         if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
+            from processforge_platforms.windows_system import windows_system_directory
+
+            taskkill = windows_system_directory() / "taskkill.exe"
+            subprocess.run(  # nosec B603
+                [str(taskkill), "/PID", str(pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,

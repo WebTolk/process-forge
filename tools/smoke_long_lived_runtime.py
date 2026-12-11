@@ -509,7 +509,14 @@ def pid_liveness_checks() -> None:
         (b'"agent.exe","4321","Console","1","70 K"\r\n', True, "exact ASCII PID"),
         (b"", False, "empty result"),
     ]
-    with patch.object(core.os, "name", "nt"):
+    system_directory = ROOT / ".pf" / "system-directory-fixture"
+    with (
+        patch.object(core.os, "name", "nt"),
+        patch(
+            "processforge_core.runtime.observation_inputs.windows_system_directory",
+            return_value=system_directory,
+        ),
+    ):
         for output, expected, label in cases:
             with patch.object(
                 core.subprocess,
@@ -526,7 +533,14 @@ def pid_liveness_checks() -> None:
                 ):
                     raise AssertionError(f"PID liveness mismatch: {label}")
                 argv = probe.call_args.args[0]
-                if argv != ["tasklist", "/FI", "PID eq 4321", "/FO", "CSV", "/NH"]:
+                if argv != [
+                    str(system_directory / "tasklist.exe"),
+                    "/FI",
+                    "PID eq 4321",
+                    "/FO",
+                    "CSV",
+                    "/NH",
+                ]:
                     raise AssertionError(f"PID filter missing: {argv}")
                 if probe.call_args.kwargs.get("text"):
                     raise AssertionError(

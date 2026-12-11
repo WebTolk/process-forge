@@ -285,6 +285,7 @@ class ResourceResolveService:
     )
 
     def __post_init__(self) -> None:
+        """Attach the default resource resolver when reads use the standard service."""
         if self.reads is None:
             from .resolve_read import ResourceResolveReadService
 

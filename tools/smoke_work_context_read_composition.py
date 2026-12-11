@@ -17,7 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import Any, TypedDict
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -52,13 +53,26 @@ NORMALIZED = {
 }
 
 
+class _ValidationResult(TypedDict, total=False):
+    status: str
+    stage_view: dict[str, str]
+    reason: str
+
+
 class MemoryContext:
+    """Provide an isolated, observable context reader for composition tests."""
+
     def __init__(self):
+        """Prepare the valid stage response and normalized assignment fixture."""
         self.calls = []
-        self.result = {"status": "valid", "stage_view": {"id": "read"}}
+        self.result: _ValidationResult = {
+            "status": "valid",
+            "stage_view": {"id": "read"},
+        }
         self.normalized = copy.deepcopy(NORMALIZED)
 
     def __bool__(self):
+        """Exercise a supplied Work context validator whose truth value is false."""
         return False
 
     def validation(self, assignment):
@@ -116,19 +130,33 @@ def scenario(context=None, observer=None, project="p"):
 
 
 class CompositionTests(unittest.TestCase):
+    """Verify that service composition preserves dependency boundaries."""
+
     def test_constructor_factory_bootstrap_do_not_read(self):
-        class NoCore:
+        """Keep construction and dependency injection free of Core reads."""
+
+        class NoCore(ModuleType):
             def __getattr__(self, name):
+                """Fail immediately on an attempted dependency read."""
                 raise AssertionError("Construction must not access core")
 
-        core, context = NoCore(), MemoryContext()
+            def __repr__(self) -> str:
+                """Keep representation checks independent of module metadata."""
+                return object.__repr__(self)
+
+        core, context = NoCore("guarded_core"), MemoryContext()
         reader = build_work_context_read_service(Path("p"))
         self.assertIsInstance(reader, WorkContextReadService)
         service = build_process_execution_service(
             Path("p"), None, core, context=context
         )
         self.assertIs(service._context_reader(), context)
-        bootstrap = RuntimeBootstrap(Path("distribution"), core, None, None)
+        bootstrap = RuntimeBootstrap(
+            Path("distribution"),
+            core,
+            NoCore("guarded_runtime"),
+            NoCore("guarded_native"),
+        )
         built = bootstrap.process_execution_service(Path("p"), None, context=context)
         self.assertIs(built.context, context)
         original = ProcessExecutionService(Path("p"), None, core)
@@ -201,7 +229,7 @@ class InjectedContextTests(unittest.TestCase):
     def test_observer_noop_trace_sink_failure_and_exception_identity(self):
         context = MemoryContext()
         expected = scenario(context).state()
-        events = []
+        events: list[dict[str, Any]] = []
         config = d.resolve_config(
             (
                 "invocation",
@@ -236,7 +264,8 @@ class InjectedContextTests(unittest.TestCase):
 
     def test_projects_threads_do_not_share_context_or_observer_identity(self):
         def read(project):
-            context, events = MemoryContext(), []
+            context = MemoryContext()
+            events: list[dict[str, Any]] = []
             observer = d.Logger(
                 d.resolve_config(("invocation", {"sink": "none"})),
                 sinks=[events.append],
@@ -278,11 +307,10 @@ class InjectedContextTests(unittest.TestCase):
             if not grants:
                 context.normalized["scope"] = {}
             records = MemoryRecords()
-            original_load = records.load_assignment
-            records.load_assignment = lambda identifier: {
-                **original_load(identifier),
-                "status": status,
-            }
+
+            def load_assignment(identifier, load=records.load_assignment, state=status):
+                return {**load(identifier), "status": state}
+
             service = BaselineScenario(
                 Path("p"),
                 None,
@@ -292,6 +320,7 @@ class InjectedContextTests(unittest.TestCase):
             )
             error = ContextContractError("assignment_contract_changed")
             with (
+                patch.object(records, "load_assignment", side_effect=load_assignment),
                 patch(
                     "processforge_core.work.context.normalized_assignment_contract",
                     side_effect=error
@@ -313,13 +342,16 @@ class InjectedContextTests(unittest.TestCase):
 
 
 class CapsuleTests(unittest.TestCase):
+    """Exercise capsule identity, content validation and compatibility."""
+
     def setUp(self):
+        """Create a fresh context reader and assignment fixture per case."""
         self.directory = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.flow = self.root / ".pf"
         self.path = self.flow / "contexts/assignment-capsules/a.capsule.yaml"
-        self.assignment = {"id": "a", "stage": "read"}
+        self.assignment: dict[str, Any] = {"id": "a", "stage": "read"}
         self.core = SimpleNamespace(locate_flow_root=lambda p: self.flow)
         self.service = ProcessExecutionService(self.root, None, self.core)
 
@@ -432,14 +464,14 @@ class CapsuleTests(unittest.TestCase):
                 self.assertEqual(
                     self.validate()["reason"], "execution_contract_invalid"
                 )
-        for failure in (KeyError("not caught"), RuntimeError("not caught")):
+        for uncaught in (KeyError("not caught"), RuntimeError("not caught")):
             with patch(
                 "processforge_core.work.context.validate_execution_contract",
-                side_effect=failure,
+                side_effect=uncaught,
             ):
-                with self.assertRaises(type(failure)) as caught:
+                with self.assertRaises(type(uncaught)) as caught:
                     self.validate()
-            self.assertIs(caught.exception, failure)
+            self.assertIs(caught.exception, uncaught)
 
     def test_live_changes_same_metadata_creation_deletion_and_result_isolation(self):
         self.assertEqual(self.validate()["status"], "legacy")
@@ -548,13 +580,14 @@ class CapsuleTests(unittest.TestCase):
 
 class DefaultCoreTests(unittest.TestCase):
     def test_real_default_inputs_and_copied_core_without_cli(self):
+        """Validate pinned Work in a copied Core without loading the CLI or host."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as raw:
             root = Path(raw)
             flow = root / ".pf"
             flow.mkdir()
             manifest = flow / "process-forge.yaml"
             manifest.write_text("project:\n  id: fixture\n", encoding="utf-8")
-            metadata = {
+            metadata: dict[str, Any] = {
                 "id": "a",
                 "run_id": "r",
                 "process": "p",
@@ -629,10 +662,11 @@ class DefaultCoreTests(unittest.TestCase):
                 "assignment_capsule_checksum": "sha256:"
                 + hashlib.sha256(raw_capsule).hexdigest(),
             }
+            tasks = [{"id": "a"}]
             run = {
                 "id": "r",
                 "process": "p",
-                "tasks": [{"id": "a"}],
+                "tasks": tasks,
                 "process_execution": process_pin,
             }
             run_path = flow / "runs/r/run.yaml"
@@ -659,12 +693,12 @@ class DefaultCoreTests(unittest.TestCase):
                 )
                 manifest.write_text("project:\n  id: fixture\n", encoding="utf-8")
                 self.assertEqual(reader.validation(metadata)["status"], "valid")
-            run["tasks"].append({"id": "a"})
+            tasks.append({"id": "a"})
             run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
             self.assertEqual(
                 reader.validation(metadata)["reason"], "work_identity_mismatch"
             )
-            run["tasks"].pop()
+            tasks.pop()
             run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
             self.assertEqual(reader.validation(metadata)["status"], "valid")
             checksum = metadata["process_execution"]["assignment_capsule_checksum"]

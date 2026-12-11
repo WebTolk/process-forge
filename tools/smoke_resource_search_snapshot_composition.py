@@ -197,6 +197,7 @@ class MemorySnapshots:
         self.document = {"marker": "injected", "unknown": ["kept"]}
 
     def __bool__(self):
+        """Exercise an injected resource search loader whose truth value is false."""
         return False
 
     def load(self, path=None):

@@ -129,6 +129,7 @@ class MemoryDefinitions:
         self.calls = []
 
     def __bool__(self):
+        """Exercise an injected process definition reader whose truth value is false."""
         return False
 
     def effective_process(self, run):

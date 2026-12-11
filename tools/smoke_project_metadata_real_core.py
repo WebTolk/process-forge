@@ -30,6 +30,7 @@ class MetadataRejectingCore:
     """Fail even on metadata attribute access; other context duties are unported."""
 
     def __getattribute__(self, name):
+        """Fail if the metadata adapter uses a method owned by the concrete Core reader."""
         if name in {"project_id", "locate_flow_root", "load_yaml_document"}:
             raise AssertionError("Metadata must be read by its concrete Core owner")
         return super().__getattribute__(name)

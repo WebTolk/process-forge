@@ -299,6 +299,7 @@ class ProcessEventPublication:
         self.pending: list[str] = []
 
     def __enter__(self) -> ProcessEventPublication:
+        """Open and bind one project event publication transaction."""
         if _PUBLICATION.get() is not None:
             raise JournalError("journal_publication_nested")
         try:
@@ -346,6 +347,7 @@ class ProcessEventPublication:
         return inserted
 
     def __exit__(self, kind: Any, error: Any, traceback: Any) -> None:
+        """Commit the publication on normal exit and roll it back if the caller raises."""
         try:
             if self.token is not None:
                 _PUBLICATION.reset(self.token)

@@ -156,6 +156,78 @@ class ReleaseQualityTests(unittest.TestCase):
         self.assertEqual(result["status"], "failed")
         self.assertEqual(result["evidence"], {"status": "unavailable"})
 
+    def test_security_requires_exact_windows_admission_binding(self) -> None:
+        """Accept only the reviewed historical command with its verified v3 binding."""
+        _, finding = self._bandit_review_fixture()
+        relative = "src/processforge_core/runtime/execution_admission.py"
+        adapter = "src/processforge_core/runtime/windows_admission.py"
+        files = []
+        for name in (
+            "src/processforge_core/runtime/__init__.py",
+            relative,
+            adapter,
+            "src/processforge_platforms/windows_system.py",
+        ):
+            source = self.source / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(b"# reviewed fixture\n")
+            files.append(
+                {
+                    "relative_path": name,
+                    "sha256": "sha256:"
+                    + hashlib.sha256(source.read_bytes()).hexdigest(),
+                }
+            )
+        predecessor = self.source / "schemas/project-event-migration-v2.json"
+        predecessor.write_bytes(b'{"transform_files":[]}')
+        descriptor = predecessor.with_name("project-event-migration-v3.json")
+        canonical = json.dumps(files, sort_keys=True, separators=(",", ":"))
+        manifest = {
+            "migration_id": "r02-project-events-v2",
+            "descriptor_version": 3,
+            "legacy_descriptor_checksum": "sha256:"
+            + hashlib.sha256(predecessor.read_bytes()).hexdigest(),
+            "transform_files": files,
+            "transform_checksum": "sha256:"
+            + hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        }
+        descriptor.write_text(json.dumps(manifest), encoding="utf-8")
+        review_file = self.source / "tools/python-qa/frozen-transform-bandit.json"
+        review = json.loads(review_file.read_bytes())
+        review["windows_admission"] = {
+            "descriptor_sha256": "sha256:"
+            + hashlib.sha256(descriptor.read_bytes()).hexdigest(),
+            "reason": "The bound Windows runner uses the system executable.",
+            "findings": [
+                {
+                    "rule": "B607",
+                    "line": 112,
+                    "column": 21,
+                    "severity": "LOW",
+                    "confidence": "HIGH",
+                }
+            ],
+        }
+        review_file.write_text(json.dumps(review), encoding="utf-8")
+        historical = {
+            **finding,
+            "filename": relative,
+            "line_number": 112,
+            "col_offset": 21,
+            "test_id": "B607",
+            "issue_severity": "LOW",
+            "issue_confidence": "HIGH",
+        }
+        self.assertEqual(self._security_check([historical])["status"], "passed")
+        self.assertEqual(
+            self._security_check([{**historical, "line_number": 113}])["status"],
+            "failed",
+        )
+        (self.source / adapter).write_bytes(b"# changed binding\n")
+        result = self._security_check([historical])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["evidence"], {"status": "unavailable"})
+
     def test_security_requires_the_digest_in_the_published_descriptor(self) -> None:
         """Bind the approval to the published transform inventory as well as the file."""
         _, finding = self._bandit_review_fixture()

@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from processforge_platforms.windows_system import windows_system_directory
+
 from ..common.ids import safe_id
 from ..common.json_io import json_read
 from ..common.yaml_io import _parse_simple_yaml
@@ -111,8 +113,9 @@ class WorkerObservationInputService:
         """Return False only for confirmed absence; uncertainty may still be live."""
         if os.name == "nt":
             try:
-                result = subprocess.run(
-                    ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                tasklist = windows_system_directory() / "tasklist.exe"
+                result = subprocess.run(  # nosec B603
+                    [str(tasklist), "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                     shell=False,

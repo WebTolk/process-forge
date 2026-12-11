@@ -52,6 +52,7 @@ class BoundaryIndex:
     catalog_revision: int
 
     def __post_init__(self) -> None:
+        """Validate the project identity and bounded boundary generation numbers."""
         if (
             type(self.project_id) is not str
             or not self.project_id

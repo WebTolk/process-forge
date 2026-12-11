@@ -2492,6 +2492,7 @@ def test_uncertain_or_active_windows_pid_refuses_before_apply(
     result = fixture.run(
         """
 import subprocess
+from pathlib import Path
 import pf_runtime.service as service
 from processforge_core.runtime import observation_inputs
 workplace=case/'workplace'
@@ -2506,7 +2507,8 @@ if OWNER_RECORD=='lock_only':state.unlink()
 original=observation_inputs.subprocess.run
 calls=[]
 def observe(command,**kwargs):
-    if command[0]!='tasklist':return original(command,**kwargs)
+    if Path(command[0]).name.casefold() not in ('tasklist','tasklist.exe'):return original(command,**kwargs)
+    assert Path(command[0])==observation_inputs.windows_system_directory()/'tasklist.exe'
     assert kwargs['timeout']==5
     calls.append(command)
     if OBSERVATION=='launch_denied':raise PermissionError(13,'controlled observation denial')
@@ -2540,6 +2542,7 @@ def test_offline_workplace_with_valid_manifest_can_apply(
     result = fixture.run(
         """
 import subprocess
+from pathlib import Path
 import pf_runtime.service as service
 from processforge_core.runtime import observation_inputs
 workplace=case/'workplace'
@@ -2555,7 +2558,8 @@ if KNOWN_ABSENT:
     if os.name=='nt':
         # Algorithm control: restricted native tasklist may deny even a dead PID.
         def absent(command,**kwargs):
-            if command[0]!='tasklist':return original(command,**kwargs)
+            if Path(command[0]).name.casefold() not in ('tasklist','tasklist.exe'):return original(command,**kwargs)
+            assert Path(command[0])==observation_inputs.windows_system_directory()/'tasklist.exe'
             calls.append(command)
             return subprocess.CompletedProcess(command,0,b'INFO: No tasks are running which match the specified criteria.\\r\\n')
         observation_inputs.subprocess.run=absent

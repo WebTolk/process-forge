@@ -40,6 +40,7 @@ class MetadataPath:
         self.name, self.entries, self.reads = name, entries, reads
 
     def __truediv__(self, name: str) -> MetadataPath:
+        """Join one metadata path component and share the fixture's read log."""
         return MetadataPath(self.name + "/" + name, self.entries, self.reads)
 
     @property

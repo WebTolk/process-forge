@@ -290,17 +290,80 @@ def _reviewed_transform_files(
         yield relative, {"sha256": digest, "reason": reason}, item["findings"]
 
 
+def _windows_admission_review(
+    root: Path, review: dict[str, Any]
+) -> tuple[str, dict[str, str], list[dict[str, Any]]]:
+    relative = "src/processforge_core/runtime/execution_admission.py"
+    predecessor = "schemas/project-event-migration-v2.json"
+    descriptor = "schemas/project-event-migration-v3.json"
+    transforms = (
+        "src/processforge_core/runtime/__init__.py",
+        relative,
+        "src/processforge_core/runtime/windows_admission.py",
+        "src/processforge_platforms/windows_system.py",
+    )
+    repository = root.resolve()
+
+    def read(name: str) -> bytes:
+        path = (root / name).resolve()
+        if not path.is_relative_to(repository):
+            raise ValueError("Windows admission review path escapes the source tree")
+        return path.read_bytes()
+
+    raw_descriptor = read(descriptor)
+    digest = "sha256:" + hashlib.sha256(raw_descriptor).hexdigest()
+    reason = review["reason"]
+    findings = review["findings"]
+    if (
+        review["descriptor_sha256"] != digest
+        or not isinstance(reason, str)
+        or not reason.strip()
+        or not isinstance(findings, list)
+        or not findings
+    ):
+        raise ValueError("Windows admission review does not match the v3 descriptor")
+    manifest = json.loads(raw_descriptor)
+    actual = {
+        name: "sha256:" + hashlib.sha256(read(name)).hexdigest() for name in transforms
+    }
+    files = [{"relative_path": name, "sha256": actual[name]} for name in transforms]
+    canonical = json.dumps(
+        files, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    if (
+        type(manifest["descriptor_version"]) is not int
+        or manifest["descriptor_version"] != 3
+        or manifest["migration_id"] != "r02-project-events-v2"
+        or manifest["legacy_descriptor_checksum"]
+        != "sha256:" + hashlib.sha256(read(predecessor)).hexdigest()
+        or manifest["transform_files"] != files
+        or manifest["transform_checksum"]
+        != "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    ):
+        raise ValueError("Reviewed Windows admission sources have changed")
+    return (
+        relative,
+        {"sha256": actual[relative], "reason": reason, "descriptor_sha256": digest},
+        findings,
+    )
+
+
 def _frozen_bandit_reviews(root: Path) -> dict[_BanditKey, dict[str, str]]:
     approved: dict[_BanditKey, dict[str, str]] = {}
-    for relative, review, findings in _reviewed_transform_files(
-        root, "frozen-transform-bandit.json", "storage-migration-v1.json"
-    ):
+
+    def add(
+        relative: str,
+        review: dict[str, str],
+        findings: list[dict[str, Any]],
+        severities: dict[str, str],
+    ) -> None:
         for finding in findings:
             rule, line, column = finding["rule"], finding["line"], finding["column"]
             severity, confidence = finding["severity"], finding["confidence"]
             if (
-                rule != "B608"
-                or severity != "MEDIUM"
+                not isinstance(rule, str)
+                or rule not in severities
+                or severity != severities[rule]
                 or confidence not in {"LOW", "MEDIUM", "HIGH"}
                 or type(line) is not int
                 or line < 1
@@ -312,6 +375,24 @@ def _frozen_bandit_reviews(root: Path) -> dict[_BanditKey, dict[str, str]]:
             if key in approved:
                 raise ValueError("Duplicate frozen Bandit finding")
             approved[key] = review
+
+    review_name = "frozen-transform-bandit.json"
+    review_path = root / "tools/python-qa" / review_name
+    if not review_path.exists():
+        return approved
+    descriptors = ["storage-migration-v1.json"]
+    if (root / "schemas/project-event-migration-v2.json").is_file():
+        descriptors.append("project-event-migration-v2.json")
+    for relative, review, findings in _reviewed_transform_files(
+        root, review_name, *descriptors
+    ):
+        add(relative, review, findings, {"B608": "MEDIUM", "B101": "LOW"})
+    windows_review = json.loads(review_path.read_bytes()).get("windows_admission")
+    if windows_review is not None:
+        if not isinstance(windows_review, dict):
+            raise ValueError("Invalid Windows admission review")
+        relative, review, findings = _windows_admission_review(root, windows_review)
+        add(relative, review, findings, {"B404": "LOW", "B603": "LOW", "B607": "LOW"})
     return approved
 
 

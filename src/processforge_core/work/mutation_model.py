@@ -83,6 +83,7 @@ class Encoded(_Value):
     codec: Literal["cj1"] = "cj1"
 
     def __post_init__(self) -> None:
+        """Validate the encoded payload against its declared representation."""
         _Value.__post_init__(self)
         from .mutation_codec import validate_encoded
 
@@ -107,6 +108,7 @@ class EntityKey(_Value):
     entity_id: str
 
     def __post_init__(self) -> None:
+        """Require a nonempty identifier for the selected entity kind."""
         _Value.__post_init__(self)
         text(self.entity_id, required=True)
 
@@ -119,6 +121,7 @@ class ExpectedEntity(_Value):
     revision: int | None
 
     def __post_init__(self) -> None:
+        """Require a positive revision when the proof identifies an existing entity."""
         _Value.__post_init__(self)
         if self.revision is not None:
             integer(self.revision, 1)
@@ -161,6 +164,7 @@ class MemberChange(_Value):
     after: Encoded | None
 
     def __post_init__(self) -> None:
+        """Validate the run identity and its member ordinal."""
         _Value.__post_init__(self)
         text(self.run_id, required=True)
         integer(self.ordinal)
@@ -176,6 +180,7 @@ class EventDraft(_Value):
     envelope: Encoded
 
     def __post_init__(self) -> None:
+        """Validate the event identity and the ordinal used to associate it."""
         _Value.__post_init__(self)
         text(self.event_id, required=True)
         integer(self.ordinal)
@@ -194,6 +199,7 @@ class DeliveryDraft(_Value):
     due_at: str
 
     def __post_init__(self) -> None:
+        """Validate the step identity and the ordinal used to associate it."""
         _Value.__post_init__(self)
         text(self.step_id, required=True)
         integer(self.ordinal)
@@ -260,6 +266,7 @@ class EntityFileUse(_Value):
     evidence_status: str
 
     def __post_init__(self) -> None:
+        """Validate the revision, ordinal and immutable object descriptors."""
         _Value.__post_init__(self)
         integer(self.revision, 1)
         integer(self.ordinal)
@@ -283,6 +290,7 @@ class ImmutableLinkDraft(_Value):
     due_at: str
 
     def __post_init__(self) -> None:
+        """Validate the step and repository-relative file association."""
         _Value.__post_init__(self)
         integer(self.ordinal)
         text(self.step_id, required=True)
@@ -325,6 +333,7 @@ class MutationPlan(_Value):
     immutable_links: tuple[ImmutableLinkDraft, ...] = ()
 
     def __post_init__(self) -> None:
+        """Require an operation ID and a coherent set of entity edits."""
         _Value.__post_init__(self)
         text(self.operation_id, required=True)
         if not self.entities:

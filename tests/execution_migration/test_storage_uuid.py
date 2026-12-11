@@ -94,6 +94,7 @@ class StorageHarness:
     proof_calls: int = 0
 
     def __post_init__(self) -> None:
+        """Create separate project and Workplace storage roots for the fixture."""
         self.project = self.root / "project"
         self.flow = self.project / ".pf"
         self.workplace = self.root / "workplace"

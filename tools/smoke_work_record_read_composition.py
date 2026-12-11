@@ -59,6 +59,7 @@ class MemoryRecords:
         self.calls = []
 
     def __bool__(self):
+        """Exercise a supplied Work record reader whose truth value is false."""
         return False
 
     def runs(self):

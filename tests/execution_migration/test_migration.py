@@ -88,6 +88,7 @@ class Harness:
     service: ExecutionMigrationService = field(init=False)
 
     def __post_init__(self) -> None:
+        """Create the project manifest and bind its migration source database."""
         self.flow.mkdir(parents=True)
         (self.flow / "process-forge.yaml").write_text(
             "project:\n  id: exact-project\n", encoding="utf-8"

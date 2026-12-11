@@ -44,6 +44,7 @@ class MemorySnapshots:
         self.calls = []
 
     def __bool__(self):
+        """Exercise a supplied project snapshot loader whose truth value is false."""
         return False
 
     def load(self, path=None):

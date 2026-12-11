@@ -258,6 +258,7 @@ class OwnedNamespace:
         self.closed = True
 
     def __del__(self) -> None:
+        """Release retained namespace ownership handles during finalization."""
         self.close()
 
 

@@ -246,6 +246,7 @@ class MemorySnapshots:
         self.calls = []
 
     def __bool__(self):
+        """Exercise an injected Garage context dependency whose truth value is false."""
         return False
 
     def load(self, path=None):

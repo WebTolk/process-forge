@@ -209,6 +209,7 @@ class FixtureStore:
         self.setup.close()
 
     def __getattr__(self, name):
+        """Route fixture calls through the operation connection or setup connection."""
         transport = self.driver.connection if self.operation is not None else self.setup
         return getattr(transport, name)
 

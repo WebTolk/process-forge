@@ -41,6 +41,7 @@ class BorrowedText:
         self.text = io.StringIO(value)
 
     def __iter__(self):
+        """Iterate over the supplied Unicode text stream."""
         return iter(self.text)
 
     def write(self, value: str) -> int:

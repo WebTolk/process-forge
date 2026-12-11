@@ -52,6 +52,7 @@ class RoutePath:
         self.log = log
 
     def __truediv__(self, name):
+        """Accept the process routing document name in the fixture path join."""
         assert name == "process-routes.yaml"
         return self
 

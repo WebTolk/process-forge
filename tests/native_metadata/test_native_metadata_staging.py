@@ -131,9 +131,11 @@ class FaultStream:
         self.stream, self.mode, self.error, self.events = stream, mode, error, events
 
     def __enter__(self) -> FaultStream:
+        """Return the stream configured to record and inject publication faults."""
         return self
 
     def __exit__(self, *args: Any) -> None:
+        """Record stream cleanup and inject any configured close failure."""
         self.stream.close()
         self.events.append("close")
         if self.mode == "close":

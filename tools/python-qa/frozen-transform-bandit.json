@@ -91,6 +91,96 @@
         }
       ],
       "reason": "Column and predicate fragments are fixed schema constants. Record and filter values are bound through SqlStatement parameters."
+    },
+    {
+      "path": "src/processforge_core/maintenance/execution_migration.py",
+      "sha256": "sha256:2a90e52670a2bc38eb08ee9c025275e07518b6d704974dd94b9138bd95432a5e",
+      "findings": [
+        {
+          "rule": "B101",
+          "line": 318,
+          "column": 20,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        },
+        {
+          "rule": "B101",
+          "line": 325,
+          "column": 16,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        }
+      ],
+      "reason": "The evidence manifest handle is opened only after the staging path is assigned inside the evidence-directory branch."
+    },
+    {
+      "path": "src/processforge_core/maintenance/project_event_coordinator.py",
+      "sha256": "sha256:53677bc07fe6683967449a174343eccca5ee244eeed9f7b9d8df188cdca7f07f",
+      "findings": [
+        {
+          "rule": "B101",
+          "line": 158,
+          "column": 4,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        },
+        {
+          "rule": "B101",
+          "line": 492,
+          "column": 4,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        },
+        {
+          "rule": "B101",
+          "line": 685,
+          "column": 8,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        }
+      ],
+      "reason": "Target selection validates both roots. Identity application starts only after discovery validates a pending slot and its journal."
+    },
+    {
+      "path": "src/processforge_core/maintenance/project_event_maintenance.py",
+      "sha256": "sha256:29fb65686a5e0bff1da0ad362b519a3431e8266abdcd4b4b5804b84026c99b16",
+      "findings": [
+        {
+          "rule": "B101",
+          "line": 304,
+          "column": 12,
+          "severity": "LOW",
+          "confidence": "HIGH"
+        }
+      ],
+      "reason": "The selected target has already passed the explicit project-root and Workplace-root checks."
     }
-  ]
+  ],
+  "windows_admission": {
+    "descriptor_sha256": "sha256:e25ca31429c0a55a60d9f52885a9007670db426bddcda07db2508fd876e7248b",
+    "findings": [
+      {
+        "rule": "B404",
+        "line": 11,
+        "column": 0,
+        "severity": "LOW",
+        "confidence": "HIGH"
+      },
+      {
+        "rule": "B607",
+        "line": 112,
+        "column": 21,
+        "severity": "LOW",
+        "confidence": "HIGH"
+      },
+      {
+        "rule": "B603",
+        "line": 117,
+        "column": 21,
+        "severity": "LOW",
+        "confidence": "HIGH"
+      }
+    ],
+    "reason": "The v3 binding supplies the published v2 Windows fallback with a runner that resolves tasklist.exe through the native system-directory API. The reviewed descriptor pins the binding and both implementation files."
+  }
 }

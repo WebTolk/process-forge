@@ -254,6 +254,7 @@ class OwnedJob:
             raise
 
     def __del__(self) -> None:
+        """Release the native job handle during finalization."""
         self.close()
 
     def active(self) -> int:

@@ -121,6 +121,7 @@ class Port:
         self.calls = []
 
     def __bool__(self):
+        """Exercise a supplied process definition resolver whose truth value is false."""
         return False
 
     def resolve_definition(self, process_id):
