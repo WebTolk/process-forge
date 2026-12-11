@@ -19,6 +19,7 @@ PF = ROOT / "bin" / "pf.py"
 
 
 def main() -> int:
+    """Verify the knowledge hub package schema contract."""
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="pf-remediation-knowledge-builder-") as raw:
         base = Path(raw)

@@ -57,6 +57,7 @@ def entry_status(project_root: Path) -> dict[str, Any]:
 
 
 def plan_agent_entry(project_root: Path, budget_policy: Any = None) -> dict[str, Any]:
+    """Plan updates to the project agent entry instructions."""
     try:
         return entry_migration.plan_entry(project_root, budget_policy=budget_policy)
     except (EntryError, OSError) as exc:
@@ -485,10 +486,12 @@ def repair_project(
 def initialize(
     *, apply_requested: Any, execute: Callable[[], dict[str, Any]]
 ) -> dict[str, Any]:
+    """Plan or apply initial ProcessForge project setup."""
     return apply("initialize", apply_requested=apply_requested, execute=execute)
 
 
 def repair(
     *, apply_requested: Any, execute: Callable[[], dict[str, Any]]
 ) -> dict[str, Any]:
+    """Plan or apply a supported project initialization repair."""
     return apply("repair", apply_requested=apply_requested, execute=execute)

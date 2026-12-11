@@ -21,6 +21,7 @@ class WorkplaceFileBuilder:
     """Compose existing concrete Core owners for workplace generation."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind workplace file templates to the selected distribution."""
         self.distribution_root = distribution_root
         self.setup_answers = WorkplaceSetupAnswers()
         self.coordination = ProjectCoordinationReader()
@@ -31,6 +32,7 @@ class WorkplaceFileBuilder:
     def build_workplace_files(
         self, root: Path, answers: dict[str, Any]
     ) -> dict[Path, str]:
+        """Build workplace configuration and registration files from the plan."""
         from processforge_core.configuration import PFConfig
 
         defaults = self.setup_answers.workplace_defaults(root, answers)

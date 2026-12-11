@@ -1222,14 +1222,22 @@ def test_read_only_cli_observes_pending_invalidation(corpus, operation):
         captured.append(status)
         return 0
 
-    arguments = {
-        "index_factory": local_search.ResourceSearchIndex,
-        "snapshot_reader": lambda *_args: ({"status": "fresh"}, project),
-    }
+    def snapshot_reader(
+        _project_root: Path, _workplace_root: Path
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {"status": "fresh"}, project
+
     command = (
-        SearchIndexStatusCommand(**arguments)
+        SearchIndexStatusCommand(
+            index_factory=local_search.ResourceSearchIndex,
+            snapshot_reader=snapshot_reader,
+        )
         if operation == "status"
-        else SearchIndexDoctorCommand(**arguments, doctor_formatter=doctor)
+        else SearchIndexDoctorCommand(
+            index_factory=local_search.ResourceSearchIndex,
+            snapshot_reader=snapshot_reader,
+            doctor_formatter=doctor,
+        )
     )
     initial = io.StringIO()
     with redirect_stdout(initial):

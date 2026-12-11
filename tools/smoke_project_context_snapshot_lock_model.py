@@ -17,6 +17,7 @@ from context_lock_smoke_helpers import (
 
 
 def main() -> int:
+    """Check lock ownership during project context snapshot operations."""
     with tempfile.TemporaryDirectory(prefix="pf-context-lock-") as raw:
         project = make_project(Path(raw))
         refresh(project)

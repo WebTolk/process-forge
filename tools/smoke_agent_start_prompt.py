@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def tree(root):
+    """Capture the fixture tree's relative paths, content, and modification times."""
     return {
         p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -32,6 +33,7 @@ def tree(root):
 
 
 def reject(reason, call):
+    """Assert that the operation raises the expected entry error."""
     try:
         call()
     except EntryError as exc:
@@ -41,7 +43,9 @@ def reject(reason, call):
 
 
 def cli(root, *args, ok=True):
-    result = subprocess.run(
+    """Invoke the fixture's command-line entry point."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -62,6 +66,7 @@ def cli(root, *args, ok=True):
 
 
 def fixture(base, name):
+    """Create isolated state for the scenario."""
     root = base / name
     (root / ".pf/contexts").mkdir(parents=True)
     (root / ".pf/process-forge.yaml").write_text(
@@ -76,6 +81,7 @@ def fixture(base, name):
 
 
 def previews(base):
+    """Verify the generated startup prompt and CLI previews."""
     generated, _, legacy = startup.load_start_source()
     for instruction in (
         "For NEW Work, call `pf.work.start`",
@@ -147,6 +153,7 @@ def previews(base):
 
 
 def placement(base):
+    """Verify startup prompt placement in project-local state."""
     root = fixture(base, "placement")
     target = root / ".pf/START_AGENT_HERE.md"
     before = tree(root)
@@ -198,6 +205,7 @@ def placement(base):
 
 
 def recovery(base):
+    """Inject startup prompt write faults and verify recovery."""
     for point in ("staged", "replaced:.pf/START_AGENT_HERE.md"):
         root = fixture(base, "fault-" + point.replace(":", "-").replace("/", "-"))
         target = root / ".pf/START_AGENT_HERE.md"
@@ -253,6 +261,7 @@ def recovery(base):
 
 
 def references(base):
+    """Verify startup prompt references in context source discovery."""
     root = fixture(base, "references")
     before = tree(root)
     legacy = ProjectContextSourcesReader(root).read()
@@ -286,6 +295,7 @@ def references(base):
 
 
 def main():
+    """Verify startup prompt placement, preview, recovery, and context references."""
     with tempfile.TemporaryDirectory(prefix="pf-start-prompt-") as folder:
         base = Path(folder)
         previews(base)

@@ -16,6 +16,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that handoff required_specializations route to supporting agents."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-handoff-") as tmp:
         root = Path(tmp)
         require_ok(

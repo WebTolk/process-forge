@@ -23,6 +23,7 @@ class SupervisorStateInputs:
         inputs: ContextContractInputs | None = None,
         work_paths: WorkPaths | None = None,
     ) -> None:
+        """Bind supervisor inputs to project document and Work path readers."""
         self.documents = (
             documents
             if documents is not None
@@ -34,10 +35,12 @@ class SupervisorStateInputs:
     def load_run_plan_if_present(
         self, project_root: Path, run_id: str
     ) -> dict[str, Any]:
+        """Read the run's retained orchestration plan when it exists."""
         path = self.work_paths.run_root(project_root, run_id) / "orchestrator-plan.yaml"
         return self.documents.read(path) if path.is_file() else {}
 
     def supervisor_state_path(self, project_root: Path) -> Path:
+        """Locate the supervisor state record in the project runtime directory."""
         return (
             self.inputs.locate_flow_root(project_root)
             / "runtime"
@@ -46,6 +49,7 @@ class SupervisorStateInputs:
         )
 
     def write_supervisor_state(self, project_root: Path, state: dict[str, Any]) -> None:
+        """Persist supervisor state with the current observation timestamp."""
         state["updated_at"] = now_utc()
         json_write(self.supervisor_state_path(project_root), state)
 
@@ -62,6 +66,7 @@ class SupervisorInputService(SupervisorStateInputs):
     work_paths: WorkPaths = field(default_factory=WorkPaths)
 
     def default_supervisor_profile(self) -> dict[str, Any]:
+        """Build default supervisor scheduling and collection options."""
         return {
             "schema_version": 1,
             "id": "default",
@@ -79,6 +84,7 @@ class SupervisorInputService(SupervisorStateInputs):
     def load_supervisor_profile(
         self, project_root: Path, profile_ref: str | None = None
     ) -> dict[str, Any]:
+        """Load an explicitly selected or default supervisor profile."""
         if not profile_ref or profile_ref == "default":
             template = self.distribution_root / "templates" / "supervisor-profile.yaml"
             return (

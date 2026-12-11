@@ -27,6 +27,7 @@ ARCHIVE_EVIDENCE = Path(".pf/runtime/release-test/commands")
 def test_project_journal_uuid(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Preserve the project journal UUID across supported storage operations."""
     project = tmp_path / "p"
     workplace = tmp_path / "w"
     project.mkdir()
@@ -117,6 +118,7 @@ def _assets() -> tuple[Path, Path]:
         ):
             raise pytest.UsageError(reason)
         pytest.skip(reason)
+    assert archive_value is not None
     archive = Path(archive_value).resolve()
     manifest = archive.with_suffix(".manifest.json")
     _verify_assets(archive, manifest)
@@ -219,6 +221,7 @@ def _save_result(
 def test_release_archive_validation_and_extracted_cli(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Validate the published archive and run its extracted CLI."""
     archive, manifest = _assets()
     driver = tmp_path / "driver"
     digests = _copy_driver(contract_distribution, driver)
@@ -265,6 +268,7 @@ def test_release_archive_validation_and_extracted_cli(
 def test_release_archive_refuses_mismatched_manifest(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Reject a release archive whose manifest does not describe its contents."""
     archive, manifest = _assets()
     driver = tmp_path / "driver"
     digests = _copy_driver(contract_distribution, driver)

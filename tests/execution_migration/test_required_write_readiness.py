@@ -193,7 +193,11 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
 
     service = ProcessExecutionService(project, workplace, core)
     continuation = ContinuationService(project, workplace, core)
-    binding = {"run_id": "run", "assignment_id": "task", "context_id": "task-capsule"}
+    binding: dict[str, Any] = {
+        "run_id": "run",
+        "assignment_id": "task",
+        "context_id": "task-capsule",
+    }
     calls = {
         "start": lambda: service.start(objective="Owner changed during the request"),
         "transition": lambda: service.transition(outcome="completed", **binding),

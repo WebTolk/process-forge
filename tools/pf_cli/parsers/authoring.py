@@ -25,6 +25,7 @@ class ProcessAuthoringCommandParser:
         process_parity_check_all: Callable[[argparse.Namespace], int],
         template_parity_check: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind process authoring and parity handlers."""
         self._authoring_parity_check_all = authoring_parity_check_all
         self._authoring_transaction_recover = authoring_transaction_recover
         self._knowledge_package_parity_check = knowledge_package_parity_check
@@ -39,6 +40,7 @@ class ProcessAuthoringCommandParser:
         self._template_parity_check = template_parity_check
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the process authoring and parity CLI commands."""
         process_authoring_start = add_parser(
             "process-authoring-start", help="Start a guided process authoring session."
         )

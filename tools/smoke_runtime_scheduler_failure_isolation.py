@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def pf(*args: str) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command(
         [sys.executable, str(ROOT / "tools/processforge.py"), *args],
         cwd=ROOT,
@@ -92,6 +93,7 @@ def failed_execution(project: Path, workplace: Path, task_id: str):
 
 
 def wait_for(predicate, timeout: float = 8.0) -> None:
+    """Poll for the expected condition until the fixture deadline."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -101,6 +103,7 @@ def wait_for(predicate, timeout: float = 8.0) -> None:
 
 
 def main() -> int:
+    """Exercise real Runtime scheduling across corrupt cache and missing assignments."""
     with tempfile.TemporaryDirectory(prefix="pf-runtime-isolation-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

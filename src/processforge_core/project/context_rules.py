@@ -9,6 +9,7 @@ class ProjectContextRules:
     """Evaluate existing context rules without retaining inputs or results."""
 
     def list_values(self, text: str, key: str) -> list[str]:
+        """Read string list values declared across context input sources."""
         values: list[str] = []
         lines = text.splitlines()
         key_pattern = re.compile(rf"^(\s*){re.escape(key)}\s*:\s*$")
@@ -38,6 +39,7 @@ class ProjectContextRules:
         return values
 
     def action_rules(self, texts: dict[str, str]) -> tuple[list[str], list[str]]:
+        """Read the supported context action declarations."""
         allowed = {"read_required_sources"}
         forbidden = {"edit_forbidden_files", "rebuild_context_without_approval"}
         for text in texts.values():
@@ -48,6 +50,7 @@ class ProjectContextRules:
     def conflict_report(
         self, status: str, conflicts: list[dict[str, str]], fingerprints: dict[str, str]
     ) -> str:
+        """Summarize blocking and advisory context conflicts."""
         blocking = [item for item in conflicts if item["status"] == "blocked"]
         warnings = [item for item in conflicts if item["status"] == "warn"]
         approvals = [

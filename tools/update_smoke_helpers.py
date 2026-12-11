@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import zipfile
 from pathlib import Path
@@ -18,7 +18,9 @@ PF = ROOT / "bin" / "pf.py"
 def run_pf(
     *args: str, cwd: Path | None = None, merge_stderr: bool = True
 ) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the selected distribution's CLI for an isolated update fixture."""
+    # Invoke the fixture distribution through the current interpreter.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=str(cwd or ROOT),
         text=True,
@@ -29,12 +31,14 @@ def run_pf(
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
+    """Require that an update fixture command succeeded."""
     if result.returncode != 0:
         raise AssertionError(result.stdout)
     return result.stdout
 
 
 def sha256(path: Path) -> str:
+    """Compute the full digest of a file in bounded chunks."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -43,11 +47,13 @@ def sha256(path: Path) -> str:
 
 
 def write_yaml(path: Path, text: str) -> None:
+    """Write fixture YAML to the selected artifact path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.strip() + "\n", encoding="utf-8")
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Write a fixture JSON artifact."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
@@ -75,6 +81,7 @@ def make_package_zip(
     version: str,
     body: str = "updated",
 ) -> str:
+    """Build a package update ZIP from the fixture payload."""
     artifact.parent.mkdir(parents=True, exist_ok=True)
     manifest = f"""id: {subject_id}
 type: {subject_type}
@@ -94,6 +101,7 @@ def make_update_fixture(
     subject_type: str = "process_package",
     tool: bool = False,
 ) -> dict[str, Path | str]:
+    """Prepare an isolated workplace and its update source records."""
     disable_distribution_updates(workplace)
     packages = workplace / "packages" / subject_id
     packages.mkdir(parents=True, exist_ok=True)
@@ -232,6 +240,7 @@ subjects:
 
 
 def first_candidate_id(workplace: Path) -> str:
+    """Read the first candidate from the fixture's update result."""
     data = json.loads(
         (workplace / "runtime" / "update" / "candidates.json").read_text(
             encoding="utf-8"

@@ -14,6 +14,7 @@ class ContinuationContractPolicy:
     error: Callable[[], type[ValueError]] = field(repr=False, compare=False)
 
     def validate_record(self, record: dict, continuation_id: str) -> None:
+        """Check a continuation record's declared identity and required fields."""
         if record.get("id") != continuation_id or record.get("status") not in {
             "waiting",
             "ready",

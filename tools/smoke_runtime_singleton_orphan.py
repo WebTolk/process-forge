@@ -6,7 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
@@ -25,12 +25,15 @@ from pf_runtime import service  # noqa: E402
 
 
 def child_process() -> subprocess.Popen[str]:
-    return subprocess.Popen(
+    """Start the known Python child used by the singleton fixture."""
+    # The Python interpreter executes source defined by this fixture.
+    return subprocess.Popen(  # nosec B603
         [sys.executable, "-c", "import time; time.sleep(30)"], text=True
     )
 
 
 def expect_rejected(workplace: Path, instance: str) -> None:
+    """Require the expected rejected result."""
     try:
         service.acquire_singleton(workplace, core, instance)
     except SystemExit:
@@ -41,6 +44,8 @@ def expect_rejected(workplace: Path, instance: str) -> None:
 @contextlib.contextmanager
 def held_windows_reader(path: Path):
     """An actual destination reader that does not grant delete sharing."""
+    if sys.platform != "win32":
+        raise RuntimeError("The destination reader fixture requires Windows")
     import ctypes
     from ctypes import wintypes
 
@@ -102,7 +107,7 @@ def publication_checks(root: Path) -> list[dict]:
 
     def windows_error(code: int) -> OSError:
         error = OSError("controlled replacement failure")
-        error.winerror = code
+        setattr(error, "winerror", code)
         return error
 
     def expect_error(path, error, publish) -> None:
@@ -277,12 +282,12 @@ def publication_checks(root: Path) -> list[dict]:
     results.append({"case": "partial_write_cleans_only_own_staging", "status": "pass"})
 
     path = target_for("cleanup-denied")
-    failure = RuntimeError("original publication failure")
+    publication_error = RuntimeError("original publication failure")
     with (
-        patch.object(writer, "_replace", side_effect=failure),
+        patch.object(writer, "_replace", side_effect=publication_error),
         patch.object(Path, "unlink", side_effect=PermissionError("cleanup denied")),
     ):
-        expect_error(path, failure, lambda: writer.write(path, payload))
+        expect_error(path, publication_error, lambda: writer.write(path, payload))
     assert len(list(path.parent.glob(".*.tmp"))) == 1
     results.append(
         {"case": "cleanup_denial_preserves_original_error", "status": "pass"}
@@ -351,7 +356,7 @@ def publication_checks(root: Path) -> list[dict]:
             attempts = []
             errors = []
             released_at = []
-            first_failure_at = []
+            first_failure_at: list[float] = []
             with held_windows_reader(path) as release:
 
                 def release_reader():
@@ -492,6 +497,7 @@ def publication_checks(root: Path) -> list[dict]:
 
 
 def main() -> int:
+    """Verify Runtime singleton orphan and startup races."""
     with tempfile.TemporaryDirectory(prefix="runtime-singleton-") as raw:
         publication_results = publication_checks(Path(raw))
         workplace = Path(raw) / "workplace"

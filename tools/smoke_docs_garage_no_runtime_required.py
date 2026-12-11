@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Guard the documented Garage/Forge infrastructure boundary."""
     checks = {
         "README.md": (
             "Garage mode does not require PF Runtime",

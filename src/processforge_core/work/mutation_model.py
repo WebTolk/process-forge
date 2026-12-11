@@ -22,6 +22,7 @@ class MutationError(ValueError):
     """Stable internal refusal with an exact recovery selector when necessary."""
 
     def __init__(self, code: str, operation_id: str = "") -> None:
+        """Record the public error code for project object mutation."""
         self.code = code
         self.operation_id = operation_id
         super().__init__(code)
@@ -218,6 +219,7 @@ class PreparedObject(_Value):
     ref: ObjectRef
 
     def __init__(self) -> None:
+        """Reject direct creation outside the validated preparation entry point."""
         raise MutationError("mutation_prepare_required")
 
     @classmethod
@@ -228,6 +230,7 @@ class PreparedObject(_Value):
         ref: ObjectRef,
         chunks: Iterable[bytes],
     ) -> PreparedObject:
+        """Prepare a mutation bound to a verified project object store."""
         if type(store) is not ProjectObjectStore or type(binding) is not StoreBinding:
             raise MutationError("mutation_input_invalid")
         if type(ref) is not ObjectRef:
@@ -241,10 +244,12 @@ class PreparedObject(_Value):
 
     @property
     def relative_path(self) -> str:
+        """Return the reference's portable object storage path."""
         return object_relative_path(self.ref).as_posix()
 
     @property
     def object_id(self) -> str:
+        """Compute the stable identifier of the selected object."""
         from .mutation_codec import digest, encode
 
         return digest(encode((self.binding.project_id, self.relative_path)))

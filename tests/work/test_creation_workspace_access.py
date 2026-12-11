@@ -9,6 +9,7 @@ import runpy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,7 +29,7 @@ VALID_ACCESS = [
     {"tools": ["a" * 256]},
     {"tools": [f"tool-{index}" for index in range(64)]},
 ]
-INVALID_ACCESS = [
+INVALID_ACCESS: list[object] = [
     None,
     False,
     [],
@@ -215,7 +216,7 @@ def test_cli_scope_file_uses_same_validation(
     scope_file = tmp_path / "scope.json"
     scope_file.write_text(json.dumps(scope(access)), encoding="utf-8")
     command = WorkStartCommand(
-        execution_factory=lambda *_args: SimpleNamespace(start=start),
+        execution_factory=lambda *_args: Mock(start=Mock(side_effect=start)),
         require_flow_root=lambda project: project / ".pf",
         dump_yaml=lambda document: json.dumps(document),
     )

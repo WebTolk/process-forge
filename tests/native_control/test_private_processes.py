@@ -182,7 +182,7 @@ def test_private_binary_text_options_and_missing_files(sealed: Any) -> None:
     physical_write(native, path, b"id: safe\n")
     for option in ({"encoding": "utf-8"}, {"errors": "replace"}, {"newline": ""}):
         with pytest.raises(ValueError):
-            open(path, "rb", **option)
+            open(path, "rb", **option)  # type: ignore[call-overload]
     path.unlink()
     with pytest.raises(native.NativeControlError):
         path.read_bytes()

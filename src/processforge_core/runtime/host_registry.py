@@ -90,6 +90,7 @@ class HostRegistry:
     """Resolve the SQLite registry and identity for a Workplace Runtime Host."""
 
     def __init__(self, workplace: Path):
+        """Bind the Runtime host registry to an absolute workplace root."""
         self.workplace = workplace.absolute()
         self.directory = self.workplace / "runtime/pf-runtime-host"
         self.path = self.directory / "registry.sqlite3"
@@ -243,6 +244,7 @@ class HostRegistry:
             raise ValueError("missing host registry")
 
     def require_fresh(self):
+        """Require the stored host registry to match its current workplace inputs."""
         from ..agents.registry import AgentWorkplaceRegistry
 
         self._require_no_host_evidence()
@@ -449,6 +451,7 @@ class HostRegistry:
     def snapshot(
         self, *, sessions: bool = False, budget: Budget | None = None
     ) -> dict[str, Any]:
+        """Read a bounded snapshot of the host registry."""
         budget = budget or Budget()
         identity = self._marker()
         if identity is None:
@@ -517,6 +520,7 @@ class HostRegistry:
             return state
 
     def merge(self, state: dict[str, Any]) -> None:
+        """Merge the selected project and session records transactionally."""
         identity = self.ensure()
         with self._open(identity, write=True) as con:
             for item in state.get("projects", []):
@@ -527,10 +531,12 @@ class HostRegistry:
             self._properties(con, state)
 
     def put_capture(self, key: str, group: dict, raw_id: str, item: dict) -> None:
+        """Persist a capture that is ready for deferred host processing."""
         with self._open(self.ensure(), write=True) as con:
             self._capture(con, key, group, {raw_id: item})
 
     def pending(self, key: str) -> dict:
+        """Read the pending capture records available for delivery."""
         with self._open(self.ensure()) as con:
             group = con.execute(
                 "SELECT metadata FROM host_capture_groups WHERE group_id=?", (key,)
@@ -549,6 +555,7 @@ class HostRegistry:
             }
 
     def acknowledge(self, key: str, items: dict) -> None:
+        """Acknowledge the recorded capture after processing."""
         with self._open(self.ensure(), write=True) as con:
             for raw_id, item in items.items():
                 current = con.execute(

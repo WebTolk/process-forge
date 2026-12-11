@@ -17,6 +17,7 @@ PROMPT = (
 
 
 def main() -> int:
+    """Validate software lifecycle agent prompt alignment."""
     text = PROMPT.read_text(encoding="utf-8").lower()
     assert "lifecycle_mode" in text
     assert "not_applicable" in text

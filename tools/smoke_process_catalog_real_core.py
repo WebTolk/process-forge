@@ -9,7 +9,7 @@ import importlib.util
 import json
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import unittest
 import uuid
@@ -38,11 +38,13 @@ BASELINE: Path | None = None
 
 
 def write(path: Path, text: str) -> None:
+    """Write the fixture record to its destination."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
 
 
 def retained_module(name: str, path: Path):
+    """Load the retained module used for catalog comparisons."""
     spec = importlib.util.spec_from_file_location(name, path)
     if spec is None or spec.loader is None:
         raise ValueError("The selected historical module has no Python loader")
@@ -53,6 +55,7 @@ def retained_module(name: str, path: Path):
 
 
 def observed(operation):
+    """Build a native observation using the selected entry profile."""
     try:
         value = operation()
         return ("return", asdict(value) if hasattr(value, "catalog_role") else value)
@@ -120,6 +123,7 @@ class CatalogTests(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def test_precedence_metadata_warnings_and_available(self):
+        """Verify precedence metadata warnings and available."""
         entries = {
             entry.process_id: entry for entry in self.catalog.entries(strict=True)
         }
@@ -157,6 +161,7 @@ class CatalogTests(unittest.TestCase):
             self.catalog.resolve_definition("absent")
 
     def test_workplace_live_statuses_local_precedence_and_constants(self):
+        """Verify workplace live statuses local precedence and constants."""
         for status, active in [
             ("active", True),
             ("enabled", True),
@@ -197,6 +202,7 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_live_same_size_mtime_create_delete_and_mutation(self):
+        """Verify live same size mtime create delete and mutation."""
         path = self.project / ".pf/processes/user/shared.yml"
         first = self.catalog.resolve_definition("shared")
         first.process["future"]["values"].append(99)
@@ -219,6 +225,7 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_malformed_explicit_path_and_normalized_yaml(self):
+        """Verify malformed explicit path and normalized YAML."""
         path = self.project / "processes/custom/bad.yaml"
         write(path, "id: [broken\n")
         self.assertNotIn("bad", [entry.process_id for entry in self.catalog.entries()])
@@ -234,6 +241,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(self.catalog.context().active_official_pack_ids, frozenset())
 
     def test_real_definition_guards_and_independent_results(self):
+        """Verify real definition guards and independent results."""
         reader = ProcessDefinitionReadService(self.project, catalog=self.catalog)
         definition: dict[str, Any] = {"id": "old", "future": {"values": [1]}}
         pin = {
@@ -329,6 +337,7 @@ class CatalogTests(unittest.TestCase):
                     )
 
     def test_two_projects_threaded_and_request_scope_live_reads(self):
+        """Verify two projects threaded and request scope live reads."""
         from processforge_core.common.request_scope import request_scope
 
         other = self.root / "other"
@@ -367,6 +376,7 @@ class CatalogTests(unittest.TestCase):
             )
 
     def test_copied_default_core_python_isolated_without_monolith(self):
+        """Verify copied default Core python isolated without monolith."""
         target = self.root / "copied"
         shutil.copytree(
             ROOT / "src/processforge_core",
@@ -392,7 +402,8 @@ for name,module in sys.modules.copy().items():
  if name.startswith('processforge_core') and getattr(module,'__file__',None): pathlib.Path(module.__file__).resolve().relative_to(target)
 print('copied Core default passed without monolith/Host')
 """
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-I",
@@ -411,6 +422,7 @@ print('copied Core default passed without monolith/Host')
         print(result.stdout.strip())
 
     def test_retained_real_catalog_context_and_definition_parity(self):
+        """Verify retained real catalog context and definition parity."""
         if BASELINE is None:
             self.skipTest("Retained originals not supplied")
         original_service = retained_module(

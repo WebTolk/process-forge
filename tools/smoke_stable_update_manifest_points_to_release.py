@@ -18,6 +18,7 @@ from release_metadata_contract import (
 
 
 def main() -> int:
+    """Verify versioned stable asset URLs and archive integrity metadata."""
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(root))

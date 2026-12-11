@@ -17,11 +17,14 @@ from processforge_core.work.context_documents import ContextContractInputs
 
 @dataclass(frozen=True)
 class SessionMetadataWriter:
+    """Write project session metadata and its current context references."""
+
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
 
     def write_workplace_context_snapshot(
         self, project_root: Path, snapshot: dict[str, Any]
     ) -> Path:
+        """Publish the workplace context snapshot for the project session."""
         cache = self.inputs.locate_flow_root(project_root) / "runtime" / "cache"
         cache.mkdir(parents=True, exist_ok=True)
         local_config = (
@@ -59,6 +62,7 @@ class SessionMetadataWriter:
     def session_runtime_paths(
         self, project_root: Path, session_id: str
     ) -> tuple[Path, Path]:
+        """Locate the persisted session record and its event storage."""
         runtime = self.inputs.locate_flow_root(project_root) / "runtime"
         return (
             runtime / "sessions" / f"{session_id}.yaml",
@@ -73,6 +77,7 @@ class SessionMetadataWriter:
         snapshot_status: str,
         telemetry_path: Path,
     ) -> Path:
+        """Write session metadata for the selected project and client."""
         session_path, _events_path = self.session_runtime_paths(
             project_root, session_id
         )

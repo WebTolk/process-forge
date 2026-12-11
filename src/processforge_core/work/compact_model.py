@@ -23,6 +23,7 @@ class CompactError(ValueError):
     """Expose a stable internal code without paths or untrusted contents."""
 
     def __init__(self, code: str) -> None:
+        """Record the public error code of a compact Work record refusal."""
         self.code = code
         super().__init__(code)
 

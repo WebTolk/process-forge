@@ -7,7 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -81,14 +81,17 @@ def transcript(project: Path, session: str) -> list[_TranscriptRow]:
 
 
 def events(project: Path) -> list[dict[str, object]]:
+    """Read event records in the fixture project."""
     return sqlite_events(project)
 
 
 def events_text(project: Path) -> str:
+    """Serialize the project event records for content assertions."""
     return json.dumps(events(project), ensure_ascii=False)
 
 
 def chat_event_id(message_id: str) -> str:
+    """Derive the process event ID for a chat message."""
     return (
         "evt_"
         + hashlib.sha256(
@@ -98,15 +101,18 @@ def chat_event_id(message_id: str) -> str:
 
 
 def event_count(project: Path, event_id: str) -> int:
+    """Count project events with the selected event identity."""
     return sum(1 for item in events(project) if item.get("event_id") == event_id)
 
 
 def remove_event(project: Path, event_id: str) -> None:
+    """Remove the selected fixture event from the project journal."""
     sqlite_remove_event(project, event_id)
 
 
 @contextlib.contextmanager
 def patched_env(values: dict[str, str]) -> Iterator[None]:
+    """Temporarily apply the fixture environment and restore prior values."""
     previous = {key: os.environ.get(key) for key in values}
     os.environ.update(values)
     try:
@@ -120,6 +126,7 @@ def patched_env(values: dict[str, str]) -> Iterator[None]:
 
 
 def assert_no_extra_content(project: Path, forbidden: list[str]) -> None:
+    """Assert no extra content."""
     outbox = project / ".pf" / "runtime" / "hooks" / "outbox"
     visible = "\n".join(
         [
@@ -142,6 +149,7 @@ def assert_no_extra_content(project: Path, forbidden: list[str]) -> None:
 def setup_basic_project(
     root: Path, name: str, *, garage_hooks: bool = True
 ) -> tuple[Path, Path]:
+    """Initialize a minimal workplace and project for conversation tests."""
     workplace, project = root / f"{name}-workplace", root / name
     project.mkdir()
     (project / "README.md").write_text("# fixture\n", encoding="utf-8")
@@ -171,6 +179,7 @@ def setup_basic_project(
 
 
 def setup_worker_project(root: Path) -> tuple[Path, Path, Path, str, str, str, str]:
+    """Initialize a project with an executable process for worker tests."""
     workplace, project = setup_basic_project(root, "worker-project")
     # Complete worker contexts require a real immutable process definition.
     # This legacy batch deliberately uses a different per-task process.
@@ -417,7 +426,8 @@ def deliver_parallel(
         ],
     ]
     processes = [
-        subprocess.Popen(
+        # The child uses the fixture's fixed executable and task arguments.
+        subprocess.Popen(  # nosec B603
             command,
             cwd=str(ROOT),
             stdout=subprocess.PIPE,
@@ -439,6 +449,7 @@ def deliver_parallel(
 
 
 def smoke_codex_user_prompt(root: Path) -> None:
+    """Exercise Codex user prompt."""
     workplace, project = setup_basic_project(root, "codex-project")
     session = "conversation-session"
     started = {
@@ -773,6 +784,7 @@ def smoke_codex_user_prompt(root: Path) -> None:
 
 
 def smoke_worker_capture(root: Path) -> None:
+    """Exercise worker capture."""
     workplace, project, second, run_id, task_id, attempt, report_rel = (
         setup_worker_project(root)
     )

@@ -20,6 +20,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
+    """Run the ProcessForge CLI and check its exit status and deadline."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -35,6 +36,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
 
 
 def main() -> int:
+    """Check that the Director grants ready leases and marks expired leases stale."""
     with tempfile.TemporaryDirectory(prefix="pf-director-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

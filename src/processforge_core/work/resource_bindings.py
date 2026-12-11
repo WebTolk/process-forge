@@ -22,7 +22,9 @@ class BindingMaterialCapture(Protocol):
         reference: dict[str, Any],
         *,
         budget: MaterialBudget,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Read material for a declared resource under the capsule budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)

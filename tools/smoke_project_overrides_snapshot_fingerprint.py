@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that project override fingerprints change with override files."""
     with tempfile.TemporaryDirectory(prefix="pf-overrides-fingerprint-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

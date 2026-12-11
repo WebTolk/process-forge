@@ -10,6 +10,7 @@ from evolve_smoke_helpers import init_project, load_yaml, run_pf, write_candidat
 
 
 def main() -> int:
+    """Check knowledge hub imports learning bundles."""
     with tempfile.TemporaryDirectory(prefix="pf-hub-import-") as raw:
         base = Path(raw)
         project = base / "project"

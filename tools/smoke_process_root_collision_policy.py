@@ -27,6 +27,7 @@ evolution_policy: stable
 
 
 def main() -> int:
+    """Verify deterministic resolution and diagnostics for duplicate process IDs."""
     with tempfile.TemporaryDirectory(prefix="pf-process-collision-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()

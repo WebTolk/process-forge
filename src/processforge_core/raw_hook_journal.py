@@ -56,18 +56,22 @@ def _legacy_constant(value: str) -> None:
 
 
 class RawHookJournal:
+    """Persist native ingress events, receipts, and migration state."""
+
     def __init__(
         self,
         *,
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind the raw hook journal to its storage host and driver."""
         self.driver = driver
         self.storage_host = storage_host
 
     def check_ingress_history(
         self, path: Path, *, project_root: Path | None, workplace_root: Path
     ) -> None:
+        """Check for legacy history that must be migrated before ingress."""
         from .project_journals import unified_layout
 
         if (
@@ -159,6 +163,7 @@ class RawHookJournal:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ):
+        """Open the selected native ingress journal using its bound database."""
         return database(
             path,
             application_id=APPLICATION_ID,
@@ -178,6 +183,7 @@ class RawHookJournal:
         migrating: bool = False,
         legacy_location: str | None = None,
     ) -> dict[str, Any]:
+        """Accept an admitted event and return its persisted receipt."""
         with self.connection(
             path,
             writable=True,
@@ -287,6 +293,7 @@ class RawHookJournal:
         }
 
     def finish(self, path: Path, raw_event_id: str, response: dict[str, Any]) -> None:
+        """Record the final result of processing an accepted event."""
         with self.connection(
             path, writable=True, driver=self.driver, storage_host=self.storage_host
         ) as connection:
@@ -297,6 +304,7 @@ class RawHookJournal:
                 )
 
     def result(self, path: Path, raw_event_id: str) -> dict[str, Any] | None:
+        """Read the result recorded for the native event identity."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -366,6 +374,7 @@ class RawHookJournal:
             after = rows[-1]["seq"]
 
     def count(self, path: Path) -> int:
+        """Count the matching raw ingress records."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -375,6 +384,7 @@ class RawHookJournal:
             return 0
 
     def finish_migration(self, path: Path) -> None:
+        """Finalize migration of the legacy raw hook journal."""
         with self.connection(
             path,
             writable=True,

@@ -727,7 +727,7 @@ def test_script_rejects_snapshot_errors_before_host_factory(
     output = io.StringIO()
 
     def forbidden_factory(**kwargs: object) -> migration.StorageMigrationHost:
-        pytest.fail("invalid configuration reached the migration host")
+        raise AssertionError("invalid configuration reached the migration host")
 
     with redirect_stdout(output):
         code = namespace["main"](

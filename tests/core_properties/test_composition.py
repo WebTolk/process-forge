@@ -164,6 +164,7 @@ def run_python(
 def test_default_factory_bootstrap_and_cli_from_relocated_archive(
     tmp_path, write_distribution
 ):
+    """Bootstrap the default factory and CLI from a relocated release archive."""
     case = tmp_path / "relocation-case"
     case.mkdir()
     try:
@@ -298,6 +299,7 @@ def test_default_factory_bootstrap_and_cli_from_relocated_archive(
 
 
 def test_parallel_first_use_constructs_exactly_one_loaded_snapshot(tmp_path):
+    """Create one loaded metadata snapshot during parallel first use."""
     code = """
         from concurrent.futures import ThreadPoolExecutor
         from pathlib import Path

@@ -14,6 +14,7 @@ class PlatformDependencyPreflightService:
     """Observe the supplied workplace afresh for each preflight operation."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind requirement checks to the configured distribution and registries."""
         self.distribution_root = distribution_root
         self.packages = ProjectPackageCatalogReader(distribution_root)
         self.templates = TemplateCatalogService(distribution_root)
@@ -22,6 +23,7 @@ class PlatformDependencyPreflightService:
     def registry_ids(
         self, workplace_root: Path, registry_name: str, collection_key: str
     ) -> set[str]:
+        """Read identifiers declared by a workspace registry."""
         data = self.inputs.load_yaml_document(
             workplace_root / "registries" / registry_name
         )
@@ -35,6 +37,7 @@ class PlatformDependencyPreflightService:
         required_tools: list[str],
         required_mcp: list[str],
     ) -> None:
+        """Check declared requirements against the available resources."""
         missing: list[str] = []
         for package_id in required_packages:
             if not self.packages.find_manifests(workplace_root, package_id):

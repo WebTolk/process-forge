@@ -12,6 +12,7 @@ import pytest
 
 @pytest.fixture
 def scoped_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pin the artifact test's Work calls to its local fixture."""
     original = support.call_mcp
 
     def call(
@@ -43,6 +44,7 @@ def scoped_work(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_authoring_warnings_survive_real_transition_and_do_not_rewrite_history(
     scoped_work: None,
 ) -> None:
+    """Preserve advisory authoring warnings through a real Work transition."""
     with support.fixture() as (workplace, project, started):
         current = support.state(workplace, project)
         assert current["authoring_review"]["current_stage"]["status"] == "not_recorded"

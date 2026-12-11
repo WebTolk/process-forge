@@ -19,6 +19,7 @@ EXPECTED_PACK_IDS = {
 
 
 def load_validator():
+    """Load the validator used by the scenario."""
     path = ROOT / "tools" / "validate-process-forge-schemas.py"
     spec = importlib.util.spec_from_file_location(
         "processforge_schema_validator_smoke", path
@@ -31,6 +32,7 @@ def load_validator():
 
 
 def main() -> None:
+    """Validate every official process-pack manifest against its public schema."""
     schema = json.loads(
         (ROOT / "schemas" / "process-pack-manifest.schema.json").read_text(
             encoding="utf-8"

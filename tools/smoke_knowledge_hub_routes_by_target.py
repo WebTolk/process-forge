@@ -11,6 +11,7 @@ from evolve_smoke_helpers import candidate_data, init_project, run_pf, write_yam
 
 
 def main() -> int:
+    """Check hub export/import/build routes candidates by destination target."""
     with tempfile.TemporaryDirectory(prefix="pf-hub-target-routing-") as raw:
         base = Path(raw)
         project = base / "project"

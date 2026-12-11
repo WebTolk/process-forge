@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
@@ -39,12 +39,16 @@ PROOF_NAMES = (
 
 @dataclass(frozen=True)
 class Work:
+    """Run and task identifiers for one prepared worker execution."""
+
     run: str
     task: str
 
 
 @dataclass(frozen=True)
 class Fixture:
+    """Prepared worker runs and paths for Inspector measurements."""
+
     workplace: Path
     project: Path
     driver: Path
@@ -162,6 +166,7 @@ class Inspector:
     """Drive the normal scheduler pass with only Inspector due."""
 
     def __init__(self, workplace: Path, project: Path) -> None:
+        """Construct a fixture runtime with a controlled Inspector clock."""
         self.runtime = RuntimeProcess(workplace, core, interval=1)
         self.now = 0.0
         schedule = RuntimeSchedule(
@@ -177,6 +182,7 @@ class Inspector:
         self.runtime._schedule = schedule
 
     def tick(self) -> dict[str, Any]:
+        """Advance the fixture clock and run one Inspector scheduler pass."""
         self.now += 1.0
         self.runtime.scheduler_pass()
         result = self.runtime.state["last_scheduler_result"]
@@ -274,6 +280,7 @@ def measured_pass(inspector: Inspector, project: Path) -> dict[str, Any]:
 
 
 def cold_and_warm(root: Path, warm_passes: int) -> list[dict[str, Any]]:
+    """Measure cold and warm Inspector passes for the same project."""
     workplace, project = root / "p-workplace", root / "p"
     inspector = Inspector(workplace, project)
     return [
@@ -285,7 +292,8 @@ def cold_and_warm(root: Path, warm_passes: int) -> list[dict[str, Any]]:
 
 def repeat_case(root: Path, warm_passes: int) -> list[dict[str, Any]]:
     """Use a fresh process so inherited Python or Runtime caches cannot warm a case."""
-    result = subprocess.run(
+    # The Python child re-enters this smoke script with fixed fixture arguments.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -304,6 +312,7 @@ def repeat_case(root: Path, warm_passes: int) -> list[dict[str, Any]]:
 
 
 def run_matrix(args: argparse.Namespace) -> dict[str, Any]:
+    """Measure Inspector passes across the prepared history sizes."""
     captures = sorted(set(args.captured))
     histories = sorted(set(args.closed_runs))
     active_runs = max(1, max(captures))
@@ -348,6 +357,7 @@ def run_matrix(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Measure native Inspector passes against prepared worker histories."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--temp-root", type=Path, help="Existing disposable parent directory"

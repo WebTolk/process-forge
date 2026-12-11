@@ -506,7 +506,7 @@ def main():
                 pass
             assert mode.return_value.__exit__.called
         # Exercise actual terminal cleanup code with minimal platform mode shims.
-        if os.name != "nt":
+        if sys.platform != "win32":
             import termios
 
             input_tty = TTY()

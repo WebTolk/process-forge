@@ -23,6 +23,7 @@ from update_smoke_helpers import (
 
 
 def update(workplace: Path, *args: str, refusal: str = "") -> None:
+    """Run and validate the selected update CLI operation."""
     result = run_pf("update", *args, "--workplace", str(workplace))
     if refusal:
         assert result.returncode == 1, result.stdout
@@ -34,10 +35,12 @@ def update(workplace: Path, *args: str, refusal: str = "") -> None:
 
 
 def write_record(path: Path, record: dict[str, Any]) -> None:
+    """Write the record fixture."""
     path.write_text(yaml.safe_dump(record, sort_keys=False), encoding="utf-8")
 
 
 def snapshot_tree(root: Path) -> dict[str, str]:
+    """Capture the fixture tree for update mutation checks."""
     entries: dict[str, str] = {}
     for path in root.rglob("*"):
         relative = path.relative_to(root).as_posix()
@@ -53,6 +56,7 @@ def snapshot_tree(root: Path) -> dict[str, str]:
 
 
 def require_same_tree(before: dict[str, str], after: dict[str, str]) -> None:
+    """Require same tree."""
     differences = [
         f"{path}: {before.get(path, '<absent>')} -> {after.get(path, '<absent>')}"
         for path in sorted(before.keys() | after.keys())
@@ -62,6 +66,7 @@ def require_same_tree(before: dict[str, str], after: dict[str, str]) -> None:
 
 
 def require_verified_stage(path: Path) -> dict[str, Any]:
+    """Require verified stage."""
     record: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert record.get("verified_at"), "stage-record.yaml is missing verified_at"
     assert record.get("status") == "verified", record.get("status")
@@ -71,6 +76,7 @@ def require_verified_stage(path: Path) -> dict[str, Any]:
 
 
 def stage_package(workplace: Path, *, custom_policy: bool) -> tuple[str, Path, Path]:
+    """Stage the fixture package and return its update data."""
     fixture = make_update_fixture(workplace)
     manifest_path = Path(fixture["manifest"])
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -96,6 +102,7 @@ def stage_package(workplace: Path, *, custom_policy: bool) -> tuple[str, Path, P
 
 
 def check_preview_and_verification(root: Path) -> bool:
+    """Check preview and verification."""
     failures: list[str] = []
 
     def check(
@@ -214,6 +221,7 @@ def check_preview_and_verification(root: Path) -> bool:
 
 
 def round_trip(workplace: Path, *, tool: bool) -> None:
+    """Exercise a verified update round trip for the selected subject."""
     subject_id = "fixture.tool" if tool else "acme.software-processes"
     fixture = make_update_fixture(workplace, subject_id=subject_id, tool=tool)
     payload = (
@@ -386,6 +394,7 @@ def round_trip(workplace: Path, *, tool: bool) -> None:
 
 
 def check_initially_absent_package(workplace: Path) -> None:
+    """Check initially absent package."""
     subject_id = "fixture.absent"
     make_update_fixture(workplace, subject_id=subject_id)
     registry = workplace / "registries/installed-subjects.yaml"
@@ -438,6 +447,7 @@ def check_initially_absent_package(workplace: Path) -> None:
 
 
 def main() -> int:
+    """Exercise package update preview, apply and rollback through the public CLI."""
     scratch = Path(
         os.environ.get("PF_TEST_SCRATCH_ROOT") or tempfile.gettempdir()
     ).resolve()

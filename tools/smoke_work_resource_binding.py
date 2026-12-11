@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from collections.abc import Mapping
@@ -69,7 +69,8 @@ def mcp_raw(workplace: Path, name: str, arguments: dict[str, Any]) -> dict[str, 
             "params": {"name": name, "arguments": arguments},
         },
     ]
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -226,6 +227,7 @@ def change_capsule(
 def restore_capsule(
     project: Path, work: dict[str, Any], original: tuple[bytes, bytes, bytes]
 ) -> None:
+    """Restore the fixture assignment's saved context capsule."""
     flow = project / ".pf"
     (
         flow

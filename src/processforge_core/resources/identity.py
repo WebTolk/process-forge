@@ -27,6 +27,7 @@ class ResourceIdentityPolicy:
     """Validate resource identities and paths without capturing a project root."""
 
     def validate_resource_id(self, raw: str, resource_kind: str = "resource") -> str:
+        """Validate the stable identifier of a resource declaration."""
         value = str(raw)
         invalid_reason = ""
         if not value:
@@ -58,6 +59,7 @@ class ResourceIdentityPolicy:
     def contained_resource_path(
         self, root: Path, target: Path, resource_kind: str = "resource"
     ) -> Path:
+        """Resolve a resource path and require containment under its root."""
         try:
             resolved_root = root.expanduser().resolve()
             resolved_target = target.expanduser().resolve()

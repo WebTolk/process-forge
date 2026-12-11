@@ -9,7 +9,10 @@ from .provider_adapters import AdapterPolicy
 
 
 class KimiHooksPolicy(AdapterPolicy):
+    """Apply native Kimi hook admission and message capture policy."""
+
     def can_register_session(self, envelope: dict[str, Any]) -> bool:
+        """Check whether the native Kimi event can register a session."""
         hook = envelope.get("native_event_type")
         return (
             bool(envelope.get("source_session_id"))
@@ -18,6 +21,7 @@ class KimiHooksPolicy(AdapterPolicy):
         )
 
     def valid_raw_identity(self, envelope: dict[str, Any]) -> bool:
+        """Validate native identity fields in the Kimi envelope."""
         return (
             envelope.get("native_event_id") is None
             and envelope.get("native_id_scope") == "session"
@@ -26,6 +30,7 @@ class KimiHooksPolicy(AdapterPolicy):
         )
 
     def validate(self, envelope: dict[str, Any]) -> bool:
+        """Verify that the envelope corresponds to the raw Kimi input."""
         raw = envelope.get("raw_payload")
         if not isinstance(raw, dict):
             return False
@@ -59,5 +64,6 @@ class KimiHooksPolicy(AdapterPolicy):
         return True
 
     def allows_message(self, envelope: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Check that native Kimi evidence authorizes the captured message."""
         expected = native_envelope(envelope["raw_payload"]) or {}
         return item in expected.get("derived_conversation_messages", [])

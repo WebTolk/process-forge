@@ -65,6 +65,7 @@ class SqlWorkRepository:
     """One transaction coordinator; no new connection wrapper or public writer."""
 
     def __init__(self, database: Database, binding: StoreBinding) -> None:
+        """Bind the Work repository to a verified storage identity."""
         if type(binding) is not StoreBinding:
             raise MutationError("mutation_input_invalid")
         identity = database.target.identity

@@ -34,13 +34,17 @@ ITERATION_KINDS = {
 
 
 class ProcessAuthoringValidationService:
+    """Check logic, paths, and persisted files for a process authoring draft."""
+
     def __init__(self) -> None:
+        """Initialize process evolution and authoring validation policy."""
         self._evolution = ProcessEvolutionPolicy()
         self._artifacts = ProcessArtifactDeclarationPolicy()
 
     def logic(
         self, process: dict[str, Any], answers: dict[str, Any] | None = None
     ) -> list[Check]:
+        """Report logic checks for the process authoring definition."""
         checks: list[Check] = []
         text = json.dumps(
             {"process": process, "answers": answers or {}}, ensure_ascii=False
@@ -345,6 +349,7 @@ class ProcessAuthoringValidationService:
         *,
         companion_root: Path | None = None,
     ) -> list[Check]:
+        """Check authoring files and references for the selected process."""
         process_id = str(process.get("id") or process_path.stem)
         checks = self.logic(process, {})
         checks.append(
@@ -380,6 +385,7 @@ class ProcessAuthoringValidationService:
         return checks
 
     def paths(self, root: Path, process_id: str) -> dict[str, Path]:
+        """Resolve output paths for authored process artifacts."""
         return {
             "process": root / "processes" / f"{process_id}.yaml",
             "prompt": root / "prompts" / f"{process_id}-agent.md",

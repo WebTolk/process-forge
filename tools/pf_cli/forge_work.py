@@ -11,12 +11,16 @@ class ForgeWorkError(Exception):
 
 
 class ForgeWorkClient:
+    """Call the Forge Runtime Work interface for one configured project."""
+
     def __init__(self, project: Path, workplace: Path) -> None:
+        """Bind Forge calls to the selected project, workplace, and manifest."""
         self._project = project
         self._workplace = workplace
 
     @classmethod
     def select(cls, project: Path, manifest: Path | None) -> Self | None:
+        """Select a Forge Work client when the configured Runtime is available."""
         if manifest is None:
             return None
         from pf_runtime.mcp_bridge import BackendUnavailable, forge_workplace
@@ -76,6 +80,7 @@ class ForgeWorkClient:
         security: dict[str, Any] | None,
         scope_intent: dict[str, Any] | None,
     ) -> dict[str, Any]:
+        """Submit a Work start request to the project's Forge Runtime."""
         return self._call(
             "pf.work.start",
             {
@@ -94,6 +99,7 @@ class ForgeWorkClient:
         context_id: str,
         session_id: str,
     ) -> dict[str, Any]:
+        """Read the selected Work status from the Forge Runtime."""
         return self._call(
             "pf.work.state",
             {
@@ -115,6 +121,7 @@ class ForgeWorkClient:
         context_id: str,
         session_id: str,
     ) -> dict[str, Any]:
+        """Apply a stage outcome using bound Work selectors."""
         return self._call(
             "pf.work.transition",
             {
@@ -129,6 +136,7 @@ class ForgeWorkClient:
         )
 
     def read(self, *, operation: str, **values: Any) -> dict[str, Any]:
+        """Search, resolve, or read resources in the selected Forge Work."""
         if operation == "search":
             return self._call("pf.work.search", values)
         if operation == "resolve":
@@ -136,6 +144,7 @@ class ForgeWorkClient:
         raise ValueError("unknown Work resource operation")
 
     def continuation(self, operation: str, **values: Any) -> dict[str, Any]:
+        """Submit the selected continuation operation to the Forge Runtime."""
         names = {
             "create": "pf.continuation.create",
             "status": "pf.continuation.status",

@@ -15,6 +15,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, cwd: Path = ROOT, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command([sys.executable, str(CLI), *args], cwd=cwd, timeout=60)
     if result.returncode != expect:
         raise AssertionError(
@@ -24,6 +25,7 @@ def pf(*args: str, cwd: Path = ROOT, expect: int = 0) -> str:
 
 
 def create_project(base: Path, name: str, workplace: Path) -> tuple[Path, str, str]:
+    """Create the fixture project."""
     project = base / name
     project.mkdir()
     (project / "README.md").write_text("# projector smoke\n", encoding="utf-8")
@@ -92,6 +94,7 @@ def create_project(base: Path, name: str, workplace: Path) -> tuple[Path, str, s
 
 
 def rebuild(project: Path) -> dict[str, object]:
+    """Rebuild the fixture project's runtime projections."""
     raw = pf(
         "runtime-host", "rebuild-projections", "--project-root", str(project), "--json"
     )
@@ -99,6 +102,7 @@ def rebuild(project: Path) -> dict[str, object]:
 
 
 def main() -> int:
+    """Verify declaration-driven stage obligation projections."""
     with tempfile.TemporaryDirectory(prefix="pf-stage-projectors-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"

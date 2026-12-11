@@ -42,6 +42,7 @@ class ReleaseGitProvenance:
         return result.stdout.rstrip("\r\n")
 
     def release_git_provenance(self, root: Path) -> dict[str, Any]:
+        """Read portable Git provenance for a distribution owned by its checkout."""
         if not (root / ".git").exists():
             raise SystemExit(
                 "FAIL: release-pack requires a Git source checkout for release manifest provenance"

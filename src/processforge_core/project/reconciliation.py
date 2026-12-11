@@ -20,6 +20,7 @@ class ContextReconciliationService:
     )
 
     def status(self) -> dict[str, Any]:
+        """Report current project context and reconciliation readiness."""
         check = self.context_checker()(
             self.project_root, explicit_workplace=str(self.workplace_root)
         )

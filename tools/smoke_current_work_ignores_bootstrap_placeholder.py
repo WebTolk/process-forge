@@ -17,6 +17,7 @@ from processforge_core.work.records import CurrentWorkService
 
 
 def main() -> int:
+    """Verify that current Work excludes the first-assignment bootstrap placeholder."""
     with tempfile.TemporaryDirectory(prefix="pf-current-work-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

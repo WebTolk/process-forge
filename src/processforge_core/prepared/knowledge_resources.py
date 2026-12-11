@@ -19,7 +19,9 @@ class PreparedKnowledgeRootResolver(Protocol):
 
     def __call__(
         self, project: Path, workplace: Path | None, row: dict[str, Any]
-    ) -> tuple[Path, dict[str, Any]]: ...
+    ) -> tuple[Path, dict[str, Any]]:
+        """Resolve a knowledge resource root and its project reference."""
+        ...
 
 
 class PreparedKnowledgeMaterialCapture(Protocol):
@@ -33,7 +35,9 @@ class PreparedKnowledgeMaterialCapture(Protocol):
         *,
         include_content: bool = False,
         budget: MaterialBudget | None = None,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Capture authorized knowledge material within the supplied budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -75,6 +79,7 @@ class PreparedKnowledgeResourceReader:
         selected_ids: list[str],
         stage_subset: list[str],
     ) -> list[dict[str, Any]]:
+        """Read knowledge material admitted by the prepared attempt capsule."""
         capsule_rows = capsule.get("resolved_resources")
         selection = self.selection()
         pinned_rows = selection.resolved_rows(pinned_snapshot, "knowledge_resources")

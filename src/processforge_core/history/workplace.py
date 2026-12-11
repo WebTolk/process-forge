@@ -39,6 +39,7 @@ LEGACY = {
 
 
 def has_native_sources(owner: History) -> bool:
+    """Check whether the workplace has native history sources to import."""
     if owner.scope != "workplace":
         return False
     from ..maintenance.storage_migration import _pins
@@ -50,6 +51,7 @@ def has_native_sources(owner: History) -> bool:
 
 
 def initialize_raw(con: sqlite3.Connection, history: History) -> None:
+    """Initialize workplace raw event storage with its declared identity."""
     from ..project.metadata import declared_workplace_id
 
     owner_id = declared_workplace_id(_safe(history.root / "workplace.yaml"))
@@ -65,6 +67,7 @@ def initialize_raw(con: sqlite3.Connection, history: History) -> None:
 
 
 def accounting_owner(con: sqlite3.Connection, origin: str, *, create: bool) -> bool:
+    """Read the bound accounting owner from workplace storage."""
     row = con.execute(
         "SELECT owner_id FROM workplace_journal_domains WHERE kind='accounting'"
     ).fetchone()
@@ -81,6 +84,7 @@ def accounting_owner(con: sqlite3.Connection, origin: str, *, create: bool) -> b
 
 
 def native_inventory(context):
+    """Inventory the native workplace databases used during migration."""
     from .store import History
 
     if context.workplace_root is None:
@@ -114,6 +118,7 @@ def native_inventory(context):
 
 
 def import_databases(con, history, host) -> int:
+    """Import records from selected native workplace databases."""
     from itertools import zip_longest
 
     from ..maintenance.backup import SQLiteBackupService

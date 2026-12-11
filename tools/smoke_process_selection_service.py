@@ -21,6 +21,7 @@ from processforge_core import process_execution as module  # noqa: E402
 
 
 def retained(path):
+    """Load the retained implementation for a behavior parity comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -40,6 +41,7 @@ def retained(path):
 
 
 def fixture(cls, root, **dependencies):
+    """Create isolated state for the scenario."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -47,6 +49,7 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Collect results for the scenario matrix."""
     rows = []
     calls = []
     definitions = {
@@ -121,6 +124,7 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Exercise the composed implementation with explicit fixture dependencies."""
     try:
         from processforge_core.process_catalog.selection import ProcessSelectionService
     except ModuleNotFoundError:
@@ -145,6 +149,7 @@ def direct(root):
 
 
 def main():
+    """Check the process selections returned from the effective catalog."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

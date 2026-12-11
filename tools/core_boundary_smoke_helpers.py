@@ -16,6 +16,7 @@ def write_project(
     project_type: str = "software-project",
     detected_platforms: list[str] | None = None,
 ) -> Path:
+    """Write the initialized project context boundary fixture."""
     flow = project / ".pf"
     flow.mkdir(parents=True, exist_ok=True)
     detected = ""
@@ -44,6 +45,7 @@ process_forge:
 
 
 def write_workplace(workplace: Path) -> Path:
+    """Write an isolated workplace with fixture registry inputs."""
     (workplace / "registries").mkdir(parents=True, exist_ok=True)
     (workplace / "platform-contracts" / "platform.example").mkdir(
         parents=True, exist_ok=True
@@ -101,6 +103,7 @@ requires:
 
 
 def write_pf_distribution(root: Path) -> Path:
+    """Create the fixture's minimal ProcessForge distribution layout."""
     (root / "bin").mkdir(parents=True, exist_ok=True)
     (root / "tools").mkdir(parents=True, exist_ok=True)
     (root / "schemas").mkdir(parents=True, exist_ok=True)

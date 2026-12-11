@@ -26,17 +26,21 @@ class WorkplaceRegistryReader:
     """Read registries with concrete inputs and no captured project or workplace."""
 
     def __init__(self, inputs: ContextContractInputs | None = None) -> None:
+        """Bind the workplace registry reader to its context input services."""
         self.inputs = inputs if inputs is not None else ContextContractInputs()
 
     def path_string_is_absolute(self, value: str) -> bool:
+        """Recognize absolute paths in workplace configuration strings."""
         return self.inputs.path_string_is_absolute(value)
 
     def normalize_path_string(self, value: str) -> str:
+        """Normalize configuration path separators to forward slashes."""
         return value.replace("\\", "/")
 
     def load_workplace_path_constants(
         self, workplace_manifest: Path | None, workplace_root: Path | None = None
     ) -> dict[str, str]:
+        """Read the path constants declared for the selected workplace."""
         root = workplace_root or (
             workplace_manifest.parent if workplace_manifest else Path(".").resolve()
         )
@@ -57,6 +61,7 @@ class WorkplaceRegistryReader:
     def expand_path_constants(
         self, raw_path: str, constants: dict[str, str]
     ) -> tuple[str, list[str], list[str]]:
+        """Expand known constants and report the names used."""
         expanded = raw_path
         used: list[str] = []
         errors: list[str] = []
@@ -102,6 +107,7 @@ class WorkplaceRegistryReader:
         base_dir: Path,
         constants: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        """Resolve a configured path with the workplace constants and base."""
         original = "" if raw_path is None else str(raw_path)
         constants = constants or self.load_workplace_path_constants(None, base_dir)
         expanded, used_constants, errors = self.expand_path_constants(
@@ -137,6 +143,7 @@ class WorkplaceRegistryReader:
         }
 
     def path_resolution_to_path(self, resolution: dict[str, Any]) -> Path:
+        """Convert the best path candidate in the resolution record to a path."""
         return Path(
             str(
                 resolution.get("resolved")
@@ -149,6 +156,7 @@ class WorkplaceRegistryReader:
     def load_workplace_registry(
         self, workplace_manifest: Path | None, registry_key: str, default_name: str
     ) -> dict[str, Any]:
+        """Load a named registry from the workplace configuration."""
         if not workplace_manifest or not workplace_manifest.is_file():
             return {}
         path = self.resolve_registry_path(
@@ -159,6 +167,7 @@ class WorkplaceRegistryReader:
     def resolve_registry_relative_path(
         self, base: Path, raw_path: str, workplace_manifest: Path | None = None
     ) -> Path:
+        """Resolve a registry entry relative to the workplace and its constants."""
         constants = (
             self.load_workplace_path_constants(workplace_manifest, base)
             if workplace_manifest
@@ -170,6 +179,7 @@ class WorkplaceRegistryReader:
     def resolve_registry_path(
         self, workplace_manifest: Path, registry_key: str, default_name: str
     ) -> Path:
+        """Locate the registry path from the workplace manifest or default."""
         workplace = self.load_yaml_document(workplace_manifest)
         registries = (
             workplace.get("registries", {})
@@ -183,9 +193,11 @@ class WorkplaceRegistryReader:
         )
 
     def load_yaml_document(self, path: Path) -> dict[str, Any]:
+        """Load YAML through the configured workspace document reader."""
         return self.inputs.load_yaml_document(path)
 
     def normalize_workplace_manifest(self, path: Path | None) -> Path | None:
+        """Normalize a workplace directory or manifest argument to its manifest."""
         if path is None:
             return None
         candidate = path.expanduser().resolve()

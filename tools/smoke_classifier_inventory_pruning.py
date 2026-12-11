@@ -3,7 +3,8 @@
 
 import os
 import stat
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
+import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from smoke_domain_neutral_core_helpers import load_processforge
 
 
 def marker(root: Path, relative: str) -> Path:
+    """Create a fixture marker at the given relative path."""
     path = root / relative
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("{}\n", encoding="utf-8")
@@ -21,6 +23,7 @@ def marker(root: Path, relative: str) -> Path:
 def guarded_paths(
     pf, project: Path, forbidden: set[Path]
 ) -> tuple[set[str], set[Path]]:
+    """Track filesystem visits during the classifier inventory scan."""
     visited: set[Path] = set()
     scandir = os.scandir
 
@@ -44,6 +47,7 @@ def guarded_paths(
 
 
 def check_pruning(pf, root: Path) -> None:
+    """Check pruning."""
     project = root / "scale"
     product = marker(project, "application/frontend/package.json")
     marker(project, ".pf-copy/composer.json")
@@ -134,6 +138,7 @@ def check_pruning(pf, root: Path) -> None:
 
 
 def check_links(pf, root: Path) -> None:
+    """Check links."""
     project = root / "links"
     receipt = marker(project, ".pf/artifacts/package.json")
     marker(project, "application/main.py")
@@ -156,7 +161,7 @@ def check_links(pf, root: Path) -> None:
             print(f"SKIP: file symlink unavailable: {exc.__class__.__name__}")
         else:
             created.append(file_link)
-        if os.name == "nt":
+        if sys.platform == "win32":
             from processforge_core.common.windows_system import windows_system_directory
 
             cmd = windows_system_directory() / "cmd.exe"
@@ -166,8 +171,24 @@ def check_links(pf, root: Path) -> None:
             ):
                 junction = project / name
                 # Creation only: cleanup uses Python on this exact owned link.
-                result = subprocess.run(
-                    [str(cmd), "/d", "/c", "mklink", "/J", str(junction), str(target)],
+                if any(
+                    char in str(value)
+                    for value in (junction, target)
+                    for char in '"%&|<>^()\r\n'
+                ):
+                    raise ValueError("Unsupported character in junction fixture path")
+                # The fixed Windows command receives checked junction fixture paths.
+                result = subprocess.run(  # nosec B603
+                    [
+                        str(cmd),
+                        "/d",
+                        "/v:off",
+                        "/c",
+                        "mklink",
+                        "/J",
+                        str(junction),
+                        str(target),
+                    ],
                     capture_output=True,
                     text=True,
                     timeout=15,
@@ -195,7 +216,7 @@ def check_links(pf, root: Path) -> None:
                 link.unlink()
             else:
                 assert (
-                    os.name == "nt"
+                    sys.platform == "win32"
                     and link.lstat().st_file_attributes
                     & stat.FILE_ATTRIBUTE_REPARSE_POINT
                 )
@@ -204,6 +225,7 @@ def check_links(pf, root: Path) -> None:
 
 
 def main() -> None:
+    """Verify inventory pruning of flow, ignored, and linked trees."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-classifier-pruning-") as temporary:
         root = Path(temporary)

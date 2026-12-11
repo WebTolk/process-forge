@@ -46,6 +46,7 @@ class ProjectOverrideReader:
     """Keep operation-local documents and the original override algorithm order."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind project override readers to the shared context inputs."""
         self._documents = YamlDocumentReader(_parse_simple_yaml)
         self._inputs = ContextContractInputs(documents=self._documents)
         self._specialization_catalog_reader = SpecializationCatalogReader(
@@ -54,9 +55,11 @@ class ProjectOverrideReader:
         self._file_digests = FileDigestReader()
 
     def project_overrides_path(self, project_root: Path) -> Path:
+        """Locate the project's override registry document."""
         return self._inputs.locate_flow_root(project_root) / "project-overrides.yaml"
 
     def load_project_overrides(self, project_root: Path) -> dict[str, Any]:
+        """Load the project's declared overrides."""
         path = self.project_overrides_path(project_root)
         data = self._documents.load(path)
         if not isinstance(data, dict) or yaml_error(data):
@@ -71,6 +74,7 @@ class ProjectOverrideReader:
         return data
 
     def project_override_entries(self, project_root: Path) -> list[dict[str, Any]]:
+        """Return the normalized entries in the project override registry."""
         data = self.load_project_overrides(project_root)
         overrides_value = data.get("overrides")
         overrides = overrides_value if isinstance(overrides_value, dict) else {}
@@ -90,6 +94,7 @@ class ProjectOverrideReader:
     def project_specialization_override_entries(
         self, project_root: Path, specialization_id: str
     ) -> list[dict[str, Any]]:
+        """Select the overrides for a particular specialization."""
         target_id = self._specialization_catalog_reader.resource_id(specialization_id)
         return [
             entry
@@ -104,6 +109,7 @@ class ProjectOverrideReader:
     def project_override_path(
         self, project_root: Path, entry: dict[str, Any]
     ) -> Path | None:
+        """Resolve the file referenced by a project override entry."""
         raw = entry.get("path") or entry.get("project_package")
         if not raw:
             return None
@@ -115,6 +121,7 @@ class ProjectOverrideReader:
     def load_project_override_document(
         self, project_root: Path, entry: dict[str, Any]
     ) -> dict[str, Any]:
+        """Read a project override document if its referenced file is present."""
         path = self.project_override_path(project_root, entry)
         if not path or not path.is_file():
             return {}
@@ -127,6 +134,7 @@ class ProjectOverrideReader:
         overlay: dict[str, Any],
         mode: str,
     ) -> tuple[dict[str, Any], list[str]]:
+        """Apply the overlay fields to a copy of the base specialization."""
         effective = dict(spec)
         notes: list[str] = []
         if mode == "replace":
@@ -175,6 +183,7 @@ class ProjectOverrideReader:
         return effective, notes
 
     def sha256_optional_file(self, path: Path | None) -> str:
+        """Hash an optional override file and return its qualified digest."""
         return (
             "sha256:" + self._file_digests.sha256_file(path)
             if path and path.is_file()
@@ -188,6 +197,7 @@ class ProjectOverrideReader:
         override_path: Path | None,
         mode: str,
     ) -> str:
+        """Fingerprint a specialization with its selected project overrides."""
         stable = {
             "id": base_id,
             "base_sha256": self.sha256_optional_file(base_path),
@@ -204,6 +214,7 @@ class ProjectOverrideReader:
     def resolved_override_record(
         self, project_root: Path, entry: dict[str, Any], base_path: Path | None = None
     ) -> dict[str, Any]:
+        """Build the resolved record for a project override."""
         override_path = self.project_override_path(project_root, entry)
         mode = str(entry.get("mode") or "extension")
         target = str(entry.get("target") or "")
@@ -234,6 +245,7 @@ class ProjectOverrideReader:
         source: str,
         kind: str,
     ) -> set[str]:
+        """Apply allowed exclusions and report conflicts with required resources."""
         for item in sorted(required.intersection(excludes)):
             conflicts.append(
                 {

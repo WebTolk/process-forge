@@ -875,9 +875,11 @@ def test_rejected_authorization_fences_diagnostics(
         assert len(rows) == 1 and rows[0]["event"] == "auth.failed"
         assert rows[0]["path"] == handler.path
         after = _status_files(tmp_path)
-        database = history.database().target.path.relative_to(tmp_path).as_posix()
+        database = history.database()
+        assert database is not None
+        relative_database = database.target.path.relative_to(tmp_path).as_posix()
         assert after.keys() == before.keys()
-        assert {k for k in after if after[k] != before[k]} == {database}
+        assert {k for k in after if after[k] != before[k]} == {relative_database}
 
 
 def test_valid_authorization_keeps_fast_path_without_native_prelease(
@@ -1145,9 +1147,11 @@ def test_malformed_shutdown_retry_fences_error_diagnostics(
             "request.forbidden" if malformed == "permission" else "request.error"
         )
         after = _status_files(tmp_path)
-        database = history.database().target.path.relative_to(tmp_path).as_posix()
+        database = history.database()
+        assert database is not None
+        relative_database = database.target.path.relative_to(tmp_path).as_posix()
         assert after.keys() == before.keys()
-        assert {k for k in after if after[k] != before[k]} == {database}
+        assert {k for k in after if after[k] != before[k]} == {relative_database}
 
 
 def test_actual_guarded_shutdown_publishes_compact_stopping(tmp_path: Path) -> None:

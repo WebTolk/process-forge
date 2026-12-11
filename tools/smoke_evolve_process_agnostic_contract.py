@@ -9,6 +9,7 @@ from evolve_smoke_helpers import ROOT, load_yaml
 
 
 def main() -> int:
+    """Check evolve is a generic process contract."""
     schema = json.loads(
         (ROOT / "schemas" / "process-definition.schema.json").read_text(
             encoding="utf-8"

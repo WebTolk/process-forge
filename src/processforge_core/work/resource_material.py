@@ -59,6 +59,7 @@ class MaterialError(Exception):
     """Stable material failure code; messages deliberately contain no paths."""
 
     def __init__(self, code: str):
+        """Record the specific error from a resource material operation."""
         self.code = str(code)
         super().__init__(self.code)
 
@@ -81,19 +82,23 @@ class MaterialBudget:
 
     @property
     def limits(self) -> dict[str, int]:
+        """Return a copy of the supported default resource budgets."""
         return dict(DEFAULT_LIMITS)
 
     def add_resource(self) -> None:
+        """Account for a resource within the selected material budget."""
         if self.resources + 1 > self.max_resources:
             raise MaterialError("resource_material_budget_exceeded")
         self.resources += 1
 
     def visit(self, count: int = 1) -> None:
+        """Account for directory or manifest entries visited during resolution."""
         if count < 0 or self.visited_entries + count > self.max_visited_entries:
             raise MaterialError("resource_material_budget_exceeded")
         self.visited_entries += count
 
     def add_file(self, size: int) -> None:
+        """Account for a file and its bytes within the capture budget."""
         if (
             size < 0
             or size > MAX_FILE_BYTES
@@ -105,6 +110,7 @@ class MaterialBudget:
         self.bytes += size
 
     def add_document(self, content: str) -> None:
+        """Account for a text document using its UTF-8 size."""
         size = len(content.encode("utf-8"))
         if (
             self.documents + 1 > DEFAULT_LIMITS["documents"]

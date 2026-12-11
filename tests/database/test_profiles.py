@@ -243,6 +243,7 @@ def test_old_default_payloads_exact():
 
 
 def test_real_config_reload_retains_pinned_binding_and_invalid_snapshot(tmp_path):
+    """Retain the pinned binding through a valid or invalid configuration reload."""
     path = tmp_path / "project.yaml"
     path.write_text(json.dumps({"database": section()}), encoding="utf-8")
     resolver = ConfigurationResolver()

@@ -16,6 +16,7 @@ class AgentEntryCommandParser:
         agent_start_prompt: Callable[[argparse.Namespace], int],
         global_agents_section: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind CLI handlers for agent entry management."""
         self._agent_entry = agent_entry
         self._agent_start_prompt = agent_start_prompt
         self._global_agents_section = global_agents_section
@@ -23,6 +24,7 @@ class AgentEntryCommandParser:
     def register_global_section(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the managed global agent instructions command."""
         global_agents = add_parser(
             "global-agents-section",
             help="Insert or update the bounded ProcessForge section in an agent instructions file.",
@@ -45,6 +47,7 @@ class AgentEntryCommandParser:
     def register_prompt(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register project start prompt lifecycle commands."""
         agent_start_prompt = add_parser(
             "agent-start-prompt",
             help="Preview current startup guidance; placement requires --apply.",
@@ -68,6 +71,7 @@ class AgentEntryCommandParser:
     def register_operations(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register entry plan, check, application, and rollback operations."""
         entry = add_parser(
             "agent-entry",
             help="Inspect entry profiles, diagnose actual files, or explicitly migrate the startup contract.",

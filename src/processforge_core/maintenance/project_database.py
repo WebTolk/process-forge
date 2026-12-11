@@ -377,6 +377,7 @@ def _finish_metadata(src, dst, kind):
 def consolidate(
     host: StorageMigrationHost, operation: Literal["inspect", "apply", "resume"]
 ) -> dict[str, Any]:
+    """Consolidate verified project data into its bound native database."""
     context = host.context
     chosen = [t for t in validate_storage_context(context) if t.scope == "project"]
     main = next((t for t in chosen if t.kind == "main"), None)

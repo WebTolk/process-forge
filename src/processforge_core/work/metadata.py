@@ -56,9 +56,11 @@ class WorkMetadataReadPass:
 
     @property
     def flow_root(self) -> Path:
+        """Locate the canonical project flow directory."""
         return self.project_root / ".pf"
 
     def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
+        """Iterate the project's persisted runs and their document paths."""
         if self._paths is None:
             self._paths = tuple(
                 WorkInventory(self.flow_root, self.documents.load).run_paths()
@@ -67,15 +69,18 @@ class WorkMetadataReadPass:
             yield path, self._read(path, RUN_FIELDS)
 
     def assignment_path(self, assignment_id: str) -> Path:
+        """Locate the document of the selected assignment."""
         return self.flow_root / "assignments" / f"{assignment_id}.yaml"
 
     def assignment_exists(self, assignment_id: str) -> bool:
+        """Check whether the selected assignment document exists."""
         path = self.assignment_path(assignment_id)
         if path not in self._exists:
             self._exists[path] = path.is_file()
         return self._exists[path]
 
     def assignment(self, assignment_id: str) -> dict[str, Any]:
+        """Read the selected assignment from project state."""
         return self._read(self.assignment_path(assignment_id), ASSIGNMENT_FIELDS)
 
     def _read(self, path: Path, fields: tuple[str, ...]) -> dict[str, Any]:

@@ -50,6 +50,7 @@ class WorkTransitionCommitService:
         notes: str,
         session_id: str,
     ) -> dict[str, Any]:
+        """Commit the prepared stage transition while holding write admission."""
         # Admission and the enclosing run lock remain with the caller.
         now = self.now_utc()
         stored_history = assignment.get("stage_history")

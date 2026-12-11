@@ -62,6 +62,7 @@ class InspectorRunDiscovery:
     def __init__(
         self, *, max_projects: int = 16, max_terminal_runs: int = 4096
     ) -> None:
+        """Initialize the limits for discovering persisted project runs."""
         if (
             type(max_projects) is not int
             or max_projects < 1

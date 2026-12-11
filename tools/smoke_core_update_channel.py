@@ -6,7 +6,7 @@ import argparse
 import json
 import os
 import platform as host_info
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import zipfile
 from collections.abc import Iterator
@@ -26,6 +26,7 @@ PUBLIC_SIDECAR_SHA256 = (
 
 
 def canonical_result(stdout: str) -> dict[str, Any]:
+    """Extract the installer result payload from channel command output."""
     # Channel commands also print the candidate and installer they selected.
     lines = stdout.splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith("{"))
@@ -34,6 +35,7 @@ def canonical_result(stdout: str) -> dict[str, Any]:
 
 @contextmanager
 def prevent_replacement(target: Path) -> Iterator[None]:
+    """Hold the version file open to exercise the replacement failure."""
     if os.name == "nt":
         # The Windows CRT opens this file without FILE_SHARE_DELETE.
         with (target / "VERSION").open("rb"):
@@ -49,6 +51,7 @@ def prevent_replacement(target: Path) -> Iterator[None]:
 
 
 def main() -> None:
+    """Compare the channel and direct Core installers using verified release archives."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("public-dir", "candidate", "sidecar", "root", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -112,7 +115,8 @@ def main() -> None:
             for name in ("http_proxy", "https_proxy", "all_proxy"):
                 run_env[name] = run_env[name.upper()] = "http://127.0.0.1:1"
             run_env["no_proxy"] = run_env["NO_PROXY"] = ""
-        result = subprocess.run(
+        # The fixture builds the selected Core CLI argument vector.
+        result = subprocess.run(  # nosec B603
             cmd, cwd=root, env=run_env, capture_output=True, timeout=180
         )
         (out / (label + ".stdout")).write_bytes(result.stdout)

@@ -51,6 +51,8 @@ class NativeAgentEvent:
 
 @dataclass(frozen=True)
 class RawReceipt:
+    """Hold the accepted native event identity and its processing receipt."""
+
     raw_event_id: str | None
     accepted: bool
     deduplicated: bool
@@ -73,6 +75,7 @@ def canonical_json(value: Any) -> bytes:
 
 
 def raw_payload_hash(payload: Mapping[str, Any]) -> str:
+    """Compute the content digest of a canonical raw event payload."""
     return "sha256:" + hashlib.sha256(canonical_json(payload)).hexdigest()
 
 
@@ -133,6 +136,7 @@ def _resolved_for_containment(path: Path | str) -> Path:
 
 
 def contained_path(root: Path | str, *parts: str) -> Path:
+    """Check containment of a resolved native ingress path."""
     root_path = _resolved_for_containment(root)
     candidate = _resolved_for_containment(root_path.joinpath(*parts))
     try:
@@ -246,6 +250,7 @@ class RawIngressKernel:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind native ingress to its verified raw event journal."""
         from processforge_core.raw_hook_journal import RawHookJournal
 
         self.workplace_root = Path(workplace_root).resolve(strict=False)
@@ -310,6 +315,7 @@ class RawIngressKernel:
     def ingest(
         self, event: NativeAgentEvent, received_at: datetime | None = None
     ) -> RawReceipt:
+        """Admit and persist a native event with its validated identity."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -342,6 +348,7 @@ class RawIngressKernel:
             )
 
     def finish(self, event_id: str, response: dict[str, Any]) -> None:
+        """Record the final processing result for an accepted native event."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -349,6 +356,7 @@ class RawIngressKernel:
             storage.finish(self.database, event_id, response)
 
     def result(self, event_id: str) -> dict[str, Any] | None:
+        """Read the receipt for a matching native event record."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -356,6 +364,7 @@ class RawIngressKernel:
             return storage.result(self.database, event_id)
 
     def records(self, **filters):
+        """Read the authorized native event records from storage."""
         from pf_native_control import operation_lease
 
         with operation_lease():

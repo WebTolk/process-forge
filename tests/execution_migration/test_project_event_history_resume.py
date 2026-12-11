@@ -15,7 +15,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from unittest.mock import patch
 
 from processforge_core.configuration import ConfigurationProvider, PFConfig
@@ -629,7 +629,7 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
+        def observe_wait(path: Path, **kwargs: Any) -> Iterator[None]:
             if path == binding_gate:
                 self.assertFalse(ExecutionAdmission.held(self.project, None))
                 self.assertFalse(ExecutionAdmission.held(None, self.workplace))
@@ -680,7 +680,7 @@ class CoordinatorTest(unittest.TestCase):
                 yield result
 
         @contextmanager
-        def observe_wait(path: Path, **kwargs: float) -> Iterator[None]:
+        def observe_wait(path: Path, **kwargs: Any) -> Iterator[None]:
             if attempt.is_set() and not waited.is_set():
                 self.assertEqual(path, target)
                 self.assertFalse(ExecutionAdmission.held(self.project, None))

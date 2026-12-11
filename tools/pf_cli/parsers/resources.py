@@ -16,11 +16,13 @@ class TemplateCommandParser:
         template_create: Callable[[argparse.Namespace], int],
         template_doctor: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the template creation, registration, and diagnostic handlers."""
         self._template_add = template_add
         self._template_create = template_create
         self._template_doctor = template_doctor
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the template resource CLI arguments."""
         template_add = add_parser(
             "template-add", help="Register a simple workplace template package."
         )
@@ -97,10 +99,12 @@ class ProviderCommandParser:
         mcp_register: Callable[[argparse.Namespace], int],
         tool_register: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the tool and MCP registration handlers."""
         self._mcp_register = mcp_register
         self._tool_register = tool_register
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register tool and MCP server resource commands."""
         tool_register = add_parser(
             "tool-register", help="Register a workplace tool capability provider."
         )
@@ -177,6 +181,7 @@ class SpecializationCommandParser:
         specialization_list: Callable[[argparse.Namespace], int],
         specialization_show: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the handlers for specialization selection and authoring."""
         self._specialization_bind_platform = specialization_bind_platform
         self._specialization_create = specialization_create
         self._specialization_doctor = specialization_doctor
@@ -184,6 +189,7 @@ class SpecializationCommandParser:
         self._specialization_show = specialization_show
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register specialization discovery and authoring commands."""
         specialization_list = add_parser(
             "specialization-list",
             help="List workplace/project specialization resources.",
@@ -332,12 +338,14 @@ class ProjectOverrideCommandParser:
         project_override_list: Callable[[argparse.Namespace], int],
         override_modes: Collection[str],
     ) -> None:
+        """Bind the project override handlers."""
         self._project_override_add = project_override_add
         self._project_override_doctor = project_override_doctor
         self._project_override_list = project_override_list
         self._override_modes = override_modes
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the project override CLI commands."""
         project_override_add = add_parser(
             "project-override-add", help="Add or update a project-local override entry."
         )
@@ -409,6 +417,7 @@ class PlatformCommandParser:
         platform_contract_install: Callable[[argparse.Namespace], int],
         platform_create: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the platform contract and authoring handlers."""
         self._platform_contract_doctor = platform_contract_doctor
         self._platform_contract_install = platform_contract_install
         self._platform_create = platform_create
@@ -416,6 +425,7 @@ class PlatformCommandParser:
     def register_install(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the platform contract installation command."""
         platform_contract_install = add_parser(
             "platform-contract-install",
             help="Create or update a workplace platform contract.",
@@ -481,6 +491,7 @@ class PlatformCommandParser:
     def register_authoring(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register platform contract authoring and inspection commands."""
         platform_create = add_parser(
             "platform-create", help="Author a workplace platform contract."
         )

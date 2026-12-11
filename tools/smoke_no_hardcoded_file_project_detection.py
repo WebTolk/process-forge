@@ -8,6 +8,7 @@ from smoke_domain_neutral_core_helpers import load_processforge
 
 
 def main() -> None:
+    """Verify that familiar file names do not trigger built-in classification."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-no-file-guess-") as tmp:
         project = Path(tmp) / "project"

@@ -80,6 +80,7 @@ class PolicyTests(unittest.TestCase):
         self.session = "policy-" + uuid.uuid4().hex
 
     def mode(self, value):
+        """Set the coordination mode in the fixture project's configuration."""
         path = self.core.locate_flow_root(self.project) / "process-forge.yaml"
         document = self.core.read_yaml_file(path)
         document.setdefault("coordination", {})["mode"] = value
@@ -88,6 +89,7 @@ class PolicyTests(unittest.TestCase):
         _core_common_yaml_io.write_yaml_file(path, document)
 
     def envelope(self, event="UserPromptSubmit", **values):
+        """Construct the native hook envelope for the fixture project."""
         return codex_hooks.native_envelope(
             {
                 "hook_event_name": event,
@@ -99,11 +101,13 @@ class PolicyTests(unittest.TestCase):
         )
 
     def ingest(self, event="UserPromptSubmit", **values):
+        """Send a fixture hook event through the runtime host."""
         return self.host.ingest_event(
             self.envelope(event, **values), self.workplace, self.core
         )
 
     def test_typed_inheritance_and_forge_is_mandatory(self):
+        """Verify typed inheritance and forge is mandatory."""
         for global_value in (False, True):
             global_config = PFConfig().with_changes(
                 {"runtime.garage_hooks": global_value}
@@ -132,6 +136,7 @@ class PolicyTests(unittest.TestCase):
             collect_hooks("inherit", PFConfig())
 
     def test_disabled_garage_never_reaches_any_persistence(self):
+        """Verify disabled garage never reaches any persistence."""
         with (
             patch.object(
                 self.host, "RawIngressKernel", side_effect=AssertionError("raw receipt")
@@ -152,6 +157,7 @@ class PolicyTests(unittest.TestCase):
                 self.assertIsNone(result["raw_event_id"])
 
     def test_dispatch_skips_both_transports_and_adapter_work(self):
+        """Verify dispatch skips both transports and adapter work."""
         with (
             patch.object(
                 self.runtime.service,
@@ -171,6 +177,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(result["status"], "ignored")
 
     def test_ignored_generic_cli_is_silent_without_json(self):
+        """Verify ignored generic CLI is silent without JSON."""
         output = io.StringIO()
         args = argparse.Namespace(
             workplace=str(self.workplace), project_root=str(self.project), json=False
@@ -183,6 +190,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
 
     def test_explicit_core_operations_remain_available_in_garage(self):
+        """Verify explicit Core operations remain available in garage."""
         event = {
             "schema_version": 1,
             "event_type": "agent.session.started",
@@ -206,6 +214,7 @@ class PolicyTests(unittest.TestCase):
         )
 
     def test_ignored_stdout_is_neutral(self):
+        """Verify ignored stdout is neutral."""
         for event, expected in (
             ("SessionStart", ""),
             ("UserPromptSubmit", ""),
@@ -227,6 +236,7 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(output.getvalue(), expected)
 
     def test_live_project_override_and_resolver_reset(self):
+        """Verify live project override and resolver reset."""
         self.device.update({"runtime.garage_hooks": True})
         self.overrides.create()
         resolver = ConfigurationResolver()
@@ -274,6 +284,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIs(result["value"], False)
 
     def test_resolved_project_mode_inherits_workplace(self):
+        """Verify resolved project mode inherits workplace."""
         self.mode("inherit")
         path = self.workplace / "workplace.yaml"
         original = self.core.read_yaml_file(path)
@@ -300,6 +311,7 @@ class PolicyTests(unittest.TestCase):
             _core_common_yaml_io.write_yaml_file(path, original)
 
     def test_forge_admits_even_with_false_overrides(self):
+        """Verify forge admits even with false overrides."""
         self.mode("organized")
         self.overrides.create()
         self.overrides.update({"runtime.garage_hooks": False})
@@ -313,6 +325,7 @@ class PolicyTests(unittest.TestCase):
         )
 
     def test_lifecycle_hooks_register_and_end_without_agent_commands(self):
+        """Verify lifecycle hooks register and end without agent commands."""
         self.device.update({"runtime.garage_hooks": True})
         with patch.object(
             self.runtime.service, "runtime_request", side_effect=SystemExit("offline")
@@ -336,6 +349,7 @@ class PolicyTests(unittest.TestCase):
             )
 
     def test_enable_mid_session_captures_once_without_deferred_payload(self):
+        """Verify enable mid session captures once without deferred payload."""
         self.assertEqual(self.ingest()["status"], "ignored")
         self.device.update({"runtime.garage_hooks": True})
         first, repeated = self.ingest(), self.ingest()
@@ -349,6 +363,7 @@ class PolicyTests(unittest.TestCase):
             self.assertFalse(self.host.host_registry(self.workplace).pending(key))
 
     def test_existing_foreign_or_ambiguous_session_is_not_rebound(self):
+        """Verify existing foreign or ambiguous session is not rebound."""
         self.device.update({"runtime.garage_hooks": True})
         # A valid provider owner reaches the intended project-scope refusal.
         foreign = {
@@ -376,6 +391,7 @@ class PolicyTests(unittest.TestCase):
                 )
 
     def test_worker_and_forged_envelopes_never_get_native_enrollment(self):
+        """Verify worker and forged envelopes never get native enrollment."""
         self.device.update({"runtime.garage_hooks": True})
         envelope = self.envelope()
         envelope["derived_conversation_messages"][0]["content"] = "forged"
@@ -395,6 +411,7 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(worker.can_register_session(self.envelope()))
 
     def test_runtime_rechecks_live_policy_and_does_not_claim_a_bound_start(self):
+        """Verify runtime rechecks live policy and does not claim a bound start."""
         self.device.update({"runtime.garage_hooks": True})
 
         def request(args, core, path, envelope):

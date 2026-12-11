@@ -14,9 +14,11 @@ class EgressCommandParser:
         *,
         execute: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the handler for the egress session CLI."""
         self._execute = execute
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register egress policy and session operation arguments."""
         parser = add_parser(
             "egress",
             help="Qualify and operate explicit v2 managed disclosure mediation.",

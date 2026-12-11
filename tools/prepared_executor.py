@@ -11,7 +11,7 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from datetime import datetime, timezone
@@ -54,7 +54,10 @@ HEARTBEAT_INTERVAL_SECONDS = 2.0
 
 
 class ExecutorError(Exception):
+    """Report a stable error code from the prepared executor."""
+
     def __init__(self, code: str):
+        """Initialize the executor error with its public code."""
         super().__init__(code)
         self.code = code
 
@@ -80,6 +83,7 @@ def _write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 def write_heartbeat(
     path: Path, status: str, *, sequence: int, extra: dict[str, Any] | None = None
 ) -> None:
+    """Publish the current heartbeat of the owned execution."""
     payload: dict[str, Any] = {
         "schema_version": 1,
         "status": status,
@@ -92,6 +96,7 @@ def write_heartbeat(
 
 
 def write_exit_contract(path: Path, exit_code: int) -> None:
+    """Write a durable terminal execution contract for collection."""
     # Match codex_exec_worker.write_exit_contract's durable compatibility shape.
     status = "completed" if exit_code == 0 else "failed"
     _write_json_atomic(
@@ -109,6 +114,9 @@ _LAUNCH_ENV = (
 
 
 def _kernel() -> Any:
+    if sys.platform != "win32":
+        raise ExecutorError("execution_activity_unknown")
+
     import ctypes
     from ctypes import wintypes
 
@@ -148,6 +156,9 @@ def _kernel() -> Any:
 
 def _create_job(name: str) -> Any:
     """Own this wrapper and all inherited descendants before target creation."""
+    if sys.platform != "win32":
+        raise ExecutorError("execution_activity_unknown")
+
     import ctypes
     from ctypes import wintypes
 
@@ -200,7 +211,7 @@ def owned_tree_absent(process: ProcessIdentity) -> bool | None:
     root = probe_process(process)
     if root == "unknown" or process.tree_id is None:
         return None
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
 
@@ -263,7 +274,7 @@ def signal_owned_tree(process: ProcessIdentity) -> None:
     if probe_process(process) == "unknown":
         raise ExecutorError("execution_activity_unknown")
     if (
-        os.name == "nt"
+        sys.platform == "win32"
         and process.tree_id
         and process.tree_id.startswith("windows-job:Local\\pf-execution-")
     ):
@@ -316,6 +327,7 @@ class ExecutionReceipts:
         heartbeat: Path,
         exit_path: Path,
     ):
+        """Capture the receipt destination and owned execution identity."""
         from dataclasses import asdict
 
         from processforge_core.executions.model import ExecutionKey
@@ -390,6 +402,7 @@ class ExecutionReceipts:
         )
 
     def publish(self, path: Path, kind: str, payload: dict[str, Any]) -> None:
+        """Publish execution evidence when a trusted identity is present."""
         if self.identity:
             payload = {
                 **payload,
@@ -412,11 +425,13 @@ class ExecutionReceipts:
         _write_json_atomic(path, payload)
 
     def heartbeat_receipt(self, status: str) -> None:
+        """Record the prepared execution heartbeat receipt."""
         self.publish(
             self.heartbeat, "heartbeat", {"status": status, "updated_at": _utc_now()}
         )
 
     def exit_receipt(self, exit_code: int) -> None:
+        """Record the prepared execution's final receipt."""
         self.publish(
             self.exit_path,
             "exit",
@@ -452,6 +467,7 @@ def _same_path(left: str, right: str) -> bool:
 def load_and_validate_manifest(
     args: argparse.Namespace, environ: dict[str, str]
 ) -> dict[str, Any]:
+    """Load the prepared manifest and validate its binding and digest."""
     supplied_path = str(args.prepared_input)
     env_path = environ.get("PF_PREPARED_INPUT_FILE", "")
     if not env_path or not _same_path(supplied_path, env_path):
@@ -587,6 +603,7 @@ def run_target(
     target: list[str],
     environ: dict[str, str] | None = None,
 ) -> int:
+    """Run the prepared target with its verified execution resources."""
     from pf_native_control import NativeControlError
 
     try:
@@ -743,6 +760,7 @@ def _run_target_in_operation(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse a prepared executor request and return its outcome."""
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
         options, target = _arguments(raw)

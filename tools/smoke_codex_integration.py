@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +15,9 @@ INSTALLER = ROOT / "tools" / "pf_runtime" / "codex_integration.py"
 
 
 def invoke(*args: str) -> dict[str, object]:
-    result = subprocess.run(
+    """Run the fixture's Codex installer and capture the result."""
+    # The local installer receives the scenario's own arguments.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(INSTALLER), *args],
         cwd=ROOT,
         text=True,
@@ -29,6 +31,7 @@ def invoke(*args: str) -> dict[str, object]:
 
 
 def main() -> int:
+    """Verify opt-in, reversible project-local Codex hook registration."""
     root = Path(tempfile.mkdtemp(prefix="pf-codex-integration-"))
     try:
         codex = root / ".codex"

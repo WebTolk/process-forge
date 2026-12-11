@@ -41,6 +41,7 @@ INVALID_RESOURCE_IDS = [
 
 
 def tree_fingerprint(root: Path) -> dict[str, str]:
+    """Hash fixture files by relative path for before-and-after checks."""
     return {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
@@ -51,6 +52,7 @@ def tree_fingerprint(root: Path) -> dict[str, str]:
 def require_rejected_without_write(
     workplace: Path, command: str, resource_id: str, *, apply: bool
 ) -> None:
+    """Require rejected without write."""
     before = tree_fingerprint(workplace.parent)
     args = [
         command,
@@ -88,6 +90,7 @@ def require_rejected_without_write(
 
 
 def main() -> int:
+    """Verify resource authoring path-security boundaries."""
     for invalid_control_id in ["docs.\x01escaped", "docs.\x7fescaped"]:
         try:
             ResourceIdentityPolicy().validate_resource_id(invalid_control_id, "fixture")

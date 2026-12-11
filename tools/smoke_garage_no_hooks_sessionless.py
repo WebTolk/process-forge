@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -19,13 +19,15 @@ sys.path.insert(0, str(ROOT / "tools"))
 def call_mcp(
     workplace: Path, name: str, arguments: dict[str, object]
 ) -> dict[str, object]:
+    """Invoke the fixture MCP interface."""
     request = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {"name": name, "arguments": arguments},
     }
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(MCP), "--workplace", str(workplace)],
         cwd=ROOT,
         check=False,
@@ -49,6 +51,7 @@ def call_mcp(
 
 
 def main() -> int:
+    """Verify Garage context/search/resolve without hooks, session, or daemon."""
     from garage_search_smoke_support import (
         register_fixture_resource,
         run_cli,
@@ -85,9 +88,11 @@ def main() -> int:
         )
 
         context = call_mcp(workplace, "pf.context", {"project_root": str(project)})
+        context_status = context.get("context")
         if (
             context.get("kind") != "pf.context"
-            or context.get("context", {}).get("status") != "fresh"
+            or not isinstance(context_status, dict)
+            or context_status.get("status") != "fresh"
         ):
             raise AssertionError(context)
         database = workplace / "runtime/search/local-resource-search.sqlite"
@@ -110,9 +115,13 @@ def main() -> int:
             "pf.search",
             {"project_root": str(project), "query": "GarageNoHooksNeedle"},
         )
+        entries = search.get("results")
         if (
             search.get("total") != 1
-            or search.get("results", [{}])[0].get("resource_id") != resource_id
+            or not isinstance(entries, list)
+            or len(entries) != 1
+            or not isinstance(entries[0], dict)
+            or entries[0].get("resource_id") != resource_id
         ):
             raise AssertionError(search)
         resolved = call_mcp(
@@ -120,7 +129,8 @@ def main() -> int:
             "pf.resolve",
             {"project_root": str(project), "resource_id": resource_id},
         )
-        if resolved.get("resource", {}).get("status") != "available":
+        resource = resolved.get("resource")
+        if not isinstance(resource, dict) or resource.get("status") != "available":
             raise AssertionError(resolved)
         print(
             "PASS: Garage context/search/resolve work without hooks, session, or daemon"

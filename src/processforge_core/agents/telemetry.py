@@ -17,15 +17,18 @@ class TelemetryEventService:
     """Own the existing telemetry algorithms with concrete project inputs."""
 
     def __init__(self, context_inputs: ContextContractInputs | None = None) -> None:
+        """Bind telemetry to its context input and output readers."""
         self.context_inputs = (
             context_inputs if context_inputs is not None else ContextContractInputs()
         )
 
     def telemetry_session_id(self, prefix: str = "session") -> str:
+        """Generate a timestamped identifier for a telemetry session."""
         stamp = now_utc().replace("-", "").replace(":", "").replace("Z", "z")
         return f"{prefix}-{stamp}"
 
     def redact_telemetry_value(self, value: Any) -> Any:
+        """Remove private values before emitting a telemetry payload."""
         if isinstance(value, dict):
             return {
                 key: self.redact_telemetry_value(item) for key, item in value.items()
@@ -39,6 +42,7 @@ class TelemetryEventService:
     def append_telemetry_event(
         self, telemetry_path: Path, event: str, **payload: Any
     ) -> None:
+        """Append the sanitized event to a session telemetry stream."""
         item = {"ts": now_utc(), "event": event}
         item.update(self.redact_telemetry_value(payload))
         project = telemetry_path.parents[3]
@@ -46,11 +50,13 @@ class TelemetryEventService:
 
     @staticmethod
     def reference(session_id: str) -> str:
+        """Build a portable reference to a project telemetry item."""
         from urllib.parse import quote
 
         return "pf-history:telemetry/" + quote(session_id, safe="")
 
     def flow_label(self, project_root: Path) -> str:
+        """Return the canonical project flow directory label."""
         return PROJECT_FLOW_ROOT
 
     def processforge_event(
@@ -74,6 +80,7 @@ class TelemetryEventService:
         event_id: str | None = None,
         actor: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Build a structured ProcessForge event with stable correlation."""
         correlation = correlation_id or session_id or f"corr-{uuid.uuid4().hex[:12]}"
         event_id = event_id or f"evt_{uuid.uuid4().hex}"
         clean_data = self.redact_telemetry_value(

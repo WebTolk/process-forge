@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def main() -> int:
+    """Check that project discovery excludes the distribution root."""
     with tempfile.TemporaryDirectory(prefix="pf-scan-dist-") as raw:
         root = Path(raw) / "agents"
         project = root

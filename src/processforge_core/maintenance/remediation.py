@@ -60,6 +60,7 @@ class HistoryRecoveryError(MaintenanceError):
     """Report all independent backups needed to verify an interrupted Workplace import."""
 
     def __init__(self, inputs: dict[str, str]) -> None:
+        """Resolve the recorded remediation binding for the selected scope."""
         binding = next(
             name
             for state in ("mismatch", "invalid", "required")
@@ -103,6 +104,7 @@ class StorageTargetError(MaintenanceError):
     """Report a blocker detected while checking one owner-selected target."""
 
     def __init__(self, code: str, target: StoreTarget) -> None:
+        """Record the stable public error code for a remediation refusal."""
         super().__init__(code)
         self.selected_target = {"scope": target.scope, "kind": target.kind}
 

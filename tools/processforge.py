@@ -16,7 +16,7 @@ import shutil
 import signal
 import socket
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -811,12 +811,14 @@ AUTHORING_FAILURE_INJECTOR: Any = None
 def authoring_failure_point(
     phase: str, plan: AuthoringPlan, write: AuthoringWrite | None = None
 ) -> None:
+    """Call the registered failure injector at an authoring transaction boundary."""
     callback = AUTHORING_FAILURE_INJECTOR
     if callback is not None:
         callback(phase, plan, write)
 
 
 def preflight_authoring_plan(plan: AuthoringPlan) -> None:
+    """Check transaction state and write destinations before staging changes."""
     incomplete = _authoring_input_service.incomplete_journals(plan.runtime_root)
     if incomplete:
         raise SystemExit(
@@ -848,6 +850,7 @@ def preflight_authoring_plan(plan: AuthoringPlan) -> None:
 
 
 def render_authoring_dry_run(plan: AuthoringPlan, root: Path) -> None:
+    """Validate the plan and display its proposed writes."""
     preflight_authoring_plan(plan)
     _authoring_plan_renderer.render(plan, root)
 
@@ -855,6 +858,7 @@ def render_authoring_dry_run(plan: AuthoringPlan, root: Path) -> None:
 def stage_authoring_plan(
     plan: AuthoringPlan,
 ) -> tuple[dict[str, Any], dict[Path, Path]]:
+    """Stage authoring writes and record the original state for recovery."""
     transaction_root = _authoring_input_service.transaction_root(plan)
     staged_root = transaction_root / "staged"
     backup_root = transaction_root / "backups"
@@ -928,6 +932,7 @@ def validate_staged_authoring_plan(
     journal: dict[str, Any],
     staged: dict[Path, Path],
 ) -> None:
+    """Check staged file digests against the transaction journal."""
     for write in [*plan.authoritative_writes, *plan.registry_writes]:
         if write.operation == "delete":
             continue
@@ -949,6 +954,7 @@ def publish_authoring_write(
     staged: dict[Path, Path],
     journal: dict[str, Any],
 ) -> None:
+    """Back up the destination and publish one recorded authoring write."""
     backup = Path(str(record["backup_path"]))
     if write.destination.is_file():
         backup.parent.mkdir(parents=True, exist_ok=True)
@@ -971,6 +977,7 @@ def publish_authoring_write(
 
 
 def authoring_restore_record(record: dict[str, Any], transaction_id: str) -> list[str]:
+    """Restore a published destination from its journal entry."""
     errors: list[str] = []
     destination = Path(str(record.get("destination") or ""))
     backup = Path(str(record.get("backup_path") or ""))
@@ -998,6 +1005,7 @@ def authoring_restore_record(record: dict[str, Any], transaction_id: str) -> lis
 
 
 def verify_authoring_rollback(journal: dict[str, Any]) -> list[str]:
+    """Check that published destinations match their pre-transaction state."""
     errors: list[str] = []
     for record in (
         journal.get("writes", []) if isinstance(journal.get("writes"), list) else []
@@ -1033,6 +1041,7 @@ def verify_authoring_rollback(journal: dict[str, Any]) -> list[str]:
 
 
 def remove_authoring_created_directories(journal: dict[str, Any]) -> list[str]:
+    """Remove empty directories created by the authoring transaction."""
     errors: list[str] = []
     for raw in reversed(
         journal.get("created_directories", [])
@@ -1049,6 +1058,7 @@ def remove_authoring_created_directories(journal: dict[str, Any]) -> list[str]:
 
 
 def rollback_authoring_plan(plan: AuthoringPlan, journal: dict[str, Any]) -> None:
+    """Revert published writes in reverse order and record the result."""
     journal["state"] = "rolling_back"
     _authoring_journal_store.write(plan, journal)
     errors: list[str] = []
@@ -1074,6 +1084,7 @@ def commit_authoring_plan(
     journal: dict[str, Any],
     staged: dict[Path, Path],
 ) -> None:
+    """Publish the staged entity and registry writes as one transaction."""
     entity_writes = plan.authoritative_writes
     registry_writes = plan.registry_writes
     records = journal["writes"]
@@ -1225,6 +1236,7 @@ def run_post_commit_effect_records(
     journal_path: Path,
     plan: AuthoringPlan | None = None,
 ) -> None:
+    """Apply recorded post-commit effects and persist their outcomes."""
     for record in (
         journal.get("post_commit_effects", [])
         if isinstance(journal.get("post_commit_effects"), list)
@@ -1261,6 +1273,7 @@ def run_post_commit_effect_records(
 
 
 def run_post_commit_effects(plan: AuthoringPlan, journal: dict[str, Any]) -> None:
+    """Run a committed plan's recorded effects using its journal."""
     authoring_failure_point("after_commit_before_audit", plan)
     run_post_commit_effect_records(
         journal, _authoring_input_service.journal_path(plan), plan
@@ -1268,6 +1281,7 @@ def run_post_commit_effects(plan: AuthoringPlan, journal: dict[str, Any]) -> Non
 
 
 def execute_authoring_plan(plan: AuthoringPlan) -> dict[str, Any]:
+    """Preflight, stage, validate, and commit an authoring plan."""
     preflight_authoring_plan(plan)
     journal, staged = stage_authoring_plan(plan)
     try:
@@ -1284,6 +1298,7 @@ def execute_authoring_plan(plan: AuthoringPlan) -> dict[str, Any]:
 def validate_authoring_recovery_journal(
     journal_path: Path, data: dict[str, Any]
 ) -> list[str]:
+    """Check journal fields and paths before recovering a transaction."""
     errors: list[str] = []
     transaction_root = journal_path.parent.resolve()
     if not isinstance(data.get("transaction_id"), str) or not data.get(
@@ -1309,6 +1324,7 @@ def validate_authoring_recovery_journal(
 
 
 def recover_authoring_transaction(journal_path: Path, *, apply: bool = True) -> str:
+    """Recover a transaction according to the state in its journal."""
     data = _authoring_journal_store.read(journal_path)
     if not data:
         raise SystemExit(f"FAIL: authoring journal is invalid: {journal_path}")
@@ -1346,6 +1362,7 @@ def recover_authoring_transaction(journal_path: Path, *, apply: bool = True) -> 
 
 
 def command_authoring_transaction_recover(args: argparse.Namespace) -> int:
+    """Recover the selected authoring transaction and report its outcome."""
     runtime_root = Path(args.runtime_root).expanduser().resolve()
     transaction_id = _resource_identity_policy.validate_resource_id(
         str(args.transaction), "authoring transaction"
@@ -1370,6 +1387,7 @@ def planned_registry_upsert(
     entry: dict[str, Any],
     schema_name: str,
 ) -> tuple[bytes, str, dict[str, Any]]:
+    """Render the registry document with the planned entry upsert."""
     if path.exists() and not path.is_file():
         raise SystemExit(f"FAIL: registry path is not a file: {path}")
     if path.is_file():
@@ -1400,6 +1418,7 @@ def planned_registry_upsert(
 
 
 def rel(path: Path, root: Path) -> str:
+    """Render a project-relative path when it lies under the given root."""
     try:
         return path.relative_to(root).as_posix()
     except ValueError:
@@ -1407,16 +1426,19 @@ def rel(path: Path, root: Path) -> str:
 
 
 def path_string_is_absolute(value: str) -> bool:
+    """Recognize absolute paths in configuration strings."""
     return _context_contract_inputs.path_string_is_absolute(value)
 
 
 def normalize_path_string(value: str) -> str:
+    """Normalize a path string to forward slash separators."""
     return value.replace("\\", "/")
 
 
 def resolve_path_with_constants(
     raw_path: str | None, base_dir: Path, constants: dict[str, str] | None = None
 ) -> dict[str, Any]:
+    """Resolve a configured path using the supplied path constants."""
     original = "" if raw_path is None else str(raw_path)
     constants = constants or _workplace_registry_reader.load_workplace_path_constants(
         None, base_dir
@@ -1455,6 +1477,7 @@ def resolve_path_with_constants(
 def workplace_path_resolution(
     workplace_root: Path, raw_path: str | None
 ) -> dict[str, Any]:
+    """Resolve a configured path relative to the workplace manifest."""
     manifest = workplace_root / "workplace.yaml"
     return resolve_path_with_constants(
         raw_path,
@@ -1466,6 +1489,7 @@ def workplace_path_resolution(
 
 
 def path_resolution_to_path(resolution: dict[str, Any]) -> Path:
+    """Convert the best available path value from a resolution record."""
     return Path(
         str(
             resolution.get("resolved")
@@ -1477,24 +1501,29 @@ def path_resolution_to_path(resolution: dict[str, Any]) -> Path:
 
 
 def locate_flow_root(project_root: Path, *, prefer_pf: bool = True) -> Path:
+    """Locate the ProcessForge state directory for a project."""
     return _context_contract_inputs.locate_flow_root(project_root, prefer_pf=prefer_pf)
 
 
 def flow_layout(project_root: Path) -> str:
+    """Report whether the project has a ProcessForge manifest."""
     flow_root = locate_flow_root(project_root)
     return "pf" if (flow_root / "process-forge.yaml").is_file() else "missing"
 
 
 def flow_path(project_root: Path, *parts: str) -> Path:
+    """Join project state paths beneath the selected flow root."""
     return locate_flow_root(project_root) / Path(*parts)
 
 
 def iter_flow_roots(project_root: Path) -> list[Path]:
+    """Return the project state root if the directory exists."""
     pf_root = project_root / PROJECT_FLOW_ROOT
     return [pf_root] if pf_root.is_dir() else []
 
 
 def parse_scalar(value: str) -> Any:
+    """Decode a scalar value in the lightweight configuration parser."""
     value = value.strip()
     if not value:
         return ""
@@ -1545,6 +1574,7 @@ def parse_simple_yaml(text: str) -> dict[str, Any]:
 
 
 def write_file(path: Path, content: str, *, force: bool = False) -> WriteResult:
+    """Write normalized text when the destination needs updating."""
     content = ensure_trailing_newline(content)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -1562,6 +1592,7 @@ def write_file(path: Path, content: str, *, force: bool = False) -> WriteResult:
 def append_gitignore_entries(
     path: Path, entries: list[str], *, force: bool = False
 ) -> WriteResult:
+    """Append only the requested ignore entries absent from the file."""
     existing = (
         path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
     )
@@ -1629,6 +1660,7 @@ def _codex_registered_events(
 
 
 def project_codex_integration_status(project_root: Path) -> dict[str, Any]:
+    """Report the state of the project's managed Codex hooks."""
     project_root = Path(project_root).expanduser().resolve()
     target = project_root / ".codex" / "hooks.json"
     adapter = _codex_hook_adapter_path().resolve()
@@ -1680,6 +1712,7 @@ def project_codex_integration_status(project_root: Path) -> dict[str, Any]:
 
 
 def project_codex_integration_install(project_root: Path) -> dict[str, Any]:
+    """Install the managed Codex hooks in the project configuration."""
     project_root = Path(project_root).expanduser().resolve()
     target = project_root / ".codex" / "hooks.json"
     adapter = _codex_hook_adapter_path().resolve()
@@ -1703,6 +1736,7 @@ def project_codex_integration_install(project_root: Path) -> dict[str, Any]:
 
 
 def execute_project_codex_integration_repair(project_root: Path) -> dict[str, Any]:
+    """Repair the project hook configuration and record the event."""
     result = project_codex_integration_install(project_root)
     _process_event_recorder.emit_process_event(
         project_root,
@@ -1726,6 +1760,7 @@ def execute_project_codex_integration_repair(project_root: Path) -> dict[str, An
 
 
 def upsert_bounded_section(existing: str, section: str) -> str:
+    """Replace or append the delimited global agent instruction section."""
     section = ensure_trailing_newline(section).rstrip()
     pattern = re.compile(
         re.escape(GLOBAL_AGENT_SECTION_START)
@@ -1743,6 +1778,7 @@ def upsert_bounded_section(existing: str, section: str) -> str:
 def write_global_agent_section(
     path: Path, *, dry_run: bool = False, force: bool = False
 ) -> WriteResult:
+    """Plan or write the managed section of the global agent instructions."""
     existing = (
         path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     )
@@ -1760,12 +1796,14 @@ def write_global_agent_section(
 
 
 def print_plan(title: str, planned: list[Path], root: Path) -> None:
+    """Display the planned paths relative to their working root."""
     print(f"PLAN: {title}")
     for path in planned:
         print(f"  - {rel(path, root)}")
 
 
 def finalize_workplace_doctor_artifacts(root: Path, status: int, output: str) -> None:
+    """Write the workplace bootstrap report and its machine-readable result."""
     result = "pass" if status == 0 else "fail"
     report = f"""# Workplace Bootstrap Report
 
@@ -1835,6 +1873,7 @@ Run `project-onboard` for a concrete project.
 
 
 def command_init_workplace(args: argparse.Namespace) -> int:
+    """Initialize a workplace from the selected root and bootstrap answers."""
     root = Path(args.root).expanduser().resolve()
     answers = _AnswersDocumentReader().read(
         Path(args.answers).expanduser().resolve() if args.answers else None
@@ -1922,6 +1961,7 @@ def command_init_workplace(args: argparse.Namespace) -> int:
 
 
 def command_global_agents_section(args: argparse.Namespace) -> int:
+    """Report the outcome of planning or writing the global agent section."""
     path = Path(args.path).expanduser().resolve()
     result = write_global_agent_section(path, dry_run=args.dry_run, force=args.force)
     print(f"{result.status.upper()}: {result.target}")
@@ -1929,10 +1969,12 @@ def command_global_agents_section(args: argparse.Namespace) -> int:
 
 
 def workplace_setup_session_dir(workplace: Path, session_id: str) -> Path:
+    """Locate the session directory for a validated setup identifier."""
     return workplace / "setup-sessions" / safe_id(session_id, "setup-session")
 
 
 def workplace_setup_agent_snippet(processforge_root: str, workplace_path: str) -> str:
+    """Render agent instructions for a workplace setup session."""
     return f"""# ProcessForge Agent Instructions
 
 ProcessForge is installed at {processforge_root}.
@@ -1950,6 +1992,7 @@ use python {processforge_root}/bin/pf.py.
 
 
 def command_workplace_setup_start(args: argparse.Namespace) -> int:
+    """Prepare a workplace setup session and its agent inputs."""
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
@@ -1988,6 +2031,7 @@ def command_workplace_setup_start(args: argparse.Namespace) -> int:
 
 
 def command_workplace_setup_review(args: argparse.Namespace) -> int:
+    """Review the setup session configuration before applying it."""
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
@@ -2041,6 +2085,7 @@ pass_with_conditions
 
 
 def command_workplace_setup_apply(args: argparse.Namespace) -> int:
+    """Apply the selected workplace setup session and record the result."""
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
@@ -2138,6 +2183,7 @@ Inside an onboarded project, read root `AGENTS.md` (explicit `.pf/AGENTS.md` fal
 
 
 def command_workplace_setup_status(args: argparse.Namespace) -> int:
+    """Report the artifacts and state of a workplace setup session."""
     workplace = Path(args.workplace).expanduser().resolve()
     session_id = safe_id(args.session_id or "default", "setup-session")
     session_dir = workplace_setup_session_dir(workplace, session_id)
@@ -2159,6 +2205,7 @@ def command_workplace_setup_status(args: argparse.Namespace) -> int:
 
 
 def print_checks(checks: list[Check]) -> int:
+    """Print diagnostic checks and report whether any failed."""
     failed = False
     for item in checks:
         print(f"{item.level}: {item.message}")
@@ -2167,6 +2214,7 @@ def print_checks(checks: list[Check]) -> int:
 
 
 def run_command_capture(func: Any, args: argparse.Namespace) -> tuple[int, str]:
+    """Capture a CLI handler's standard output and exit status."""
     buffer = io.StringIO()
     status = 0
     with contextlib.redirect_stdout(buffer):
@@ -2197,6 +2245,7 @@ def run_command_with_output(
 
 
 def path_constant_checks(workplace_root: Path, workplace_manifest: Path) -> list[Check]:
+    """Check the workplace manifest's path constants."""
     checks: list[Check] = []
     data = load_yaml_document(workplace_manifest)
     constants_data = data.get("path_constants") if isinstance(data, dict) else None
@@ -2236,6 +2285,7 @@ def path_constant_checks(workplace_root: Path, workplace_manifest: Path) -> list
 
 
 def command_doctor_workplace(args: argparse.Namespace) -> int:
+    """Run the workplace readiness checks and report their results."""
     from processforge_core.configuration import ConfigService, ConfigurationError
     from processforge_core.configuration.yaml_store import YamlConfigStore
 
@@ -2489,6 +2539,7 @@ def command_doctor_workplace(args: argparse.Namespace) -> int:
 
 
 def command_workplace_mode_status(args: argparse.Namespace) -> int:
+    """Report the configured workplace coordination mode."""
     workplace_root = _project_coordination_state.normalize_workplace_path(
         Path(args.workplace)
     )
@@ -2521,6 +2572,7 @@ def command_workplace_mode_status(args: argparse.Namespace) -> int:
 
 
 def command_workplace_mode_set(args: argparse.Namespace) -> int:
+    """Update the workplace coordination mode using the requested options."""
     workplace_root = _project_coordination_state.normalize_workplace_path(
         Path(args.workplace)
     )
@@ -2563,6 +2615,7 @@ def command_workplace_mode_set(args: argparse.Namespace) -> int:
 
 
 def command_workplace_mode_set_default_project_mode(args: argparse.Namespace) -> int:
+    """Update the workplace default coordination mode for projects."""
     workplace_root = _project_coordination_state.normalize_workplace_path(
         Path(args.workplace)
     )
@@ -2579,6 +2632,7 @@ def command_workplace_mode_set_default_project_mode(args: argparse.Namespace) ->
 
 
 def command_workplace_mode_doctor(args: argparse.Namespace) -> int:
+    """Check the workplace coordination mode and its prerequisites."""
     workplace_root = _project_coordination_state.normalize_workplace_path(
         Path(args.workplace)
     )
@@ -2613,6 +2667,7 @@ def command_workplace_mode_doctor(args: argparse.Namespace) -> int:
 
 
 def command_project_mode_status(args: argparse.Namespace) -> int:
+    """Report the project's effective coordination mode."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     payload = _project_coordination_state.effective_project_coordination(
@@ -2633,6 +2688,7 @@ def command_project_mode_status(args: argparse.Namespace) -> int:
 
 
 def command_project_mode_set(args: argparse.Namespace) -> int:
+    """Change the project coordination mode under its writer guard."""
     from processforge_core.maintenance.project_event_owner import (
         project_event_binding_writer_guard,
     )
@@ -2692,6 +2748,7 @@ def command_project_mode_set(args: argparse.Namespace) -> int:
 
 
 def command_project_mode_doctor(args: argparse.Namespace) -> int:
+    """Check project coordination against the workplace configuration."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     checks = coordination_doctor_checks(project_root, getattr(args, "workplace", None))
@@ -2699,6 +2756,7 @@ def command_project_mode_doctor(args: argparse.Namespace) -> int:
 
 
 def command_director_inbox_submit(args: argparse.Namespace) -> int:
+    """Submit a case to the selected workplace director inbox."""
     project_root = (
         Path(args.project_root).expanduser().resolve() if args.project_root else None
     )
@@ -2793,6 +2851,7 @@ def command_director_inbox_submit(args: argparse.Namespace) -> int:
 
 
 def command_director_case_refresh(args: argparse.Namespace) -> int:
+    """Refresh a director case with the current project evidence."""
     workplace_root = _project_coordination_state.normalize_workplace_path(
         Path(args.workplace)
     )
@@ -2851,6 +2910,7 @@ def command_director_case_refresh(args: argparse.Namespace) -> int:
 
 
 def command_error_route(args: argparse.Namespace) -> int:
+    """Route a project error under the requested coordination mode."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     mode = str(args.mode or "none")
@@ -2930,6 +2990,7 @@ def load_specialization(
     specialization_id: str,
     project_root: Path | None = None,
 ) -> dict[str, Any] | None:
+    """Look up a specialization by its normalized catalog identifier."""
     return _specialization_catalog_reader.manifest_index(
         workplace_manifest, project_root
     ).get(_specialization_catalog_reader.resource_id(specialization_id))
@@ -2944,6 +3005,7 @@ def resolve_specialization_context(
     specialization_ids: list[str] | None = None,
     platform_resolution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Resolve the requested specialization identifiers for the project."""
     selected_ids = [
         _specialization_catalog_reader.resource_id(item)
         for item in (specialization_ids or [])
@@ -3296,6 +3358,7 @@ def resolve_specialization_context(
 def finalize_project_onboarding_doctor_artifacts(
     project_root: Path, status: int, output: str
 ) -> None:
+    """Write the project onboarding report and diagnostic results."""
     flow_root = project_root / PROJECT_FLOW_ROOT
     result = "pass" if status == 0 else "fail"
     report = flow_root / "artifacts" / "project-onboarding-report.md"
@@ -3786,6 +3849,7 @@ def _project_initialization_error(
 
 
 def project_entry_budget_input(args: argparse.Namespace) -> Any:
+    """Read the optional entry budget document for initialization."""
     from processforge_core.agent_entry.contract import EntryError, decode_json
 
     name = getattr(args, "entry_budget_file", None)
@@ -3801,6 +3865,7 @@ def project_entry_budget_input(args: argparse.Namespace) -> Any:
 
 
 def command_init_project(args: argparse.Namespace) -> int:
+    """Build and execute the project initialization request."""
     request = {
         "project_root": args.project_root,
         "workplace": args.workplace,
@@ -3833,6 +3898,7 @@ def command_init_project(args: argparse.Namespace) -> int:
 
 
 def command_project_init_status(args: argparse.Namespace) -> int:
+    """Report the initialization state for the requested project."""
     project_root = Path(args.project_root).expanduser().absolute()
     payload = project_initialization.status(
         project_root, sys.modules[__name__], workplace=getattr(args, "workplace", None)
@@ -3846,6 +3912,7 @@ def command_project_init_status(args: argparse.Namespace) -> int:
 
 
 def command_project_init_repair(args: argparse.Namespace) -> int:
+    """Build and execute the project initialization repair request."""
     request = {
         "project_root": args.project_root,
         "workplace": getattr(args, "workplace", None),
@@ -3880,7 +3947,8 @@ def gitignore_effectively_protects(project_root: Path, entry: str) -> bool | Non
     probe = entry.rstrip("/")
     if not probe:
         return None
-    result = subprocess.run(
+    # Ask the resolved Git executable about one literal path.
+    result = subprocess.run(  # nosec B603
         [git_executable(), "check-ignore", "--quiet", "--", probe],
         cwd=project_root,
         stdout=subprocess.DEVNULL,
@@ -3896,6 +3964,7 @@ def gitignore_effectively_protects(project_root: Path, entry: str) -> bool | Non
 
 
 def default_start_agent_here(project_root: Path) -> str:
+    """Render the default agent startup prompt."""
     from processforge_core.agent_entry.start_prompt import render_start_prompt
 
     return render_start_prompt()
@@ -3921,6 +3990,7 @@ def refresh_start_agent_run_block(project_root: Path, text: str) -> str:
 
 
 def command_first_run(args: argparse.Namespace) -> int:
+    """Coordinate initial workplace setup and project onboarding."""
     workplace_args = argparse.Namespace(
         command="workplace-init",
         root=args.workplace,
@@ -5028,7 +5098,8 @@ def command_release_pack(args: argparse.Namespace) -> int:
         command = [sys.executable, str(script), "--root", str(root)]
         if label == "checksum inventory":
             command.append("--check")
-        result = subprocess.run(
+        # Run the checked release validator with the current interpreter.
+        result = subprocess.run(  # nosec B603
             command,
             cwd=root,
             text=True,
@@ -5117,12 +5188,14 @@ def command_release_pack(args: argparse.Namespace) -> int:
 
 
 def archive_manifest_path(archive_path: Path) -> Path:
+    """Locate the manifest that accompanies a release archive."""
     return archive_path.with_suffix(".manifest.json")
 
 
 def inspect_release_archive(
     archive_path: Path, manifest_path: Path | None = None
 ) -> list[Check]:
+    """Check archive entries, metadata, and the required release files."""
     checks: list[Check] = []
     checks.append(
         check(
@@ -5195,6 +5268,7 @@ def inspect_release_archive(
 
 
 def expected_release_files_from_root(root: Path) -> list[tuple[str, Path]]:
+    """List distributable source files after applying the release ignore rules."""
     patterns = _release_source_policy.release_ignore_patterns(root)
     expected: list[tuple[str, Path]] = []
     for archive_path, source_path in _release_source_policy.release_source_files(root):
@@ -5209,6 +5283,7 @@ def expected_release_files_from_root(root: Path) -> list[tuple[str, Path]]:
 def expected_release_manifest_from_root(
     root: Path, manifest_data: dict[str, Any] | None = None
 ) -> dict[str, str]:
+    """Compute the expected release entries and their content digests."""
     expected_files = expected_release_files_from_root(root)
     if not manifest_data:
         return {
@@ -5241,6 +5316,7 @@ def expected_release_manifest_from_root(
 def archive_manifest_freshness_checks(
     root: Path, archive_path: Path, manifest_path: Path
 ) -> list[Check]:
+    """Check the archive manifest against current release inputs."""
     checks: list[Check] = []
     manifest_data: dict[str, Any] | None = None
     if manifest_path.is_file():
@@ -5311,6 +5387,7 @@ def archive_manifest_freshness_checks(
 
 
 def command_release_archive_test(args: argparse.Namespace) -> int:
+    """Validate a release archive and its manifest for the selected project."""
     archive_path = Path(args.archive).expanduser().resolve()
     manifest_path = (
         Path(args.manifest).expanduser().resolve()
@@ -5490,10 +5567,12 @@ def command_release_archive_test(args: argparse.Namespace) -> int:
 
 
 def find_local_workplace_manifest(local_text: str) -> Path | None:
+    """Read the local workplace manifest reference from project configuration."""
     return _local_workplace_manifest_reference(local_text)
 
 
 def distribution_registry_entries(workplace_manifest: Path) -> list[dict[str, Any]]:
+    """Read distribution records from the workplace registry."""
     registry = _workplace_registry_reader.resolve_registry_path(
         workplace_manifest, "distributions", "distributions.yaml"
     )
@@ -5509,6 +5588,7 @@ def distribution_registry_entries(workplace_manifest: Path) -> list[dict[str, An
 def resolve_distribution_path(
     workplace_manifest: Path, distribution_id: str = "processforge"
 ) -> Path | None:
+    """Resolve the registered path of the requested distribution."""
     for entry in distribution_registry_entries(workplace_manifest):
         if str(entry.get("id")) != distribution_id:
             continue
@@ -5522,6 +5602,7 @@ def resolve_distribution_path(
 
 
 def distribution_checks(distribution_root: Path | None) -> list[Check]:
+    """Check that the configured ProcessForge distribution is usable."""
     checks: list[Check] = []
     if not distribution_root:
         return [check("FAIL", "processforge distribution path is not configured")]
@@ -5543,6 +5624,7 @@ def distribution_checks(distribution_root: Path | None) -> list[Check]:
 
 
 def active_capability_waivers(project_root: Path) -> dict[str, list[dict[str, Any]]]:
+    """Read the active capability waivers recorded for the project."""
     flow_root = locate_flow_root(project_root)
     paths = [
         flow_root / "capability-waivers.yaml",
@@ -5580,6 +5662,7 @@ def active_capability_waivers(project_root: Path) -> dict[str, list[dict[str, An
 
 
 def public_snapshot_path_checks(project_root: Path) -> list[Check]:
+    """Check the projected context files for public path violations."""
     snapshot_yaml, snapshot_md = project_context_snapshot_paths(project_root)
     checks: list[Check] = []
     for path in [snapshot_yaml, snapshot_md]:
@@ -5597,14 +5680,17 @@ def public_snapshot_path_checks(project_root: Path) -> list[Check]:
 
 
 def resolve_flow_reference(project_root: Path, value: str) -> Path:
+    """Resolve a path reference using the project's metadata rules."""
     return _ProjectMetadataReader(project_root).resolve_reference(value)
 
 
 def manifest_path_refs(project_root: Path, key: str) -> list[Path]:
+    """Read the path references for a project manifest field."""
     return _ProjectMetadataReader(project_root).manifest_path_refs(key)
 
 
 def resolve_capabilities(texts: dict[str, str], project_root: Path) -> dict[str, Any]:
+    """Evaluate required and optional capabilities from the project sources."""
     required: list[str] = []
     optional: list[str] = []
     for text in texts.values():
@@ -5633,10 +5719,12 @@ _yaml_documents = YamlDocumentReader(fallback=_core_common_yaml_io._parse_simple
 
 
 def load_yaml_document(path: Path) -> dict[str, Any]:
+    """Load a YAML document using the shared configuration reader."""
     return _yaml_documents.load(path)
 
 
 def yaml_error(data: Any) -> str | None:
+    """Return the diagnostic attached to an invalid YAML document."""
     if isinstance(data, dict) and isinstance(data.get("__yaml_error__"), str):
         return str(data["__yaml_error__"])
     return None
@@ -5651,12 +5739,14 @@ def fingerprint_record(
     private: bool = False,
     display_path: str | None = None,
 ) -> dict[str, Any]:
+    """Fingerprint a source using its project identity and visibility."""
     return _ProjectSnapshotSourcesReader(project_root).fingerprint(
         path, source_id, kind, private=private, display_path=display_path
     )
 
 
 def collect_project_snapshot_sources(project_root: Path) -> list[dict[str, Any]]:
+    """Collect the source records used to build a project context snapshot."""
     return _ProjectSnapshotSourcesReader(project_root, distribution_root=ROOT).read()
 
 
@@ -5666,6 +5756,7 @@ def resource_record_from_package(
     requirement: str,
     package_root_id: str | None = None,
 ) -> dict[str, Any]:
+    """Build a project resource record from a package resource."""
     from processforge_core.resources.catalog_read import (
         resource_record_from_package as project_resource,
     )
@@ -5680,6 +5771,7 @@ def resolve_package_resources(
     package_ids: list[str],
     required_package_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    """Resolve the package resources available to a project."""
     from processforge_core.resources.catalog_read import (
         resource_record_from_package as project_resource,
     )
@@ -5714,10 +5806,12 @@ SNAPSHOT_FRESHNESS_STATUSES = {"fresh", "fresh_with_updates", "stale", "broken"}
 
 
 def resource_management_root(workplace_root: Path) -> Path:
+    """Locate the workplace's resource-management state directory."""
     return workplace_root / "runtime" / "resource-management"
 
 
 def resource_management_slug(command: str, object_id: str) -> str:
+    """Build a timestamped identifier for a resource-management action."""
     stamp = (
         _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
     )
@@ -5727,6 +5821,7 @@ def resource_management_slug(command: str, object_id: str) -> str:
 def write_resource_management_artifact(
     workplace_root: Path, kind: str, slug: str, content: str
 ) -> Path:
+    """Write a YAML artifact for a workplace resource-management action."""
     target = resource_management_root(workplace_root) / kind / f"{slug}.yaml"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(ensure_trailing_newline(content), encoding="utf-8")
@@ -5736,6 +5831,7 @@ def write_resource_management_artifact(
 def write_resource_management_report(
     workplace_root: Path, slug: str, title: str, lines: list[str]
 ) -> Path:
+    """Write a Markdown report for a workplace resource-management action."""
     target = resource_management_root(workplace_root) / "reports" / f"{slug}.md"
     target.parent.mkdir(parents=True, exist_ok=True)
     body = ["# " + title, "", *lines, ""]
@@ -5744,6 +5840,7 @@ def write_resource_management_report(
 
 
 def resource_id_from_url(url: str, fallback: str = "resource") -> str:
+    """Derive a safe resource identifier from the URL host and final segment."""
     parsed = urlparse(url)
     pieces = [parsed.netloc, parsed.path.strip("/").split("/")[-1]]
     return safe_id("-".join(piece for piece in pieces if piece), fallback)
@@ -5755,6 +5852,7 @@ def resolve_workspace_path_ref(
     *,
     workplace_manifest: Path | None = None,
 ) -> dict[str, Any]:
+    """Resolve a workspace path reference using the workplace registry."""
     from processforge_core.resources.snapshot import WorkspacePathReferenceReader
 
     manifest = _workplace_registry_reader.normalize_workplace_manifest(
@@ -5770,6 +5868,7 @@ def resolve_workspace_path_ref(
 def workspace_access_runtime_document(
     project_root: Path, task: dict[str, Any]
 ) -> dict[str, Any]:
+    """Build the authorized workspace access record for the prepared task."""
     from processforge_core.prepared.resources import authorize_resources
     from processforge_core.work.context import validate_execution_contract
 
@@ -5798,6 +5897,7 @@ def workspace_access_runtime_document(
 def write_workspace_access_runtime_file(
     project_root: Path, task: dict[str, Any]
 ) -> Path:
+    """Write the prepared workspace access record to a private runtime file."""
     from processforge_core.prepared.input import private_file
 
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
@@ -5810,18 +5910,22 @@ def write_workspace_access_runtime_file(
 
 
 def project_context_snapshot_paths(project_root: Path) -> tuple[Path, Path]:
+    """Return the YAML and Markdown context snapshot paths for a project."""
     return _context_contract_inputs.project_context_snapshot_paths(project_root)
 
 
 def project_context_snapshot_generations_dir(project_root: Path) -> Path:
+    """Locate the directory containing archived project context generations."""
     return locate_flow_root(project_root) / "contexts" / "project-context.snapshots"
 
 
 def project_context_stale_marker_path(project_root: Path) -> Path:
+    """Locate the project's context staleness marker."""
     return _stale_marker_path(locate_flow_root(project_root))
 
 
 def project_context_report_path(project_root: Path) -> Path:
+    """Locate the project context refresh report."""
     return (
         locate_flow_root(project_root)
         / "artifacts"
@@ -5832,6 +5936,7 @@ def project_context_report_path(project_root: Path) -> Path:
 def project_context_check_result(
     project_root: Path, *, explicit_workplace: str | None = None
 ) -> dict[str, Any]:
+    """Evaluate project context readiness and attach diagnostics."""
     return _diagnose_project_context_check(
         lambda: _project_context_check_result(
             project_root, explicit_workplace=explicit_workplace
@@ -5845,6 +5950,7 @@ def project_context_check_result(
 def project_temporary_files_summary(
     project_root: Path, *, explicit_workplace: str | None = None
 ) -> dict[str, Any]:
+    """Summarize temporary file handling for the project's context."""
     return _project_temporary_files_summary(
         project_root, explicit_workplace=explicit_workplace
     )
@@ -5868,6 +5974,7 @@ def _project_context_check_result(
 def build_project_context_snapshot(
     project_root: Path, *, max_age_days: int = 7, explicit_workplace: str | None = None
 ) -> dict[str, Any]:
+    """Build the resolved context snapshot for the project."""
     from typing import cast
 
     from processforge_core.prepared.registry_resources import tool_snapshot_record
@@ -6525,12 +6632,14 @@ def build_project_context_snapshot(
 
 
 def parse_snapshot_timestamp(value: Any) -> datetime | None:
+    """Parse a context snapshot timestamp with the shared parser."""
     return _parse_snapshot_timestamp(value)
 
 
 def project_context_freshness(
     project_root: Path, *, explicit_workplace: str | None = None
 ) -> tuple[str, list[str], dict[str, Any]]:
+    """Compare the stored snapshot against the current context inputs."""
     snapshot_yaml, _snapshot_md = project_context_snapshot_paths(project_root)
     if not snapshot_yaml.is_file():
         return "missing", [], {}
@@ -6554,6 +6663,7 @@ def project_context_freshness(
 def write_project_context_snapshot_outputs(
     project_root: Path, *, explicit_workplace: str | None = None
 ) -> tuple[str, dict[str, Path], dict[str, Any], list[str]]:
+    """Write the project context snapshot and associated report outputs."""
     snapshot = build_project_context_snapshot(
         project_root, explicit_workplace=explicit_workplace
     )
@@ -6617,18 +6727,22 @@ def write_project_context_snapshot_outputs(
 
 
 def iter_process_events(path: Path):
+    """Read the recorded process events from the selected journal."""
     return _process_event_journal.records(path)
 
 
 def process_event_exists(path: Path, event_id: str) -> bool:
+    """Check whether the journal contains a particular process event."""
     return _process_event_journal.contains(path, event_id)
 
 
 def project_id(project_root: Path) -> str:
+    """Read the project's configured identifier."""
     return _context_contract_inputs.project_id(project_root)
 
 
 def flush_pending_event_dispatches(project_root: Path, *, limit: int = 100) -> None:
+    """Dispatch pending records from the project's event journal."""
     path = _run_task_inputs.event_runtime_paths(project_root)[0]
     _process_event_recorder.flush_pending_dispatches(
         project_root, _process_event_journal, path, limit=limit
@@ -6636,28 +6750,34 @@ def flush_pending_event_dispatches(project_root: Path, *, limit: int = 100) -> N
 
 
 def iter_ndjson(path: Path) -> list[tuple[int, Any, str | None]]:
+    """Read newline-delimited JSON records from the given file."""
     return NdjsonReader().read(path)
 
 
 def chat_transcript_path(project_root: Path, session_id: str) -> Path:
+    """Return the current transcript path for a project chat session."""
     return ChatTranscriptReader(project_root).path(session_id)
 
 
 def legacy_chat_transcript_path(project_root: Path, session_id: str) -> Path:
+    """Return the compatibility transcript path for a project chat session."""
     return ChatTranscriptReader(project_root).legacy_path(session_id)
 
 
 def sha256_text(value: str) -> str:
+    """Hash UTF-8 text and prefix the digest with its algorithm name."""
     return "sha256:" + hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def load_chat_messages(project_root: Path, session_id: str) -> list[dict[str, Any]]:
+    """Read the stored messages for a project chat session."""
     return ChatTranscriptReader(project_root).messages(session_id)
 
 
 def build_context_payload(
     project_root: Path, assignment: Path | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+    """Assemble the assignment context and its source fingerprints."""
     flow_root = locate_flow_root(project_root)
     source_reader = ProjectContextSourcesReader(project_root)
     sources = source_reader.read(assignment)
@@ -6849,6 +6969,7 @@ def build_context_payload(
 def write_context_outputs(
     project_root: Path, assignment: Path | None = None
 ) -> tuple[str, dict[str, Path]]:
+    """Write the resolved assignment context, index, and diagnostic report."""
     index, resolved, report, status = build_context_payload(project_root, assignment)
     flow_root = locate_flow_root(project_root)
     contexts = flow_root / "contexts"
@@ -6886,19 +7007,23 @@ def write_context_outputs(
 
 
 def assignment_id(path: Path) -> str:
+    """Derive a safe assignment identifier from the document filename."""
     return safe_id(path.stem, "assignment")
 
 
 def conflict_metric(report: str, key: str) -> int:
+    """Extract a numeric conflict count from the context report."""
     match = re.search(rf"(?m)^{re.escape(key)}" + COLON_WS + r"(\d+)\s*$", report)
     return int(match.group(1)) if match else 0
 
 
 def normalized_context_status(status: str) -> str:
+    """Map a resolved context result to the corresponding passing status."""
     return "pass" if status == "resolved" else status
 
 
 def unique_context_path(contexts: Path, assn_id: str, suffix: str) -> Path:
+    """Build a timestamped path for a context compilation artifact."""
     stamp = (
         _core_common_clock.now_utc().replace(":", "").replace("-", "").replace("Z", "z")
     )
@@ -6906,6 +7031,7 @@ def unique_context_path(contexts: Path, assn_id: str, suffix: str) -> Path:
 
 
 def ecp_checksum(payload: dict[str, Any]) -> str:
+    """Compute the execution context package digest with a stable checksum field."""
     stable = dict(payload)
     stable["checksum"] = "pending"
     return hashlib.sha256(
@@ -6921,6 +7047,7 @@ def compile_execution_context(
     supersede: bool = False,
     allow_requires_approval: bool = False,
 ) -> tuple[Path, Path | None, Path]:
+    """Compile the selected assignment into a checked execution context package."""
     if not assignment.is_file():
         raise SystemExit(f"FAIL: assignment not found: {assignment}")
 
@@ -7063,6 +7190,7 @@ def compile_execution_context(
 
 
 def render_session_status(project_root: Path, mode: str) -> str:
+    """Render the session startup status for the current project."""
     flow_root = locate_flow_root(project_root)
     manifest = flow_root / "process-forge.yaml"
     manifest_text = (
@@ -7173,6 +7301,7 @@ def render_session_status(project_root: Path, mode: str) -> str:
 
 
 def command_session_start(args: argparse.Namespace) -> int:
+    """Start the requested project session or check in the selected agent."""
     if getattr(args, "agent", None):
         return command_agent_checkin(args)
     if not getattr(args, "mode", None):
@@ -7443,6 +7572,7 @@ def command_session_start(args: argparse.Namespace) -> int:
 
 
 def command_project_context_refresh(args: argparse.Namespace) -> int:
+    """Plan or apply a project context refresh."""
     project_root = Path(args.project_root).expanduser().resolve()
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
@@ -7629,6 +7759,7 @@ def command_project_context_refresh(args: argparse.Namespace) -> int:
 
 
 def command_project_context_check(args: argparse.Namespace) -> int:
+    """Report the freshness and readiness of the project context."""
     project_root = Path(args.project_root).expanduser().resolve()
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
@@ -7731,6 +7862,7 @@ def command_project_context_check(args: argparse.Namespace) -> int:
 def mark_project_context_stale(
     project_root: Path, *, subject: str, reason: str, source: str = "manual"
 ) -> Path:
+    """Record the reason the project context needs a refresh."""
     marker_path = project_context_stale_marker_path(project_root)
     marker_path.parent.mkdir(parents=True, exist_ok=True)
     marker = {
@@ -7779,6 +7911,7 @@ def mark_project_context_stale(
 
 
 def command_project_context_mark_stale(args: argparse.Namespace) -> int:
+    """Mark the selected project's context stale."""
     project_root = Path(args.project_root).expanduser().resolve()
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
@@ -7826,20 +7959,24 @@ ACTIVE_ASSIGNMENT_STATUSES = {
 
 
 def normalize_context_artifacts(value: Any) -> list[dict[str, Any]]:
+    """Normalize the artifact declarations in an assignment context."""
     return _context_contract_inputs.normalize_context_artifacts(value)
 
 
 def normalize_execution_mode(value: Any) -> dict[str, Any]:
+    """Normalize a requested assignment execution mode."""
     return _context_contract_inputs.normalize_execution_mode(value)
 
 
 def normalize_ownership(
     metadata: dict[str, Any], allowed_files: list[str]
 ) -> dict[str, Any]:
+    """Normalize ownership against the assignment's allowed files."""
     return _context_contract_inputs.normalize_ownership(metadata, allowed_files)
 
 
 def normalize_non_overlap(value: Any, current_write_scope: list[str]) -> dict[str, Any]:
+    """Normalize non-overlap rules for the current write scope."""
     return _context_contract_inputs.normalize_non_overlap(value, current_write_scope)
 
 
@@ -7849,6 +7986,7 @@ def validate_assignment_scope_overlaps(
     *,
     assignment_path: Path | None = None,
 ) -> dict[str, Any]:
+    """Check an assignment's scope against the other registered writers."""
     current_id = safe_id(
         str(
             metadata.get("id")
@@ -7901,6 +8039,7 @@ def validate_assignment_scope_overlaps(
 
 
 def overlap_allowed_check(overlap_check: dict[str, Any], source: str) -> dict[str, Any]:
+    """Record an explicit allowance on an assignment overlap check."""
     resolved = dict(overlap_check)
     resolved["policy"] = "allow"
     resolved["source"] = source
@@ -7913,6 +8052,7 @@ def overlap_allowed_check(overlap_check: dict[str, Any], source: str) -> dict[st
 def normalized_assignment_contract(
     project_root: Path, assignment: Path, metadata: dict[str, Any]
 ) -> dict[str, Any]:
+    """Build the normalized contract for an assignment."""
     from processforge_core.work.context import (
         normalized_assignment_contract as normalize,
     )
@@ -7921,10 +8061,12 @@ def normalized_assignment_contract(
 
 
 def workspace_access_public_path_issues(access: dict[str, list[Any]]) -> list[str]:
+    """Identify private paths in the public workspace access projection."""
     return _context_contract_inputs.workspace_access_public_path_issues(access)
 
 
 def command_assignment_capsule(args: argparse.Namespace) -> int:
+    """Read or produce the selected assignment's context capsule."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     assignment = Path(args.assignment).expanduser().resolve()
@@ -8212,6 +8354,7 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
 
 
 def command_capsule_doctor(args: argparse.Namespace) -> int:
+    """Check the selected context capsule and its pinned inputs."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     capsule_path = Path(args.capsule).expanduser()
@@ -8318,6 +8461,7 @@ def command_capsule_doctor(args: argparse.Namespace) -> int:
 
 
 def read_yaml_file(path: Path) -> dict[str, Any]:
+    """Read YAML and report decoder errors with the document path."""
     data = load_yaml_document(path)
     error = yaml_error(data)
     if error:
@@ -8326,6 +8470,7 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
 
 
 def write_yaml_file_atomic(path: Path, data: dict[str, Any]) -> None:
+    """Replace the destination atomically with a YAML document."""
     path.parent.mkdir(parents=True, exist_ok=True)
     from processforge_core.maintenance.temporary_disposal import atomic_staging
 
@@ -8335,6 +8480,7 @@ def write_yaml_file_atomic(path: Path, data: dict[str, Any]) -> None:
 
 
 def write_text_file_atomic(path: Path, text: str) -> None:
+    """Replace the destination atomically with normalized text."""
     path.parent.mkdir(parents=True, exist_ok=True)
     from processforge_core.maintenance.temporary_disposal import atomic_staging
 
@@ -8479,6 +8625,7 @@ def registry_file_lock(
 
 
 def parse_cli_bool(value: Any, *, name: str = "value") -> bool:
+    """Parse a Boolean value from a supported CLI representation."""
     if isinstance(value, bool):
         return value
     text = str(value).strip().lower()
@@ -8492,6 +8639,7 @@ def parse_cli_bool(value: Any, *, name: str = "value") -> bool:
 def initialize_director_office(
     workplace_root: Path, coordination: dict[str, Any] | None = None
 ) -> dict[str, Path]:
+    """Create the runtime directories required by the director office."""
     paths = _project_coordination_state.director_office_paths(
         workplace_root, coordination
     )
@@ -8546,6 +8694,7 @@ def initialize_director_office(
 def coordination_doctor_checks(
     project_root: Path, explicit_workplace: str | None = None
 ) -> list[Check]:
+    """Check coordination configuration and optional director readiness."""
     status = _project_coordination_state.effective_project_coordination(
         project_root, explicit_workplace
     )
@@ -8574,6 +8723,7 @@ def coordination_doctor_checks(
 def validate_process_against_project_mode(
     process_data: dict[str, Any], project_root: Path, *, force: bool = False
 ) -> list[Check]:
+    """Check whether the process requirements match the project's coordination mode."""
     requirements = process_coordination_requirements(process_data)
     coordination = _project_coordination_state.effective_project_coordination(
         project_root
@@ -8619,6 +8769,7 @@ def process_override_declared(
 def official_pack_manifest_records(
     root: Path | None = None,
 ) -> list[tuple[Path, dict[str, Any]]]:
+    """Read the official process pack manifest records."""
     from processforge_core.process_catalog.service import (
         official_pack_manifest_records as read_official_packs,
     )
@@ -8627,12 +8778,14 @@ def official_pack_manifest_records(
 
 
 def workplace_process_pack_registry(workplace_manifest: Path | None) -> dict[str, Any]:
+    """Read the workplace registry of process packs."""
     return _OfficialProcessPackReader(
         workplace_manifest, distribution_root=ROOT
     ).registry()
 
 
 def active_process_pack_ids(workplace_manifest: Path | None) -> set[str]:
+    """Return the identifiers of the active workplace process packs."""
     return _OfficialProcessPackReader(
         workplace_manifest, distribution_root=ROOT
     ).active_ids()
@@ -8641,6 +8794,7 @@ def active_process_pack_ids(workplace_manifest: Path | None) -> set[str]:
 def active_official_pack_records(
     workplace_manifest: Path | None,
 ) -> list[tuple[Path, dict[str, Any]]]:
+    """Return the active official packs from the workplace registry."""
     return _OfficialProcessPackReader(
         workplace_manifest, distribution_root=ROOT
     ).active_records()
@@ -8652,6 +8806,7 @@ def official_process_definition_refs(
     include_available: bool = False,
     workplace_manifest: Path | None = None,
 ) -> list[ProcessDefinitionRef]:
+    """Collect the process definitions exposed by the active official packs."""
     context = _run_task_consistency_service._process_catalog_context(
         project_root, workplace_manifest=workplace_manifest
     )
@@ -8662,12 +8817,14 @@ def official_process_definition_refs(
 
 
 def process_root_candidates(project_root: Path) -> list[tuple[Path, str, bool]]:
+    """Enumerate directories eligible for project process discovery."""
     return catalog_process_root_candidates(
         _run_task_consistency_service._process_catalog_context(project_root)
     )
 
 
 def process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
+    """Enumerate process definition files under one process root."""
     return catalog_process_root_yaml_files(root, legacy_flat=legacy_flat)
 
 
@@ -8678,6 +8835,7 @@ def process_catalog_entries(
     include_available_official: bool = False,
     workplace_manifest: Path | None = None,
 ) -> list[ProcessDefinitionRef]:
+    """Read the available process definitions and their origins."""
     context = _run_task_consistency_service._process_catalog_context(
         project_root, workplace_manifest=workplace_manifest
     )
@@ -8695,6 +8853,7 @@ def resolve_process_definition(
     include_available_official: bool = False,
     workplace_manifest: Path | None = None,
 ) -> ProcessDefinitionRef:
+    """Resolve a process source from its identifier or path."""
     context = _run_task_consistency_service._process_catalog_context(
         project_root, workplace_manifest=workplace_manifest
     )
@@ -8706,12 +8865,14 @@ def resolve_process_definition(
 
 
 def require_official_process_active(project_root: Path, process_id: str) -> None:
+    """Require that an official process belongs to an active pack."""
     catalog_require_official_process_active(
         _run_task_consistency_service._process_catalog_context(project_root), process_id
     )
 
 
 def render_run_handoff(project_root: Path, run: dict[str, Any]) -> str:
+    """Render the selected run's handoff with its task and summary references."""
     run_id = str(run.get("id", "run"))
     summary = _work_paths.summary(project_root, run_id)
     return f"# Run Handoff: {run_id}\n\nStatus: `{run.get('status')}`\n\nSummary: `{rel(summary, project_root)}`\n"
@@ -8740,6 +8901,7 @@ def write_run_artifact_bundle(
 
 
 def write_task_index(project_root: Path, run: dict[str, Any]) -> None:
+    """Write the task index for the selected run."""
     run_id = str(run.get("id", "run"))
     write_text_file_atomic(
         _work_paths.run_root(project_root, run_id) / "task-index.md",
@@ -8748,6 +8910,7 @@ def write_task_index(project_root: Path, run: dict[str, Any]) -> None:
 
 
 def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
+    """Load the selected run document from project state."""
     path = _work_paths.run_document(project_root, run_id)
     if not path.is_file():
         raise SystemExit(f"FAIL: run not found: {safe_id(run_id, 'run')}")
@@ -8755,6 +8918,7 @@ def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
 
 
 def save_run(project_root: Path, run: dict[str, Any]) -> None:
+    """Save the run and its derived artifacts under the run lock."""
     run_id = str(run.get("id", "run"))
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
         save_run_locked(project_root, run)
@@ -8763,6 +8927,7 @@ def save_run(project_root: Path, run: dict[str, Any]) -> None:
 def save_run_locked(
     project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False
 ) -> None:
+    """Save the run state and artifacts while the caller owns the lock."""
     run["updated_at"] = _core_common_clock.now_utc()
     write_run_artifact_bundle(
         project_root, run, include_summary_handoff=include_summary_handoff
@@ -8770,6 +8935,7 @@ def save_run_locked(
 
 
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
+    """Persist the task document with an updated timestamp."""
     task["updated_at"] = _core_common_clock.now_utc()
     _core_common_yaml_io.write_yaml_file(
         _work_paths.assignment_document(project_root, str(task.get("id", "task"))), task
@@ -8779,6 +8945,7 @@ def save_task(project_root: Path, task: dict[str, Any]) -> None:
 def update_run_task_status(
     project_root: Path, run_id: str, task_id: str, status: str
 ) -> None:
+    """Update one task's status while holding its run lock."""
     safe_run_id = safe_id(run_id, "run")
     with registry_file_lock(_work_paths.run_document(project_root, safe_run_id)):
         update_run_task_status_locked(project_root, safe_run_id, task_id, status)
@@ -8787,6 +8954,7 @@ def update_run_task_status(
 def update_run_task_status_locked(
     project_root: Path, run_id: str, task_id: str, status: str
 ) -> None:
+    """Update the task status and persist the run under the caller's lock."""
     run = load_run(project_root, run_id)
     changed = False
     for item in run.get("tasks", []) if isinstance(run.get("tasks"), list) else []:
@@ -8798,6 +8966,7 @@ def update_run_task_status_locked(
 
 
 def process_authoring_root(project_root: Path, process_id: str) -> Path:
+    """Locate the authoring workspace for the selected process."""
     return (
         locate_flow_root(project_root)
         / "authoring"
@@ -8807,6 +8976,7 @@ def process_authoring_root(project_root: Path, process_id: str) -> Path:
 
 
 def process_authoring_paths(project_root: Path, process_id: str) -> dict[str, Path]:
+    """Return the draft, review, and log paths for a process authoring session."""
     root = process_authoring_root(project_root, process_id)
     return {
         "root": root,
@@ -8820,16 +8990,19 @@ def process_authoring_paths(project_root: Path, process_id: str) -> dict[str, Pa
 
 
 def split_csv(value: str | None) -> list[str]:
+    """Split a comma-separated CLI value into nonempty entries."""
     if not value:
         return []
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def as_list(value: Any) -> list[Any]:
+    """Return the supplied list or an empty list."""
     return value if isinstance(value, list) else []
 
 
 def append_authoring_log(paths: dict[str, Path], message: str) -> None:
+    """Append an entry to the process authoring history."""
     from processforge_core.history.store import History
 
     root = paths["root"]
@@ -8841,6 +9014,7 @@ def append_authoring_log(paths: dict[str, Path], message: str) -> None:
 
 
 def command_process_authoring_start(args: argparse.Namespace) -> int:
+    """Prepare a project process authoring session."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     raw_answers = (
@@ -8909,6 +9083,7 @@ def command_process_authoring_start(args: argparse.Namespace) -> int:
 
 
 def command_process_authoring_review(args: argparse.Namespace) -> int:
+    """Review a proposed process definition and its authoring inputs."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     process_id = safe_id(args.process or "", "process")
@@ -8945,6 +9120,7 @@ def write_process_authoring_example(
     answers: dict[str, Any],
     review_text: str,
 ) -> list[Path]:
+    """Write an example showing how to use the authored process."""
     process_id = str(process.get("id", "process"))
     example_root = project_root / "examples" / "process-authoring" / process_id
     files = [
@@ -8992,6 +9168,7 @@ def process_authoring_event_effect(
     event_type: str,
     payload: dict[str, Any],
 ) -> AuthoringEffect:
+    """Build a recorded process event for an authoring transaction."""
     return AuthoringEffect(
         label=f"event:{event_type}",
         destination=rel(
@@ -9019,6 +9196,7 @@ def build_process_create_plan(
     allow_core: bool,
     existing_session: bool,
 ) -> tuple[AuthoringPlan, dict[str, Path]]:
+    """Build the validated transaction plan for creating a process definition."""
     flow_root = _run_task_inputs.require_flow_root(project_root)
     _update_schema_checks.require(
         answers,
@@ -9244,6 +9422,7 @@ def build_process_create_plan(
 
 
 def command_process_authoring_apply(args: argparse.Namespace) -> int:
+    """Apply a reviewed process authoring draft to the project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     mode = _authoring_input_service.mode(args)
@@ -9276,6 +9455,7 @@ def command_process_authoring_apply(args: argparse.Namespace) -> int:
 
 
 def command_process_create(args: argparse.Namespace) -> int:
+    """Create the requested project process through an authoring transaction."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     mode = _authoring_input_service.mode(args)
@@ -9323,10 +9503,12 @@ def command_process_create(args: argparse.Namespace) -> int:
 
 
 def process_definition_path(project_root: Path, process_or_path: str) -> Path:
+    """Locate the file for a resolved process definition."""
     return resolve_process_definition(project_root, process_or_path).path
 
 
 def command_builtin_process_catalog_doctor(args: argparse.Namespace) -> int:
+    """Check the builtin process catalog in the selected distribution."""
     root_arg = getattr(args, "root", None) or getattr(args, "project_root", None) or "."
     root = Path(root_arg).expanduser().resolve()
     if root != _builtin_process_catalog_audit_service.distribution_root:
@@ -9360,6 +9542,7 @@ def command_builtin_process_catalog_doctor(args: argparse.Namespace) -> int:
 
 
 def command_process_doctor(args: argparse.Namespace) -> int:
+    """Check process configuration, catalog, and coordination requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     resolved = resolve_process_definition(project_root, args.process)
@@ -9400,6 +9583,7 @@ def command_process_doctor(args: argparse.Namespace) -> int:
 def iter_process_definitions(
     project_root: Path,
 ) -> list[tuple[str, Path, dict[str, Any]]]:
+    """Return the identifiers, source paths, and data of available processes."""
     return [
         (entry.process_id, entry.path, entry.process)
         for entry in process_catalog_entries(project_root)
@@ -9407,6 +9591,7 @@ def iter_process_definitions(
 
 
 def public_process_origin(origin: str) -> str:
+    """Translate internal process origins to their public names."""
     return {
         "core": "kernel",
         "user": "workspace",
@@ -9416,6 +9601,7 @@ def public_process_origin(origin: str) -> str:
 
 
 def command_process_list(args: argparse.Namespace) -> int:
+    """List process definitions visible to the selected project or distribution."""
     project_root = Path(args.project_root).expanduser().resolve()
     # Catalog inspection also supports a distribution without a consumer .pf.
     workplace_manifest = None
@@ -9485,6 +9671,7 @@ def command_process_list(args: argparse.Namespace) -> int:
 
 
 def command_process_describe(args: argparse.Namespace) -> int:
+    """Describe one process definition and its catalog origin."""
     project_root = Path(args.project_root).expanduser().resolve()
     # Use the same Core catalog resolution as process-list before onboarding.
     workplace_manifest = None
@@ -9534,6 +9721,7 @@ def command_process_describe(args: argparse.Namespace) -> int:
 
 
 def command_pack_list(args: argparse.Namespace) -> int:
+    """List the process packs visible to the selected workplace."""
     workplace_manifest: Path | None = None
     if getattr(args, "workplace", None):
         workplace_manifest = (
@@ -9571,6 +9759,7 @@ def command_pack_list(args: argparse.Namespace) -> int:
 
 
 def command_pack_activate(args: argparse.Namespace) -> int:
+    """Activate a registered process pack in the workplace."""
     workplace = Path(args.workplace).expanduser().resolve()
     workplace_manifest = _project_coordination_state.workplace_manifest_path_from_root(
         workplace
@@ -9626,6 +9815,7 @@ def command_pack_activate(args: argparse.Namespace) -> int:
 
 
 def process_layout_checks(root: Path) -> list[Check]:
+    """Check how the process definitions are laid out in the project."""
     checks: list[Check] = []
     process_root = root / "processes"
     core_root = process_root / "core"
@@ -9689,6 +9879,7 @@ def process_layout_checks(root: Path) -> list[Check]:
 
 
 def command_process_layout_doctor(args: argparse.Namespace) -> int:
+    """Report diagnostics for the current process layout."""
     root = Path(args.root).expanduser().resolve()
     _run_task_inputs.require_flow_root(root)
     result = print_checks(process_layout_checks(root))
@@ -9696,6 +9887,7 @@ def command_process_layout_doctor(args: argparse.Namespace) -> int:
 
 
 def command_process_layout_migrate(args: argparse.Namespace) -> int:
+    """Plan or apply the migration of project process definitions."""
     root = Path(args.root).expanduser().resolve()
     _run_task_inputs.require_flow_root(root)
     process_root = root / "processes"
@@ -9740,14 +9932,17 @@ def command_process_layout_migrate(args: argparse.Namespace) -> int:
 
 
 def evolve_artifact_root(project_root: Path) -> Path:
+    """Locate the project's evolution artifacts directory."""
     return locate_flow_root(project_root) / "artifacts" / "evolve"
 
 
 def learning_root(workplace: Path) -> Path:
+    """Locate the workplace learning state directory."""
     return _project_coordination_state.normalize_workplace_path(workplace) / "learning"
 
 
 def ensure_learning_layout(workplace: Path) -> Path:
+    """Create the inbox and bundle directories for workplace learning."""
     root = learning_root(workplace)
     for subdir in ["inbox", "bundles"]:
         (root / subdir).mkdir(parents=True, exist_ok=True)
@@ -9765,6 +9960,7 @@ def ensure_learning_layout(workplace: Path) -> Path:
 
 
 def queue_candidate(workplace: Path, source: Path, *, status: str = "queued") -> Path:
+    """Queue a candidate in the workplace learning inbox."""
     root = ensure_learning_layout(workplace)
     data = read_yaml_file(source)
     failures = [
@@ -9827,6 +10023,7 @@ def queue_candidate(workplace: Path, source: Path, *, status: str = "queued") ->
 
 
 def command_evolve_candidate_sanitize(args: argparse.Namespace) -> int:
+    """Sanitize a candidate document for controlled reuse."""
     path = Path(args.file).expanduser().resolve()
     if not path.is_file():
         raise SystemExit(f"FAIL: candidate file not found: {path}")
@@ -9859,6 +10056,7 @@ def load_yaml_document_from_text(text: str) -> dict[str, Any]:
 
 
 def command_evolve_candidate_create(args: argparse.Namespace) -> int:
+    """Create a learning candidate from the specified source document."""
     workplace = Path(args.workplace).expanduser().resolve()
     source = Path(args.from_file).expanduser()
     if not source.is_absolute():
@@ -9871,6 +10069,7 @@ def command_evolve_candidate_create(args: argparse.Namespace) -> int:
 
 
 def command_evolve_candidate_list(args: argparse.Namespace) -> int:
+    """List the candidates indexed by the workplace learning inbox."""
     root = ensure_learning_layout(Path(args.workplace).expanduser().resolve())
     index = read_yaml_file(root / "index.yaml")
     for item in as_list(index.get("candidates")):
@@ -9882,6 +10081,7 @@ def command_evolve_candidate_list(args: argparse.Namespace) -> int:
 
 
 def command_evolve_candidate_export(args: argparse.Namespace) -> int:
+    """Export selected workplace candidates as a reuse bundle."""
     workplace = Path(args.workplace).expanduser().resolve()
     root = ensure_learning_layout(workplace)
     target_package = str(args.target)
@@ -10020,6 +10220,7 @@ def command_evolve_run(args: argparse.Namespace) -> int:
 
 
 def ensure_hub_layout(hub: Path) -> Path:
+    """Create the import, candidate, package, and update directories for the hub."""
     for subdir in ["inbox/imports", "candidates", "packages", "updates"]:
         (hub / subdir).mkdir(parents=True, exist_ok=True)
     if not (hub / "hub.yaml").is_file():
@@ -10044,6 +10245,7 @@ def ensure_hub_layout(hub: Path) -> Path:
 
 
 def command_knowledge_hub_init(args: argparse.Namespace) -> int:
+    """Plan or apply knowledge hub initialization."""
     hub = Path(args.hub).expanduser().resolve()
     if not getattr(args, "apply", False):
         print_plan(
@@ -10058,6 +10260,7 @@ def command_knowledge_hub_init(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_hub_import(args: argparse.Namespace) -> int:
+    """Import a candidate bundle into the selected knowledge hub."""
     hub = ensure_hub_layout(Path(args.hub).expanduser().resolve())
     bundle = Path(args.bundle).expanduser().resolve()
     if not bundle.is_file():
@@ -10118,6 +10321,7 @@ def command_knowledge_hub_import(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_package_build_from_candidates(args: argparse.Namespace) -> int:
+    """Build a knowledge package from selected hub candidates."""
     package_id = _resource_identity_policy.validate_resource_id(
         str(args.package), "knowledge package"
     )
@@ -10254,6 +10458,7 @@ def command_knowledge_package_build_from_candidates(args: argparse.Namespace) ->
 
 
 def command_knowledge_package_release(args: argparse.Namespace) -> int:
+    """Release the selected knowledge package from the hub."""
     package_id = _resource_identity_policy.validate_resource_id(
         str(args.package), "knowledge package"
     )
@@ -10370,6 +10575,7 @@ def command_knowledge_package_release(args: argparse.Namespace) -> int:
 
 
 def process_backfill_root(project_root: Path, process_id: str) -> Path:
+    """Locate the backfill workspace for a project process."""
     return (
         locate_flow_root(project_root)
         / "authoring"
@@ -10380,6 +10586,7 @@ def process_backfill_root(project_root: Path, process_id: str) -> Path:
 
 
 def process_backfill_paths(project_root: Path, process_id: str) -> dict[str, Path]:
+    """Return the artifact paths for a process backfill session."""
     root = process_backfill_root(project_root, process_id)
     return {
         "root": root,
@@ -10393,6 +10600,7 @@ def process_backfill_paths(project_root: Path, process_id: str) -> dict[str, Pat
 
 
 def command_process_authoring_import(args: argparse.Namespace) -> int:
+    """Import an existing process into the authoring workflow."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if args.process_file:
@@ -10469,6 +10677,7 @@ def command_process_authoring_import(args: argparse.Namespace) -> int:
 def run_process_parity_check(
     project_root: Path, process_path: Path, candidate_path: Path | None = None
 ) -> tuple[str, Path, Path, list[dict[str, str]]]:
+    """Compare a process definition against its authoring projection."""
     source = read_yaml_file(process_path)
     process_id = safe_id(str(source.get("id") or process_path.stem), "process")
     paths = process_backfill_paths(project_root, process_id)
@@ -10590,6 +10799,7 @@ def run_process_parity_check(
 
 
 def command_process_parity_check(args: argparse.Namespace) -> int:
+    """Check authoring parity for the selected process."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     process_path = (
@@ -10626,6 +10836,7 @@ CRITICAL_PARITY_PROCESSES = {
 
 
 def command_process_parity_check_all(args: argparse.Namespace) -> int:
+    """Check authoring parity for all eligible project processes."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     rows: list[dict[str, Any]] = []
@@ -10705,6 +10916,7 @@ def resource_parity_report(
     notes: list[str],
     source: str = "",
 ) -> Path:
+    """Write a parity report for the selected resource kind."""
     report = (
         locate_flow_root(project_root)
         / "reviews"
@@ -10760,6 +10972,7 @@ def resource_parity_report(
 
 
 def command_template_parity_check(args: argparse.Namespace) -> int:
+    """Check parity for the selected template and its authoring sources."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -10804,6 +11017,7 @@ def command_template_parity_check(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_package_parity_check(args: argparse.Namespace) -> int:
+    """Check parity for the selected knowledge package."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -10846,6 +11060,7 @@ def command_knowledge_package_parity_check(args: argparse.Namespace) -> int:
 
 
 def command_platform_parity_check(args: argparse.Namespace) -> int:
+    """Check parity for the selected platform."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -10891,6 +11106,7 @@ def command_platform_parity_check(args: argparse.Namespace) -> int:
 
 
 def command_authoring_parity_check_all(args: argparse.Namespace) -> int:
+    """Report authoring parity across the supported resource kinds."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     process_result = command_process_parity_check_all(
@@ -10982,6 +11198,7 @@ LEASE_STATUSES = {"active", "released", "revoked", "expired", "stale"}
 def resolve_workplace_root(
     value: str | None, *, project_root: Path | None = None
 ) -> Path:
+    """Resolve the configured workplace root from the CLI input."""
     if value:
         path = Path(value).expanduser()
         if not path.is_absolute() and project_root is not None:
@@ -10995,18 +11212,22 @@ def resolve_workplace_root(
 
 
 def legacy_agent_presence_path(workplace_root: Path, agent_id: str) -> Path:
+    """Locate the compatibility presence file for an agent."""
     return AgentPresenceReader(workplace_root).legacy_path(agent_id)
 
 
 def agent_presence_path(workplace_root: Path, agent_id: str, session_id: str) -> Path:
+    """Locate a registered agent's presence file for a session."""
     return AgentPresenceReader(workplace_root).path(agent_id, session_id)
 
 
 def project_current_session_path(project_root: Path) -> Path:
+    """Locate the project's current-session reference."""
     return locate_flow_root(project_root) / "runtime" / "current-session.json"
 
 
 def workplace_current_session_path(workplace_root: Path, project_id: str) -> Path:
+    """Locate the workplace's current-session reference for the project."""
     return (
         workplace_root
         / "runtime"
@@ -11016,20 +11237,24 @@ def workplace_current_session_path(workplace_root: Path, project_id: str) -> Pat
 
 
 def iter_agent_presence_paths(workplace_root: Path) -> list[Path]:
+    """List presence record paths for the workplace."""
     return AgentPresenceReader(workplace_root).paths()
 
 
 def iter_agent_presence(workplace_root: Path) -> list[dict[str, Any]]:
+    """Load the recorded agent presence entries for the workplace."""
     return AgentPresenceReader(workplace_root).records()
 
 
 def read_current_project_session(project_root: Path) -> dict[str, Any]:
+    """Read the project's current agent session reference."""
     return json_read(project_current_session_path(project_root))
 
 
 def write_current_session_refs(
     workplace_root: Path, project_root: Path | None, presence: dict[str, Any]
 ) -> None:
+    """Write current-session references for the workplace and project."""
     if project_root is None:
         return
     current = {
@@ -11059,16 +11284,19 @@ def find_agent_presence(
     session_id: str | None = None,
     project_id: str | None = None,
 ) -> dict[str, Any]:
+    """Find agent presence by agent, session, and project identifiers."""
     return AgentPresenceReader(workplace_root).find(
         agent_id=agent_id, session_id=session_id, project_id=project_id
     )
 
 
 def read_agent_presence(workplace_root: Path, agent_id: str) -> dict[str, Any]:
+    """Read the relevant presence record for the selected agent."""
     return AgentPresenceReader(workplace_root).find(agent_id=agent_id)
 
 
 def write_agent_presence(workplace_root: Path, payload: dict[str, Any]) -> None:
+    """Persist agent presence in the workplace registry."""
     _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
     agent_id = str(payload.get("agent_id") or "agent")
     session_id = str(payload.get("session_id") or agent_session_id(agent_id))
@@ -11078,10 +11306,12 @@ def write_agent_presence(workplace_root: Path, payload: dict[str, Any]) -> None:
 
 
 def agent_session_id(agent_id: str) -> str:
+    """Generate a timestamped identifier for an agent session."""
     return f"sess-{safe_id(agent_id, 'agent')}-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}"
 
 
 def ttl_expired(presence: dict[str, Any], *, now: datetime | None = None) -> bool:
+    """Check whether the latest agent observation has expired."""
     timestamp = _worker_observation_inputs.parse_runtime_timestamp(
         presence.get("last_seen_at")
     )
@@ -11092,6 +11322,7 @@ def ttl_expired(presence: dict[str, Any], *, now: datetime | None = None) -> boo
 
 
 def update_stale_agent_presence(workplace_root: Path) -> None:
+    """Update presence records whose observation window has expired."""
     for presence in iter_agent_presence(workplace_root):
         if not presence:
             continue
@@ -11130,6 +11361,7 @@ def update_stale_agent_presence(workplace_root: Path) -> None:
 def checked_in_agents(
     workplace_root: Path, *, role: str | None = None, project_id: str | None = None
 ) -> list[dict[str, Any]]:
+    """Return the agents currently checked in to the workplace."""
     update_stale_agent_presence(workplace_root)
     rows: list[dict[str, Any]] = []
     for item in iter_agent_presence(workplace_root):
@@ -11144,6 +11376,7 @@ def checked_in_agents(
 
 
 def command_agent_register(args: argparse.Namespace) -> int:
+    """Register the selected agent with the workplace."""
     workplace_root = resolve_workplace_root(args.workplace)
     agent_id = safe_id(args.agent, "agent")
     registry = _agent_workplace_registry.load_agent_registry(workplace_root)
@@ -11180,6 +11413,7 @@ def command_agent_register(args: argparse.Namespace) -> int:
 
 
 def command_agent_list(args: argparse.Namespace) -> int:
+    """List the registered agents and their workplace presence."""
     workplace_root = resolve_workplace_root(args.workplace)
     registry = _agent_workplace_registry.load_agent_registry(workplace_root)
     agents = [item for item in registry.get("agents", []) if isinstance(item, dict)]
@@ -11194,6 +11428,7 @@ def command_agent_list(args: argparse.Namespace) -> int:
 
 
 def command_agent_checkin(args: argparse.Namespace) -> int:
+    """Check the selected agent into a workplace session."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -11274,6 +11509,7 @@ def command_agent_checkin(args: argparse.Namespace) -> int:
 
 
 def command_agent_heartbeat(args: argparse.Namespace) -> int:
+    """Refresh the observation timestamp for an agent session."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -11321,6 +11557,7 @@ def command_agent_heartbeat(args: argparse.Namespace) -> int:
 
 
 def command_agent_checkout(args: argparse.Namespace) -> int:
+    """Close the selected agent's active session."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -11368,6 +11605,7 @@ def command_agent_checkout(args: argparse.Namespace) -> int:
 
 
 def command_agent_status(args: argparse.Namespace) -> int:
+    """Report registered presence and session state for an agent."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -11402,6 +11640,7 @@ def command_agent_status(args: argparse.Namespace) -> int:
 
 
 def command_agent_availability(args: argparse.Namespace) -> int:
+    """Report agents eligible for the requested assignment context."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -11437,6 +11676,7 @@ def command_agent_availability(args: argparse.Namespace) -> int:
 
 
 def command_agent_ledger_doctor(args: argparse.Namespace) -> int:
+    """Check workplace agent ledger state and effective presence."""
     workplace_root = resolve_workplace_root(args.workplace)
     update_stale_agent_presence(workplace_root)
     checks: list[Check] = []
@@ -11482,6 +11722,7 @@ def command_agent_ledger_doctor(args: argparse.Namespace) -> int:
 
 
 def lease_path(workplace_root: Path, lease_id: str) -> Path:
+    """Locate the file for the selected workplace agent lease."""
     return (
         _agent_workplace_registry.workplace_agent_leases_dir(workplace_root)
         / f"{safe_id(lease_id, 'lease')}.yaml"
@@ -11489,10 +11730,12 @@ def lease_path(workplace_root: Path, lease_id: str) -> Path:
 
 
 def load_lease(workplace_root: Path, lease_id: str) -> dict[str, Any]:
+    """Load the selected agent lease from workplace state."""
     return load_yaml_document(lease_path(workplace_root, lease_id))
 
 
 def save_lease(workplace_root: Path, lease: dict[str, Any]) -> None:
+    """Persist an agent lease while holding its file lock."""
     _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
     with registry_file_lock(
         _agent_workplace_registry.workplace_agent_leases_dir(workplace_root)
@@ -11504,6 +11747,7 @@ def save_lease(workplace_root: Path, lease: dict[str, Any]) -> None:
 
 
 def command_agent_lease_grant(args: argparse.Namespace) -> int:
+    """Grant the requested workplace lease to an agent."""
     workplace_root = resolve_workplace_root(args.workplace)
     lease_id = safe_id(
         args.id or f"lease-{args.agent}-{args.task or args.run or 'work'}", "lease"
@@ -11554,6 +11798,7 @@ def command_agent_lease_grant(args: argparse.Namespace) -> int:
 
 
 def command_agent_lease_update_status(args: argparse.Namespace, status: str) -> int:
+    """Update the lifecycle status of the selected agent lease."""
     workplace_root = resolve_workplace_root(args.workplace)
     lease = load_lease(workplace_root, args.lease)
     if not lease:
@@ -11567,14 +11812,17 @@ def command_agent_lease_update_status(args: argparse.Namespace, status: str) -> 
 
 
 def command_agent_lease_release(args: argparse.Namespace) -> int:
+    """Release the selected agent lease."""
     return command_agent_lease_update_status(args, "released")
 
 
 def command_agent_lease_revoke(args: argparse.Namespace) -> int:
+    """Revoke the selected agent lease."""
     return command_agent_lease_update_status(args, "revoked")
 
 
 def command_agent_lease_list(args: argparse.Namespace) -> int:
+    """List the workplace agent leases and their statuses."""
     workplace_root = resolve_workplace_root(args.workplace)
     rows = [
         load_yaml_document(path)
@@ -11595,6 +11843,7 @@ def command_agent_lease_list(args: argparse.Namespace) -> int:
 
 
 def command_agent_lease_doctor(args: argparse.Namespace) -> int:
+    """Check the structure and state of the workplace agent leases."""
     workplace_root = resolve_workplace_root(args.workplace)
     checks: list[Check] = []
     for path in sorted(
@@ -11638,6 +11887,7 @@ def command_agent_lease_doctor(args: argparse.Namespace) -> int:
 def mark_expired_agent_leases(
     workplace_root: Path, *, project_root: Path | None = None
 ) -> int:
+    """Mark leases whose expiration time has passed."""
     changed = 0
     now = datetime.now(timezone.utc)
     for path in sorted(
@@ -11675,6 +11925,7 @@ def mark_expired_agent_leases(
 
 
 def command_process_route_list(args: argparse.Namespace) -> int:
+    """List process routes registered for the project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     routes = [
@@ -11693,16 +11944,19 @@ def command_process_route_list(args: argparse.Namespace) -> int:
 
 
 def command_process_route_validate(args: argparse.Namespace) -> int:
+    """Validate project process routes and their source and target definitions."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     return print_checks(_process_route_service.validate(project_root))
 
 
 def command_process_route_doctor(args: argparse.Namespace) -> int:
+    """Run the project process route validation checks."""
     return command_process_route_validate(args)
 
 
 def save_handoff(project_root: Path, handoff: dict[str, Any]) -> None:
+    """Persist the handoff document with its updated timestamp."""
     handoff["updated_at"] = _core_common_clock.now_utc()
     _core_common_yaml_io.write_yaml_file(
         _handoff_document_reader.path(
@@ -11713,6 +11967,7 @@ def save_handoff(project_root: Path, handoff: dict[str, Any]) -> None:
 
 
 def command_handoff_create(args: argparse.Namespace) -> int:
+    """Create a handoff for a selected project process route."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     route = _process_route_service.by_id(project_root, args.route)
@@ -11842,6 +12097,7 @@ def handoff_available_agents(
 
 
 def command_handoff_status(args: argparse.Namespace) -> int:
+    """Report the state and references of a project handoff."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
@@ -11868,6 +12124,7 @@ def command_handoff_status(args: argparse.Namespace) -> int:
 
 
 def command_handoff_accept(args: argparse.Namespace) -> int:
+    """Record acceptance of the selected project handoff."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
@@ -11883,6 +12140,7 @@ def command_handoff_accept(args: argparse.Namespace) -> int:
 
 
 def command_handoff_start_target_run(args: argparse.Namespace) -> int:
+    """Start the target process run for an accepted handoff."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
@@ -11912,6 +12170,7 @@ def command_handoff_start_target_run(args: argparse.Namespace) -> int:
 
 
 def command_handoff_return(args: argparse.Namespace) -> int:
+    """Return the handoff result to its source process."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
@@ -11943,6 +12202,7 @@ def command_handoff_return(args: argparse.Namespace) -> int:
 
 
 def command_handoff_finalize(args: argparse.Namespace) -> int:
+    """Finalize the selected handoff after its return is recorded."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
@@ -11957,6 +12217,7 @@ def command_handoff_finalize(args: argparse.Namespace) -> int:
 
 
 def command_handoff_doctor(args: argparse.Namespace) -> int:
+    """Check project handoff state and references."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
@@ -11993,6 +12254,7 @@ def command_handoff_doctor(args: argparse.Namespace) -> int:
 
 
 def command_handoff_offer(args: argparse.Namespace) -> int:
+    """Show the selected handoff and its offer status."""
     return command_handoff_status(args)
 
 
@@ -12150,6 +12412,7 @@ def command_agent_director_tick(args: argparse.Namespace) -> int:
 
 
 def command_agent_director_run(args: argparse.Namespace) -> int:
+    """Run the requested number of project director ticks."""
     ticks = max(1, int(args.max_ticks or 1))
     result = 0
     for _index in range(ticks):
@@ -12162,6 +12425,7 @@ def command_agent_director_run(args: argparse.Namespace) -> int:
 
 
 def command_agent_director_status(args: argparse.Namespace) -> int:
+    """Report the project director state and pending work."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     rows: list[dict[str, Any]] = []
@@ -12184,6 +12448,7 @@ def command_agent_director_status(args: argparse.Namespace) -> int:
 
 
 def continuation_path(project_root: Path, continuation_id: str) -> Path:
+    """Locate the document for the selected continuation."""
     return (
         locate_flow_root(project_root)
         / "continuations"
@@ -12192,6 +12457,7 @@ def continuation_path(project_root: Path, continuation_id: str) -> Path:
 
 
 def command_continuation_create(args: argparse.Namespace) -> int:
+    """Create a continuation for the selected Work and source context."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if getattr(args, "assignment", None) or getattr(args, "context_id", None):
@@ -12242,10 +12508,12 @@ def command_continuation_create(args: argparse.Namespace) -> int:
 
 
 def command_continuation_status(args: argparse.Namespace) -> int:
+    """Report the available or selected Work continuation."""
     return continuation_command(args, "status", continuation_id=args.continuation or "")
 
 
 def command_continuation_resume(args: argparse.Namespace) -> int:
+    """Resume the selected continuation through the Work interface."""
     return continuation_command(
         args,
         "resume",
@@ -12257,6 +12525,7 @@ def command_continuation_resume(args: argparse.Namespace) -> int:
 def continuation_command(
     args: argparse.Namespace, operation: str, **request: Any
 ) -> int:
+    """Dispatch a continuation operation through the Work client."""
     from pf_cli.forge_work import ForgeWorkClient
 
     from processforge_core.work.continuation import ContinuationService
@@ -12286,6 +12555,7 @@ def continuation_command(
 
 
 def command_work_cancel(args: argparse.Namespace) -> int:
+    """Cancel the selected Work through the Work interface."""
     return continuation_command(
         args,
         "cancel_work",
@@ -12300,6 +12570,7 @@ def command_work_cancel(args: argparse.Namespace) -> int:
 
 
 def command_continuation_doctor(args: argparse.Namespace) -> int:
+    """Check persisted continuation records for the project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
@@ -12356,6 +12627,7 @@ AGENT_RUN_START_SKIP_STATUSES = {
 
 
 def command_runtime_driver_list(args: argparse.Namespace) -> int:
+    """List the runtime drivers available in the selected context."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -12385,6 +12657,7 @@ def command_runtime_driver_list(args: argparse.Namespace) -> int:
 
 
 def command_runtime_driver_validate(args: argparse.Namespace) -> int:
+    """Validate the runtime driver configuration for the selected context."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -12432,7 +12705,8 @@ def _launch_codex_catalog(
                 argv, creationflags=subprocess.CREATE_NO_WINDOW, **options
             )
         else:
-            process = subprocess.Popen(argv, start_new_session=True, **options)
+            # Start catalog discovery with the configured Codex argument vector.
+            process = subprocess.Popen(argv, start_new_session=True, **options)  # nosec B603
     except NativeControlError as exc:
         raise CatalogError("codex_catalog_unavailable") from exc
     try:
@@ -12457,6 +12731,7 @@ def _launch_codex_catalog(
 
 
 def command_runtime_driver_describe(args: argparse.Namespace) -> int:
+    """Describe the selected runtime driver and its capabilities."""
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
@@ -12490,6 +12765,7 @@ def command_runtime_driver_describe(args: argparse.Namespace) -> int:
 
 
 def supervisor_root(project_root: Path) -> Path:
+    """Locate the directory containing project supervisor state."""
     return locate_flow_root(project_root) / "runtime" / "supervisor"
 
 
@@ -12722,6 +12998,7 @@ def _worker_planning_phase(
 def worker_run_lifecycle_lock(
     project_root: Path, run_id: str, task_id: str, *, timeout_seconds: float = 30.0
 ) -> Any:
+    """Lock worker lifecycle mutations for the selected task."""
     from processforge_core.prepared.input import private_file
 
     root = _work_paths.agent_run(project_root, run_id, task_id)
@@ -12754,6 +13031,7 @@ def worker_run_lifecycle_lock(
 def existing_running_worker_run(
     project_root: Path, task: dict[str, Any], fallback_driver_ref: str | None = None
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]] | None:
+    """Read the active execution state if this task already has a worker."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     paths = _work_paths.worker_run(project_root, run_id, task_id)
@@ -12806,6 +13084,7 @@ def emit_worker_run_skip(
     state: dict[str, Any],
     event_type: str,
 ) -> None:
+    """Record that a worker launch was skipped for an active execution."""
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
     pid = state.get("pid")
@@ -12899,6 +13178,7 @@ def write_agent_run_state(
     paths: dict[str, Path] | None = None,
     attempt: int | None = None,
 ) -> dict[str, Any]:
+    """Persist and project the worker run state for the task."""
     _commit_legacy_observation(project_root, task)
     if _execution_storage(project_root).repository is not None:
         # Never turn the compatibility JSON writer into a second SQL lifecycle
@@ -12956,6 +13236,7 @@ def _execution_storage(
 def load_agent_run_state(
     project_root: Path, run_id: str, task_id: str
 ) -> dict[str, Any]:
+    """Read the stored or projected worker run state for the task."""
     from processforge_core.executions.projection import projected_payload
 
     route = _execution_storage(project_root)
@@ -12966,6 +13247,7 @@ def load_agent_run_state(
 
 
 def terminate_worker_pid(pid: int) -> None:
+    """Reject legacy worker termination requests that identify only a PID."""
     # Kept as a compatibility symbol. A PID alone never authorizes a signal.
     from processforge_core.executions.model import ExecutionError
 
@@ -13184,6 +13466,7 @@ def observe_worker_run(
     driver: dict[str, Any] | str,
     state: dict[str, Any],
 ) -> dict[str, Any]:
+    """Observe the worker through the configured execution storage."""
     if _execution_storage(project_root).repository is not None:
         return _observe_worker_run(project_root, task, driver, state)
     run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
@@ -14349,6 +14632,7 @@ def prepare_worker_run(
     ]
     | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
+    """Prepare authorized runtime inputs for the selected worker task."""
     output = output or CommandOutput(sys.stdout)
     task = _worker_assignment_service.load(project_root, task_id)
     from processforge_core.executions.model import ExecutionError
@@ -15067,6 +15351,7 @@ def _finalize_worker_scratch(
 
 @_worker_storage_errors
 def command_worker_run_prepare(args: argparse.Namespace) -> int:
+    """Prepare a worker task and report its planned input and driver."""
     output = command_output(args)
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
@@ -16384,6 +16669,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
 
 @_worker_storage_errors
 def command_worker_run_status(args: argparse.Namespace) -> int:
+    """Report the persisted state of the selected worker run."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
@@ -16417,6 +16703,7 @@ def command_worker_run_status(args: argparse.Namespace) -> int:
 
 @_worker_storage_errors
 def command_worker_run_stop(args: argparse.Namespace) -> int:
+    """Stop the worker through its managed execution identity."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
@@ -16513,6 +16800,7 @@ def command_worker_run_stop(args: argparse.Namespace) -> int:
 
 @_worker_storage_errors
 def command_worker_run_collect(args: argparse.Namespace) -> int:
+    """Collect a worker attempt and handle its report and lifecycle records."""
     output = command_output(args)
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
@@ -16833,6 +17121,7 @@ def _collect_worker_run_plan(
 def emit_worker_completion_event(
     project_root: Path, event_type: str, receipt_id: str, **kwargs: Any
 ) -> dict[str, Any]:
+    """Record an event indicating completion of a worker attempt."""
     event_id = (
         "evt_"
         + hashlib.sha256((receipt_id + ":" + event_type).encode("utf-8")).hexdigest()
@@ -16854,6 +17143,7 @@ def emit_worker_completion_event(
 def sync_failed_worker_lifecycle(
     project_root: Path, task: dict[str, Any], state: dict[str, Any]
 ) -> None:
+    """Synchronize task lifecycle records after a worker failure."""
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
     if str(task.get("status")) in {"done", "completed", "failed", "cancelled"}:
@@ -16901,6 +17191,7 @@ def historical_worker_capture(
     *,
     observations: InspectorObservations | None = None,
 ) -> bool:
+    """Read the stored capture for an earlier worker attempt."""
     from processforge_core.prepared.collection import CapturedAttemptReader
 
     try:
@@ -16922,6 +17213,7 @@ def historical_worker_capture(
 def worker_collection_recovery_required(
     project_root: Path, run_id: str, task_id: str
 ) -> dict[str, str] | None:
+    """Check whether worker collection has an unresolved recovery record."""
     from processforge_core.prepared.collection import CollectionRecoveryStore
 
     try:
@@ -16948,6 +17240,7 @@ def worker_collection_recovery_required(
 def supervisor_pending_drain_task_ids(
     project_root: Path, run_ids: list[str]
 ) -> list[str]:
+    """Find tasks that still need collection during supervisor shutdown."""
     pending: list[str] = []
     for run_id in run_ids:
         run = load_run(project_root, run_id)
@@ -16970,6 +17263,7 @@ def supervisor_pending_drain_task_ids(
 def supervisor_final_drain_timeout(
     project_root: Path, run_ids: list[str], explicit_timeout: float | None = None
 ) -> float:
+    """Calculate the final collection wait from the configured timeout."""
     if explicit_timeout is not None:
         return max(0.0, float(explicit_timeout))
     worker_timeouts: list[int] = []
@@ -16988,6 +17282,7 @@ def supervisor_final_drain_timeout(
 
 
 def command_supervisor_tick(args: argparse.Namespace) -> int:
+    """Execute a single supervisor tick and report whether it failed."""
     result = supervisor_tick_result(args)
     return 1 if result["failed"] else 0
 
@@ -17255,6 +17550,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def command_supervisor_run(args: argparse.Namespace) -> int:
+    """Drive worker execution and collection for the selected project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     profile = _supervisor_input_service.load_supervisor_profile(
@@ -17361,6 +17657,7 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
 
 
 def command_supervisor_status(args: argparse.Namespace) -> int:
+    """Report the state of the project supervisor."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     state = json_read(_supervisor_state_inputs.supervisor_state_path(project_root))
@@ -17372,6 +17669,7 @@ def command_supervisor_status(args: argparse.Namespace) -> int:
 
 
 def command_supervisor_stop(args: argparse.Namespace) -> int:
+    """Request orderly shutdown of the project supervisor."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     stop_file = supervisor_root(project_root) / "stop.request"
@@ -17387,36 +17685,42 @@ def command_supervisor_stop(args: argparse.Namespace) -> int:
 
 
 def command_runtime_serve(args: argparse.Namespace) -> int:
+    """Run the local Runtime service in the foreground."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_serve(args, sys.modules[__name__])
 
 
 def command_runtime_start(args: argparse.Namespace) -> int:
+    """Start the local Runtime service using its configured options."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_start(args, sys.modules[__name__])
 
 
 def command_runtime_stop(args: argparse.Namespace) -> int:
+    """Request shutdown of the local Runtime service."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_stop(args, sys.modules[__name__])
 
 
 def command_runtime_restart(args: argparse.Namespace) -> int:
+    """Restart the local Runtime service through its managed entry point."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_restart(args, sys.modules[__name__])
 
 
 def command_runtime_monitor(args: argparse.Namespace) -> int:
+    """Display the local Runtime monitor."""
     from pf_runtime import monitor
 
     return monitor.command_monitor(args, sys.modules[__name__])
 
 
 def command_runtime_status(args: argparse.Namespace) -> int:
+    """Report local Runtime status using the requested output mode."""
     if args.command == "server":
         args.once, args.ascii, args.no_color, args.interval = True, False, True, 2.0
         return command_runtime_monitor(args)
@@ -17426,138 +17730,161 @@ def command_runtime_status(args: argparse.Namespace) -> int:
 
 
 def command_runtime_doctor(args: argparse.Namespace) -> int:
+    """Check the local Runtime configuration and readiness."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_doctor(args, sys.modules[__name__])
 
 
 def command_runtime_event(args: argparse.Namespace) -> int:
+    """Submit a Runtime event for the selected workplace."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_event(args, sys.modules[__name__])
 
 
 def command_runtime_session_register(args: argparse.Namespace) -> int:
+    """Register a client session with the local Runtime."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_session_register(args, sys.modules[__name__])
 
 
 def command_runtime_project_state(args: argparse.Namespace) -> int:
+    """Read the project state exposed by the local Runtime."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_project_state(args, sys.modules[__name__])
 
 
 def command_runtime_work_state(args: argparse.Namespace) -> int:
+    """Read the selected Work state exposed by the local Runtime."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_work_state(args, sys.modules[__name__])
 
 
 def command_runtime_resolve(args: argparse.Namespace) -> int:
+    """Resolve the requested project resource through the local Runtime."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_resolve(args, sys.modules[__name__])
 
 
 def command_runtime_tick(args: argparse.Namespace) -> int:
+    """Execute one local Runtime maintenance tick."""
     from pf_runtime import service as runtime_service
 
     return runtime_service.command_tick(args, sys.modules[__name__])
 
 
 def command_runtime_autostart_status(args: argparse.Namespace) -> int:
+    """Report the local Runtime registration for Windows startup."""
     from pf_runtime import windows_autostart
 
     return windows_autostart.command_status(args, sys.modules[__name__])
 
 
 def command_runtime_autostart_install(args: argparse.Namespace) -> int:
+    """Register the local Runtime for Windows startup."""
     from pf_runtime import windows_autostart
 
     return windows_autostart.command_install(args, sys.modules[__name__])
 
 
 def command_runtime_autostart_remove(args: argparse.Namespace) -> int:
+    """Remove the local Runtime registration for Windows startup."""
     from pf_runtime import windows_autostart
 
     return windows_autostart.command_remove(args, sys.modules[__name__])
 
 
 def command_codex_mcp_status(args: argparse.Namespace) -> int:
+    """Report the installed Codex MCP integration status."""
     from pf_runtime import codex_mcp
 
     return codex_mcp.command_status(args, sys.modules[__name__])
 
 
 def command_codex_mcp_install(args: argparse.Namespace) -> int:
+    """Install the configured Codex MCP integration."""
     from pf_runtime import codex_mcp
 
     return codex_mcp.command_install(args, sys.modules[__name__])
 
 
 def command_codex_mcp_remove(args: argparse.Namespace) -> int:
+    """Remove the managed Codex MCP server configuration."""
     from pf_runtime import codex_mcp
 
     return codex_mcp.command_remove(args, sys.modules[__name__])
 
 
 def command_runtime_host_init(args: argparse.Namespace) -> int:
+    """Initialize a local Runtime host for the selected workplace."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_init(args, sys.modules[__name__])
 
 
 def command_runtime_host_event(args: argparse.Namespace) -> int:
+    """Record a workplace event through the Runtime host."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_event(args, sys.modules[__name__])
 
 
 def command_runtime_host_status(args: argparse.Namespace) -> int:
+    """Report local Runtime host state."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_status(args, sys.modules[__name__])
 
 
 def command_runtime_host_project_state(args: argparse.Namespace) -> int:
+    """Read the selected project's state from the Runtime host."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_project_state(args, sys.modules[__name__])
 
 
 def command_runtime_host_work_state(args: argparse.Namespace) -> int:
+    """Read the selected Work state from the Runtime host."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_work_state(args, sys.modules[__name__])
 
 
 def command_runtime_host_resolve(args: argparse.Namespace) -> int:
+    """Resolve a project resource reference through the Runtime host."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_resolve(args, sys.modules[__name__])
 
 
 def command_runtime_host_tick(args: argparse.Namespace) -> int:
+    """Process one tick of local Runtime host activity."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_tick(args, sys.modules[__name__])
 
 
 def command_runtime_host_rebuild_projections(args: argparse.Namespace) -> int:
+    """Rebuild the Runtime host's derived projections from project state."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_rebuild_projections(args, sys.modules[__name__])
 
 
 def command_runtime_host_projection_doctor(args: argparse.Namespace) -> int:
+    """Check the recorded Runtime host projections."""
     from pf_runtime import host as runtime_host
 
     return runtime_host.command_projection_doctor(args, sys.modules[__name__])
 
 
 def write_orchestration_summary(project_root: Path, plan: dict[str, Any]) -> None:
+    """Write a run summary from the orchestration plan and results."""
     run = as_dict(plan.get("run"))
     run_id = safe_id(str(run.get("id") or "run"), "run")
     workers = as_list(plan.get("workers"))
@@ -17636,6 +17963,7 @@ Launch workers with the generated prompts, then integrate their required outputs
 
 
 def materialize_plan_overlap_policy(project_root: Path, plan: dict[str, Any]) -> None:
+    """Record the overlap allowance declared by an orchestration plan."""
     if not _worker_plan_policy.allows_write_scope_overlap(plan):
         return
     for worker in (
@@ -17672,6 +18000,7 @@ def materialize_plan_overlap_policy(project_root: Path, plan: dict[str, Any]) ->
 
 
 def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
+    """Build an orchestration plan for the selected project work."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     run_id = safe_id(args.run, "run")
@@ -17706,6 +18035,7 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
 
 
 def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
+    """Validate an orchestration plan against project requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     plan = _orchestration_config_service.load_orchestrator_plan(
@@ -17736,6 +18066,7 @@ def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
 
 
 def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
+    """Create the launch prompt for the selected planned worker."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
@@ -17771,6 +18102,7 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
 
 
 def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
+    """Apply an orchestration plan to the selected project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     plan = _orchestration_config_service.load_orchestrator_plan(
@@ -18079,6 +18411,7 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
 
 
 def command_orchestrator_plan_status(args: argparse.Namespace) -> int:
+    """Report orchestration plan state and its associated run."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     plan = _orchestration_config_service.load_orchestrator_plan(
@@ -18101,6 +18434,7 @@ def command_orchestrator_plan_status(args: argparse.Namespace) -> int:
 def process_execution_service(
     project_root: Path, explicit_workplace: str | None = None
 ) -> ProcessExecutionService | ForgeWorkClient:
+    """Return the execution service for project Work operations."""
     from pf_cli.forge_work import ForgeWorkClient
 
     from processforge_core.composition import build_process_execution_service
@@ -18124,6 +18458,7 @@ def process_execution_service(
 def work_resource_service(
     project_root: Path, explicit_workplace: str | None = None
 ) -> WorkResourceService | ForgeWorkClient:
+    """Return the resource service for project Work operations."""
     from pf_cli.forge_work import ForgeWorkClient
 
     from processforge_core.work.resources import WorkResourceService
@@ -18140,6 +18475,7 @@ def work_resource_service(
 
 
 def command_run_create(args: argparse.Namespace) -> int:
+    """Create a run of the selected project process."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     run_id = safe_id(args.id, "run")
@@ -18196,6 +18532,7 @@ def command_run_create(args: argparse.Namespace) -> int:
 
 
 def command_run_list(args: argparse.Namespace) -> int:
+    """List the process runs registered for the project."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     root = locate_flow_root(project_root) / "runs"
@@ -18212,6 +18549,7 @@ def command_run_list(args: argparse.Namespace) -> int:
 
 
 def command_run_status(args: argparse.Namespace) -> int:
+    """Report the selected project run and its task state."""
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
     tasks = (
@@ -18262,6 +18600,7 @@ def command_run_status(args: argparse.Namespace) -> int:
 
 
 def command_run_doctor(args: argparse.Namespace) -> int:
+    """Check the selected run and its persisted artifacts."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = str(args.run or "").strip()
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
@@ -18283,6 +18622,7 @@ def command_run_doctor(args: argparse.Namespace) -> int:
 
 
 def command_run_summary(args: argparse.Namespace) -> int:
+    """Render the summary for the selected run."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
     with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
@@ -18322,6 +18662,7 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
 
 
 def command_run_complete(args: argparse.Namespace) -> int:
+    """Complete the selected run when its obligations are satisfied."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
     with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
@@ -18383,6 +18724,7 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
 
 
 def command_task_create(args: argparse.Namespace) -> int:
+    """Create an assignment in the selected process run."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
     with registry_file_lock(_work_paths.run_document(project_root, run_id)):
@@ -18616,6 +18958,7 @@ def _command_task_create_locked(args: argparse.Namespace) -> int:
 
 
 def command_task_list(args: argparse.Namespace) -> int:
+    """List the assignments in the selected process run."""
     project_root = Path(args.project_root).expanduser().resolve()
     run = load_run(project_root, args.run)
     for item in sorted(
@@ -18629,6 +18972,7 @@ def command_task_list(args: argparse.Namespace) -> int:
 
 
 def command_task_start(args: argparse.Namespace) -> int:
+    """Start the selected assignment through its lifecycle entry point."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
@@ -18667,6 +19011,7 @@ def _command_task_start_locked(args: argparse.Namespace) -> int:
 
 
 def command_task_complete(args: argparse.Namespace) -> int:
+    """Complete the selected assignment and record its result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
@@ -18733,6 +19078,7 @@ def _command_task_complete_locked(args: argparse.Namespace) -> int:
 
 
 def command_task_doctor(args: argparse.Namespace) -> int:
+    """Check the selected assignment and its lifecycle requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     checks = _run_task_consistency_service.validate_task_consistency(
@@ -18761,6 +19107,7 @@ def command_task_doctor(args: argparse.Namespace) -> int:
 
 
 def command_iteration_add(args: argparse.Namespace) -> int:
+    """Add an iteration to the selected task."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
@@ -18828,6 +19175,7 @@ def command_iteration_add(args: argparse.Namespace) -> int:
 
 
 def command_iteration_complete(args: argparse.Namespace) -> int:
+    """Complete the selected task iteration and record the result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
@@ -18875,6 +19223,7 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
 
 
 def command_hooks_dispatch(args: argparse.Namespace) -> int:
+    """Dispatch pending project hook work under the configured policy."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     hook_checks = _hook_configuration_reader.validate(project_root)
@@ -18936,6 +19285,7 @@ def command_hooks_dispatch(args: argparse.Namespace) -> int:
 
 
 def command_events_validate(args: argparse.Namespace) -> int:
+    """Validate the persisted project process event records."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     failures: list[str] = []
@@ -18962,6 +19312,7 @@ def command_events_validate(args: argparse.Namespace) -> int:
 
 
 def command_chat_record(args: argparse.Namespace) -> int:
+    """Append a message to the selected project chat transcript."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if args.content_file:
@@ -18996,6 +19347,7 @@ def command_chat_record(args: argparse.Namespace) -> int:
 
 
 def command_chat_export(args: argparse.Namespace) -> int:
+    """Export messages from the selected project chat transcript."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     if args.target != "wtaicc":
@@ -19057,6 +19409,7 @@ def command_chat_export(args: argparse.Namespace) -> int:
 
 
 def command_context_resolve(args: argparse.Namespace) -> int:
+    """Resolve context inputs for the selected project or assignment."""
     project_root = Path(args.project_root).expanduser().resolve()
     if not project_root.is_dir():
         raise SystemExit(f"FAIL: project root not found: {project_root}")
@@ -19118,6 +19471,7 @@ def command_context_resolve(args: argparse.Namespace) -> int:
 
 
 def command_context_compile(args: argparse.Namespace) -> int:
+    """Compile the selected assignment context and write its outputs."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     assignment = Path(args.assignment).expanduser().resolve()
@@ -19139,6 +19493,7 @@ def command_context_compile(args: argparse.Namespace) -> int:
 
 
 def assignment_capsule_path(project_root: Path, task_id: str) -> Path:
+    """Locate the immutable context capsule for an assignment."""
     return (
         locate_flow_root(project_root)
         / "contexts"
@@ -19148,6 +19503,7 @@ def assignment_capsule_path(project_root: Path, task_id: str) -> Path:
 
 
 def existing_capsule_status(project_root: Path, task_id: str) -> tuple[str, str]:
+    """Report the validity and identity of a stored assignment capsule."""
     capsule_path = assignment_capsule_path(project_root, task_id)
     if not capsule_path.is_file():
         return "missing", rel(capsule_path, project_root)
@@ -19183,6 +19539,7 @@ def existing_capsule_status(project_root: Path, task_id: str) -> tuple[str, str]
 
 
 def command_doctor_context(args: argparse.Namespace) -> int:
+    """Check project and assignment context requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
@@ -19419,6 +19776,7 @@ def command_doctor_context(args: argparse.Namespace) -> int:
 
 
 def command_doctor_project(args: argparse.Namespace) -> int:
+    """Run project readiness and configuration diagnostics."""
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     checks: list[Check] = []
@@ -19764,6 +20122,7 @@ Fix:
 
 
 def update_workplace_root(raw: str) -> Path:
+    """Resolve an update workplace path from a root or manifest input."""
     path = Path(raw).expanduser().resolve()
     if path.name == "workplace.yaml":
         return path.parent
@@ -19771,6 +20130,7 @@ def update_workplace_root(raw: str) -> Path:
 
 
 def print_update_source_list(data: dict[str, Any], *, json_output: bool = False) -> int:
+    """Print registered update sources in the requested output format."""
     sources = _update_source_contract_policy.sorted_sources(data)
     if json_output:
         print(
@@ -19805,6 +20165,7 @@ def print_update_source_list(data: dict[str, Any], *, json_output: bool = False)
 
 
 def command_update_bootstrap_source_list(args: argparse.Namespace) -> int:
+    """List the workplace's bootstrap update source records."""
     workplace_root = update_workplace_root(args.workplace)
     path = _update_document_reader.source_registry(workplace_root)
     data = _update_document_reader.yaml(path)
@@ -19815,6 +20176,7 @@ def command_update_bootstrap_source_list(args: argparse.Namespace) -> int:
 
 
 def command_update_bootstrap_source_validate(args: argparse.Namespace) -> int:
+    """Validate the workplace's bootstrap update source registry."""
     workplace_root = update_workplace_root(args.workplace)
     path = _update_document_reader.source_registry(workplace_root)
     checks = _update_source_contract_policy.validate_registry(
@@ -19824,6 +20186,7 @@ def command_update_bootstrap_source_validate(args: argparse.Namespace) -> int:
 
 
 def command_update_sources(args: argparse.Namespace) -> int:
+    """List or validate the requested workplace update sources."""
     if not args.list and not args.validate:
         print("FAIL: choose --list or --validate")
         return 1
@@ -19837,6 +20200,7 @@ def command_update_sources(args: argparse.Namespace) -> int:
 def build_installed_update_sites(
     workplace_root: Path, *, core_root: Path | None = None
 ) -> tuple[dict[str, Any], list[Check]]:
+    """Derive installed entity update sites from registries and overrides."""
     checks: list[Check] = []
     overrides_path = _update_document_reader.overrides_path(workplace_root)
     if overrides_path.is_file():
@@ -19967,6 +20331,7 @@ def build_installed_update_sites(
 def print_derived_update_sites(
     data: dict[str, Any], *, subject_type: str = "all", json_output: bool = False
 ) -> int:
+    """Print derived entity update sites for the selected subject type."""
     sites = as_list(data.get("sites"))
     if subject_type != "all":
         sites = [
@@ -20008,6 +20373,7 @@ def print_derived_update_sites(
 
 
 def command_update_entity_sources_rebuild(args: argparse.Namespace) -> int:
+    """Rebuild the update sources derived from installed entities."""
     workplace_root = update_workplace_root(args.workplace)
     derived, checks = build_installed_update_sites(workplace_root)
     failures = [item for item in checks if item.level == "FAIL"]
@@ -20029,6 +20395,7 @@ def command_update_entity_sources_rebuild(args: argparse.Namespace) -> int:
 
 
 def command_update_entity_sources_list(args: argparse.Namespace) -> int:
+    """List the derived update sources for the selected workplace."""
     workplace_root = update_workplace_root(args.workplace)
     target = _update_document_reader.derived_sites_path(workplace_root)
     if target.is_file():
@@ -20053,6 +20420,7 @@ def command_update_entity_sources_list(args: argparse.Namespace) -> int:
 
 
 def command_update_manifest_validate(args: argparse.Namespace) -> int:
+    """Validate the specified update manifest document."""
     path = Path(args.file).expanduser().resolve()
     if not path.is_file():
         print(f"FAIL: manifest file not found: {path}")
@@ -20074,6 +20442,7 @@ def command_update_manifest_validate(args: argparse.Namespace) -> int:
 
 
 def command_self_update_check(args: argparse.Namespace) -> int:
+    """Check for an update to the selected ProcessForge installation."""
     distribution_root = (
         Path(args.distribution_root).expanduser().resolve()
         if args.distribution_root
@@ -20121,6 +20490,7 @@ def command_self_update_check(args: argparse.Namespace) -> int:
 
 
 def command_project_upgrade_check(args: argparse.Namespace) -> int:
+    """Check upgrade readiness for the selected project."""
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = _run_task_inputs.require_flow_root(project_root)
     manifest = load_yaml_document(flow_root / "process-forge.yaml")
@@ -20426,6 +20796,7 @@ def command_update_candidates_list(args: argparse.Namespace) -> int:
 
 
 def command_update_candidates_show(args: argparse.Namespace) -> int:
+    """Show the details of a selected update candidate."""
     workplace_root = update_workplace_root(args.workplace)
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     if not candidate:
@@ -20436,6 +20807,7 @@ def command_update_candidates_show(args: argparse.Namespace) -> int:
 
 
 def command_update_candidates_clear(args: argparse.Namespace) -> int:
+    """Clear cached update candidates and their generated reports."""
     workplace_root = update_workplace_root(args.workplace)
     for path in [
         _update_document_reader.candidates_path(workplace_root),
@@ -20454,6 +20826,7 @@ def command_update_candidates_clear(args: argparse.Namespace) -> int:
 def create_update_notifications_from_candidates(
     workplace_root: Path, candidates: list[dict[str, Any]]
 ) -> dict[str, Any]:
+    """Create update notifications for the supplied candidate records."""
     path = _update_document_reader.notifications_path(workplace_root)
     existing = {}
     if path.is_file():
@@ -20516,6 +20889,7 @@ def create_update_notifications_from_candidates(
 def mirror_update_notifications_to_director(
     workplace_root: Path, notifications: dict[str, Any]
 ) -> None:
+    """Copy update notifications to the configured director inbox."""
     office = workplace_root / "director" / "inbox"
     if not office.is_dir():
         return
@@ -20536,6 +20910,7 @@ def mirror_update_notifications_to_director(
 
 
 def command_update_notifications_create(args: argparse.Namespace) -> int:
+    """Create workplace notifications from current update candidates."""
     workplace_root = update_workplace_root(args.workplace)
     data = _update_candidate_reader.read(workplace_root)
     candidates = as_list(data.get("candidates"))
@@ -20547,6 +20922,7 @@ def command_update_notifications_create(args: argparse.Namespace) -> int:
 
 
 def command_update_notifications_list(args: argparse.Namespace) -> int:
+    """List the notifications recorded for the workplace."""
     workplace_root = update_workplace_root(args.workplace)
     path = _update_document_reader.notifications_path(workplace_root)
     data = {}
@@ -20587,6 +20963,7 @@ def command_update_notifications_list(args: argparse.Namespace) -> int:
 
 
 def command_update_notifications_acknowledge(args: argparse.Namespace) -> int:
+    """Record acknowledgement of the selected update notification."""
     workplace_root = update_workplace_root(args.workplace)
     path = _update_document_reader.notifications_path(workplace_root)
     if not path.is_file():
@@ -20620,6 +20997,7 @@ def command_update_notifications_acknowledge(args: argparse.Namespace) -> int:
 
 
 def command_update_changelog_show(args: argparse.Namespace) -> int:
+    """Show the changelog attached to the selected update candidate."""
     workplace_root = update_workplace_root(args.workplace)
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     if not candidate:
@@ -20637,10 +21015,12 @@ def command_update_changelog_show(args: argparse.Namespace) -> int:
 
 
 def sha256_file(path: Path) -> str:
+    """Compute the SHA-256 digest of the specified file."""
     return _file_digests.sha256_file(path)
 
 
 def safe_extract_zip(archive_path: Path, destination: Path) -> None:
+    """Extract a ZIP archive after validating its destination paths."""
     destination_resolved = destination.resolve()
     with zipfile.ZipFile(archive_path) as archive:
         for info in archive.infolist():
@@ -20654,6 +21034,7 @@ def safe_extract_zip(archive_path: Path, destination: Path) -> None:
 
 
 def artifact_manifest_from_zip(archive_path: Path) -> dict[str, Any]:
+    """Read the release artifact manifest from a ZIP archive."""
     from processforge_core.maintenance.update import CORE_MANIFEST_NAME
 
     with zipfile.ZipFile(archive_path) as archive:
@@ -20692,6 +21073,7 @@ def artifact_manifest_from_zip(archive_path: Path) -> dict[str, Any]:
 
 
 def command_update_stage(args: argparse.Namespace) -> int:
+    """Stage the selected update candidate in workplace runtime state."""
     workplace_root = update_workplace_root(args.workplace)
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     if not candidate:
@@ -20750,6 +21132,7 @@ def command_update_stage(args: argparse.Namespace) -> int:
 def command_update_verify(
     args: argparse.Namespace, *, persist_record: bool = True
 ) -> int:
+    """Verify the selected update candidate and its staged artifact."""
     workplace_root = update_workplace_root(args.workplace)
     candidate = _update_candidate_reader.find(workplace_root, args.candidate)
     record = _update_document_reader.staged_record(workplace_root, args.candidate)
@@ -20985,6 +21368,7 @@ def update_installed_subject_version(
     candidate: dict[str, Any],
     install_path: Path | None = None,
 ) -> None:
+    """Record the installed version of the updated entity."""
     from processforge_core.maintenance.update_metadata import update_version
 
     registry = _update_document_reader.installed_registry(workplace_root)
@@ -21082,6 +21466,7 @@ def _managed_official_pack_target(candidate: dict[str, Any]) -> Path:
 
 
 def command_update_apply(args: argparse.Namespace) -> int:
+    """Apply the selected update candidate with explicit confirmation."""
     if not args.confirm:
         print("FAIL: update apply requires --confirm")
         return 1
@@ -21285,6 +21670,7 @@ def _stage_official_pack(
 
 
 def command_update_rollback(args: argparse.Namespace) -> int:
+    """Restore the previous state for a selected update operation."""
     workplace_root = update_workplace_root(args.workplace)
     try:
         with registry_file_lock(
@@ -21395,6 +21781,7 @@ def _publish_package_rollback(
 
 
 def command_update_doctor(args: argparse.Namespace) -> int:
+    """Check workplace update state and available recovery actions."""
     from processforge_core.maintenance.package_activation import recovery_actions
 
     workplace_root = update_workplace_root(args.workplace)
@@ -21438,6 +21825,7 @@ def command_update_doctor(args: argparse.Namespace) -> int:
 
 
 def command_path_resolve(args: argparse.Namespace) -> int:
+    """Resolve a configured path using the workplace path constants."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     resolution = workplace_path_resolution(workplace_root, args.path)
     for key in [
@@ -21460,6 +21848,7 @@ def command_path_resolve(args: argparse.Namespace) -> int:
 def local_search_runtime_snapshot(
     project_root: Path, workplace_root: Path
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build the runtime snapshot used to resolve local search roots."""
     from processforge_core.resources.snapshot import snapshot_with_resolved_search_roots
 
     context = project_context_check_result(
@@ -21596,6 +21985,7 @@ def defer_search_index_maintenance(
 
 
 def print_search_index_maintenance_summary(payload: dict[str, Any]) -> None:
+    """Print the search index maintenance result and report references."""
     print(f"SEARCH_INDEX_SCOPE: {payload.get('scope') or 'workplace'}")
     if payload.get("report"):
         print(f"SEARCH_INDEX_REPORT: {payload.get('report')}")
@@ -21621,6 +22011,7 @@ def print_search_index_maintenance_summary(payload: dict[str, Any]) -> None:
 
 
 def configuration_service(configuration_path: Path) -> ConfigService:
+    """Build a configuration service for the selected workplace."""
     from processforge_core.configuration import ConfigService
     from processforge_core.configuration.yaml_store import YamlConfigStore
 
@@ -21628,6 +22019,7 @@ def configuration_service(configuration_path: Path) -> ConfigService:
 
 
 def project_configuration_service(configuration_path: Path) -> ConfigService:
+    """Build the project configuration service with its workplace scope."""
     from processforge_core.configuration import ConfigService, ProjectPFConfig
     from processforge_core.configuration.yaml_store import YamlConfigStore
 
@@ -21640,6 +22032,7 @@ def project_configuration_service(configuration_path: Path) -> ConfigService:
 def resource_search_index(
     project_root: Path, snapshot: dict[str, Any], workplace_root: Path
 ) -> ResourceSearchIndex:
+    """Open the configured resource search index for the selected context."""
     from processforge_core.composition import build_storage_migration_host
     from processforge_core.configuration import ConfigurationProvider
     from processforge_core.resources.local_search import ResourceSearchIndex
@@ -21664,6 +22057,7 @@ def resource_search_index(
 
 
 def search_index_doctor_result(status: dict[str, Any], context: dict[str, Any]) -> int:
+    """Build search index diagnostics from storage and readiness status."""
     sqlite_info = as_dict(status.get("sqlite"))
     checks = [
         check(
@@ -21693,6 +22087,7 @@ def search_index_doctor_result(status: dict[str, Any], context: dict[str, Any]) 
 
 
 def command_core_update_status(args: argparse.Namespace) -> int:
+    """Report the installed core update and transaction status."""
     from processforge_core.maintenance.update import CoreUpdateError, core_status
 
     try:
@@ -21711,6 +22106,7 @@ def command_core_update_status(args: argparse.Namespace) -> int:
 
 
 def command_core_update_plan(args: argparse.Namespace) -> int:
+    """Plan a core update from the selected release artifact."""
     from processforge_core.maintenance.update import CoreUpdateError, build_plan
 
     try:
@@ -21739,6 +22135,7 @@ def command_core_update_plan(args: argparse.Namespace) -> int:
 
 
 def command_core_update_apply(args: argparse.Namespace) -> int:
+    """Apply the validated core update plan."""
     from processforge_core.maintenance.update import CoreUpdateError, apply_update
 
     try:
@@ -21781,6 +22178,7 @@ def command_core_update_apply(args: argparse.Namespace) -> int:
 
 
 def command_core_update_repair(args: argparse.Namespace) -> int:
+    """Recover an interrupted core update transaction."""
     from processforge_core.maintenance.update import (
         CoreUpdateError,
         repair_status,
@@ -21839,6 +22237,7 @@ def write_resource_proposal(
     payload: dict[str, Any],
     slug: str | None = None,
 ) -> tuple[str, Path]:
+    """Write a resource-management proposal for the requested action."""
     slug = slug or resource_management_slug(command, object_id)
     proposal = {
         "schema_version": 1,
@@ -21864,6 +22263,7 @@ def emit_package_root_resolution_event(
     package_id: str,
     package_root: PackageRootResolution,
 ) -> None:
+    """Record the outcome of resolving registered knowledge package roots."""
     has_unavailable = any(
         "path does not exist" in warning or "cannot" in warning
         for warning in package_root.warnings
@@ -22141,6 +22541,7 @@ def _legacy_command_knowledge_add_resource(args: argparse.Namespace) -> int:
 
 
 def private_resource_registry_entry(resource_id: str, raw_path: str) -> dict[str, Any]:
+    """Build a private registry entry for the selected resource."""
     return {
         "id": resource_id,
         "label": resource_id.replace("-", " ").title(),
@@ -22155,6 +22556,7 @@ def build_knowledge_resource_add_plan(
     command_name: str,
     raw_resource: dict[str, Any],
 ) -> tuple[AuthoringPlan, dict[str, Any], str, Path, Path, PackageRootResolution]:
+    """Build the authoring transaction for adding a knowledge resource."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     if not (workplace_root / "workplace.yaml").is_file():
         raise SystemExit(f"FAIL: workplace is not initialized: {workplace_root}")
@@ -22359,6 +22761,7 @@ def command_knowledge_add_batch(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_add_url(args: argparse.Namespace) -> int:
+    """Plan or add a URL resource to the selected knowledge package."""
     mode = _authoring_input_service.mode(args)
     resource_id = safe_id(
         args.id or resource_id_from_url(args.url, "article"),
@@ -22397,6 +22800,7 @@ def command_knowledge_add_url(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_add_resource(args: argparse.Namespace) -> int:
+    """Plan or add a file resource to the selected knowledge package."""
     mode = _authoring_input_service.mode(args)
     resource_file = Path(args.resource_file).expanduser().resolve()
     data = load_yaml_document(resource_file)
@@ -22430,6 +22834,7 @@ def command_knowledge_add_resource(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_index_refresh(args: argparse.Namespace) -> int:
+    """Refresh the index for the selected installed knowledge package."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
     package_root_id = getattr(args, "package_root", None)
@@ -22507,6 +22912,7 @@ def command_knowledge_index_refresh(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_package_doctor(args: argparse.Namespace) -> int:
+    """Check the selected installed knowledge package."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = str(args.package)
     checks = _knowledge_package_validation_service.doctor(
@@ -22516,6 +22922,7 @@ def command_knowledge_package_doctor(args: argparse.Namespace) -> int:
 
 
 def command_knowledge_package_create(args: argparse.Namespace) -> int:
+    """Create the requested knowledge package and its registry entry."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     package_id = _resource_identity_policy.validate_resource_id(
         str(args.id), "knowledge package"
@@ -22674,6 +23081,7 @@ def command_knowledge_package_create(args: argparse.Namespace) -> int:
 
 
 def platform_contract_path(workplace_root: Path, platform: str) -> Path | None:
+    """Locate the registered contract for the selected platform."""
     platform_id, contract_id = _platform_contract_reader.normalize_id_pair(platform)
     for candidate_id in [contract_id, platform_id]:
         entry = _platform_contract_reader.registry_entry(
@@ -22695,6 +23103,7 @@ def platform_contract_path(workplace_root: Path, platform: str) -> Path | None:
 
 
 def command_platform_contract_doctor(args: argparse.Namespace) -> int:
+    """Check the selected platform contract and its references."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     platform = str(args.platform)
     checks: list[Check] = []
@@ -22938,6 +23347,7 @@ def command_platform_contract_doctor(args: argparse.Namespace) -> int:
 
 
 def command_docs_import_plan(args: argparse.Namespace) -> int:
+    """Plan importing documentation from the registered source."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     source = safe_id(args.source, "source")
     topics = [
@@ -23003,6 +23413,7 @@ def command_docs_import_plan(args: argparse.Namespace) -> int:
 
 
 def command_template_add(args: argparse.Namespace) -> int:
+    """Register the selected template with the workplace."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     template_id = safe_id(args.id, "template")
     source = Path(args.source).expanduser().resolve()
@@ -23070,6 +23481,7 @@ def command_template_add(args: argparse.Namespace) -> int:
 def resolve_platform_root(
     workplace_root: Path, platform_root_id: str | None = None, *, mode: str = "read"
 ) -> tuple[str, Path]:
+    """Resolve the registered root of a platform contract."""
     registry_path = workplace_root / "registries" / "platform-contract-roots.yaml"
     data = load_yaml_document(registry_path)
     roots = data.get("platform_contract_roots") if isinstance(data, dict) else None
@@ -23121,11 +23533,13 @@ def resolve_platform_root(
 
 
 def write_authoring_text(path: Path, content: str) -> None:
+    """Write normalized authoring text to the selected path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(ensure_trailing_newline(content), encoding="utf-8")
 
 
 def command_template_create(args: argparse.Namespace) -> int:
+    """Create a workplace template and its authoring records."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     template_id = str(args.id)
     if not re.fullmatch(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*", template_id):
@@ -23293,6 +23707,7 @@ def command_template_create(args: argparse.Namespace) -> int:
 
 
 def command_template_doctor(args: argparse.Namespace) -> int:
+    """Check the selected workplace template and its references."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     template_id = str(args.template)
     checks: list[Check] = []
@@ -23385,6 +23800,7 @@ def command_template_doctor(args: argparse.Namespace) -> int:
 
 
 def command_tool_register(args: argparse.Namespace) -> int:
+    """Register a tool after checking its command configuration."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     if contains_secret_value(args.command):
         raise SystemExit("FAIL: command appears to contain a secret value")
@@ -23433,6 +23849,7 @@ def command_tool_register(args: argparse.Namespace) -> int:
 
 
 def command_mcp_register(args: argparse.Namespace) -> int:
+    """Register an MCP server after checking its command configuration."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     if contains_secret_value(args.command):
         raise SystemExit("FAIL: command appears to contain a secret value")
@@ -23481,6 +23898,7 @@ def command_mcp_register(args: argparse.Namespace) -> int:
 
 
 def command_specialization_list(args: argparse.Namespace) -> int:
+    """List the specializations visible to the workplace and project."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     project_root = (
         Path(args.project_root).expanduser().resolve()
@@ -23517,6 +23935,7 @@ def command_specialization_list(args: argparse.Namespace) -> int:
 
 
 def command_specialization_show(args: argparse.Namespace) -> int:
+    """Show the selected specialization and resolved configuration."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     project_root = (
         Path(args.project_root).expanduser().resolve()
@@ -23541,6 +23960,7 @@ def command_specialization_show(args: argparse.Namespace) -> int:
 def specialization_doctor_checks(
     workplace_root: Path, specialization_id: str
 ) -> list[Check]:
+    """Check the configuration and referenced resources of a specialization."""
     normalized_id = _specialization_catalog_reader.resource_id(specialization_id)
     checks: list[Check] = []
     path = _specialization_catalog_reader.manifest_path(workplace_root, normalized_id)
@@ -23638,11 +24058,13 @@ def specialization_doctor_checks(
 
 
 def command_specialization_doctor(args: argparse.Namespace) -> int:
+    """Report diagnostic checks for the selected specialization."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     return print_checks(specialization_doctor_checks(workplace_root, args.id))
 
 
 def command_specialization_create(args: argparse.Namespace) -> int:
+    """Create the requested workplace specialization."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     requested_id = _resource_identity_policy.validate_resource_id(
         str(args.id), "specialization"
@@ -23714,6 +24136,7 @@ def command_specialization_create(args: argparse.Namespace) -> int:
 
 
 def command_specialization_bind_platform(args: argparse.Namespace) -> int:
+    """Bind a platform contract to the selected specialization."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     specialization_id = _specialization_catalog_reader.resource_id(
         str(args.specialization)
@@ -23784,6 +24207,7 @@ def command_specialization_bind_platform(args: argparse.Namespace) -> int:
 
 
 def command_project_override_list(args: argparse.Namespace) -> int:
+    """List the overrides declared by the project."""
     project_root = Path(args.project_root).expanduser().resolve()
     entries = _project_override_reader.project_override_entries(project_root)
     if getattr(args, "json", False):
@@ -23804,6 +24228,7 @@ def command_project_override_list(args: argparse.Namespace) -> int:
 
 
 def command_project_override_add(args: argparse.Namespace) -> int:
+    """Add the requested override to the project's configuration."""
     project_root = Path(args.project_root).expanduser().resolve()
     flow_root = locate_flow_root(project_root)
     kind = _core_project_overrides.PROJECT_OVERRIDE_KINDS.get(
@@ -23866,6 +24291,7 @@ def command_project_override_add(args: argparse.Namespace) -> int:
 
 
 def command_project_override_doctor(args: argparse.Namespace) -> int:
+    """Check the project override document and its entries."""
     project_root = Path(args.project_root).expanduser().resolve()
     path = _project_override_reader.project_overrides_path(project_root)
     checks: list[Check] = []
@@ -23915,6 +24341,7 @@ def command_project_override_doctor(args: argparse.Namespace) -> int:
 
 
 def platform_authoring_values(args: argparse.Namespace) -> dict[str, Any]:
+    """Normalize the values used to author a platform contract."""
     platform_id = _resource_identity_policy.validate_resource_id(
         str(args.id).removeprefix("platform."),
         "platform",
@@ -23969,6 +24396,7 @@ def build_platform_authoring_plan(
     args: argparse.Namespace,
     command_name: str,
 ) -> tuple[AuthoringPlan, dict[str, Any], Path]:
+    """Build a validated platform contract authoring transaction."""
     workplace_root = Path(args.workplace).expanduser().resolve()
     if not (workplace_root / "workplace.yaml").is_file():
         raise SystemExit(f"FAIL: workplace is not initialized: {workplace_root}")
@@ -24196,6 +24624,7 @@ def build_platform_authoring_plan(
 
 
 def command_platform_create(args: argparse.Namespace) -> int:
+    """Plan or create a platform contract from the requested values."""
     mode = _authoring_input_service.mode(args)
     plan, _values, contract_path = build_platform_authoring_plan(
         args, "platform-create"
@@ -24213,6 +24642,7 @@ def command_platform_create(args: argparse.Namespace) -> int:
 
 
 def install_platform_args(args: argparse.Namespace) -> argparse.Namespace:
+    """Normalize platform install inputs for the authoring entry point."""
     platform_id = _resource_identity_policy.validate_resource_id(
         str(args.id).removeprefix("platform."),
         "platform",
@@ -24248,6 +24678,7 @@ def install_platform_args(args: argparse.Namespace) -> argparse.Namespace:
 
 
 def command_platform_contract_install(args: argparse.Namespace) -> int:
+    """Plan or install the selected platform contract."""
     normalized = install_platform_args(args)
     mode = _authoring_input_service.mode(normalized)
     plan, _values, contract_path = build_platform_authoring_plan(
@@ -24269,6 +24700,7 @@ def command_platform_contract_install(args: argparse.Namespace) -> int:
 
 
 def command_diagnostics_configure(args: argparse.Namespace) -> int:
+    """Configure diagnostics for the selected project."""
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     path = project / ".pf" / "diagnostics.json"
@@ -24316,6 +24748,7 @@ def command_diagnostics_configure(args: argparse.Namespace) -> int:
 
 
 def command_diagnostics_status(args: argparse.Namespace) -> int:
+    """Report diagnostics configuration and capture status."""
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     options = diagnostics.invocation_options(
@@ -24349,6 +24782,7 @@ def command_diagnostics_status(args: argparse.Namespace) -> int:
 
 
 def command_diagnostics_export(args: argparse.Namespace) -> int:
+    """Export recorded diagnostics for the selected project."""
     project = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project)
     check = project_context_check_result(project)
@@ -24385,6 +24819,7 @@ def command_diagnostics_export(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser for ProcessForge CLI commands."""
     parser = argparse.ArgumentParser(
         description="ProcessForge MVP init and doctor commands."
     )
@@ -24894,6 +25329,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Dispatch the selected CLI command and return its exit status."""
     return _run_cli_command(argv, None)
 
 

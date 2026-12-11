@@ -11,6 +11,7 @@ import pytest
 
 @pytest.fixture
 def owners(monkeypatch: pytest.MonkeyPatch):
+    """Load the real evidence authoring owners in the fixture module path."""
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "src"))
     validation = importlib.import_module("processforge_core.evidence.validation")
     authoring = importlib.import_module("processforge_core.evidence.authoring")
@@ -31,6 +32,7 @@ def owners(monkeypatch: pytest.MonkeyPatch):
     ],
 )
 def test_pathless_evidence_never_reads_project_root(owners, evidence):
+    """Keep pathless evidence validation independent of the project root."""
     validation, _ = owners
 
     def forbidden_root():
@@ -50,6 +52,7 @@ def test_pathless_evidence_never_reads_project_root(owners, evidence):
 
 
 def test_actual_authoring_follows_material_callbacks(owners, tmp_path):
+    """Use the real relative path and hash callbacks during authoring."""
     validation, _ = owners
     text = tmp_path / "evidence.md"
     text.write_text(
@@ -70,9 +73,11 @@ def test_actual_authoring_follows_material_callbacks(owners, tmp_path):
         trace.append("hash")
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    validator = validation(
-        root, lambda: trace.append("clock") or "fixed", relative, hash_file
-    )
+    def clock() -> str:
+        trace.append("clock")
+        return "fixed"
+
+    validator = validation(root, clock, relative, hash_file)
     assert trace == []
     normalized, blockers = validator.normalize({"path": "evidence.md"})
     assert blockers == []
@@ -85,6 +90,7 @@ def test_actual_authoring_follows_material_callbacks(owners, tmp_path):
 
 
 def test_authoring_construction_and_unsupported_file_do_not_read_root(owners, tmp_path):
+    """Defer project root reads for construction and unsupported evidence paths."""
     _, authoring = owners
 
     def forbidden_root():
@@ -100,6 +106,7 @@ def test_authoring_construction_and_unsupported_file_do_not_read_root(owners, tm
 def test_lazy_root_preserves_containment_before_file_open(
     owners, tmp_path, monkeypatch
 ):
+    """Check root containment before opening the evidence file."""
     _, authoring = owners
     root = tmp_path / "project"
     root.mkdir()

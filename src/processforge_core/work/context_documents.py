@@ -32,12 +32,15 @@ class ContextContractInputs:
     )
 
     def load_yaml_document(self, path: Path) -> dict[str, Any]:
+        """Load a context contract with the shared YAML reader."""
         return self.documents.load(path)
 
     def rel(self, path: Path, root: Path) -> str:
+        """Render a path relative to the selected context root."""
         return rel(path, root)
 
     def assignment_path(self, project_root: Path, assignment_id: str) -> Path:
+        """Resolve the assignment document for a validated identifier."""
         identifier = str(assignment_id or "")
         if not ASSIGNMENT_ID_PATTERN.fullmatch(identifier):
             raise ValueError(f"unsafe assignment id: {identifier!r}")
@@ -49,6 +52,7 @@ class ContextContractInputs:
         return value if isinstance(value, list) else []
 
     def normalize_assignment_path(self, value: Any) -> str:
+        """Normalize separators and relative prefixes in an assignment path."""
         text = str(value or "").strip().replace("\\", "/")
         while text.startswith("./"):
             text = text[2:]
@@ -56,6 +60,7 @@ class ContextContractInputs:
         return text.rstrip("/") if text not in {"", "/"} else text
 
     def assignment_scope_items(self, value: Any) -> list[str]:
+        """Normalize and deduplicate the assignment's declared scope entries."""
         items: list[str] = []
         seen: set[str] = set()
         for item in self._list(value):
@@ -74,10 +79,12 @@ class ContextContractInputs:
         return items
 
     def assignment_path_key(self, value: Any) -> str:
+        """Build a platform-appropriate comparison key for a scope path."""
         text = self.normalize_assignment_path(value)
         return text.lower() if os.name == "nt" else text
 
     def assignment_write_scope(self, metadata: dict[str, Any]) -> list[str]:
+        """Return the effective write scope from the assignment and ownership."""
         allowed = self.assignment_scope_items(metadata.get("allowed_files"))
         ownership_value = metadata.get("ownership")
         ownership = ownership_value if isinstance(ownership_value, dict) else {}
@@ -94,14 +101,17 @@ class ContextContractInputs:
         return result
 
     def assignment_has_glob(self, value: str) -> bool:
+        """Check whether a declared scope entry uses glob syntax."""
         return any(char in value for char in "*?[")
 
     def assignment_allows_write_scope_overlap(self, metadata: dict[str, Any]) -> bool:
+        """Read the assignment's explicit policy for write-scope overlap."""
         non_overlap_value = metadata.get("non_overlap")
         non_overlap = non_overlap_value if isinstance(non_overlap_value, dict) else {}
         return str(non_overlap.get("policy") or "") == "allow_write_scope_overlap"
 
     def assignment_dependency_set(self, metadata: dict[str, Any]) -> set[str]:
+        """Collect task identifiers from the assignment's dependency declarations."""
         dependencies_value = metadata.get("dependencies")
         dependencies = (
             dependencies_value if isinstance(dependencies_value, dict) else {}
@@ -120,6 +130,7 @@ class ContextContractInputs:
     def validate_assignment_required_sources(
         self, project_root: Path, contract: dict[str, Any]
     ) -> list[str]:
+        """Check that sources required by the assignment appear in the context."""
         missing: list[str] = []
         required_sources = contract.get("context", {}).get("required_sources", [])
         for source in required_sources if isinstance(required_sources, list) else []:
@@ -137,6 +148,7 @@ class ContextContractInputs:
     def capsule_coordination_block(
         self, snapshot: dict[str, Any], metadata: dict[str, Any]
     ) -> dict[str, Any]:
+        """Read the project's coordination fields for the assignment capsule."""
         coordination_value = snapshot.get("workplace_coordination")
         coordination = (
             coordination_value if isinstance(coordination_value, dict) else {}
@@ -189,6 +201,7 @@ class ContextContractInputs:
         }
 
     def path_allowed_by_scope(self, path: str, scopes: list[str]) -> bool:
+        """Match a normalized path against the allowed scope rules."""
         key = self.assignment_path_key(path)
         for scope in scopes:
             scope_key = self.assignment_path_key(scope)
@@ -203,6 +216,7 @@ class ContextContractInputs:
         return False
 
     def normalize_context_artifacts(self, value: Any) -> list[dict[str, Any]]:
+        """Normalize the assignment's declared context artifacts."""
         artifacts: list[dict[str, Any]] = []
         for item in self._list(value):
             if isinstance(item, dict):
@@ -231,6 +245,7 @@ class ContextContractInputs:
         return artifacts
 
     def normalize_required_outputs(self, value: Any) -> list[dict[str, Any]]:
+        """Normalize the assignment's output obligation records."""
         outputs: list[dict[str, Any]] = []
         for item in self._list(value):
             if isinstance(item, dict):
@@ -271,6 +286,7 @@ class ContextContractInputs:
         return outputs
 
     def normalize_execution_mode(self, value: Any) -> dict[str, Any]:
+        """Normalize default and explicit assignment execution mode values."""
         if isinstance(value, dict):
             mode = dict(value)
         elif isinstance(value, str) and value.strip():
@@ -288,6 +304,7 @@ class ContextContractInputs:
     def normalize_ownership(
         self, metadata: dict[str, Any], allowed_files: list[str]
     ) -> dict[str, Any]:
+        """Normalize assignment ownership and its effective writable files."""
         raw_value = metadata.get("ownership")
         raw = raw_value if isinstance(raw_value, dict) else {}
         owner_id = str(raw.get("owner_id") or metadata.get("id") or "assignment")
@@ -311,6 +328,7 @@ class ContextContractInputs:
     def normalize_non_overlap(
         self, value: Any, current_write_scope: list[str]
     ) -> dict[str, Any]:
+        """Normalize non-overlap rules for the current assignment scope."""
         if not isinstance(value, dict):
             value = {}
         result = dict(value)
@@ -347,6 +365,7 @@ class ContextContractInputs:
         return result
 
     def normalize_workspace_access(self, value: Any) -> dict[str, list[Any]]:
+        """Normalize the resource declarations permitted in workspace access."""
         raw_value = value
         raw = raw_value if isinstance(raw_value, dict) else {}
         aliases = {
@@ -388,6 +407,7 @@ class ContextContractInputs:
     def workspace_access_public_path_issues(
         self, access: dict[str, list[Any]]
     ) -> list[str]:
+        """Identify public workspace access entries containing machine paths."""
         issues: list[str] = []
         for group, items in access.items():
             for index, item in enumerate(items):
@@ -418,6 +438,7 @@ class ContextContractInputs:
         return issues
 
     def normalize_subagent_policy(self, raw: Any) -> dict[str, Any]:
+        """Normalize the assignment's subagent allowance and limits."""
         source = raw if isinstance(raw, dict) else {}
         allow = bool(source.get("allow", source.get("allow_subagents", False)))
         max_subagents = (
@@ -445,6 +466,7 @@ class ContextContractInputs:
         }
 
     def normalize_agent_model(self, value: Any) -> str:
+        """Normalize a requested model identifier for the context capsule."""
         if value in (None, ""):
             return ""
         text = str(value).strip()
@@ -459,6 +481,7 @@ class ContextContractInputs:
     def normalize_agent_reasoning_effort(
         self, value: Any, *, legacy: bool = False
     ) -> str:
+        """Normalize a requested reasoning effort for the context capsule."""
         if value in (None, ""):
             return ""
         text = str(value).strip()
@@ -476,6 +499,7 @@ class ContextContractInputs:
         return text
 
     def path_string_is_absolute(self, value: str) -> bool:
+        """Recognize absolute Windows and POSIX path values in declarations."""
         text = value.strip().replace("\\", "/")
         return bool(
             re.match("^[A-Za-z]:/", text)
@@ -484,11 +508,13 @@ class ContextContractInputs:
         )
 
     def locate_flow_root(self, project_root: Path, *, prefer_pf: bool = True) -> Path:
+        """Locate project state using the configured project metadata reader."""
         return ProjectMetadataReader(project_root, self.documents).flow_root(
             prefer_pf=prefer_pf
         )
 
     def project_context_snapshot_paths(self, project_root: Path) -> tuple[Path, Path]:
+        """Locate the YAML and Markdown project context snapshots."""
         contexts = self.locate_flow_root(project_root) / "contexts"
         return (
             contexts / "project-context.snapshot.yaml",
@@ -496,4 +522,5 @@ class ContextContractInputs:
         )
 
     def project_id(self, project_root: Path) -> str:
+        """Read the project identifier from its metadata."""
         return ProjectMetadataReader(project_root, self.documents).project_id()

@@ -14,6 +14,7 @@ class ProjectContextReadinessPolicy:
         optional: list[str],
         providers: dict[str, str],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Report capability readiness from the available providers."""
         available = set(providers)
 
         def record(capability: str, required_capability: bool) -> dict[str, Any]:
@@ -41,6 +42,7 @@ class ProjectContextReadinessPolicy:
         *,
         coordination_blocked: bool = False,
     ) -> dict[str, Any]:
+        """Report the project's executable readiness and unmet requirements."""
         missing_capabilities: list[dict[str, Any]] = []
         blockers: list[dict[str, Any]] = []
         seen_capabilities: set[tuple[str, str]] = set()
@@ -119,6 +121,7 @@ class ProjectContextReadinessPolicy:
         specialization_conflicts: list[dict[str, Any]],
         parameter_conflicts: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        """Collect blocking resource findings for the resolved context."""
         blockers: list[dict[str, Any]] = []
         for item in platform_resolution.get("missing_required_contracts", []):
             blockers.append({"type": "platform_contract_missing", "id": str(item)})

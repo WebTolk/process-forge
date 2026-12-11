@@ -7,7 +7,7 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from datetime import datetime, timezone
@@ -44,10 +44,12 @@ else:
 
 
 def read_text(path: Path) -> str:
+    """Read the prepared worker's text input as UTF-8."""
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
 def resolved_workspace_dirs(workspace_access: Path) -> list[Path]:
+    """Resolve the workspace access directories allowed for the worker."""
     if not workspace_access.is_file():
         return []
     data = json.loads(workspace_access.read_text(encoding="utf-8"))
@@ -78,6 +80,7 @@ def resolved_workspace_dirs(workspace_access: Path) -> list[Path]:
 
 
 def codex_executable() -> str:
+    """Resolve the executable for the configured Codex worker."""
     source = str(_native_root / "src")
     if source not in sys.path:
         sys.path.insert(0, source)
@@ -158,6 +161,7 @@ def prompt_payload(
     workspace_access: Path,
     prepared: dict[str, Any] | None = None,
 ) -> str:
+    """Build the worker prompt and its authorized context references."""
     introduction = (
         read_text(worker_prompt).rstrip()
         if prepared is None
@@ -317,6 +321,7 @@ def capture_worker_input(payload_text: str, output: Path) -> dict[str, Any]:
 def write_heartbeat(
     path: Path | None, status: str, extra: dict[str, Any] | None = None
 ) -> None:
+    """Publish a heartbeat when the worker has a heartbeat destination."""
     if not path:
         return
     payload = {"schema_version": 1, "status": status, **(extra or {})}
@@ -349,6 +354,7 @@ class ManagedUsageCapture:
     def __init__(
         self, project_root: Path, output: Path, model: str, *, configuration: Any = None
     ) -> None:
+        """Bind the execution guard to the worker's prepared project scope."""
         self.project_root = project_root
         self.output = output
         self.model = model
@@ -544,6 +550,7 @@ class ManagedUsageCapture:
 
 
 def main() -> int:
+    """Run the prepared Codex worker and record its outcome."""
     from pf_native_control import NativeControlError
 
     try:

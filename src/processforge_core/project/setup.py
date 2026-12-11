@@ -13,11 +13,13 @@ class WorkplaceSetupProposalBuilder:
     """Construct the existing review proposal without applying workplace changes."""
 
     def __init__(self) -> None:
+        """Bind the setup plan builder to coordination and document readers."""
         self.coordination = ProjectCoordinationReader()
 
     def build(
         self, session_id: str, answers: dict[str, Any]
     ) -> tuple[dict[str, Any], str]:
+        """Build the workplace bootstrap plan from structured answers."""
         machine_value = answers.get("machine_layout")
         machine = machine_value if isinstance(machine_value, dict) else {}
         agents_value = answers.get("agent_environment")

@@ -26,6 +26,7 @@ class BuiltinProcessCatalogAuditService:
     """Own the existing ordered catalog report and flat package index."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind the catalog audit to the installed distribution."""
         self.distribution_root = distribution_root
         self.documents = YamlDocumentReader(_parse_simple_yaml)
         self.contracts = ProcessContractValidationService(distribution_root)
@@ -33,6 +34,7 @@ class BuiltinProcessCatalogAuditService:
         self.artifacts = ProcessArtifactDeclarationPolicy()
 
     def report(self, root: Path, *, public: bool = False) -> dict[str, Any]:
+        """Report process and package catalog audit findings."""
         process_items = ProcessCatalogReadService(
             root, distribution_root=self.distribution_root
         ).entries(strict=True)
@@ -191,6 +193,7 @@ class BuiltinProcessCatalogAuditService:
         }
 
     def package_index(self, root: Path) -> dict[str, dict[str, Any]]:
+        """Index registered packages for the catalogue audit."""
         index: dict[str, dict[str, Any]] = {}
         for path in sorted((root / "packages").glob("*.yaml")):
             data = self.documents.load(path)

@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Guard the host-owned stdio MCP lifecycle contract."""
     for rel in ["docs/concepts/runtime-mcp.md", "docs/ru/concepts/runtime-mcp.md"]:
         text = (ROOT / rel).read_text(encoding="utf-8")
         for marker in [

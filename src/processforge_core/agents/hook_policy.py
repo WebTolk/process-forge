@@ -21,6 +21,7 @@ class HookDispatchPolicy:
         hooks: HookConfigurationReader | None = None,
         documents: YamlDocumentReader | None = None,
     ) -> None:
+        """Bind hook selection to the project hook configuration readers."""
         self.hooks = hooks if hooks is not None else HookConfigurationReader()
         self.documents = (
             documents
@@ -29,14 +30,17 @@ class HookDispatchPolicy:
         )
 
     def event_id_value(self, event: dict[str, Any]) -> str:
+        """Read the stable identifier from the supported event identity fields."""
         return str(
             event.get("event_id") or event.get("id") or f"evt_{uuid.uuid4().hex}"
         )
 
     def event_type_name(self, event: dict[str, Any]) -> str:
+        """Read the supported process event type field."""
         return str(event.get("event_type") or event.get("type") or "")
 
     def event_matches_hook(self, event: dict[str, Any], hook: dict[str, Any]) -> bool:
+        """Check whether a hook subscribes to the event's type."""
         event_types = hook.get("event_types", ["*"])
         if not isinstance(event_types, list):
             return False
@@ -45,6 +49,7 @@ class HookDispatchPolicy:
     def hook_targets(
         self, project_root: Path
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Read configured hook targets for the selected project event."""
         config = self.documents.load(self.hooks.path(project_root))
         hooks_config = config.get("hooks") if isinstance(config, dict) else None
         if isinstance(hooks_config, dict):
@@ -61,6 +66,7 @@ class HookDispatchPolicy:
     def selected_hooks(
         self, project_root: Path, event: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """Select the hooks that are eligible to receive the event."""
         _hooks_config, hooks = self.hook_targets(project_root)
         selected: list[dict[str, Any]] = []
         for hook in hooks:
@@ -75,6 +81,7 @@ class HookDispatchPolicy:
     def hook_delivery_payload(
         self, event: dict[str, Any], target: dict[str, Any], mode: str, delivery_id: str
     ) -> dict[str, Any]:
+        """Build the scoped hook delivery envelope."""
         return {
             "schema_version": 1,
             "delivery_id": delivery_id,
@@ -87,6 +94,7 @@ class HookDispatchPolicy:
     def wtaicc_outbox_payload(
         self, event: dict[str, Any], *, chat: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Build the portable outbox record for WTAICC delivery."""
         return {
             "schema_version": 1,
             "target": "wtaicc",

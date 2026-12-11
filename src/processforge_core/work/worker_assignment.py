@@ -18,6 +18,7 @@ class WorkerAssignmentService:
     """Read the worker assignment for a project and task ID."""
 
     def load(self, project_root: Path, task_id: str) -> dict[str, Any]:
+        """Load the selected worker assignment from project state."""
         paths = WorkPaths()
         path = paths.assignment_document(project_root, task_id)
         if not path.is_file():
@@ -34,6 +35,7 @@ class WorkerAssignmentService:
         *,
         prepared_input: dict[str, str] | None = None,
     ) -> str:
+        """Render the worker prompt from the assigned capsule and inputs."""
         task_id = safe_id(task_id, "task")
         task = self.load(project_root, task_id)
         run_id = str(task.get("run_id") or "")

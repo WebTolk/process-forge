@@ -21,6 +21,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -36,6 +37,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def status(project: Path, workplace: Path) -> dict[str, object]:
+    """Read the current status for the fixture operation."""
     return json.loads(
         pf(
             "project-mode",
@@ -50,6 +52,7 @@ def status(project: Path, workplace: Path) -> dict[str, object]:
 
 
 def main() -> int:
+    """Verify workplace/project coordination mode resolution."""
     with tempfile.TemporaryDirectory(prefix="pf-project-coordination-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

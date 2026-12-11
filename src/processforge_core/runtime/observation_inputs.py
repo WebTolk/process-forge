@@ -23,6 +23,7 @@ DETACHED_WORKER_PROCESSES: dict[tuple[str, str, str], subprocess.Popen[bytes]] =
 def worker_process_key(
     project_root: Path, run_id: str, task_id: str
 ) -> tuple[str, str, str]:
+    """Build the stable key for an observed worker process."""
     return (
         str(project_root.resolve()),
         safe_id(run_id, "run"),
@@ -41,6 +42,7 @@ class WorkerObservationInputService:
     def worker_run_state_requires_reconciliation(
         self, project_root: Path, run_id: str, task_id: str, state: dict[str, Any]
     ) -> bool:
+        """Check whether persisted worker state still needs reconciliation."""
         retained = DETACHED_WORKER_PROCESSES.get(
             worker_process_key(project_root, run_id, task_id)
         )
@@ -103,6 +105,7 @@ class WorkerObservationInputService:
         return not self.process_pid_running(pid)
 
     def parse_runtime_timestamp(self, value: Any) -> datetime | None:
+        """Parse a timestamp stored in a Runtime observation."""
         if not value:
             return None
         try:
@@ -150,6 +153,7 @@ class WorkerObservationInputService:
     def worker_run_work_is_terminal(
         self, project_root: Path, task: dict[str, Any]
     ) -> bool:
+        """Check whether the worker's selected Work has reached a terminal state."""
         from processforge_core.process_execution import (
             TERMINAL_ASSIGNMENT_STATUSES,
             TERMINAL_RUN_STATUSES,

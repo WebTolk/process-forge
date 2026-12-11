@@ -36,6 +36,7 @@ class ProjectCoordinationReader:
     )
 
     def project_mode(self, value: Any) -> str:
+        """Validate and normalize the project's coordination mode value."""
         mode = str(value or "inherit").strip().lower()
         if mode not in COORDINATION_PROJECT_MODES:
             raise SystemExit(
@@ -44,6 +45,7 @@ class ProjectCoordinationReader:
         return mode
 
     def workplace_mode(self, value: Any) -> str:
+        """Validate and normalize the workplace coordination mode value."""
         mode = str(value or "simple").strip().lower()
         if mode not in WORKPLACE_DEFAULT_PROJECT_MODES:
             raise SystemExit(
@@ -52,6 +54,7 @@ class ProjectCoordinationReader:
         return mode
 
     def workplace_defaults(self) -> dict[str, Any]:
+        """Build the default workplace coordination settings."""
         return {
             "director_enabled": False,
             "director_office_enabled": False,
@@ -61,6 +64,7 @@ class ProjectCoordinationReader:
         }
 
     def project_defaults(self, mode: str = "inherit") -> dict[str, Any]:
+        """Build the default project coordination settings."""
         return {
             "mode": self.project_mode(mode),
             "director": {
@@ -70,6 +74,7 @@ class ProjectCoordinationReader:
         }
 
     def workplace(self, workplace_manifest: Path | None) -> dict[str, Any]:
+        """Read workplace coordination settings with defaults."""
         config = self.workplace_defaults()
         if workplace_manifest and workplace_manifest.is_file():
             data = self.documents.load(workplace_manifest)
@@ -94,6 +99,7 @@ class ProjectCoordinationReader:
         return config
 
     def project(self, project_root: Path) -> dict[str, Any]:
+        """Read project coordination settings from its manifest."""
         flow_root = ProjectMetadataReader(project_root).flow_root()
         manifest = flow_root / "process-forge.yaml"
         data = self.documents.load(manifest) if manifest.is_file() else {}

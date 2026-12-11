@@ -8,7 +8,7 @@ import copy
 import inspect
 import itertools
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
@@ -75,14 +75,17 @@ class MemoryRecords:
         return False
 
     def runs(self):
+        """Iterate fixture run records with their paths."""
         self.calls.append(("runs",))
         yield Path("runs/r/run.yaml"), copy.deepcopy(self.run)
 
     def load_run(self, run_id):
+        """Load the run used by the scenario."""
         self.calls.append(("run", run_id))
         return copy.deepcopy(self.run)
 
     def load_assignment(self, assignment_id):
+        """Load the assignment used by the scenario."""
         self.calls.append(("assignment", assignment_id))
         return copy.deepcopy(self.assignment)
 
@@ -140,6 +143,7 @@ class CompositionTests(unittest.TestCase):
             self.assertIs(injected.observer, observer)
 
     def test_legacy_positional_fields_and_equality_preserved(self):
+        """Verify legacy positional fields and equality preserved."""
         core = object()
         original = ProcessExecutionService(Path("p"), None, core)
         injected = ProcessExecutionService(
@@ -164,6 +168,7 @@ class CompositionTests(unittest.TestCase):
         )
 
     def test_import_and_injected_records_need_no_monolithic_cli(self):
+        """Verify import and injected records need no monolithic CLI."""
         code = """from pathlib import Path
 import sys
 from processforge_core.composition import build_process_execution_service
@@ -180,7 +185,8 @@ assert 'processforge_core._legacy_processforge' not in sys.modules
         env = dict(
             os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1"
         )
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", code],
             env=env,
             capture_output=True,
@@ -194,6 +200,7 @@ class InjectedReadTests(unittest.TestCase):
     """Exercise exact Work selectors against an injected record reader."""
 
     def setUp(self):
+        """Initialize isolated fixture state for work record read composition tests."""
         self.records = MemoryRecords()
         self.service = ReadScenario(
             Path("p"),
@@ -203,6 +210,7 @@ class InjectedReadTests(unittest.TestCase):
         )
 
     def test_falsey_port_selected_and_documents_reread(self):
+        """Verify falsey port selected and documents reread."""
         selected = self.service._select_work(run_id="r", assignment_id="a")
         # These legacy records omit process identity: the canonical preflight
         # fails, so the existing catalog and final raw reloads still run.
@@ -225,6 +233,7 @@ class InjectedReadTests(unittest.TestCase):
         self.assertEqual(current[1]["future"]["values"], [2, 3])
 
     def test_falsey_port_canonical_pair_uses_four_live_reads(self):
+        """Verify falsey port canonical pair uses four live reads."""
         self.records.run["process"] = self.records.assignment["process"] = "p"
         selected = self.service._select_work(run_id="r", assignment_id="a")
         self.assertEqual(selected, (self.records.run, self.records.assignment))
@@ -234,6 +243,7 @@ class InjectedReadTests(unittest.TestCase):
         )
 
     def test_ids_checked_before_reader(self):
+        """Verify IDs checked before reader."""
         for method in (self.service._load_run, self.service._load_assignment):
             with self.assertRaisesRegex(ValueError, "unsafe .* id"):
                 method("../outside")
@@ -242,12 +252,14 @@ class InjectedReadTests(unittest.TestCase):
         self.assertEqual(self.records.calls, [])
 
     def test_invalid_records_filtered_without_loading_unsafe_assignment(self):
+        """Verify invalid records filtered without loading unsafe assignment."""
         self.records.run["tasks"] = [None, {}, {"id": "../bad"}, {"id": "a"}]
         self.records.assignment["run_id"] = "other"
         self.assertEqual(self.service._work_records(include_historical=True), [])
         self.assertEqual(self.records.calls, [("runs",), ("assignment", "a")])
 
     def test_identity_mismatch_and_duplicates_not_hidden(self):
+        """Verify identity mismatch and duplicates not hidden."""
         with self.assertRaisesRegex(ValueError, "work_identity_mismatch"):
             self.service._select_work(run_id="other", assignment_id="a")
         self.records.run["tasks"].append({"id": "a"})
@@ -255,6 +267,7 @@ class InjectedReadTests(unittest.TestCase):
             self.service._select_work(run_id="r")
 
     def test_pending_completion_keeps_terminal_record_active(self):
+        """Verify pending completion keeps terminal record active."""
         self.records.assignment["status"] = "done"
         self.records.run["status"] = "completed"
         self.assertEqual(self.service._work_records(include_historical=False), [])
@@ -267,6 +280,7 @@ class InjectedReadTests(unittest.TestCase):
             self.assertTrue(record["active"] and record["pending_completion"])
 
     def test_reader_exceptions_not_rewritten(self):
+        """Verify reader exceptions not rewritten."""
         failure = PermissionError("read denied")
         with patch.object(self.records, "load_assignment", side_effect=failure):
             with self.assertRaises(PermissionError) as caught:
@@ -274,6 +288,7 @@ class InjectedReadTests(unittest.TestCase):
         self.assertIs(caught.exception, failure)
 
     def test_state_observer_noop_trace_and_failing_sink(self):
+        """Verify state observer noop trace and failing sink."""
         normalized = {
             "scope": {"allowed_actions": ["read"]},
             "assignment": {"execution_mode": {"kind": "read_only"}},
@@ -332,6 +347,7 @@ class LiveReaderTests(unittest.TestCase):
     """Check Work reads against project records in a disposable directory."""
 
     def setUp(self):
+        """Initialize isolated fixture state for work record read composition tests."""
         self.directory = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
@@ -345,23 +361,28 @@ class LiveReaderTests(unittest.TestCase):
         self.service = build_process_execution_service(self.root, None, self.core)
 
     def write(self, path, document):
+        """Write a fixture Work record to the selected storage path."""
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
         return path
 
     def run_path(self, identifier="r"):
+        """Locate the run record in the fixture flow directory."""
         return self.flow / "runs" / identifier / "run.yaml"
 
     def assignment_path(self, identifier="a"):
+        """Locate an assignment record in the fixture flow directory."""
         return self.flow / "assignments" / (identifier + ".yaml")
 
     def seed(self):
+        """Write baseline run and assignment records to the fixture."""
         self.write(
             self.run_path(), {"id": "r", "status": "open", "tasks": [{"id": "a"}]}
         )
         self.write(self.assignment_path(), {"id": "a", "run_id": "r", "status": "open"})
 
     def seed_canonical(self):
+        """Write canonical run and assignment records for storage parity checks."""
         self.write(
             self.run_path(),
             {
@@ -384,6 +405,7 @@ class LiveReaderTests(unittest.TestCase):
         )
 
     def test_default_canonical_pair_is_authoritative_over_foreign_alias(self):
+        """Verify default canonical pair is authoritative over foreign alias."""
         self.seed_canonical()
         self.write(
             self.run_path("a-poison"),
@@ -412,6 +434,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertNotIn("processforge_core._legacy_processforge", sys.modules)
 
     def test_canonical_pair_isolated_from_unrelated_history_read_failure(self):
+        """Verify canonical pair isolated from unrelated history read failure."""
         self.seed_canonical()
         foreign = self.assignment_path("broken")
         self.write(
@@ -438,6 +461,7 @@ class LiveReaderTests(unittest.TestCase):
                 self.assertIs(caught.exception, failure)
 
     def test_final_canonical_read_sees_same_metadata_change_within_request(self):
+        """Verify final canonical read sees same metadata change within request."""
         self.seed_canonical()
         original = YamlDocumentReader.load
         calls = []
@@ -463,6 +487,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(calls, [self.run_path(), self.assignment_path()] * 2)
 
     def test_final_canonical_identity_change_or_deletion_is_rejected(self):
+        """Verify final canonical identity change or deletion is rejected."""
         original = YamlDocumentReader.load
         for change in (
             "owner",
@@ -500,6 +525,7 @@ class LiveReaderTests(unittest.TestCase):
                 self.assertEqual(calls, [self.run_path(), self.assignment_path()] * 2)
 
     def test_sorted_inventory_missing_and_unknown_fields(self):
+        """Verify sorted inventory missing and unknown fields."""
         self.assertEqual(list(self.reader.runs()), [])
         self.assertEqual(self.reader.load_run("missing"), {})
         self.assertEqual(self.reader.load_assignment("missing"), {})
@@ -509,6 +535,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.load_run("b"), {"future": [1]})
 
     def test_live_records_disappear_and_reappear(self):
+        """Verify live records disappear and reappear."""
         self.seed()
         self.assertEqual(self.reader.load_run("r")["id"], "r")
         self.run_path().unlink()
@@ -521,6 +548,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(self.reader.load_assignment("a")["id"], "a")
 
     def test_same_metadata_change_is_visible_within_request_and_after_write(self):
+        """Verify same metadata change is visible within request and after write."""
         self.seed()
         with request_scope():
             first = self.reader.load_assignment("a")
@@ -546,6 +574,7 @@ class LiveReaderTests(unittest.TestCase):
             self.assertEqual([p.parent.name for p, _ in self.reader.runs()], ["b"])
 
     def test_caller_mutations_do_not_change_other_read_results(self):
+        """Verify caller mutations do not change other read results."""
         self.write(self.assignment_path(), {"future": {"values": [1]}})
         with request_scope():
             self.reader.load_assignment("a")["future"]["values"].clear()
@@ -554,6 +583,7 @@ class LiveReaderTests(unittest.TestCase):
             )
 
     def test_concurrent_projects_and_requests_do_not_share_results(self):
+        """Verify concurrent projects and requests do not share results."""
         readers = []
         for index in range(2):
             root = self.root / ("project-" + str(index))
@@ -575,6 +605,7 @@ class LiveReaderTests(unittest.TestCase):
         )
 
     def test_invalid_yaml_and_read_errors_keep_loader_contract(self):
+        """Verify invalid YAML and read errors keep loader contract."""
         path = self.write(self.assignment_path(), {"id": "a"})
         for text in ("value: [", "!!python/object/apply:os.system ['exit']"):
             path.write_text(text, encoding="utf-8")
@@ -584,6 +615,8 @@ class LiveReaderTests(unittest.TestCase):
                 self.reader.load_assignment("a")
 
     def test_legacy_private_root_and_path_overrides_preserved(self):
+        """Verify legacy private root and path overrides preserved."""
+
         class LegacyPaths(ProcessExecutionService):
             def _flow_root(inner):
                 return self.flow
@@ -611,6 +644,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(legacy._load_assignment("a"), {"id": "custom-assignment"})
 
     def test_baseline_raw_reads_and_selection_records(self):
+        """Verify baseline raw reads and selection records."""
         if BASELINE is None:
             self.skipTest("Use --baseline for original method differential proof")
         namespace = dict(vars(execution))
@@ -679,6 +713,7 @@ class LiveReaderTests(unittest.TestCase):
         print("Original read differential comparisons:", comparisons)
 
     def test_metadata_shared_pass_reads_each_source_once(self):
+        """Verify metadata shared pass reads each source once."""
         self.seed()
         metadata = WorkMetadataReadPass(self.root)
         current = CurrentWorkService(self.root, work_metadata=lambda: metadata)
@@ -709,6 +744,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(reads.count(self.assignment_path()), 1)
 
     def test_metadata_keeps_different_summary_and_catalog_activity(self):
+        """Verify metadata keeps different summary and catalog activity."""
         self.write(
             self.run_path(),
             {"id": "r", "status": "in_progress", "tasks": [{"id": "a"}]},
@@ -725,6 +761,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertFalse(service._work_records(include_historical=True)[0]["active"])
 
     def test_metadata_documents_are_independent_and_rebuilt_after_write(self):
+        """Verify metadata documents are independent and rebuilt after write."""
         self.seed()
         metadata = WorkMetadataReadPass(self.root)
         run = next(metadata.runs())[1]
@@ -748,6 +785,7 @@ class LiveReaderTests(unittest.TestCase):
             )
 
     def test_metadata_completion_uses_full_live_alias_documents(self):
+        """Verify metadata completion uses full live alias documents."""
         self.write(
             self.run_path(),
             {
@@ -784,6 +822,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertTrue(record["pending_completion"] and record["active"])
 
     def test_metadata_preserves_lazy_read_error_order(self):
+        """Verify metadata preserves lazy read error order."""
         self.seed()
         later = self.run_path("z")
         self.write(later, {"id": "z", "tasks": []})
@@ -807,6 +846,7 @@ class LiveReaderTests(unittest.TestCase):
                 self.assertIs(caught.exception, first_failure)
 
     def test_metadata_warm_history_avoids_parsing_and_full_reads(self):
+        """Verify metadata warm history avoids parsing and full reads."""
         from processforge_core.common.request_scope import _PARSE_CACHE
 
         self.write(
@@ -846,6 +886,7 @@ class LiveReaderTests(unittest.TestCase):
         self.assertEqual(warm.parses, 0)
 
     def test_metadata_summary_and_catalog_partial_document_differential(self):
+        """Verify metadata summary and catalog partial document differential."""
         if BASELINE is None:
             self.skipTest("Use --baseline for original partial-document differential")
         namespace = dict(vars(execution))
@@ -891,6 +932,7 @@ class LiveReaderTests(unittest.TestCase):
 
 
 def main():
+    """Verify Work record composition, live storage, and selection parity."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)

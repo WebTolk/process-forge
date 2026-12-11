@@ -199,6 +199,7 @@ def read_raw(project: Path, path: Path, maximum: int | None = None) -> bytes | N
 
 
 def stamp(raw: bytes | None) -> dict[str, Any]:
+    """Build a retry stamp from the selected execution state."""
     return {
         "present": raw is not None,
         "size": len(raw) if raw is not None else 0,
@@ -280,6 +281,7 @@ class Publication:
 
     @property
     def receipt(self) -> bytes:
+        """Encode the durable receipt for retry publication."""
         return encoded(
             {
                 "schema_version": 2,
@@ -292,6 +294,7 @@ class Publication:
 
 
 def load_publication(project: Path, directory: Path) -> Publication:
+    """Read and verify the retained retry publication intent."""
     raw = read_raw(project, directory / INTENT, MAX_BYTES)
     if raw is None:
         raise ExecutionError("execution_identity_conflict")

@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
-import yaml  # type: ignore
+import yaml
 from project_storage_smoke_helpers import (
     create_fixture_flow,
     initialize_fixture_storage,
@@ -19,7 +19,9 @@ PF = ROOT / "bin" / "pf.py"
 
 
 def run_pf(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the CLI against the isolated specialization fixture."""
+    # Invoke the checked CLI for the disposable specialization fixture.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=str(cwd or ROOT),
         text=True,
@@ -30,12 +32,14 @@ def run_pf(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[s
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
+    """Require a successful result from the fixture CLI."""
     if result.returncode != 0:
         raise AssertionError(result.stdout)
     return result.stdout
 
 
 def write_yaml(path: Path, data: object) -> None:
+    """Write a fixture YAML document to its selected path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(data, sort_keys=False, allow_unicode=False), encoding="utf-8"
@@ -43,10 +47,12 @@ def write_yaml(path: Path, data: object) -> None:
 
 
 def read_yaml(path: Path) -> dict:
+    """Read a YAML fixture document."""
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
 def write_workspace(root: Path) -> Path:
+    """Create an isolated workplace with specialization resource registries."""
     workplace = root / "workplace"
     write_yaml(
         workplace / "workplace.yaml",
@@ -249,7 +255,8 @@ def specialization_doc(
     platform: str = "fixture.platform.child",
     provides_capabilities: list[str] | None = None,
 ) -> dict:
-    resources = {
+    """Build a specialization declaration from selected fixture resources."""
+    resources: dict[str, dict[str, list[str]]] = {
         "requires": {"knowledge_packages": [], "tools": [], "mcp": [], "templates": []},
         "recommends": {
             "knowledge_packages": [],
@@ -308,6 +315,7 @@ def write_specialization(
     platform: str = "fixture.platform.child",
     provides_capabilities: list[str] | None = None,
 ) -> None:
+    """Write a specialization document in the fixture workplace."""
     path = workplace / "specializations" / f"{spec_id}.yaml"
     write_yaml(
         path,
@@ -338,6 +346,7 @@ def write_project(
     specializations: list[str] | None = None,
     platform: str = "fixture.platform.child",
 ) -> Path:
+    """Create the project and its specialization selection inputs."""
     project = root / "project"
     flow = create_fixture_flow(project)
     write_yaml(
@@ -378,6 +387,7 @@ def write_process_with_capability(
     process_id: str = "fixture-process-a",
     capability: str = "fixture.capability.a",
 ) -> Path:
+    """Write a fixture process that requires the selected capability."""
     path = project / ".pf" / "processes" / "user" / f"{process_id}.yaml"
     write_yaml(
         path,
@@ -419,6 +429,7 @@ def resolve_json(
     platform: str = "fixture.platform.child",
     process: str | None = None,
 ) -> dict:
+    """Resolve the fixture project context and decode its JSON result."""
     args = [
         "context-resolve",
         "--project-root",

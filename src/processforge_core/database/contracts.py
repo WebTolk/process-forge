@@ -137,24 +137,34 @@ class DatabaseCapabilities:
 class SqlSession(Protocol):
     """Operation/thread-bound repository DML and query access."""
 
-    def fetch_one(self, statement: SqlStatement) -> SqlRow | None: ...
+    def fetch_one(self, statement: SqlStatement) -> SqlRow | None:
+        """Fetch one row for the statement if a row is available."""
+        ...
 
     def stream(
         self, statement: SqlStatement, *, batch_size: int = 256
-    ) -> AbstractContextManager[Iterator[SqlRow]]: ...
+    ) -> AbstractContextManager[Iterator[SqlRow]]:
+        """Stream rows in bounded batches under the cursor lifetime."""
+        ...
 
-    def execute(self, statement: SqlStatement) -> WriteResult: ...
+    def execute(self, statement: SqlStatement) -> WriteResult:
+        """Execute the statement and return its write result."""
+        ...
 
     def execute_many(
         self, statement: SqlStatement, rows: Sequence[tuple[SqlValue, ...]]
-    ) -> WriteResult: ...
+    ) -> WriteResult:
+        """Execute a statement for each supplied parameter row."""
+        ...
 
 
 class DatabaseDriver(Protocol):
     """Driver owns connection, transaction, identity and cleanup boundaries."""
 
     @property
-    def capabilities(self) -> DatabaseCapabilities: ...
+    def capabilities(self) -> DatabaseCapabilities:
+        """Report the capabilities of the database driver."""
+        ...
 
     def open(
         self,
@@ -163,7 +173,9 @@ class DatabaseDriver(Protocol):
         mode: Literal["ro", "rw", "create"],
         timeout_ms: int,
         deadline: float | None = None,
-    ) -> AbstractContextManager[SqlSession]: ...
+    ) -> AbstractContextManager[SqlSession]:
+        """Open a database session with the selected access mode and deadline."""
+        ...
 
 
 class Database:

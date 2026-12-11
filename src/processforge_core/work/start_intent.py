@@ -20,11 +20,13 @@ class StartIntentError(ValueError):
     """Report an invalid persisted Work start intent."""
 
     def __init__(self, code: str = "work_start_intent_invalid") -> None:
+        """Record the public error code of an invalid Work-start intent."""
         self.code = code
         super().__init__(code)
 
 
 def fingerprint(value: Any) -> str:
+    """Compute the qualified digest of a normalized start record."""
     return (
         "sha256:"
         + hashlib.sha256(
@@ -36,14 +38,17 @@ def fingerprint(value: Any) -> str:
 
 
 def intent_path(run_path: Path) -> Path:
+    """Locate the retained start intent beside the run document."""
     return run_path.parent / "start-intent.json"
 
 
 def applied_path(run_path: Path) -> Path:
+    """Locate the record confirming that the start intent was applied."""
     return run_path.parent / "start-applied.json"
 
 
 def read_record(path: Path) -> dict[str, Any]:
+    """Read a persisted Work-start intent or application record."""
     try:
         if path.is_symlink():
             raise StartIntentError()
@@ -107,6 +112,7 @@ def validate(intent: dict[str, Any], run_path: Path, project_id: str) -> None:
 
 
 def applied(intent: dict[str, Any], run_path: Path) -> bool:
+    """Check that the applied record matches the start intent."""
     path = applied_path(run_path)
     if not path.exists():
         return False
@@ -122,6 +128,7 @@ def applied(intent: dict[str, Any], run_path: Path) -> bool:
 def find_pending(
     flow_root: Path, objective: str, project_id: str
 ) -> dict[str, Any] | None:
+    """Find an unapplied start intent matching the requested Work selection."""
     selected = None
     other_pending = False
     for path in sorted((flow_root / "runs").glob("*/start-intent.json")):
@@ -145,6 +152,7 @@ def find_pending(
 
 
 def pending_reason(run_path: Path, project_id: str) -> str:
+    """Explain why the selected start intent requires recovery."""
     path = intent_path(run_path)
     if not path.exists():
         return ""

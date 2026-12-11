@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Check UTF-8 document handling through the Windows entry points."""
     paths = [
         ROOT / "docs" / "getting-started" / "installation.md",
         ROOT / "docs" / "ru" / "getting-started" / "installation.md",

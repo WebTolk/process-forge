@@ -34,6 +34,7 @@ class CompletionIntentValidationService:
         assignment: dict[str, Any],
         journal_path: Path,
     ) -> str | None:
+        """Validate the retained completion intent against its bound Work records."""
         if (
             not isinstance(intent, dict)
             or intent.get("kind") != "pf.process.completion-intent"

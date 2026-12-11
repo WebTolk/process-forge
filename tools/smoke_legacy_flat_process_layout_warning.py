@@ -14,6 +14,7 @@ from processforge import process_catalog_entries  # noqa: E402
 
 
 def main() -> int:
+    """Verify that legacy flat process files load with warnings."""
     with tempfile.TemporaryDirectory(prefix="pf-legacy-flat-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()

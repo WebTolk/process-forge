@@ -41,6 +41,7 @@ FORBIDDEN_CAPABILITY_WORDS = [
 
 
 def capability_declaration(line: str) -> bool:
+    """Identify lines that declare ProcessForge capabilities."""
     return bool(
         re.search(
             r"\b(capability|capabilities|provides_capabilities|required_capabilities)\b\s*[:=]",
@@ -50,6 +51,7 @@ def capability_declaration(line: str) -> bool:
 
 
 def main() -> None:
+    """Check Runtime for hardcoded user capability providers."""
     failures: list[str] = []
     for path in FILES:
         if not path.is_file():

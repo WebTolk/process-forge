@@ -51,11 +51,13 @@ class ContextContractError(ValueError):
     """Report context contract violations with a stable code and diagnostic details."""
 
     def __init__(self, code: str, **details: Any):
+        """Preserve the public code of a context contract error."""
         super().__init__(code)
         self.code, self.details = code, details
 
 
 def fingerprint(value: Any) -> str:
+    """Compute the qualified digest of a canonical context value."""
     return (
         "sha256:"
         + hashlib.sha256(
@@ -71,6 +73,7 @@ def fingerprint(value: Any) -> str:
 
 
 def portable_path(value: Any, *, glob: bool = False) -> str:
+    """Validate a portable project-relative context path."""
     if not isinstance(value, str) or not value or len(value) > 1024:
         raise ContextContractError("path_scope_invalid")
     result = value.replace("\\", "/")
@@ -314,6 +317,7 @@ def normalized_assignment_contract(
 def assignment_intent(
     project_root: Path, assignment_path: Path, metadata: dict[str, Any], core: Any
 ) -> dict[str, Any]:
+    """Normalize the intent declared by the selected assignment."""
     normalized = normalized_assignment_contract(
         project_root, assignment_path, metadata, core
     )
@@ -399,6 +403,7 @@ def assignment_intent(
 
 
 def scope_allows(scope: dict[str, Any], path: str, action: str) -> bool:
+    """Check whether portable path rules admit the requested path."""
     path = portable_path(path)
     if action in scope.get("forbidden_actions", []) or action not in scope.get(
         "allowed_actions", []
@@ -582,6 +587,7 @@ def _assignment_run(
 def process_pin_for_assignment(
     project: Path, metadata: dict[str, Any], snapshot: dict[str, Any], core: Any
 ) -> dict[str, Any]:
+    """Resolve the process definition pinned by the assignment."""
     from ..process_execution import ProcessExecutionService
 
     run_id = str(metadata.get("run_id") or "")
@@ -640,6 +646,7 @@ def build_context_fields(
     pin: dict[str, Any] | None = None,
     run_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build capsule fields and authorized resource bindings for the context."""
     from .resources import build_resource_bindings
 
     normalized = normalized_assignment_contract(
@@ -834,6 +841,7 @@ def validate_execution_contract(
     check_sources: bool = True,
     require_ready: bool = False,
 ) -> dict[str, Any]:
+    """Validate the executable contract attached to a capsule."""
     contract = capsule.get("execution_contract")
     if not isinstance(contract, dict):
         return {
@@ -1066,6 +1074,7 @@ def validate_execution_contract(
 
 
 def stage_view(capsule: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Read the selected process stage from the capsule's pinned definition."""
     definition = capsule.get("process_execution", {}).get("definition", {})
     stage: dict[str, Any] = next(
         (

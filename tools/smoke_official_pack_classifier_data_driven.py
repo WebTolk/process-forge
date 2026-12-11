@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -19,7 +19,9 @@ CLASSIFIER_ID = "processforge.official.software-web.classifier"
 
 
 def run_pf(*args: str) -> str:
-    result = subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -34,7 +36,9 @@ def run_pf(*args: str) -> str:
 
 
 def run_pf_process(*args: str) -> subprocess.Popen[str]:
-    return subprocess.Popen(
+    """Start the ProcessForge CLI and return its child handle."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.Popen(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -46,12 +50,14 @@ def run_pf_process(*args: str) -> subprocess.Popen[str]:
 
 
 def classification(project: Path) -> dict:
+    """Read the classifier result through the fixture CLI."""
     snapshot_path = project / ".pf" / "contexts" / "project-context.snapshot.yaml"
     snapshot = yaml.safe_load(snapshot_path.read_text(encoding="utf-8"))
     return snapshot.get("project_classification", {})
 
 
 def main() -> None:
+    """Prove the official classifier affects a project only after pack activation."""
     with tempfile.TemporaryDirectory(prefix="pf-official-classifier-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"

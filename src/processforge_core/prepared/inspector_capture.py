@@ -139,6 +139,7 @@ class InspectorCaptureMemo:
     """Reuse verified historical facts for the lifetime of one Runtime instance."""
 
     def __init__(self) -> None:
+        """Initialize the bounded cache of inspected worker captures."""
         self._entries: OrderedDict[tuple[str, str, str], _MemoEntry] = OrderedDict()
         self._byte_count = 0
         self._lock = Lock()

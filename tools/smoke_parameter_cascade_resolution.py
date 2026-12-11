@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Exercise neutral parameter cascade resolution."""
     with tempfile.TemporaryDirectory(prefix="pf-parameter-cascade-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

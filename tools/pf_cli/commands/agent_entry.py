@@ -12,6 +12,7 @@ class AgentEntryCommand:
     """Adapt the existing entry-operation dispatch to Core use cases."""
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Execute the requested agent adapter operation."""
         from processforge_core.agent_entry.adapters import (
             adapter_guide,
             apply_adapter,
@@ -108,10 +109,12 @@ class AgentStartPromptCommand:
         require_flow_root: Callable[[Path], Path],
         start_prompt_renderer: Callable[[Path], str],
     ) -> None:
+        """Bind the agent entry command to its project state and output."""
         self._require_flow_root = require_flow_root
         self._start_prompt_renderer = start_prompt_renderer
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Execute a project agent entry or start prompt operation."""
         from processforge_core.agent_entry.contract import EntryError
         from processforge_core.agent_entry.migration import (
             apply_start_prompt,

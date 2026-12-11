@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that project specialization overlay changes the effective resource profile."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-override-applies-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from types import ModuleType
 
 import yaml
 from core_boundary_smoke_helpers import write_workplace
@@ -19,6 +20,7 @@ def write_contract(
     derived: bool = False,
     detection_directory: str = "",
 ) -> None:
+    """Write the contract fixture."""
     extends = (
         ""
         if not derived
@@ -62,6 +64,7 @@ includes:
 
 
 def write_fixture_workplace(root: Path) -> Path:
+    """Write the fixture workplace fixture."""
     workplace_manifest = write_workplace(root)
     contracts_root = root / "platform-contracts"
     write_contract(
@@ -119,7 +122,7 @@ platforms:
 
 
 def selected(
-    pf: object,
+    pf: ModuleType,
     project: Path,
     workplace: Path,
     *,
@@ -127,6 +130,7 @@ def selected(
     detected: list[str] | None = None,
     answers: dict[str, object] | None = None,
 ) -> list[str]:
+    """Return the platform selection from the fixture context."""
     from processforge_core.project.platform_selection import (
         ProjectPlatformSelectionService,
     )
@@ -141,6 +145,7 @@ def selected(
 
 
 def main() -> int:
+    """Verify root and derived platform selection during onboarding."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-platform-onboard-selection-") as raw:
         root = Path(raw)

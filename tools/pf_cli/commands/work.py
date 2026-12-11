@@ -41,11 +41,13 @@ class WorkStartCommand:
         require_flow_root: Callable[[Path], Path],
         dump_yaml: Callable[[dict[str, Any]], str],
     ) -> None:
+        """Bind Work startup to its execution factory and CLI output."""
         self._execution_factory = execution_factory
         self._require_flow_root = require_flow_root
         self._dump_yaml = dump_yaml
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Start Work from validated CLI scope and execution options."""
         project_root = Path(args.project_root).expanduser().resolve()
         self._require_flow_root(project_root)
         security = None
@@ -118,11 +120,13 @@ class WorkStateCommand:
         require_flow_root: Callable[[Path], Path],
         dump_yaml: Callable[[dict[str, Any]], str],
     ) -> None:
+        """Bind the Work state reader to its project and output services."""
         self._execution_factory = execution_factory
         self._require_flow_root = require_flow_root
         self._dump_yaml = dump_yaml
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Read and display the state of the selected Work."""
         project_root = Path(args.project_root).expanduser().resolve()
         self._require_flow_root(project_root)
         payload = self._execution_factory(
@@ -153,11 +157,13 @@ class WorkResourceReadCommand:
         require_flow_root: Callable[[Path], Path],
         dump_yaml: Callable[[dict[str, Any]], str],
     ) -> None:
+        """Bind the Work resource operation to its project and output services."""
         self._resource_factory = resource_factory
         self._require_flow_root = require_flow_root
         self._dump_yaml = dump_yaml
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Read a resource scoped to the exact selected Work context."""
         project_root = Path(args.project_root).expanduser().resolve()
         self._require_flow_root(project_root)
         payload = self._resource_factory(
@@ -193,11 +199,13 @@ class WorkTransitionCommand:
         require_flow_root: Callable[[Path], Path],
         dump_yaml: Callable[[dict[str, Any]], str],
     ) -> None:
+        """Bind Work transition to its execution and output dependencies."""
         self._execution_factory = execution_factory
         self._require_flow_root = require_flow_root
         self._dump_yaml = dump_yaml
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Apply a Work outcome with the supplied stage evidence."""
         project_root = Path(args.project_root).expanduser().resolve()
         self._require_flow_root(project_root)
         evidence: list[Any] = []

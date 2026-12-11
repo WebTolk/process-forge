@@ -942,6 +942,7 @@ def test_workplace_resume_refuses_invalid_registry_publication(project, publishe
         if published is None:
             db.execute("DELETE FROM host_control WHERE singleton=1")
         else:
+            assert expected is not None
             db.execute(
                 "UPDATE host_control SET published=? WHERE singleton=1", expected
             )

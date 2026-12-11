@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def worker(project, index, barrier):
+    """Record the assigned process events from a concurrent producer."""
     barrier.wait(timeout=30)
     for number in range(50):
         ProcessEventRecorder().append_process_event(
@@ -40,6 +41,7 @@ def worker(project, index, barrier):
 
 
 def main():
+    """Verify concurrent event recording, deduplication, and dispatch recovery."""
     with tempfile.TemporaryDirectory(prefix="pf-sqlite-concurrency-") as directory:
         project = Path(directory)
         ctx = multiprocessing.get_context("spawn")

@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import ssl
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def openssl_binary():
+    """Locate OpenSSL for generating local transport test certificates."""
     found = shutil.which("openssl")
     if found:
         return found
@@ -41,11 +42,13 @@ def openssl_binary():
 
 
 def run_checks():
+    """Exercise the egress transport against a local TLS endpoint."""
     checks = []
     with tempfile.TemporaryDirectory(prefix="pf-egress-tls-") as temporary:
         root = Path(temporary)
         key, certificate = root / "fixture-key.pem", root / "fixture-cert.pem"
-        result = subprocess.run(
+        # The fixture invokes OpenSSL with fixed certificate-generation options.
+        result = subprocess.run(  # nosec B603
             [
                 openssl_binary(),
                 "req",

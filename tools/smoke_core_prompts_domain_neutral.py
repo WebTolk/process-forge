@@ -5,6 +5,7 @@ from smoke_domain_neutral_core_helpers import DOMAIN_CORE_PROCESS_IDS, ROOT
 
 
 def main() -> None:
+    """Verify that root core prompts do not expose domain workflow companions."""
     prompt_root = ROOT / "prompts"
     violations = [
         process_id

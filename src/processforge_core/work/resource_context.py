@@ -25,13 +25,17 @@ class WorkContractValidator(Protocol):
 
     def __call__(
         self, project_root: Path, path: Path, assignment: dict, capsule: dict
-    ) -> dict: ...
+    ) -> dict:
+        """Validate the exact context bound to the Work resource operation."""
+        ...
 
 
 class WorkResourceErrorFactory(Protocol):
     """Create an exception with a public Work resource error code."""
 
-    def __call__(self, code: str, **details: Any) -> Exception: ...
+    def __call__(self, code: str, **details: Any) -> Exception:
+        """Build the public error for a Work resource operation."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,6 +59,7 @@ class WorkResourceContextReadService:
     def read(
         self, run_id: Any, assignment_id: Any, context_id: Any
     ) -> tuple[dict, list, dict]:
+        """Read and verify the exact context bound to the Work resource request."""
         if any(
             not isinstance(item, str) or not self.selector_pattern().fullmatch(item)
             for item in (run_id, assignment_id, context_id)

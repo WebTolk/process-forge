@@ -10,6 +10,7 @@ from pathlib import Path
 
 
 def now_utc() -> str:
+    """Return the current UTC time for a fixture worker record."""
     return (
         datetime.now(timezone.utc)
         .replace(microsecond=0)
@@ -19,6 +20,7 @@ def now_utc() -> str:
 
 
 def main() -> int:
+    """Run the echo worker fixture and report its input."""
     parser = argparse.ArgumentParser(
         description="ProcessForge neutral test echo worker."
     )

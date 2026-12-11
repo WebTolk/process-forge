@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import time
 import uuid
@@ -20,6 +20,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=120)
     if result.returncode != expect:
         raise AssertionError(
@@ -29,6 +30,7 @@ def pf(*args: str, expect: int = 0) -> str:
 
 
 def project(root: Path, name: str, workplace: Path) -> Path:
+    """Create the isolated project used in this scenario."""
     value = root / name
     value.mkdir()
     (value / "README.md").write_text("# test\n", encoding="utf-8")
@@ -52,6 +54,7 @@ def event(
     agent: str,
     event_type: str = "agent.session.started",
 ) -> Path:
+    """Write a fixture process event to the given path."""
     path.write_text(
         json.dumps(
             {
@@ -70,6 +73,7 @@ def event(
 
 
 def main() -> int:
+    """Verify Ledger authority, Codex adapter, and read-only MCP."""
     tmp_root = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
     tmp_root.mkdir(parents=True, exist_ok=True)
     root = tmp_root / f"pf-ledger-hooks-mcp-{uuid.uuid4().hex}"
@@ -155,7 +159,8 @@ def main() -> int:
         }
         adapter_env = dict(os.environ)
         adapter_env["PF_CODEX_HOOK_DEBUG"] = "1"
-        adapter = subprocess.run(
+        # The local hook adapter receives fixture event JSON on stdin.
+        adapter = subprocess.run(  # nosec B603
             [sys.executable, str(ROOT / "tools" / "pf_runtime" / "codex_hooks.py")],
             input=json.dumps(hook),
             text=True,
@@ -185,7 +190,8 @@ def main() -> int:
             "cwd": str(first),
             "session_id": "sess-clear",
         }
-        clear_adapter = subprocess.run(
+        # The local hook adapter receives fixture event JSON on stdin.
+        clear_adapter = subprocess.run(  # nosec B603
             [sys.executable, str(ROOT / "tools" / "pf_runtime" / "codex_hooks.py")],
             input=json.dumps(clear_hook),
             text=True,
@@ -245,7 +251,8 @@ def main() -> int:
             )
             + "\n"
         )
-        server = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        server = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -294,7 +301,8 @@ def main() -> int:
             )
             + "\n"
         )
-        denied_server = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        denied_server = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -328,7 +336,8 @@ def main() -> int:
             )
             + "\n"
         )
-        missing_server = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        missing_server = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -364,7 +373,8 @@ def main() -> int:
             )
             + "\n"
         )
-        mismatch_server = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        mismatch_server = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -402,7 +412,8 @@ def main() -> int:
             )
             + "\n"
         )
-        switch_server = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        switch_server = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),

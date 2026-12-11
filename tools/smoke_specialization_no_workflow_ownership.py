@@ -7,6 +7,7 @@ from specialization_smoke_helpers import ROOT, specialization_doc
 
 
 def main() -> None:
+    """Verify that specialization schema rejects workflow ownership fields."""
     schema_text = (ROOT / "schemas" / "specialization.schema.json").read_text(
         encoding="utf-8"
     )

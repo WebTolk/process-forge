@@ -124,7 +124,7 @@ def test_missing_index_has_no_filesystem_side_effects(
     index_module: ModuleType, tmp_path: Path
 ) -> None:
     """Observe a missing index without creating files."""
-    snapshot = {"local_search_resources": []}
+    snapshot: dict[str, list[object]] = {"local_search_resources": []}
     before = set(tmp_path.rglob("*"))
     assert (
         index_module.index_status(tmp_path, snapshot, workplace_root=tmp_path)["status"]

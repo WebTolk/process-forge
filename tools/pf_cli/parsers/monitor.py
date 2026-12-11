@@ -15,10 +15,12 @@ class MonitorCommandParser:
         runtime_monitor: Callable[[argparse.Namespace], int],
         interval_parser: Callable[[str], float],
     ) -> None:
+        """Bind monitor and Runtime status handlers."""
         self._runtime_monitor = runtime_monitor
         self._interval_parser = interval_parser
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register terminal monitor and status options."""
         monitor = add_parser(
             "monitor",
             help="Observe local Runtime without starting, stopping, or changing it.",

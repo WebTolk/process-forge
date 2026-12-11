@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import xml.etree.ElementTree as ET  # nosec B405
@@ -263,6 +263,7 @@ def check_window_profile(distribution: Path, workplace: Path, root: Path) -> Non
 
 
 def main() -> int:
+    """Check native registration for starting the Runtime MCP service."""
     with (
         patch.object(
             subprocess,

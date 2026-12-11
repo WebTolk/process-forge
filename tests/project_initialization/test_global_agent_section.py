@@ -78,6 +78,7 @@ def _assert_global_section(section: bytes) -> None:
 
 
 def test_global_agents_section_creates_compact_utf8_and_repeats(tmp_path: Path) -> None:
+    """Write the compact UTF-8 global agent section idempotently."""
     target = tmp_path / "global" / "AGENTS.md"
     arguments = ("global-agents-section", "--path", str(target))
 
@@ -95,6 +96,7 @@ def test_global_agents_section_creates_compact_utf8_and_repeats(tmp_path: Path) 
 def test_global_agents_section_previews_and_replaces_only_owned_block(
     tmp_path: Path, preview_flags: tuple[str, ...]
 ) -> None:
+    """Preview changes and replace only the managed instruction section."""
     target = tmp_path / "Мои заметки 数据" / "AGENTS.md"
     target.parent.mkdir()
     candidate = target.with_suffix(".md.candidate")
@@ -120,6 +122,7 @@ def test_global_agents_section_previews_and_replaces_only_owned_block(
 
 
 def test_init_workplace_writes_the_same_global_agents_section(tmp_path: Path) -> None:
+    """Use the same global instruction rendering during workplace initialization."""
     target = tmp_path / "AGENTS.md"
     _assert_status(
         _run_pf(tmp_path, "global-agents-section", "--path", str(target)),
@@ -138,6 +141,7 @@ def test_init_workplace_writes_the_same_global_agents_section(tmp_path: Path) ->
 
 
 def test_global_agents_section_refuses_a_regular_file_parent(tmp_path: Path) -> None:
+    """Reject a global instruction path whose parent is a regular file."""
     obstruction = tmp_path / "regular-file"
     original = b"Preserve this regular file.\n"
     obstruction.write_bytes(original)

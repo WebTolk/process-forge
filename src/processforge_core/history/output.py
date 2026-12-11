@@ -20,6 +20,7 @@ CHUNK = 64 * 1024
 
 
 def end_offset(con: sqlite3.Connection, stream: str) -> int:
+    """Read the next byte offset for the selected output stream."""
     row = con.execute(
         "SELECT offset+length(data) FROM history_output WHERE stream=? ORDER BY offset DESC LIMIT 1",
         (stream,),
@@ -28,6 +29,7 @@ def end_offset(con: sqlite3.Connection, stream: str) -> int:
 
 
 def append_bytes(con: sqlite3.Connection, stream: str, offset: int, data: bytes) -> int:
+    """Append output bytes in bounded chunks at the recorded offset."""
     for start in range(0, len(data), CHUNK):
         con.execute(
             "INSERT INTO history_output VALUES(?,?,?)",
@@ -37,6 +39,7 @@ def append_bytes(con: sqlite3.Connection, stream: str, offset: int, data: bytes)
 
 
 def tail(history: History, stream: str, limit: int) -> bytes:
+    """Read the requested suffix of an archived output stream."""
     if limit <= 0:
         return b""
     with history.connection() as con:
@@ -90,6 +93,7 @@ def archive_file(
 
 
 def archive_attempt(history: History, run: str, task: str, attempt: int) -> None:
+    """Archive captured output for an exact worker attempt."""
     from ..work.paths import WorkPaths
 
     directory = (
@@ -104,6 +108,7 @@ def archive_attempt(history: History, run: str, task: str, attempt: int) -> None
 
 
 def import_worker_outputs(con: sqlite3.Connection, history: History) -> int:
+    """Import existing worker output streams into their history owner."""
     root = _safe(history.directory / "runtime/agent-runs")
     count = 0
     for name in ("stdout.log", "stderr.log"):

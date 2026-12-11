@@ -16,6 +16,8 @@ tmp_path = isolated_path
     "config", [None, DatabaseConfig(), DatabaseConfig(driver="sqlite")]
 )
 def test_cold_resolve_driver(config, monkeypatch):
+    """Resolve the SQLite driver without opening a database."""
+
     def forbidden(*args, **kwargs):
         raise AssertionError("cold connect")
 
@@ -25,6 +27,7 @@ def test_cold_resolve_driver(config, monkeypatch):
 
 @pytest.mark.parametrize("target", [":memory:", ""])
 def test_memory_and_temp_native_transactions(target):
+    """Exercise transactions on native memory and temporary databases."""
     connection = SQLiteDriver()._connect(target)
     try:
         connection.execute("CREATE TABLE t(x)")
@@ -37,6 +40,7 @@ def test_memory_and_temp_native_transactions(target):
 
 
 def test_transport_exact_forwarding_and_native_error(monkeypatch):
+    """Forward native connection arguments and preserve transport errors."""
     seen = []
     marker = sqlite3.OperationalError("native")
 
@@ -59,6 +63,7 @@ def test_transport_exact_forwarding_and_native_error(monkeypatch):
 
 
 def test_uri_noncreation_backup_and_envelope_export(tmp_path):
+    """Keep URI inspection read-only and preserve the backup envelope."""
     driver = SQLiteDriver()
     missing = tmp_path / "missing.sqlite3"
     with pytest.raises(sqlite3.OperationalError):

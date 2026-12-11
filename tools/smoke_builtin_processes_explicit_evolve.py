@@ -10,7 +10,10 @@ from evolve_smoke_helpers import ROOT, load_yaml, run_pf, write_yaml
 
 
 def public_stable(data: dict) -> bool:
-    catalog = data.get("catalog") if isinstance(data.get("catalog"), dict) else {}
+    """Identify process definitions on the stable public surface."""
+    catalog = data.get("catalog")
+    if not isinstance(catalog, dict):
+        catalog = {}
     classification = str(
         catalog.get("classification")
         or ("PUBLIC_STABLE" if data.get("status") == "active" else "")
@@ -26,6 +29,7 @@ def public_stable(data: dict) -> bool:
 
 
 def main() -> int:
+    """Check built-in public stable processes declare evolve."""
     missing: list[str] = []
     for path in sorted((ROOT / "processes" / "core").glob("*.yaml")):
         data = load_yaml(path)

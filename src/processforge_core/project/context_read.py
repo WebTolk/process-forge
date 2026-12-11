@@ -18,7 +18,9 @@ class ProjectContextCheck(Protocol):
         project_root: Path,
         *,
         explicit_workplace: str | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the project context using the selected workplace configuration."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -36,6 +38,7 @@ class ExecutionProjectReadService:
     flow_root: Callable[[], Path] = field(repr=False, compare=False)
 
     def context_check(self) -> dict[str, Any]:
+        """Check the snapshot against the selected project's context inputs."""
         explicit = ""
         if self.workplace_root and (self.workplace_root / "workplace.yaml").is_file():
             explicit = str(self.workplace_root)
@@ -44,6 +47,7 @@ class ExecutionProjectReadService:
         )
 
     def manifest(self) -> dict[str, Any]:
+        """Read the project context's source manifest."""
         return self.document_loader()(self.flow_root() / "process-forge.yaml")
 
 

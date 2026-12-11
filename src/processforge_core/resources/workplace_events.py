@@ -19,12 +19,14 @@ class WorkplaceResourceEventJournal:
     def __init__(
         self, documents: YamlDocumentReader, telemetry: TelemetryEventService
     ) -> None:
+        """Bind workspace resource event recording to the document reader."""
         self._documents = documents
         self._telemetry = telemetry
 
     def workplace_event(
         self, root: Path, event_type: str, *, payload: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Build a workplace event with its manifest identity."""
         manifest = root / "workplace.yaml"
         workplace_id = safe_id(root.name or "workplace", "workplace")
         if manifest.is_file():
@@ -62,6 +64,7 @@ class WorkplaceResourceEventJournal:
     def append_workplace_event(
         self, root: Path, event_type: str, *, payload: dict[str, Any] | None = None
     ) -> Path:
+        """Append the event to the workplace's durable history."""
         history = History(root, "workplace")
         event = self.workplace_event(root, event_type, payload=payload)
         history.append("resource", "", event, item_id=event["event_id"])
@@ -78,6 +81,7 @@ class WorkplaceResourceEventJournal:
         message: str,
         event_id: str | None = None,
     ) -> dict[str, Any]:
+        """Build an event describing a workplace resource change."""
         return {
             "schema_version": 1,
             "event_id": event_id or f"evt_{uuid.uuid4().hex}",
@@ -92,6 +96,7 @@ class WorkplaceResourceEventJournal:
     def append_workplace_resource_event(
         self, workplace_root: Path, event: dict[str, Any]
     ) -> Path:
+        """Record a workplace resource event through its history owner."""
         history = History(workplace_root, "workplace")
         saved = history.append(
             "resource",
@@ -105,6 +110,7 @@ class WorkplaceResourceEventJournal:
     def mark_search_index_dirty_after_resource_event(
         self, workplace_root: Path, event: dict[str, Any]
     ) -> None:
+        """Invalidate affected search resources after a supported registry event."""
         result = (
             cast(dict[str, Any], event.get("result"))
             if isinstance(event.get("result"), dict)

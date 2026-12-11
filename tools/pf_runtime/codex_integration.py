@@ -29,11 +29,13 @@ EVENTS = (
 
 
 def hook_command(adapter: Path) -> str:
+    """Build the managed hook command using the installed adapter path."""
     # Codex runs hook commands with the session cwd, so use an absolute path.
     return f'py -3 "{adapter}"'
 
 
 def managed_handler(adapter: Path, event: str) -> dict[str, Any]:
+    """Build the managed Codex hook handler for the selected adapter."""
     command = hook_command(adapter)
     handler: dict[str, Any] = {
         "type": "command",
@@ -50,6 +52,7 @@ def managed_handler(adapter: Path, event: str) -> dict[str, Any]:
 
 
 def load_config(path: Path) -> dict[str, Any]:
+    """Read the Codex hook configuration if its file exists."""
     if not path.is_file():
         return {"description": "ProcessForge Codex observation hooks", "hooks": {}}
     try:
@@ -67,6 +70,7 @@ def load_config(path: Path) -> dict[str, Any]:
 
 
 def is_managed(handler: Any, adapter: Path) -> bool:
+    """Recognize a hook entry owned by the ProcessForge integration."""
     return isinstance(handler, dict) and str(
         handler.get("commandWindows") or ""
     ) == hook_command(adapter)
@@ -75,6 +79,7 @@ def is_managed(handler: Any, adapter: Path) -> bool:
 def install_payload(
     current: dict[str, Any], adapter: Path
 ) -> tuple[dict[str, Any], list[str]]:
+    """Add required hook handlers while preserving unrelated entries."""
     result = json.loads(json.dumps(current))
     hooks = result.setdefault("hooks", {})
     changed: list[str] = []
@@ -114,6 +119,7 @@ def install_payload(
 def remove_payload(
     current: dict[str, Any], adapter: Path
 ) -> tuple[dict[str, Any], list[str]]:
+    """Remove the ProcessForge handlers from a copy of the hook configuration."""
     result = json.loads(json.dumps(current))
     hooks = result.get("hooks") if isinstance(result.get("hooks"), dict) else {}
     changed: list[str] = []
@@ -141,6 +147,7 @@ def remove_payload(
 
 
 def write_atomic(path: Path, payload: dict[str, Any]) -> Path:
+    """Replace the hook configuration atomically with normalized JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
     backup = path.with_name(
         path.name
@@ -165,6 +172,7 @@ def write_atomic(path: Path, payload: dict[str, Any]) -> Path:
 
 
 def main() -> int:
+    """Run the Codex hook integration CLI operation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("status", "install", "remove"))
     parser.add_argument("--project-root", required=True)

@@ -20,6 +20,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -35,6 +36,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def main() -> int:
+    """Verify built-in process pack companions and package references."""
     report = json.loads(
         pf(
             "builtin-process-catalog-doctor", "--root", str(ROOT), "--public", "--json"

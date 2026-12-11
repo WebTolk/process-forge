@@ -15,6 +15,7 @@ from processforge import (
 
 
 def main() -> int:
+    """Check that timed-out release tests retain command trace evidence."""
     with tempfile.TemporaryDirectory(prefix="pf-release-trace-") as raw:
         root = Path(raw)
         result = run_release_command(

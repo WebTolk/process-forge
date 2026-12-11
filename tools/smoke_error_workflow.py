@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 try:
-    import yaml  # type: ignore
+    import yaml
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit("PyYAML is required for this smoke") from exc
 
@@ -25,6 +25,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -40,11 +41,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def read_yaml(path: Path) -> dict[str, object]:
+    """Read the fixture YAML."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else {}
 
 
 def init_project(workplace: Path, name: str, mode: str) -> Path:
+    """Initialize the fixture project."""
     project = workplace / "projects" / name
     project.mkdir(parents=True)
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -64,6 +67,7 @@ def init_project(workplace: Path, name: str, mode: str) -> Path:
 
 
 def latest_error(project: Path) -> dict[str, object]:
+    """Read the most recent error-workflow record for the project."""
     files = sorted(
         (project / ".pf" / "artifacts" / "error-workflow").glob("*.yaml"),
         key=lambda path: path.stat().st_mtime,
@@ -74,6 +78,7 @@ def latest_error(project: Path) -> dict[str, object]:
 
 
 def main() -> int:
+    """Verify error workflow behavior across coordination modes."""
     with tempfile.TemporaryDirectory(prefix="pf-error-workflow-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

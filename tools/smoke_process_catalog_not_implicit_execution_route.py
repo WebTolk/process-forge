@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -16,8 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 def run_cli(
     *args: str, cwd: Path = ROOT, expected_codes: set[int] | None = None
 ) -> str:
+    """Invoke the ProcessForge CLI from the supplied directory."""
     expected_codes = expected_codes or {0}
-    result = subprocess.run(
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(ROOT / "tools" / "processforge.py"), *args],
         cwd=cwd,
         text=True,
@@ -33,6 +35,7 @@ def run_cli(
 def context_check(
     project: Path, workplace: Path, *, expected_codes: set[int] | None = None
 ) -> dict:
+    """Check the project context through the fixture CLI."""
     return json.loads(
         run_cli(
             "project-context-check",
@@ -47,6 +50,7 @@ def context_check(
 
 
 def main() -> int:
+    """Verify that manifest process catalogs do not imply an execution route."""
     with tempfile.TemporaryDirectory(prefix="pf-process-catalog-smoke-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

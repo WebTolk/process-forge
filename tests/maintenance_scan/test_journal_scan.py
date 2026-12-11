@@ -85,6 +85,7 @@ def _assert_incomplete(report: JsonObject, damage: bytes) -> JsonObject:
 def test_corruption_then_identity_conflict_retains_incomplete_provenance(
     tmp_path: Path, skip_invalid: bool
 ) -> None:
+    """Retain incomplete provenance after corruption and an identity conflict."""
     damage = b"{broken\x00\r\n"
     source = _source(
         tmp_path,
@@ -112,6 +113,7 @@ def test_corruption_then_identity_conflict_retains_incomplete_provenance(
 def test_corruption_then_source_drift_retains_incomplete_provenance(
     tmp_path: Path, complete_before: bool
 ) -> None:
+    """Retain incomplete provenance after corruption and source drift."""
     damage = b"{broken\x00\r\n"
     source = _source(tmp_path, damage + _line(_event("first")))
     evidence = tmp_path / "evidence"
@@ -140,6 +142,7 @@ def test_corruption_then_source_drift_retains_incomplete_provenance(
 def test_closing_after_captured_corruption_retains_incomplete_provenance(
     tmp_path: Path,
 ) -> None:
+    """Keep provenance incomplete when a corrupt scan is closed early."""
     damage = b"{broken\n"
     source = _source(tmp_path, damage + _line(_event("first")))
     report: JsonObject = {}
@@ -218,6 +221,7 @@ def _manifest(report: JsonObject) -> JsonObject:
 
 
 def test_exact_corrupt_bytes_offsets_and_explicit_skip(tmp_path: Path) -> None:
+    """Preserve corrupt line bytes and offsets through explicit skipping."""
     first = _line(_event(message="Привет"))
     blank = b" \t\r\n"
     corrupt = b'\x00\x00{"secret":"do-not-report"}\r\n'
@@ -269,6 +273,7 @@ def test_exact_corrupt_bytes_offsets_and_explicit_skip(tmp_path: Path) -> None:
 
 
 def test_evidence_is_optional_and_diagnostics_are_bounded(tmp_path: Path) -> None:
+    """Keep evidence optional and cap collected diagnostics."""
     path = _source(tmp_path, b"{broken\x00}\n" * 105)
     _rows, report = _scan(path)
     assert report["invalid_rows"] == 105
@@ -294,6 +299,7 @@ def test_evidence_is_optional_and_diagnostics_are_bounded(tmp_path: Path) -> Non
 def test_strict_json_never_becomes_a_valid_record(
     tmp_path: Path, data: bytes, code: str
 ) -> None:
+    """Reject invalid JSON as an input journal record."""
     rows, report = _scan(_source(tmp_path, data), skip_invalid=True)
     assert rows == []
     assert report["invalid"] >= 1
@@ -302,6 +308,7 @@ def test_strict_json_never_becomes_a_valid_record(
 
 
 def test_legacy_event_id_and_semantic_duplicates(tmp_path: Path) -> None:
+    """Detect legacy identifier and semantic event duplicates."""
     data = b'{"id":"legacy","value":1}\n{"value":1,"id":"legacy"}\n' + _line(
         _event("other")
     )
@@ -314,12 +321,14 @@ def test_legacy_event_id_and_semantic_duplicates(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("skip_invalid", [False, True])
 def test_event_conflict_is_never_skippable(tmp_path: Path, skip_invalid: bool) -> None:
+    """Keep conflicting event identity fatal despite explicit skip."""
     path = _source(tmp_path, _line(_event(value=1)) + _line(_event(value=2)))
     with pytest.raises(MaintenanceError, match="^migration_event_id_conflict$"):
         _scan(path, skip_invalid=skip_invalid)
 
 
 def test_raw_filtering_legacy_controls_dedup_and_counts(tmp_path: Path) -> None:
+    """Filter raw controls and preserve deduplication counts."""
     project = tmp_path / "project"
     project.mkdir()
     record = _raw(project)
@@ -359,6 +368,7 @@ def test_raw_filtering_legacy_controls_dedup_and_counts(tmp_path: Path) -> None:
 def test_raw_validation_uses_existing_native_primitives(
     tmp_path: Path, field: str, value: Any, code: str
 ) -> None:
+    """Validate raw records with the same native event primitives."""
     record = _raw(tmp_path)
     record[field] = value
     rows, report = _scan(_source(tmp_path, _line(record)), kind="raw")
@@ -370,6 +380,7 @@ def test_raw_validation_uses_existing_native_primitives(
 def test_raw_nonfinite_metadata_is_rejected_before_project_filter(
     tmp_path: Path,
 ) -> None:
+    """Reject nonfinite raw metadata before project filtering."""
     data = _line(_raw(tmp_path)).replace(
         b'"schema_version": 1', b'"schema_version": NaN'
     )
@@ -382,6 +393,7 @@ def test_raw_nonfinite_metadata_is_rejected_before_project_filter(
 def test_native_identity_conflict_is_not_a_skippable_corrupt_line(
     tmp_path: Path,
 ) -> None:
+    """Keep native identity conflicts outside the corrupt-line skip allowance."""
     first, second = _raw(tmp_path, value=1), _raw(tmp_path, value=2)
     assert first["raw_event_id"] != second["raw_event_id"]
     assert first["native_identity_key"] == second["native_identity_key"]
@@ -391,6 +403,8 @@ def test_native_identity_conflict_is_not_a_skippable_corrupt_line(
 
 
 def test_validator_failure_never_exposes_payload_in_diagnostics(tmp_path: Path) -> None:
+    """Keep raw payloads out of validator failure diagnostics."""
+
     def invalid(_record: JsonObject) -> None:
         raise ValueError("private-payload-should-never-appear")
 
@@ -409,6 +423,7 @@ def test_validator_failure_never_exposes_payload_in_diagnostics(tmp_path: Path) 
 def test_legacy_raw_identity_controls_are_matched_without_rewriting(
     tmp_path: Path, scope: str, stable: bool
 ) -> None:
+    """Match legacy raw identity controls while preserving their bytes."""
     record = _raw(tmp_path, scope=scope, stable=stable)
     del record["native_id_scope"]
     del record["native_event_id_stable"]
@@ -423,6 +438,7 @@ def test_legacy_raw_identity_controls_are_matched_without_rewriting(
 
 
 def test_discovery_order_local_fallback_and_no_double_import(tmp_path: Path) -> None:
+    """Preserve discovery order and avoid reimporting local fallback data."""
     project, workplace, flow = _layout(tmp_path)
     events = _source(flow, _line(_event()), "runtime/events/events.ndjson")
     raw_b = _source(
@@ -455,6 +471,7 @@ def test_discovery_order_local_fallback_and_no_double_import(tmp_path: Path) -> 
 def test_preflight_blocks_and_preserves_without_mutating_sources(
     tmp_path: Path,
 ) -> None:
+    """Refuse invalid inputs during preflight without changing source files."""
     project, workplace, flow = _layout(tmp_path)
     data = _line(_event()) + b"\x00broken\r\n"
     source = _source(flow, data, "runtime/events/events.ndjson")
@@ -472,6 +489,7 @@ def test_preflight_blocks_and_preserves_without_mutating_sources(
 
 @pytest.mark.parametrize("member", ["record", "manifest"])
 def test_conflicting_evidence_is_never_overwritten(tmp_path: Path, member: str) -> None:
+    """Preserve an existing conflicting evidence file."""
     source = _source(tmp_path, b"\x00broken\r\n")
     evidence = tmp_path / "evidence"
     _rows, report = _scan(source, evidence=evidence)
@@ -489,6 +507,7 @@ def test_conflicting_evidence_is_never_overwritten(tmp_path: Path, member: str) 
 
 
 def test_evidence_tampering_during_a_scan_is_detected(tmp_path: Path) -> None:
+    """Detect changes to captured evidence during a scan."""
     source = _source(tmp_path, b"\x00bad\n" + _line(_event()))
     evidence = tmp_path / "evidence"
     report: JsonObject = {}
@@ -504,6 +523,7 @@ def test_evidence_tampering_during_a_scan_is_detected(tmp_path: Path) -> None:
 
 
 def test_source_drift_during_iteration_is_detected(tmp_path: Path) -> None:
+    """Detect source changes while iterating journal records."""
     source = _source(tmp_path, _line(_event("first")) + _line(_event("second")))
     report: JsonObject = {}
     rows = JournalScanService().rows([("events", source)], tmp_path, report)
@@ -517,6 +537,7 @@ def test_source_drift_during_iteration_is_detected(tmp_path: Path) -> None:
 def test_full_hash_detects_same_size_and_frozen_stat_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Detect same-size source changes with a full content digest."""
     source = _source(tmp_path, _line(_event("first")) + _line(_event("second")))
     original_signature = journal_scan._signature(source)
 
@@ -540,6 +561,7 @@ def test_full_hash_detects_same_size_and_frozen_stat_drift(
 
 
 def test_preceding_pass_manifest_is_enforced(tmp_path: Path) -> None:
+    """Require the previous pass's exact source manifest."""
     source = _source(tmp_path, _line(_event("first")))
     _rows, report = _scan(source)
     source.write_bytes(_line(_event("other")))
@@ -550,6 +572,7 @@ def test_preceding_pass_manifest_is_enforced(tmp_path: Path) -> None:
 def test_handle_ctime_can_differ_from_path_ctime_without_false_drift(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Permit native handle and path change-time differences."""
     source = _source(tmp_path, _line(_event()))
     real_fstat = journal_scan.os.fstat
     real_signature = journal_scan._stat_signature
@@ -575,6 +598,7 @@ def test_handle_ctime_can_differ_from_path_ctime_without_false_drift(
 
 
 def test_earlier_source_changed_while_scanning_later_file(tmp_path: Path) -> None:
+    """Detect earlier input changes while scanning a later source."""
     first = _source(tmp_path, _line(_event("first")), "first.ndjson")
     second = _source(tmp_path, _line(_event("second")), "second.ndjson")
     report: JsonObject = {}
@@ -589,6 +613,7 @@ def test_earlier_source_changed_while_scanning_later_file(tmp_path: Path) -> Non
 
 
 def test_discovery_addition_during_preflight_is_detected(tmp_path: Path) -> None:
+    """Detect changes to the discovered source set during preflight."""
     project, workplace, flow = _layout(tmp_path)
     _source(flow, _line(_raw(project)), "runtime/agent-events/raw/v1/a.ndjson")
 
@@ -605,6 +630,7 @@ def test_discovery_addition_during_preflight_is_detected(tmp_path: Path) -> None
 
 
 def test_symlink_sources_and_evidence_directories_are_refused(tmp_path: Path) -> None:
+    """Refuse symlinked sources and evidence directories."""
     source = _source(tmp_path, b"\x00broken\n")
     link = tmp_path / "linked.ndjson"
     target_dir = tmp_path / "target"
@@ -623,6 +649,7 @@ def test_symlink_sources_and_evidence_directories_are_refused(tmp_path: Path) ->
 
 
 def test_nonregular_and_missing_sources_are_not_empty_success(tmp_path: Path) -> None:
+    """Reject absent and nonregular sources as invalid input."""
     with pytest.raises(MaintenanceError, match="^migration_source_not_regular$"):
         _scan(tmp_path)
     with pytest.raises(MaintenanceError, match="^migration_source_unavailable$"):
@@ -632,6 +659,7 @@ def test_nonregular_and_missing_sources_are_not_empty_success(tmp_path: Path) ->
 def test_duplicate_index_is_temporary_disk_backed_and_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the temporary duplicate index on disk and close it after use."""
     connect = journal_scan.SQLiteDriver._connect
     connections: list[sqlite3.Connection] = []
 
@@ -664,6 +692,7 @@ def test_duplicate_index_is_temporary_disk_backed_and_closed(
 def test_closing_partial_iterator_releases_index_without_certifying_scan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Release a partially consumed scan's index and leave it uncertified."""
     connect = journal_scan.SQLiteDriver._connect
     connections: list[sqlite3.Connection] = []
 
@@ -695,6 +724,7 @@ def test_closing_partial_iterator_releases_index_without_certifying_scan(
 
 
 def test_import_and_construction_do_not_load_main_host_or_do_io(tmp_path: Path) -> None:
+    """Keep importing and constructing the scan service free of I/O."""
     root = Path(__file__).resolve().parents[2]
     code = "\n".join(
         [

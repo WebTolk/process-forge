@@ -7,7 +7,7 @@ import argparse
 import io
 import json
 import runpy
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -36,13 +36,16 @@ class MemoryStore:
     """An alternate host can supply storage without files, YAML or CLI objects."""
 
     def __init__(self):
+        """Initialize the in-memory backend with the supplied snapshot."""
         self.snapshot = ConfigSnapshot(PFConfig(), None)
         self.sequence = 0
 
     def read(self):
+        """Return the current in-memory configuration snapshot."""
         return self.snapshot
 
     def write(self, config, *, expected_revision):
+        """Save the fixture snapshot when its revision matches."""
         if self.snapshot.revision != expected_revision:
             raise ConfigurationConflict("configuration_revision_conflict")
         self.sequence += 1
@@ -50,12 +53,14 @@ class MemoryStore:
         return self.snapshot
 
     def delete(self, *, expected_revision):
+        """Reset the fixture snapshot after checking its revision."""
         assert expected_revision == self.snapshot.revision
         self.snapshot = ConfigSnapshot(PFConfig(), None)
         return self.snapshot
 
 
 def rejects(call, code=None):
+    """Require the configuration operation to raise the expected error."""
     try:
         call()
     except ConfigurationError as exc:
@@ -66,7 +71,9 @@ def rejects(call, code=None):
 
 
 def cli(root, command, *args, exit_code=0):
-    result = subprocess.run(
+    """Invoke the fixture's command-line entry point."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -89,6 +96,7 @@ def cli(root, command, *args, exit_code=0):
 
 
 def main():
+    """Verify configuration CRUD, failed transactions, and CLI round trips."""
     memory = ConfigService(MemoryStore())
     assert not memory.read().exists
     memory.create()
@@ -101,14 +109,27 @@ def main():
     changed = original.with_changes({KEY: 2})
     assert original.get(KEY) == 10 and changed.get(KEY) == 2
     try:
-        changed.runtime.metrics.interval_seconds = 3
+        setattr(changed.runtime.metrics, "interval_seconds", 3)
     except FrozenInstanceError:
         pass
     else:
         raise AssertionError("configuration must be immutable")
-    for value in (True, "2", None, [], {}, 0, 61, float("nan"), float("inf")):
-        rejects(lambda: original.with_changes({KEY: value}))
-    for value in (
+    invalid_interval: object
+    for invalid_interval in (
+        True,
+        "2",
+        None,
+        [],
+        {},
+        0,
+        61,
+        float("nan"),
+        float("inf"),
+    ):
+        rejects(lambda: original.with_changes({KEY: invalid_interval}))
+    # These inputs intentionally violate the public configuration contract.
+    invalid_document: object
+    for invalid_document in (
         None,
         [],
         {"unknown": 1},
@@ -116,9 +137,9 @@ def main():
         {"schema_version": True},
         {"schema_version": 2},
     ):
-        rejects(lambda: PFConfig.from_dict(value))
+        rejects(lambda: PFConfig.from_dict(invalid_document))  # type: ignore[arg-type]
     for key in (None, "", "unknown", "runtime.metrics.nope"):
-        rejects(lambda: original.get(key))
+        rejects(lambda: original.get(key))  # type: ignore[arg-type]
     validator = runpy.run_path(str(ROOT / "tools/validate-process-forge-schemas.py"))[
         "validate_instance"
     ]
@@ -143,8 +164,8 @@ def main():
         snapshot = service.create()
         rejects(service.create, "configuration_revision_conflict")
         before = path.read_bytes()
-        for value in (True, -1, 61, "2", float("nan")):
-            rejects(lambda: service.update({KEY: value}))
+        for invalid_value in (True, -1, 61, "2", float("nan")):
+            rejects(lambda: service.update({KEY: invalid_value}))
             assert path.read_bytes() == before
         security = native_file_security()
         permissions = security.fingerprint(path)
@@ -245,22 +266,22 @@ def main():
         ):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
-        for raw, expected in (
+        for config_bytes, expected in (
             (template, "configuration.yaml valid"),
             (None, "configuration.yaml absent; defaults apply"),
             (b"runtime: [", "configuration_yaml_invalid"),
         ):
             config_path = fixture / "configuration.yaml"
-            if raw is None:
+            if config_bytes is None:
                 config_path.unlink()
             else:
-                config_path.write_bytes(raw)
+                config_path.write_bytes(config_bytes)
             with patch.object(core, "print_checks", return_value=0) as report:
                 core.command_doctor_workplace(argparse.Namespace(root=str(fixture)))
             checks = report.call_args.args[0]
             assert any(
                 item.message == expected
-                and item.level == ("FAIL" if raw == b"runtime: [" else "PASS")
+                and item.level == ("FAIL" if config_bytes == b"runtime: [" else "PASS")
                 for item in checks
             )
         independent = ConfigService(YamlConfigStore(root / "other.yaml"))
@@ -269,7 +290,7 @@ def main():
             service.read().config.get(KEY) == 10
             and independent.read().config.get(KEY) == 2
         )
-        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        tree_before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
         with (
             patch.object(
                 core.diagnostics,
@@ -295,7 +316,8 @@ def main():
                 == 0
             )
             assert not json.loads(output.getvalue())["exists"]
-        assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+        tree_after = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        assert tree_after == tree_before
     print(
         "PASS: independent immutable Core CRUD, defaults/validation, revisions, locking, atomic failure, permissions, YAML bounds and CLI"
     )

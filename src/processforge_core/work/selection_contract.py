@@ -27,6 +27,7 @@ class SelectionError(ValueError):
     """Stable internal error without SQL, payloads or private diagnostics."""
 
     def __init__(self, code: str) -> None:
+        """Store the portable code of a Work selection contract error."""
         self.code = code
         super().__init__(code)
 

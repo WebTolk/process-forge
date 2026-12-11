@@ -158,6 +158,7 @@ def _adapter_plan(root: Path, profile_id: str, route: str, policies: list):
 def plan_adapter(
     project: Path | None, *, profile_id: str, route: str, budget_policy=None
 ) -> dict:
+    """Plan integration changes for the selected agent adapter profile."""
     return _adapter_plan(
         root_path(project), profile_id, route, policy_input(budget_policy)
     )[0]
@@ -166,6 +167,7 @@ def plan_adapter(
 def apply_adapter(
     project: Path | None, supplied: dict, *, apply: bool = False, _fault=None
 ) -> dict:
+    """Apply an admitted agent adapter plan and record its effects."""
     if not isinstance(supplied, dict) or not isinstance(supplied.get("adapter"), dict):
         raise EntryError("plan_invalid")
     profile_id, route = (
@@ -198,6 +200,7 @@ def adapter_guide(
     cwd: str = ".",
     observation=None,
 ) -> dict:
+    """Render setup guidance for the selected agent adapter and route."""
     spec = adapter_spec(profile_id, route)
     root = root_path(project)
     current = root if cwd == "." else safe_path(root, cwd)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -29,7 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def cli(*args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Invoke the fixture's command-line entry point."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(ROOT / "tools" / "processforge.py"), *args],
         cwd=cwd,
         text=True,
@@ -42,6 +44,7 @@ def cli(*args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
 
 
 def mcp_session_context(workplace: Path, session_id: str) -> dict[str, object]:
+    """Request project context over the fixture MCP session."""
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
         {
@@ -54,7 +57,8 @@ def mcp_session_context(workplace: Path, session_id: str) -> dict[str, object]:
             },
         },
     ]
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -79,6 +83,7 @@ def mcp_session_context(workplace: Path, session_id: str) -> dict[str, object]:
 
 
 def assert_fts_lifecycle(project: Path) -> None:
+    """Assert FTS lifecycle."""
     empty_root = project / "empty-root"
     empty_root.mkdir()
     empty_snapshot = {
@@ -134,6 +139,7 @@ def assert_fts_lifecycle(project: Path) -> None:
 
 
 def main() -> int:
+    """Verify project initialization, repair, local search, and session obligations."""
     with tempfile.TemporaryDirectory(prefix="pf-project-init-acceptance-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +15,9 @@ CLI = ROOT / "bin" / "pf.py"
 
 
 def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -28,12 +30,14 @@ def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
+    """Require a successful command and return its diagnostic text."""
     if result.returncode != 0:
         raise AssertionError(result.stdout + result.stderr)
     return result.stdout + result.stderr
 
 
 def main() -> None:
+    """Verify that project doctor distinguishes registry gaps from runtime-access waivers."""
     with tempfile.TemporaryDirectory(prefix="pf-cap-waiver-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"

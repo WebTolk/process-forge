@@ -9,9 +9,11 @@ import os
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, TypedDict
 
 
 def now_utc() -> str:
+    """Return the current UTC time at whole-second precision."""
     return (
         datetime.now(timezone.utc)
         .replace(microsecond=0)
@@ -21,42 +23,52 @@ def now_utc() -> str:
 
 
 def write_json(path: Path, data: dict[str, object]) -> None:
+    """Write the JSON fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
-def read_capsule_policy(path: Path) -> dict[str, object]:
+class SimulatedSubagentPolicy(TypedDict, total=False):
+    """Describe the normalized fixture settings for simulated subagent reports."""
+
+    allow: bool
+    max_subagents: int
+    allowed_roles: list[Any]
+    require_reports: bool
+    reports_dir: str
+
+
+def read_capsule_policy(path: Path) -> SimulatedSubagentPolicy:
+    """Read the fixture capsule policy."""
     if not path.is_file():
         return {"allow": False, "require_reports": False, "reports_dir": ""}
     try:
-        import yaml  # type: ignore
+        import yaml
 
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except Exception:
         data = {}
     if not isinstance(data, dict):
         return {"allow": False, "require_reports": False, "reports_dir": ""}
-    raw = (
-        data.get("subagent_policy")
-        if isinstance(data.get("subagent_policy"), dict)
-        else {}
-    )
+    raw = data.get("subagent_policy")
+    if not isinstance(raw, dict):
+        raw = {}
+    roles = raw.get("allowed_roles")
     return {
         "allow": bool(raw.get("allow", False)),
         "max_subagents": int(raw.get("max_subagents") or 0),
-        "allowed_roles": raw.get("allowed_roles")
-        if isinstance(raw.get("allowed_roles"), list)
-        else [],
+        "allowed_roles": roles if isinstance(roles, list) else [],
         "require_reports": bool(raw.get("require_reports", False)),
         "reports_dir": str(raw.get("reports_dir") or ""),
     }
 
 
 def write_simulated_subagent_reports(
-    project_root: Path, task_id: str, policy: dict[str, object]
+    project_root: Path, task_id: str, policy: SimulatedSubagentPolicy
 ) -> list[str]:
+    """Write the simulated subagent reports fixture."""
     if not policy.get("allow") or not policy.get("require_reports"):
         return []
     reports_dir = str(policy.get("reports_dir") or "")
@@ -92,6 +104,7 @@ def write_simulated_subagent_reports(
 def write_heartbeat(
     path: Path, mode: str, sequence: int, status: str = "running"
 ) -> None:
+    """Write the heartbeat fixture."""
     timestamp = now_utc()
     write_json(
         path,
@@ -115,6 +128,7 @@ def write_heartbeat(
 
 
 def write_exit(status: str, exit_code: int, skip: bool = False) -> None:
+    """Write the exit fixture."""
     if skip:
         return
     raw_path = os.environ.get("PF_AGENT_EXIT_PATH")
@@ -139,6 +153,7 @@ def write_report(
     worker_prompt: Path,
     subagent_reports: list[str],
 ) -> None:
+    """Write the report fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     leak_keys = sorted(key for key in os.environ if key.startswith("PF_LEAK_TEST"))
     lines = [
@@ -164,6 +179,7 @@ def write_report(
 
 
 def main() -> int:
+    """Run the deterministic fixture protocol for the PF shell driver."""
     parser = argparse.ArgumentParser(
         description="Neutral ProcessForge shell-launched test agent."
     )

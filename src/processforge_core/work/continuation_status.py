@@ -10,7 +10,9 @@ from typing import Callable, Protocol
 class WorkCandidateReader(Protocol):
     """Enumerate Work candidates with optional access to historical records."""
 
-    def __call__(self, *, include_historical: bool) -> list[dict]: ...
+    def __call__(self, *, include_historical: bool) -> list[dict]:
+        """List selectable continuation records and optional historical entries."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,6 +42,7 @@ class ContinuationStatusReadService:
     error: Callable[[], type[ValueError]] = field(repr=False, compare=False)
 
     def waiting(self, record: dict) -> dict:
+        """Read the waiting conditions retained in the continuation record."""
         waiting = record.get("waiting_for") or {}
         paths = waiting.get("expected_artifacts") or []
         if not isinstance(paths, list) or len(paths) > 128:
@@ -65,6 +68,7 @@ class ContinuationStatusReadService:
         }
 
     def status(self, *, continuation_id: str = "") -> dict:
+        """Read a selected continuation or list current candidates."""
         if not continuation_id:
             if self.context_checker()().get("status") not in {
                 "fresh",
@@ -126,6 +130,7 @@ class ContinuationStatusReadService:
         }
 
     def selected(self, session_id: str) -> dict | None:
+        """Read the continuation selected by the given session."""
         if not session_id:
             return None
         path = self.selection_path()(session_id)

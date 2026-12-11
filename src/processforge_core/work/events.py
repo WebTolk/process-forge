@@ -25,7 +25,9 @@ class ProcessEventEmitter(Protocol):
         payload: dict[str, Any],
         correlation_id: str,
         event_id: str | None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Publish the selected Work event and its correlation identifiers."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,6 +51,7 @@ class WorkEventPublisher:
         blockers: list[dict[str, Any]] | None = None,
         event_id: str | None = None,
     ) -> None:
+        """Emit the Work event with its assignment and stage context."""
         if not self.has_emitter():
             return
         self.emitter()(

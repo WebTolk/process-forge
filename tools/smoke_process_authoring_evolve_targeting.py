@@ -12,6 +12,7 @@ from evolve_smoke_helpers import ROOT, init_project, load_yaml, run_pf
 
 
 def main() -> int:
+    """Check process authoring asks for and materializes evolve candidate targeting."""
     schema = json.loads(
         (ROOT / "schemas" / "process-authoring-answers.schema.json").read_text(
             encoding="utf-8"

@@ -99,6 +99,7 @@ class CanonicalSelectionQueries:
     """Session-bound reader; the binder owns snapshot and host authority."""
 
     def __init__(self, session: SqlSession, *, project_uuid: str) -> None:
+        """Bind Work selection queries to the supplied SQL session."""
         if not callable(getattr(session, "stream", None)):
             raise SelectionError("selection_input_invalid")
         self._project = _text(project_uuid, nonempty=True)

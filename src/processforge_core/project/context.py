@@ -17,21 +17,25 @@ class ContextResourceReadiness(Protocol):
 
     def __call__(
         self, *, snapshot: dict[str, Any], check: dict[str, Any]
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Build a context projection from a snapshot and its check result."""
+        ...
 
 
 class ContextModeRead(Protocol):
     """Read the operating mode for a snapshot and optional session."""
 
-    def __call__(
-        self, *, snapshot: dict[str, Any], session_id: str
-    ) -> dict[str, Any]: ...
+    def __call__(self, *, snapshot: dict[str, Any], session_id: str) -> dict[str, Any]:
+        """Resolve operating mode for the selected snapshot and session."""
+        ...
 
 
 class ContextDerivedReportRead(Protocol):
     """Report the state of artifacts derived from a context snapshot."""
 
-    def __call__(self, *, snapshot: dict[str, Any]) -> dict[str, Any]: ...
+    def __call__(self, *, snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Read the status of artifacts derived from the snapshot."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -75,19 +79,24 @@ class ProjectContextService:
     )
 
     def project_id(self) -> str:
+        """Read the identifier of the project bound to this context."""
         return str(self.metadata.project_id())
 
     def snapshot(self) -> dict[str, Any]:
+        """Load the current project context snapshot."""
         return self.snapshots.load()
 
     def check(self) -> dict[str, Any]:
+        """Check project context freshness and readiness."""
         return self.context_check()
 
     def runtime_snapshot(self) -> dict[str, Any]:
+        """Build the Runtime view of the current context snapshot."""
         return self.runtime_snapshot_resolver()(self.snapshot())
 
     @scoped_request
     def context(self, *, session_id: str = "") -> dict[str, Any]:
+        """Build the project context response using its configured readers."""
         readers = self.context_readers()
 
         check = self.check()

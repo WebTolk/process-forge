@@ -7,7 +7,7 @@ import argparse
 import copy
 import hashlib
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
@@ -28,6 +28,7 @@ SCRATCH = None
 
 
 def outcome(call):
+    """Capture the fixture result for behavior comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -97,6 +98,7 @@ def cases(root: Path) -> list[tuple[str, list[Any]]]:
 
 
 def service(service_type, root, counters=None):
+    """Create an evidence validator with observable fixture dependencies."""
     counts = (
         counters
         if counters is not None
@@ -127,6 +129,7 @@ def service(service_type, root, counters=None):
 
 
 def run_case(service_type, root, method, args):
+    """Apply the selected evidence case and record its validation outcome."""
     instance, counts = service(service_type, root)
     result = outcome(lambda: getattr(instance, method)(*copy.deepcopy(args)))
     if result[0] == "return" and isinstance(result[1], Path):
@@ -135,6 +138,7 @@ def run_case(service_type, root, method, args):
 
 
 def retained(path):
+    """Load the retained implementation for a behavior parity comparison."""
     ns = dict(vars(process_execution))
     # Run the historical source chosen for this offline comparison.
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
@@ -145,6 +149,7 @@ class ValidationTests(unittest.TestCase):
     """Validate evidence handling against files in an isolated project."""
 
     def setUp(self):
+        """Initialize isolated fixture state for evidence validation service tests."""
         self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
@@ -152,6 +157,7 @@ class ValidationTests(unittest.TestCase):
         (self.root / "dir").mkdir()
 
     def test_retained_results_errors_and_counts(self):
+        """Verify retained results errors and counts."""
         for method, args in cases(self.root):
             actual = run_case(
                 process_execution.ProcessExecutionService, self.root, method, args
@@ -195,6 +201,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(counts["clock"], 3)
 
     def test_live_bytes_digest_deletion_and_directory(self):
+        """Verify live bytes digest deletion and directory."""
         instance, counts = service(process_execution.ProcessExecutionService, self.root)
         record = instance._normalize_evidence(
             {"kind": "artifact", "id": "report", "path": "valid.txt"}
@@ -220,6 +227,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(counts["hash"], 4)
 
     def test_resolve_failures_and_live_containment(self):
+        """Verify resolve failures and live containment."""
         instance = process_execution.ProcessExecutionService(
             self.root, self.root / ".pf", SimpleNamespace()
         )
@@ -248,6 +256,8 @@ class ValidationTests(unittest.TestCase):
             )
 
     def test_material_failures_and_facade_callback_order(self):
+        """Verify material failures and facade callback order."""
+
         class FakePath:
             suffix = ""  # Matches the extensionless 'file' exercised below.
 
@@ -314,6 +324,7 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(observed[0], observed[1])
 
     def test_callback_exception_identity_and_deferred_core(self):
+        """Verify callback exception identity and deferred Core."""
         from processforge_core.work.context import ContextContractError
 
         for source in ["clock", "path", "rel", "hash"]:
@@ -358,6 +369,7 @@ class ValidationTests(unittest.TestCase):
         )
 
     def test_rootless_facade_preserves_existing_early_returns(self):
+        """Verify rootless facade preserves existing early returns."""
         for cls in ([BASELINE] if BASELINE else []) + [
             process_execution.ProcessExecutionService
         ]:
@@ -432,6 +444,7 @@ class ValidationTests(unittest.TestCase):
             )
 
     def test_deferred_root_preserves_file_branch_order_and_exceptions(self):
+        """Verify deferred root preserves file branch order and exceptions."""
         trace = []
         selected = [self.root]
 
@@ -502,6 +515,8 @@ class ValidationTests(unittest.TestCase):
         self.assertIs(caught, error)
 
     def test_construction_is_pure_and_dependencies_frozen(self):
+        """Verify construction is pure and dependencies frozen."""
+
         def forbidden(*args):
             raise AssertionError("unexpected callback")
 
@@ -535,11 +550,13 @@ class ValidationTests(unittest.TestCase):
         )
 
     def test_package_without_cli(self):
+        """Verify package without CLI."""
         code = "import sys; from pathlib import Path; from processforge_core.composition import build_evidence_validation_service; s=build_evidence_validation_service(Path('.'),now_utc=lambda:'x',relative_path=str,sha256_file=lambda p:'x'); assert s.diagnostic(None) is None; assert not any(n=='processforge' or n.startswith('pf_runtime') for n in sys.modules)"
         env = dict(
             os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1"
         )
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", code],
             cwd=self.root,
             env=env,

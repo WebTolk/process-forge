@@ -74,14 +74,17 @@ class WorkerPlanValidationService:
     """Keep plan checks and live observations with concrete Core owners."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Initialize contract and document readers for worker validation."""
         self.inputs = ContextContractInputs()
         self.drivers = RuntimeDriverCatalogReader(distribution_root)
         self.policy = WorkerPlanPolicy(inputs=self.inputs)
 
     def extension_key(self, key: str) -> bool:
+        """Recognize a supported extension field in a worker plan."""
         return key == "metadata" or key.startswith("x_") or key.startswith("x-")
 
     def unsupported_keys(self, data: dict[str, Any], allowed: set[str]) -> list[str]:
+        """List worker fields outside the supported plan schema."""
         return sorted(
             str(key)
             for key in data
@@ -89,6 +92,7 @@ class WorkerPlanValidationService:
         )
 
     def subagent_outputs(self, project_root: Path, task: dict[str, Any]) -> list[str]:
+        """Read outputs declared by the worker's subagent policy."""
         policy = self.inputs.normalize_subagent_policy(task.get("subagent_policy"))
         if not policy.get("allow"):
             return []
@@ -115,6 +119,7 @@ class WorkerPlanValidationService:
         return []
 
     def validate(self, project_root: Path, plan: dict[str, Any]) -> list[Check]:
+        """Check worker configuration, scope, and required outputs."""
         checks: list[Check] = []
         run_value = plan.get("run")
         run = run_value if isinstance(run_value, dict) else {}

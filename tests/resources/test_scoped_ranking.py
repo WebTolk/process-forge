@@ -16,6 +16,7 @@ from processforge_core.resources.scoped_ranking import selected_fts_page
 @pytest.mark.parametrize("roots", [["one"], ["one", "two"], ["one", "two", "other"]])
 @pytest.mark.parametrize("committed", [False, True])
 def test_scoped_page_matches_native_fts5(query, roots, committed):
+    """Match scoped page ordering against native FTS5 ranking."""
     records = [
         ("one", "a a a", "a a a a a café"),
         ("one", "a", "b a b café " + "z " * 129),

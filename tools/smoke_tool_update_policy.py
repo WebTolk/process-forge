@@ -16,6 +16,7 @@ from update_smoke_helpers import (
 
 
 def main() -> int:
+    """Exercise tool update policy and custom-command block."""
     with tempfile.TemporaryDirectory(prefix="pf-tool-update-") as raw:
         workplace = Path(raw)
         make_update_fixture(workplace, subject_id="local-linter", tool=True)

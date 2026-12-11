@@ -16,11 +16,13 @@ class CodexMcpCommandParser:
         codex_mcp_remove: Callable[[argparse.Namespace], int],
         codex_mcp_status: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the Codex MCP integration lifecycle handlers."""
         self._codex_mcp_install = codex_mcp_install
         self._codex_mcp_remove = codex_mcp_remove
         self._codex_mcp_status = codex_mcp_status
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register Codex MCP status, install, and removal commands."""
         codex_mcp = add_parser(
             "codex-mcp",
             help="Manage the host-owned ProcessForge stdio MCP registration in Codex.",
@@ -102,6 +104,7 @@ class RuntimeHostCommandParser:
         runtime_host_tick: Callable[[argparse.Namespace], int],
         runtime_host_work_state: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the local Runtime host command handlers."""
         self._runtime_host_event = runtime_host_event
         self._runtime_host_init = runtime_host_init
         self._runtime_host_project_state = runtime_host_project_state
@@ -113,6 +116,7 @@ class RuntimeHostCommandParser:
         self._runtime_host_work_state = runtime_host_work_state
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register Runtime host and projection operations."""
         runtime_host = add_parser(
             "runtime-host",
             help="Host existing PF Core runtime passes through a lazy local Runtime PoC.",

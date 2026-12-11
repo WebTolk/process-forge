@@ -9,6 +9,7 @@ from smoke_domain_neutral_core_helpers import (
 
 
 def main() -> None:
+    """Verify that domain workflow IDs are absent from the canonical core catalog."""
     pf = load_processforge()
     entries = pf.process_catalog_entries(ROOT, strict=True)
     violations = [

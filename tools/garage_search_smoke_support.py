@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,7 +14,9 @@ PF = ROOT / "tools" / "processforge.py"
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Run the source CLI against an isolated Garage search fixture."""
+    # Run the checked source CLI with the fixture arguments.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,

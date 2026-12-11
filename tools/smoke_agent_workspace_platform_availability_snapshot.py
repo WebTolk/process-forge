@@ -11,6 +11,7 @@ from processforge import build_project_context_snapshot
 
 
 def main() -> int:
+    """Check platform availability in the snapshot supplied to an agent."""
     with tempfile.TemporaryDirectory(prefix="pf-platform-snapshot-") as raw:
         base = Path(raw)
         workplace_manifest = write_workplace(base / "workplace")

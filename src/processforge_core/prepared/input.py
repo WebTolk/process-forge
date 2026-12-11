@@ -74,6 +74,7 @@ def _resolved_path(path: Path) -> Path:
 
 
 def local_file(project: Path, relative: str) -> Path:
+    """Resolve a portable project-relative prepared execution file."""
     path = project / portable_path(relative)
     if (
         not _resolved_path(path).is_relative_to(_resolved_path(project))
@@ -89,6 +90,7 @@ def local_file(project: Path, relative: str) -> Path:
 
 
 def private_file(project: Path, relative: str) -> Path:
+    """Set up a private path for prepared execution state."""
     path = local_file(project, relative)
     # A lexical runtime prefix is insufficient: even an in-project junction
     # can redirect private delivery bytes into public product/artifact files.
@@ -99,6 +101,7 @@ def private_file(project: Path, relative: str) -> Path:
 def output_records(
     project: Path, outputs: dict[str, Any], *, required: bool = False
 ) -> list[dict[str, Any]]:
+    """Build required output specifications for the prepared task."""
     specs = {
         item["path"]: bool(item.get("required", True))
         for item in outputs["required_outputs"]
@@ -133,6 +136,7 @@ def output_records(
 
 
 def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
+    """Build the task and context inputs with stable semantic identity."""
     from processforge_core.work.paths import WorkPaths
 
     from .resources import authorize_resources
@@ -219,6 +223,7 @@ def semantic_input(project: Path, task: dict, capsule: dict, core: Any) -> dict:
 
 
 def build(project: Path, task: dict, capsule: dict, attempt: int, core: Any) -> dict:
+    """Build a prepared input for the selected task attempt."""
     if type(attempt) is not int or attempt < 1:
         raise ValueError("prepared_attempt_invalid")
     semantic = semantic_input(project, task, capsule, core)
@@ -240,6 +245,7 @@ def build(project: Path, task: dict, capsule: dict, attempt: int, core: Any) -> 
 
 
 def encoded(document: dict) -> bytes:
+    """Serialize prepared input to reproducible bytes."""
     raw = (
         json.dumps(
             document, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False
@@ -252,6 +258,7 @@ def encoded(document: dict) -> bytes:
 
 
 def write_once(path: Path, document: dict) -> str:
+    """Publish the prepared input once at its assigned path."""
     raw = encoded(document)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Atomic, no-clobber publication: an interrupted write leaves no partial
@@ -344,6 +351,7 @@ def write_once(path: Path, document: dict) -> str:
 def load(
     project: Path, task: dict, state: dict, core: Any, *, current: bool = True
 ) -> dict:
+    """Load prepared input and verify its retained reference."""
     reference = state.get("prepared_input") or {}
     attempt = state.get("attempt")
     if isinstance(attempt, str) and attempt.isdigit():
@@ -390,6 +398,7 @@ def load(
 def collection_receipt(
     project: Path, task: dict, state: dict, core: Any
 ) -> tuple[Path, dict]:
+    """Build the collection receipt for a verified prepared execution."""
     doc = load(project, task, state, core)
     receipt_path = private_file(project, state["prepared_input"]["path"]).with_name(
         "collection-receipt.json"

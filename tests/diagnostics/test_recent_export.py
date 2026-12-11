@@ -181,6 +181,12 @@ def test_hostile_and_malformed_exception_metadata():
     """Handle hostile exception attributes and malformed lock metadata."""
 
     class Hostile(OSError):
+        registry_lock_reason: list[str]
+        admission_reason: str
+        admission_phase: str
+        admission_errno: bool
+        admission_winerror: int
+
         @property
         def registry_lock_phase(self):
             raise SystemExit("hostile getter")

@@ -111,6 +111,7 @@ class PackageActivation:
     def __init__(
         self, workplace: Path, candidate: str, *, core_root: Path | None = None
     ) -> None:
+        """Initialize the activation record for a validated candidate."""
         if not candidate or safe_id(candidate) != candidate:
             raise ValueError("package_rollback_candidate_id_invalid")
         self.workplace = workplace
@@ -124,6 +125,7 @@ class PackageActivation:
         self.backup = _owned(runtime / "backups" / candidate)
 
     def admit(self, *, rollback: bool) -> None:
+        """Check for interrupted publication affecting the selected workplace."""
         for root, candidate in self._publications():
             _, pending = publication_state(root)
             if pending and not (rollback and pending == candidate):
@@ -191,6 +193,7 @@ class PackageActivation:
         return scratch
 
     def cleanup(self, destination: Path) -> None:
+        """Dispose of the activation scratch owned by the selected destination."""
         scratch = self._scratch(destination)
         if scratch is not None and scratch.exists():
             _remove_workspace(scratch)
@@ -198,6 +201,7 @@ class PackageActivation:
             _remove_workspace(self.work)
 
     def prepare(self, destination: Path, *, rollback: bool = False) -> Path:
+        """Prepare the recorded package activation for the selected destination."""
         destination = _owned(destination)
         runtime = self.work.parent.parent
         if destination.is_relative_to(runtime) or runtime.is_relative_to(destination):

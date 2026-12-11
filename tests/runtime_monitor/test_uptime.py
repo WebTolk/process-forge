@@ -38,6 +38,7 @@ def monitor_module() -> Iterator[ModuleType]:
 def test_elapsed_minutes(
     monitor_module: ModuleType, seconds: float, expected: str
 ) -> None:
+    """Render elapsed uptime using whole minutes."""
     assert (
         monitor_module.format_uptime(seconds, "2026-10-20T12:00:00+00:00") == expected
     )
@@ -68,6 +69,7 @@ def test_elapsed_minutes(
 def test_calendar_anniversaries(
     monitor_module: ModuleType, started: str, observed: str, expected: str
 ) -> None:
+    """Check elapsed uptime around calendar anniversaries."""
     beginning = datetime.fromisoformat(started)
     ending = datetime.fromisoformat(observed)
     seconds = (ending - beginning).total_seconds()
@@ -81,6 +83,7 @@ def test_calendar_anniversaries(
 def test_unknown_or_invalid_duration(
     monitor_module: ModuleType, seconds: object
 ) -> None:
+    """Handle absent and invalid uptime values."""
     assert monitor_module.format_uptime(seconds, "2026-10-20T12:00:00Z") == "unknown"
 
 
@@ -89,10 +92,12 @@ def test_unknown_or_invalid_duration(
     [None, "", "invalid", "2026-10-20T12:00:00", "99999-01-01T00:00:00Z"],
 )
 def test_invalid_observation(monitor_module: ModuleType, observed: object) -> None:
+    """Keep uptime unknown for invalid monitoring observations."""
     assert monitor_module.format_uptime(60, observed) == "unknown"
 
 
 def test_datetime_underflow(monitor_module: ModuleType) -> None:
+    """Handle uptime calculations that underflow the datetime range."""
     assert monitor_module.format_uptime(1, "0001-01-01T00:00:00Z") == "unknown"
 
 
@@ -101,6 +106,7 @@ def test_datetime_underflow(monitor_module: ModuleType) -> None:
 def test_render_preserves_snapshot_and_numeric_metric(
     monitor_module: ModuleType, seconds: float | None, columns: int
 ) -> None:
+    """Render uptime while preserving the original metric and snapshot."""
     snapshot = {
         "observed_at": "2026-10-20T12:00:00Z",
         "runtime": {

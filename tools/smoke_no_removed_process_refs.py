@@ -23,6 +23,7 @@ ALLOW = {
 
 
 def iter_files() -> list[Path]:
+    """Yield files covered by the scenario."""
     files: list[Path] = []
     for item in ACTIVE_ROOTS:
         path = ROOT / item
@@ -42,6 +43,7 @@ def iter_files() -> list[Path]:
 
 
 def main() -> int:
+    """Check public files for references to removed process definitions."""
     offenders: list[str] = []
     for path in iter_files():
         rel_path = path.relative_to(ROOT).as_posix()

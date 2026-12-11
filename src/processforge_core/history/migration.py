@@ -41,6 +41,7 @@ def _files(base: Path, folder: str, pattern: str) -> Iterator[Path]:
 
 
 def sources(owner: History) -> Iterator[Source]:
+    """Enumerate legacy files associated with the selected history owner."""
     base = owner.directory
     for path in _files(base, "runtime/authoring-transactions", "*/journal.yaml"):
         yield Source(path, "authoring_transaction", path.parent.name)
@@ -449,6 +450,7 @@ def migrate(
     verified_host_backup: Path | None = None,
     verified_journal_backup: Path | None = None,
 ) -> dict[str, Any]:
+    """Migrate verified legacy records into their bound history database."""
     files = list(sources(owner))
     expected: dict[str, str] | None = None
     if owner.scope == "workplace":

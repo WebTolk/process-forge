@@ -9,6 +9,7 @@ from evolve_smoke_helpers import ROOT
 
 
 def main() -> int:
+    """Check process-authoring asks for explicit common evolve decisions."""
     answers_schema = json.loads(
         (ROOT / "schemas" / "process-authoring-answers.schema.json").read_text(
             encoding="utf-8"

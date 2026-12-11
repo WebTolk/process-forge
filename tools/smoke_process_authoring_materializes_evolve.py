@@ -11,6 +11,7 @@ from evolve_smoke_helpers import ROOT, init_project, load_yaml, run_pf, write_ya
 
 
 def main() -> int:
+    """Check process-authoring materializes enabled and disabled evolve blocks."""
     with tempfile.TemporaryDirectory(prefix="pf-authoring-evolve-") as raw:
         base = Path(raw)
         project = base / "project"

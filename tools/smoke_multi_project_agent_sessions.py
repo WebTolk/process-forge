@@ -21,6 +21,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -36,6 +37,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def session_rows(stdout: str) -> list[dict[str, object]]:
+    """Read agent session rows for the fixture workplace."""
     data = json.loads(stdout)
     if isinstance(data, list):
         return [item for item in data if isinstance(item, dict)]
@@ -45,10 +47,12 @@ def session_rows(stdout: str) -> list[dict[str, object]]:
 
 
 def statuses(rows: list[dict[str, object]]) -> dict[str, str]:
+    """Collect the reported status of each session."""
     return {str(item.get("session_id")): str(item.get("status")) for item in rows}
 
 
 def main() -> int:
+    """Verify multiple active sessions with the same agent id."""
     with tempfile.TemporaryDirectory(prefix="pf-multi-project-sessions-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

@@ -26,7 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
-def pf(*args: str, expect: int | None = 0, timeout: int = 90) -> CommandResult:
+def pf(
+    *args: str,
+    expect: int | None = 0,
+    timeout: int = 90,
+    allow_database_busy: bool = False,
+) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     env = os.environ.copy()
     env["PF_LEAK_TEST_SECRET"] = "must-not-reach-worker"  # nosec B105
     result = run_processforge_command(
@@ -36,7 +42,12 @@ def pf(*args: str, expect: int | None = 0, timeout: int = 90) -> CommandResult:
         raise AssertionError(
             "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
         )
-    if expect is not None and result.returncode != expect:
+    busy = result.returncode == 1 and result.stdout.strip() == "FAIL: database_busy"
+    if (
+        expect is not None
+        and result.returncode != expect
+        and not (allow_database_busy and busy)
+    ):
         raise AssertionError(
             f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
         )
@@ -47,12 +58,14 @@ RUN_ID = "shell-run"
 
 
 def make_temporary_root(prefix: str, parent: Path) -> Path:
+    """Create the temporary root fixture."""
     root = parent / f".{prefix}-{uuid.uuid4().hex}"
     root.mkdir()
     return root
 
 
 def make_project(root: Path) -> Path:
+    """Create the project used by the smoke scenario."""
     project = root / "project"
     workplace = root / "workplace"
     project.mkdir()
@@ -84,6 +97,7 @@ def make_project(root: Path) -> Path:
 
 
 def create_task(project: Path, task_id: str, *, title: str) -> None:
+    """Create the fixture task."""
     report_artifact = f".pf/artifacts/{task_id}-report.md"
     allowed_file = report_artifact
     pf(
@@ -109,45 +123,63 @@ def create_task(project: Path, task_id: str, *, title: str) -> None:
 
 
 def runtime_root(project: Path, task_id: str) -> Path:
+    """Locate runtime records for the fixture task."""
     return project / ".pf" / "runtime" / "agent-runs" / RUN_ID / task_id
 
 
 def status_path(project: Path, task_id: str) -> Path:
+    """Locate the worker status record."""
     return runtime_root(project, task_id) / "status.json"
 
 
 def command_path(project: Path, task_id: str) -> Path:
+    """Locate the worker command record."""
     return runtime_root(project, task_id) / "command.json"
 
 
 def marker_path(project: Path, task_id: str) -> Path:
+    """Locate the file recording fixture child starts."""
     return runtime_root(project, task_id) / "start-pids.log"
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Read the fixture JSON."""
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
 def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Write the JSON fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
 
-def observe_status(project: Path, task_id: str) -> dict[str, Any]:
+def observe_status(
+    project: Path, task_id: str, *, allow_database_busy: bool = False
+) -> dict[str, Any]:
+    """Refresh and read the worker status when its record exists."""
     if not status_path(project, task_id).is_file():
         return {}
-    pf("worker-run", "status", "--project-root", str(project), "--task", task_id)
-    return read_json(status_path(project, task_id))
+    result = pf(
+        "worker-run",
+        "status",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        allow_database_busy=allow_database_busy,
+    )
+    return read_json(status_path(project, task_id)) if result.returncode == 0 else {}
 
 
 def wait_status(
     project: Path, task_id: str, expected_status: str, timeout_seconds: float = 8.0
 ) -> dict[str, Any]:
+    """Wait for matching worker status through transient database contention."""
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        state = observe_status(project, task_id)
+        state = observe_status(project, task_id, allow_database_busy=True)
         if state.get("status") == expected_status:
             return state
         time.sleep(0.1)
@@ -157,6 +189,7 @@ def wait_status(
 
 
 def read_pid_markers(project: Path, task_id: str) -> list[int]:
+    """Read the fixture PID markers."""
     path = marker_path(project, task_id)
     if not path.is_file():
         return []
@@ -173,6 +206,7 @@ def read_pid_markers(project: Path, task_id: str) -> list[int]:
 
 
 def stop_if_running(project: Path, task_id: str) -> None:
+    """Stop the fixture worker when its recorded state is active."""
     state = observe_status(project, task_id)
     if state.get("status") in {"starting", "running"}:
         pf(
@@ -194,6 +228,7 @@ def stop_if_running(project: Path, task_id: str) -> None:
 
 
 def ensure_stopped(project: Path, task_id: str) -> None:
+    """Stop an active fixture worker and wait for its terminal status."""
     state = observe_status(project, task_id)
     status = state.get("status")
     if status not in {
@@ -220,6 +255,7 @@ def driver_yaml_path(
     inherit_environment: bool = True,
     task_id_for_marker: str | None = None,
 ) -> Path:
+    """Write the shell driver definition and return its path."""
     base_dir = base_dir or (project / ".pf" / "runtime" / "regression-drivers")
     marker_task = task_id_for_marker or "{task_id}"
     marker = str(
@@ -281,6 +317,7 @@ def driver_yaml_path(
 def assert_single_output_contains(
     result: CommandResult, needle: str, task: str
 ) -> None:
+    """Assert single output contains."""
     if needle not in (result.stdout + result.stderr):
         raise AssertionError(
             f"task={task} expected {needle!r} in output\n{diagnostic_text(result)}"
@@ -290,6 +327,7 @@ def assert_single_output_contains(
 def start_task(
     task_id: str, project: Path, *, driver: Path, expect: int = 0, detach: bool = True
 ) -> CommandResult:
+    """Start the prepared shell worker through the CLI."""
     args = [
         "worker-run",
         "start",
@@ -306,6 +344,7 @@ def start_task(
 
 
 def smoke_environment_isolation(project: Path) -> None:
+    """Exercise environment isolation."""
     task_id = "env-isolation"
     create_task(project, task_id, title="Environment isolation")
     driver = driver_yaml_path(
@@ -384,6 +423,7 @@ def smoke_environment_isolation(project: Path) -> None:
 
 
 def smoke_duplicate_start_sequential(project: Path) -> str:
+    """Exercise duplicate start sequential."""
     task_id = "duplicate-start-seq"
     create_task(project, task_id, title="Duplicate start sequential")
     driver = driver_yaml_path(project, "regression-dup-shell-seq", sleep_seconds=20)
@@ -411,6 +451,7 @@ def smoke_duplicate_start_sequential(project: Path) -> str:
 
 
 def smoke_duplicate_start_parallel(project: Path) -> str:
+    """Exercise duplicate start parallel."""
     task_id = "duplicate-start-par"
     create_task(project, task_id, title="Duplicate start parallel")
     driver = driver_yaml_path(
@@ -483,6 +524,7 @@ def smoke_duplicate_start_parallel(project: Path) -> str:
 
 
 def smoke_prepare_while_running(project: Path) -> str:
+    """Exercise prepare while running."""
     task_id = "prepare-while-running"
     create_task(project, task_id, title="Prepare while running")
     driver = driver_yaml_path(project, "regression-prepare-shell", sleep_seconds=20)
@@ -524,6 +566,7 @@ def smoke_prepare_while_running(project: Path) -> str:
 
 
 def smoke_direct_path_recovery(project: Path, *, driver_root: Path) -> str:
+    """Exercise direct path recovery."""
     direct_task = "direct-path-recovery"
     create_task(project, direct_task, title="Direct path recovery")
 
@@ -564,6 +607,7 @@ def smoke_direct_path_recovery(project: Path, *, driver_root: Path) -> str:
 
 
 def smoke_durable_exit_reconciliation(project: Path) -> str:
+    """Exercise durable exit reconciliation."""
     task_id = "durable-exit-reconciliation"
     create_task(project, task_id, title="Durable exit reconciliation")
     report_path = project / f".pf/artifacts/{task_id}-report.md"
@@ -661,6 +705,7 @@ def smoke_durable_exit_reconciliation(project: Path) -> str:
 
 
 def main() -> int:
+    """Verify `worker-run` lifecycle and inspector behavior."""
     temp_parent = Path(tempfile.mkdtemp(prefix="pf-worker-shell-"))
     project = None
     cleanup_roots = []

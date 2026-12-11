@@ -9,6 +9,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -32,6 +33,7 @@ BRIDGE_TEST = Path(__file__).resolve().parents[1] / "mcp_bridge/test_stdio_bridg
 
 
 def load_module(name: str, path: Path) -> ModuleType:
+    """Load a fixture module from its explicit file location."""
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None, path
     module = importlib.util.module_from_spec(spec)
@@ -46,6 +48,7 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 @pytest.fixture(scope="module")
 def bridge_support() -> ModuleType:
+    """Load the stdio bridge support for the selected distribution."""
     return load_module("_pf_contract_bridge_support", BRIDGE_TEST)
 
 
@@ -57,6 +60,7 @@ def open_bridge(
     *,
     consumer: Path | None = None,
 ) -> Iterator[Any]:
+    """Open a stdio bridge with isolated fixture configuration."""
     # Inject the environment at spawn through the private helper module.
     # The shared subprocess module and this process's environment stay intact.
     launcher = SimpleNamespace(
@@ -78,6 +82,7 @@ def exchange(
     *,
     identifier: str,
 ) -> dict[str, Any]:
+    """Exchange an MCP message and return the correlated response."""
     reply, notices = client.exchange(method, params, request_id=identifier)
     assert (reply["jsonrpc"], reply["id"]) == ("2.0", identifier)
     assert not notices, notices
@@ -87,6 +92,7 @@ def exchange(
 def call(
     client: Any, name: str, arguments: dict[str, Any], identifier: str
 ) -> dict[str, Any]:
+    """Call an MCP tool with the supplied argument document."""
     return exchange(
         client,
         "tools/call",
@@ -96,6 +102,7 @@ def call(
 
 
 def tool_body(reply: dict[str, Any], *, is_error: bool = False) -> dict[str, Any]:
+    """Validate an MCP reply and decode its tool response text."""
     assert "error" not in reply, reply
     result = reply["result"]
     assert result.get("isError", False) is is_error, reply
@@ -107,6 +114,7 @@ def tool_body(reply: dict[str, Any], *, is_error: bool = False) -> dict[str, Any
 
 
 def cli(distribution: ContractDistribution, *args: str | Path) -> str:
+    """Run the fixture distribution CLI and return its successful output."""
     result = distribution.run(*args)
     assert result.returncode == 0, (args, result.stdout, result.stderr)
     return result.stdout
@@ -115,6 +123,7 @@ def cli(distribution: ContractDistribution, *args: str | Path) -> str:
 def start_runtime(
     distribution: ContractDistribution, workplace: Path
 ) -> dict[str, Any]:
+    """Start the isolated fixture Runtime and check its readiness."""
     started = cli(
         distribution,
         "runtime",
@@ -132,10 +141,28 @@ def start_runtime(
 
 
 def stop_runtime(distribution: ContractDistribution, workplace: Path) -> None:
-    cli(distribution, "runtime", "stop", "--workplace", workplace, "--timeout", "30")
+    """Stop the fixture Runtime after any transient admission refusal."""
+    command = ("runtime", "stop", "--workplace", workplace, "--timeout", "30")
+    deadline = time.monotonic() + 30
+    busy = (
+        "FAIL: runtime stop request failed: 409 "
+        "{'error': 'runtime_busy_or_activity_unknown'}"
+    )
+    while True:
+        result = distribution.run(*command)
+        if result.returncode == 0:
+            return
+        if (
+            result.returncode != 1
+            or result.stderr.strip() != busy
+            or time.monotonic() >= deadline
+        ):
+            raise AssertionError((command, result.stdout, result.stderr))
+        time.sleep(0.2)
 
 
 def assert_work_schemas(tools: list[dict[str, Any]]) -> None:
+    """Check the published MCP schemas for Work lifecycle operations."""
     by_name = {tool["name"]: tool for tool in tools}
     assert len(by_name) == len(tools), "Duplicate tool names in tools/list"
     projection = by_name["pf.work_state"]
@@ -159,6 +186,7 @@ def assert_work_schemas(tools: list[dict[str, Any]]) -> None:
 
 
 def assert_work_calls(client: Any, project: Path, sibling: Path) -> dict[str, Any]:
+    """Exercise Work calls for the selected project and its sibling fixture."""
     started = tool_body(
         call(
             client,
@@ -269,6 +297,7 @@ def assert_forge_recovery(
     runtime: dict[str, Any],
     selectors: dict[str, Any],
 ) -> None:
+    """Check Forge client recovery after the isolated Runtime changes."""
     pid = client.process.pid
     stop_runtime(distribution, workplace)
     unavailable = exchange(
@@ -301,6 +330,7 @@ def assert_forge_stage_receipt(
     selectors: dict[str, Any],
     journal: Path,
 ) -> None:
+    """Verify the durable Forge stage receipt and its Work identity."""
     flow = project / ".pf"
     outbox_path = "runtime/hooks/contract-stage"
     hook = {
@@ -475,6 +505,7 @@ def test_work_stdio_contract(
 
 
 def source_consumer(support: ModuleType, root: Path, consumer: Path) -> None:
+    """Materialize the public source distribution for the consumer fixture."""
     for name, source in support.INVENTORY.public_file_entries(root):
         target = consumer / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -482,6 +513,7 @@ def source_consumer(support: ModuleType, root: Path, consumer: Path) -> None:
 
 
 def sealed_replacement(consumer: Path) -> str:
+    """Prepare a sealed Core replacement for the consumer fixture."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(sys, "dont_write_bytecode", True)
         native = load_module(
@@ -521,6 +553,7 @@ def sealed_replacement(consumer: Path) -> str:
 
 
 def assert_sealed_replacement(client: Any, consumer: Path) -> None:
+    """Check sealed replacement observations over the connected bridge."""
     exchange(client, "initialize", identifier="sealed-init")
     client.notify("notifications/initialized")
     before = exchange(client, "tools/list", identifier="sealed-tools")["result"][
@@ -562,6 +595,7 @@ def assert_sealed_replacement(client: Any, consumer: Path) -> None:
 
 
 def read_identity(client: Any, identifier: str) -> dict[str, Any]:
+    """Read Core identity from the correlated MCP response."""
     reply = exchange(
         client, "resources/read", {"uri": IDENTITY_URI}, identifier=identifier
     )
@@ -570,6 +604,7 @@ def read_identity(client: Any, identifier: str) -> dict[str, Any]:
 
 
 def assert_sealed_failure(client: Any, consumer: Path, root: Path) -> None:
+    """Verify how the bridge reports an invalid sealed Core replacement."""
     exchange(client, "initialize", identifier="failure-init")
     original = read_identity(client, "failure-identity")
     entry = consumer / ENTRY

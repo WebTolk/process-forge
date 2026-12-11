@@ -12,11 +12,11 @@ import re
 import select
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, overload
 from uuid import uuid4
 
 ENVIRONMENT = "PF_NATIVE_NAMESPACE"
@@ -40,6 +40,7 @@ class LinuxControlError(OSError):
     code = "execution_activity_unknown"
 
     def __init__(self, reason: str = "linux_ownership_unverifiable") -> None:
+        """Record the public failure reason for a Linux native control operation."""
         self.reason = reason
         super().__init__(reason)
 
@@ -175,6 +176,7 @@ class OwnedNamespace:
     """Retain exact carrier/init pidfds; never signal a PID obtained by scanning."""
 
     def __init__(self, facts: dict[str, Any]) -> None:
+        """Initialize ownership state for a prepared Linux namespace."""
         self.carrier: int | None = None
         self.init: int | None = None
         self.facts = facts
@@ -229,11 +231,13 @@ class OwnedNamespace:
             raise LinuxControlError() from None
 
     def active(self) -> int:
+        """Check whether the owned Linux namespace still has active processes."""
         if self.closed:
             raise LinuxControlError()
         return int(not (_ready(self.carrier) and _ready(self.init)))
 
     def stop(self, *, deadline: float) -> bool:
+        """Stop processes belonging to the verified Linux namespace."""
         if self.closed:
             raise LinuxControlError()
         if self.init is not None and not _ready(self.init):
@@ -250,6 +254,7 @@ class OwnedNamespace:
         return True
 
     def close(self) -> None:
+        """Close the Linux namespace handles owned by this controller."""
         for name in ("carrier", "init"):
             descriptor = getattr(self, name)
             if descriptor is not None:
@@ -266,6 +271,7 @@ class EphemeralNamespace(OwnedNamespace):
     """Control a new namespace by retained handles, without durable reopen."""
 
     def __init__(self, facts: dict[str, Any], *, local_carrier: int) -> None:
+        """Initialize the process handles used to observe an owned namespace."""
         self.carrier = None
         self.init = None
         self.facts = facts
@@ -332,6 +338,7 @@ class EphemeralNamespace(OwnedNamespace):
             raise
 
     def close(self) -> None:
+        """Close the owned Linux native observation resources."""
         failure: OSError | None = None
         for name in ("carrier", "init"):
             descriptor = getattr(self, name)
@@ -355,6 +362,26 @@ def _valid_ephemeral_tree(value: str, token: str) -> bool:
     return _EPHEMERAL_TREE.fullmatch(value) is not None and validate_tree_id(
         value.replace("linux-pidns-ephemeral-v1:", "linux-pidns-v1:", 1), token
     )
+
+
+@overload
+def reopen(
+    facts: dict[str, Any],
+    *,
+    pid: int,
+    identity: dict[str, Any],
+    allow_previous_boot: Literal[False] = False,
+) -> OwnedNamespace: ...
+
+
+@overload
+def reopen(
+    facts: dict[str, Any],
+    *,
+    pid: int,
+    identity: dict[str, Any],
+    allow_previous_boot: bool,
+) -> OwnedNamespace | None: ...
 
 
 def reopen(
@@ -641,7 +668,8 @@ def spawn(
         environment = dict(os.environ if supplied is None else supplied)
         environment[ENVIRONMENT] = os.environ[ENVIRONMENT]
         environment[TOKEN_ENVIRONMENT] = os.environ[TOKEN_ENVIRONMENT]
-        return subprocess.Popen(argv, env=environment, **options)
+        # Launch the target argument vector in the verified inherited namespace.
+        return subprocess.Popen(argv, env=environment, **options)  # nosec B603
     if (
         not sys.platform.startswith("linux")
         or not hasattr(os, "pidfd_open")
@@ -690,7 +718,8 @@ def spawn(
         }
         forwarded = tuple(options.pop("pass_fds", ()))
         options.setdefault("start_new_session", True)
-        process = subprocess.Popen(
+        # Start the fixed carrier code in the current interpreter.
+        process = subprocess.Popen(  # nosec B603
             [sys.executable, "-I", "-B", "-c", _HELPER, str(child.fileno())],
             env=carrier_environment,
             pass_fds=(*forwarded, child.fileno()),

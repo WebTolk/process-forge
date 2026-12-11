@@ -33,19 +33,24 @@ class ChatTranscriptReader:
 
     @property
     def directory(self) -> Path:
+        """Locate the project chat transcript storage directory."""
         return self.project_root / ".pf" / "runtime" / "chat" / "transcripts"
 
     def path(self, session_id: str) -> Path:
+        """Locate the current portable file path for a chat session."""
         return self.directory / f"session-{opaque_identity_digest(session_id)}.ndjson"
 
     def legacy_path(self, session_id: str) -> Path:
+        """Locate the compatibility transcript file for a chat session."""
         return self.directory / f"{safe_id(session_id, 'session')}.ndjson"
 
     def require_imported(self, session_id: str) -> None:
+        """Require migration of legacy transcript input before SQL writes."""
         if self.path(session_id).exists() or self.legacy_path(session_id).exists():
             raise MaintenanceError("history_migration_required")
 
     def messages(self, session_id: str) -> list[dict[str, Any]]:
+        """Read the selected chat session's stored messages."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -59,6 +64,7 @@ class ChatTranscriptReader:
     def assistant_candidates(
         self, session_id: str, turn: str, content: str
     ) -> Iterator[dict[str, Any]]:
+        """Read assistant candidates recorded for the selected chat session."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -139,6 +145,7 @@ class ChatTranscriptReader:
         return page, (page[0]["message_id"] if len(messages) > limit else None)
 
     def validate_rows(self) -> Iterator[tuple[str, Any, str | None]]:
+        """Validate persisted chat records and report structural issues."""
         with self._history().connection() as con:
             if con is not None:
                 if next(self.directory.glob("*.ndjson"), None) is not None:

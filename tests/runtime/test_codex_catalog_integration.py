@@ -61,7 +61,7 @@ with (profile / "requests.log").open("a", encoding="utf-8") as calls:
 
 def model(name: str, efforts: list[str] | None) -> dict[str, object]:
     """Construct a synthetic model with its advertised reasoning efforts."""
-    result = {
+    result: dict[str, object] = {
         "id": name,
         "model": name,
         "defaultReasoningEffort": "high",
@@ -277,6 +277,7 @@ def test_mcp_describe_passes_through_the_registered_native_action(
 
     response = mcp_server._respond(request, workplace, "", runtime)
 
+    assert response is not None
     assert "error" not in response, response
     result = json.loads(response["result"]["content"][0]["text"])
     assert result["status"] == "ready", result

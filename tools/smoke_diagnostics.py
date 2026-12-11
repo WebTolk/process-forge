@@ -684,7 +684,7 @@ def multiprocess_storage(root):
 def lock_admission_controls(root):
     """Deterministic budgets/unwind plus real same-root thread serialization."""
     root.mkdir(parents=True, exist_ok=True)
-    if os.name != "nt":
+    if sys.platform != "win32":
         with patch.object(
             d, "_windows_mutex_api", side_effect=AssertionError("Windows API on POSIX")
         ):
@@ -1249,6 +1249,8 @@ def _storage_worker():
 
 def _admission_worker():
     """Isolated peer: real new lock or the original legacy byte-lock algorithm."""
+    if sys.platform != "win32":
+        raise RuntimeError("The admission peer fixture requires Windows")
     target, identity, mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     counts = dict(
         create=0, wait=0, release=0, close=0, timeout=0, abandoned=0, failed=0
@@ -1499,6 +1501,8 @@ def windows_parallel_admission(root):
 
 
 def _admission_owner():
+    if sys.platform != "win32":
+        raise RuntimeError("The admission owner fixture requires Windows")
     import msvcrt
 
     target, mode = Path(sys.argv[1]), sys.argv[2]

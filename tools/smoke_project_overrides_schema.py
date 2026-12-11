@@ -7,6 +7,7 @@ from specialization_smoke_helpers import ROOT, require_ok, run_pf
 
 
 def main() -> None:
+    """Exercise project overrides schema and template."""
     for path in [
         "schemas/project-overrides.schema.json",
         "templates/project-overrides.yaml",

@@ -30,7 +30,10 @@ class CancellationWorkWriter(Protocol):
         outcome: str,
         event_id: str,
     ) -> Any: ...
-    def state(self, *, run_id: str, assignment_id: str) -> dict: ...
+    def state(self, *, run_id: str, assignment_id: str) -> dict:
+        """Read state for the cancellation's bound Work selection."""
+        ...
+
     def _write_projection(self, state: dict) -> Any: ...
     def _atomic_text(self, path: Path, content: str) -> Any: ...
 
@@ -40,13 +43,17 @@ class CancellationBindingReader(Protocol):
 
     def __call__(
         self, binding: dict, *, executable: bool, terminal: bool
-    ) -> tuple[dict, dict, dict, dict]: ...
+    ) -> tuple[dict, dict, dict, dict]:
+        """Resolve and validate the run and context bound to the cancellation."""
+        ...
 
 
 class CancellationEventReader(Protocol):
     """Check whether a cancellation event is already in its journal."""
 
-    def __call__(self, path: Path, event_id: str) -> bool: ...
+    def __call__(self, path: Path, event_id: str) -> bool:
+        """Check whether the specified event is already recorded in the journal."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -74,6 +81,7 @@ class CancellationReplayService:
     )
 
     def replay(self, path: Path, intent: dict) -> dict:
+        """Validate and replay a retained Work cancellation intent."""
         if intent.get("checksum") != self.fingerprint()(
             {k: v for k, v in intent.items() if k != "checksum"}
         ):

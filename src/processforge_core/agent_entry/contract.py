@@ -27,21 +27,26 @@ class EntryError(ValueError):
     """Stable, content-free diagnostic suitable for public reports."""
 
     def __init__(self, reason: str, path: str = ""):
+        """Record the public reason for an invalid agent entry contract."""
         super().__init__(reason)
         self.reason, self.path = reason, path
 
 
 def digest(raw: bytes) -> str:
+    """Compute a SHA-256 digest for raw entry material."""
     return hashlib.sha256(raw).hexdigest()
 
 
 def encoded(value: object) -> bytes:
+    """Serialize contract metadata to reproducible UTF-8 bytes."""
     return (
         json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
     ).encode("utf-8")
 
 
 def decode_json(raw: bytes, maximum: int = 65536):
+    """Decode agent entry JSON and reject duplicate object keys."""
+
     def unique(pairs):
         value = {}
         for key, item in pairs:
@@ -65,6 +70,7 @@ def decode_json(raw: bytes, maximum: int = 65536):
 
 
 def text_bytes(raw: bytes) -> None:
+    """Decode entry files and enforce the text format."""
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeError:
@@ -75,6 +81,8 @@ def text_bytes(raw: bytes) -> None:
 
 @dataclass(frozen=True)
 class Contract:
+    """Hold the validated version and available agent entry content."""
+
     version: str
     raw: bytes
     sha256: str
@@ -84,10 +92,12 @@ class Contract:
     extended: bytes
 
     def render(self, *, extended: bool = False) -> bytes:
+        """Render the standard or extended agent entry bytes."""
         return self.raw + (b"\n" + self.extended if extended else b"")
 
 
 def load_contract(root: Path = SOURCE_ROOT) -> Contract:
+    """Load the installed templates for the pinned entry contract."""
     templates = root / "templates"
 
     def read(name: str, maximum: int) -> bytes:
@@ -197,6 +207,7 @@ def load_contract(root: Path = SOURCE_ROOT) -> Contract:
 
 
 def block_span(raw: bytes, contract: Contract) -> tuple[int, int] | None:
+    """Find the span occupied by the managed agent entry block."""
     text_bytes(raw)
     offset = len(BOM) if raw.startswith(BOM) else 0
     body = raw[offset:]
@@ -227,6 +238,7 @@ def block_span(raw: bytes, contract: Contract) -> tuple[int, int] | None:
 def project_content(
     before: bytes | None, contract: Contract, *, hidden: bool
 ) -> tuple[bytes, str]:
+    """Build the updated entry content while preserving neighboring text."""
     if before is None:
         return contract.render(extended=hidden), "create"
     span = block_span(before, contract)

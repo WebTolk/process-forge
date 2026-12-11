@@ -38,6 +38,7 @@ class PreparedResourceSnapshotReader:
         contract: dict[str, Any],
         workplace: Path,
     ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+        """Load the pinned snapshot for a prepared execution."""
         flow_root = self.flow_root()(project).resolve()
         current_path, _ = self.snapshot_paths()(project)
         try:

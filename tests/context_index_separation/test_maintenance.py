@@ -142,7 +142,7 @@ class MaintenanceTests(unittest.TestCase):
         (self.workplace / "registries/package-roots.yaml").write_text(
             json.dumps(registry), encoding="utf-8"
         )
-        manifest = {
+        manifest: dict[str, Any] = {
             "id": "docs.fixture",
             "resources": [
                 {"id": "guide", "path": "guide", "indexing": {"mode": "fulltext"}}

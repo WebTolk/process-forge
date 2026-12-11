@@ -20,6 +20,7 @@ class WorkStartDocumentBuilder:
         pin: dict[str, Any],
         stage_id: str,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Build the initial run and assignment records for a Work start."""
         run = {
             "schema_version": 1,
             "id": run_id,

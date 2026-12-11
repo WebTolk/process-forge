@@ -10,6 +10,7 @@ import sys
 import tempfile
 from contextlib import closing
 from pathlib import Path
+from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -29,6 +30,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=120)
     if result.returncode != expect:
         raise AssertionError(
@@ -40,6 +42,7 @@ def pf(*args: str, expect: int = 0) -> str:
 def raw_append(
     workplace: Path, project: Path, session: str, hook: str, payload: dict[str, object]
 ) -> str:
+    """Record a native fixture event before replay."""
     receipt = RawIngressKernel(
         workplace,
         flow_root=project / ".pf",
@@ -65,10 +68,12 @@ def raw_append(
 
 
 def existing_runtime_event_id(event_id: str) -> str:
+    """Derive the runtime event ID used for a recorded event."""
     return "evt_" + hashlib.sha256(event_id.encode("utf-8")).hexdigest()[:32]
 
 
 def project_event_ids(project: Path, core: object) -> set[str]:
+    """Read emitted event IDs for the fixture project."""
     from processforge_core.agents.hook_policy import HookDispatchPolicy
 
     rows = events(project)
@@ -76,10 +81,12 @@ def project_event_ids(project: Path, core: object) -> set[str]:
 
 
 def remove_project_event(project: Path, core: object, event_id: str) -> None:
+    """Remove the selected project event to simulate a replay gap."""
     remove_event(project, event_id)
 
 
 def read_checkpoint(workplace: Path, session: str, project: Path) -> dict[str, object]:
+    """Read the replay checkpoint for the target session and project."""
     return json.loads(
         checkpoint_path(workplace, session, flow_root=project / ".pf").read_text(
             encoding="utf-8"
@@ -88,6 +95,7 @@ def read_checkpoint(workplace: Path, session: str, project: Path) -> dict[str, o
 
 
 def append_malformed_raw_line(workplace: Path, project: Path, session: str) -> str:
+    """Append malformed raw line to the fixture journal."""
     database = journal_path(project, "runtime/agent-events/hooks.sqlite3")
     # Deliberate fixture corruption, outside ordinary admitted journal writes.
     with closing(
@@ -115,6 +123,7 @@ def append_malformed_raw_line(workplace: Path, project: Path, session: str) -> s
 def assert_failed_repair_checkpoint_stops_at_previous_success(
     workplace: Path, project: Path, core: object
 ) -> None:
+    """Assert failed repair checkpoint stops at previous success."""
     session = "central-replay-repair-fail"
     raw_append(
         workplace,
@@ -169,7 +178,7 @@ def assert_failed_repair_checkpoint_stops_at_previous_success(
             derived, replay_workplace, replay_core, project_ref=project_ref
         )
 
-    session_replay_module._ingest_derived_event = failing_ingest
+    setattr(session_replay_module, "_ingest_derived_event", failing_ingest)
     try:
         failed = replay_session_raw_records(
             workplace, core, session_id=session, project_ref=str(project)
@@ -192,6 +201,7 @@ def assert_failed_repair_checkpoint_stops_at_previous_success(
 def assert_malformed_raw_checkpoint_stops_at_previous_success(
     workplace: Path, project: Path, core: object
 ) -> None:
+    """Assert malformed raw checkpoint stops at previous success."""
     session = "central-replay-malformed"
     raw_append(
         workplace,
@@ -228,8 +238,9 @@ def assert_malformed_raw_checkpoint_stops_at_previous_success(
 
 
 def assert_conversation_replay_repairs_transcript(
-    workplace: Path, project: Path, core: object
+    workplace: Path, project: Path, core: ModuleType
 ) -> None:
+    """Assert conversation replay repairs transcript."""
     session = "central-replay-conversation"
     raw_append(
         workplace,
@@ -281,6 +292,7 @@ def assert_conversation_replay_repairs_transcript(
 
 
 def main() -> int:
+    """Verify raw Codex event replay and checkpoint recovery."""
     runtime = runtime_bootstrap()
     core = runtime.core
     temporary = tempfile.TemporaryDirectory(prefix="pf-central-replay-")
@@ -401,7 +413,8 @@ def main() -> int:
 
         checkpoint = read_checkpoint(workplace, session, first)
         assert checkpoint["kind"] == "session-replay-checkpoint"
-        assert checkpoint["counts"]["denied"] == 0
+        counts = checkpoint["counts"]
+        assert isinstance(counts, dict) and counts["denied"] == 0
 
         second_result = replay_session_raw_records(
             workplace, core, session_id=session, project_ref=str(first)

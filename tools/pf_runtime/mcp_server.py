@@ -197,6 +197,7 @@ MUTATING_TOOLS.update(MUTATING_TOOL_NAMES)
 
 
 def runtime_bootstrap() -> Any:
+    """Load Runtime integration state lazily for the MCP server."""
     global _RUNTIME_BOOTSTRAP
     if _RUNTIME_BOOTSTRAP is None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -264,6 +265,7 @@ def tool_result(
     *,
     operator_security: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Run an admitted MCP tool call and build its structured result."""
     from contextlib import ExitStack
 
     from pf_native_control import current_entry
@@ -739,6 +741,7 @@ def _tool_result(
 
 
 def scope_intent_tool_schema() -> dict[str, Any]:
+    """Describe the scope declarations accepted by Work tools."""
     from processforge_core.work.context_documents import WORKSPACE_ACCESS_KEYS
     from processforge_core.work.creation_scope import (
         WORKSPACE_ACCESS_MAX_ITEMS,
@@ -858,6 +861,7 @@ def scope_intent_tool_schema() -> dict[str, Any]:
 
 
 def tool_schema(name: str) -> dict[str, Any]:
+    """Return the published input schema for the selected tool."""
     if name in TOOL_DESCRIPTIONS:
         return action_tool_schema(name)
     properties: dict[str, Any] = {
@@ -1028,6 +1032,7 @@ def tool_schema(name: str) -> dict[str, Any]:
 
 
 def tool_annotations(name: str) -> dict[str, bool]:
+    """Describe the effect classification of the selected MCP tool."""
     mutating = name in MUTATING_TOOLS
     return {
         "readOnlyHint": not mutating,
@@ -1038,6 +1043,7 @@ def tool_annotations(name: str) -> dict[str, bool]:
 
 
 def safe_tool_error(exc: Exception | SystemExit) -> str:
+    """Render a public tool error without sensitive exception details."""
     code = getattr(exc, "code", "read_failed")
     error: dict[str, Any] = {"code": code}
     if code == "missing_session":
@@ -1125,6 +1131,7 @@ def schema_accepts(value: Any, schema: dict[str, Any]) -> bool:
 
 
 def rpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
+    """Build the correlated JSON-RPC error response."""
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -1465,6 +1472,7 @@ def _backend_metadata(runtime: Any) -> dict[str, Any]:
 def respond_valid(
     request: dict[str, Any], workplace: Path, session_id: str, runtime: Any
 ) -> dict[str, Any] | None:
+    """Dispatch a validated MCP request to its supported handler."""
     method = str(request.get("method") or "")
     request_id = request.get("id")
     if method == "ping":
@@ -1566,6 +1574,7 @@ def respond_valid(
 
 
 def reject_json_constant(value: str) -> Any:
+    """Reject a JSON value that is outside the protocol's numeric format."""
     raise ValueError(f"invalid JSON constant: {value}")
 
 
@@ -1584,6 +1593,7 @@ def _configure_stdio_utf8() -> None:
 
 
 def main() -> int:
+    """Run the local ProcessForge MCP server."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--workplace", required=True)
     parser.add_argument("--session", default=os.environ.get("PF_MCP_SESSION_ID", ""))

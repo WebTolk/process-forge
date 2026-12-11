@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +15,9 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str) -> None:
-    result = subprocess.run(
+    """Run the fixture's ProcessForge command and check the expected result."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -29,6 +31,7 @@ def pf(*args: str) -> None:
 
 
 def main() -> int:
+    """Verify Codex SessionStart lifecycle event identity."""
     with tempfile.TemporaryDirectory(prefix="pf-codex-lifecycle-") as directory:
         root = Path(directory)
         workplace = root / "workplace"

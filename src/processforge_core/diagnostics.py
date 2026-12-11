@@ -98,6 +98,7 @@ _IO_LOCK = threading.RLock()
 
 
 def utc() -> str:
+    """Format the current UTC time for a diagnostic record."""
     return (
         datetime.now(timezone.utc)
         .isoformat(timespec="milliseconds")
@@ -106,6 +107,7 @@ def utc() -> str:
 
 
 def severity(level: str) -> int:
+    """Resolve a diagnostic severity name to its recognized numeric level."""
     if not isinstance(level, str) or level not in LEVELS:
         raise ValueError("unknown diagnostic severity")
     return LEVELS[level]
@@ -231,6 +233,8 @@ def admission_facts(error: BaseException) -> dict[str, Any]:
 
 
 class Sanitizer:
+    """Bound and redact structured diagnostic data before publication."""
+
     def __init__(
         self,
         limits: dict[str, Any],
@@ -238,6 +242,7 @@ class Sanitizer:
         *,
         export: bool = False,
     ):
+        """Initialize sanitization limits and the invocation's known secrets."""
         self.limits = limits
         self.secrets = [s for s in secrets if isinstance(s, str) and s][:256]
         self.export = export
@@ -247,6 +252,7 @@ class Sanitizer:
         self._collect_nodes = 0
 
     def text(self, value: str) -> str:
+        """Return bounded diagnostic text with private values redacted."""
         # Bound scanning before regex/conversion. No sliced-away data is emitted.
         maximum = self.limits["string_chars"]
         if len(value) > maximum:
@@ -265,6 +271,7 @@ class Sanitizer:
         return value[:maximum]
 
     def collect(self, value: Any, depth: int = 0) -> None:
+        """Collect bounded diagnostic values needed for redaction."""
         self._collect_nodes += 1
         if (
             depth > self.limits["depth"]
@@ -288,6 +295,7 @@ class Sanitizer:
                 self.collect(item, depth + 1)
 
     def clean(self, value: Any, depth: int = 0) -> Any:
+        """Sanitize a diagnostic value within the depth and node limits."""
         self._nodes += 1
         if depth > self.limits["depth"] or self._nodes > 512:
             self.truncated += 1
@@ -514,12 +522,16 @@ def log_files(root: Path) -> list[Path]:
 
 
 class JsonlSink:
+    """Write bounded diagnostic records to a local JSON Lines file."""
+
     def __init__(self, root: Path, limits: dict[str, Any]):
+        """Set the diagnostic destination and configured record limits."""
         self.root, self.limits = root, limits
         self._initialized = False
         self._birthmarks: dict[str, tuple[int, float]] = {}
 
     def __call__(self, record: dict[str, Any]) -> None:
+        """Encode and append a diagnostic record that fits the sink limits."""
         data = encode(record)
         if len(data) > self.limits["record_bytes"]:
             raise ValueError("diagnostic record exceeds byte limit")
@@ -606,10 +618,13 @@ def _stderr_stream() -> TextIO:
 
 
 def stderr_sink(record: dict[str, Any]) -> None:
+    """Write an encoded diagnostic record to the diagnostic stderr stream."""
     _stderr_stream().write(encode(record).decode("utf-8"))
 
 
 class Logger:
+    """Filter, sanitize, and publish diagnostics for one invocation."""
+
     project: Path
     invocation: dict[str, Any]
 
@@ -622,6 +637,7 @@ class Logger:
         sinks: list[Callable] | None = None,
         secrets: tuple[str, ...] = (),
     ):
+        """Initialize the diagnostic configuration, identities, and output sinks."""
         self.config = config or resolve_config()
         self.values = self.config["values"]
         self.secrets = secrets
@@ -653,6 +669,7 @@ class Logger:
                 self.sinks.append(stderr_sink)
 
     def effective(self) -> dict[str, Any]:
+        """Return effective diagnostic options for the current identity."""
         values = dict(self.values)
         detailed = (
             values["profile"] in {"diagnostic", "trace"}
@@ -671,6 +688,7 @@ class Logger:
         }
 
     def enabled(self, level: str, component: str = "core") -> bool:
+        """Check whether the requested level and component will be recorded."""
         number = severity(level)
         if self.values["profile"] == "off" or not self.sinks:
             return False
@@ -701,6 +719,7 @@ class Logger:
         component: str = "core",
         code: str = "diagnostic",
     ) -> dict[str, Any] | None:
+        """Filter and publish a diagnostic record to the active sinks."""
         severity(level)  # programmer error stays explicit, including no-op
         if not self.enabled(level, component):
             self.health["filtered"] += 1
@@ -782,46 +801,57 @@ class Logger:
     def debug(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at debug severity."""
         return self.log("debug", message, context, **kwargs)
 
     def info(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at informational severity."""
         return self.log("info", message, context, **kwargs)
 
     def notice(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at notice severity."""
         return self.log("notice", message, context, **kwargs)
 
     def warning(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at warning severity."""
         return self.log("warning", message, context, **kwargs)
 
     def error(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at error severity."""
         return self.log("error", message, context, **kwargs)
 
     def critical(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at critical severity."""
         return self.log("critical", message, context, **kwargs)
 
     def alert(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at alert severity."""
         return self.log("alert", message, context, **kwargs)
 
     def emergency(
         self, message: str, context: Any = None, **kwargs: Any
     ) -> dict[str, Any] | None:
+        """Publish a diagnostic message at emergency severity."""
         return self.log("emergency", message, context, **kwargs)
 
 
 class NullLogger(Logger):
+    """Provide a diagnostic logger that emits no records."""
+
     def __init__(self) -> None:
+        """Initialize disabled diagnostics without output sinks."""
         super().__init__(
             resolve_config(("invocation", {"profile": "off", "sink": "none"}))
         )
@@ -831,10 +861,12 @@ NULL = NullLogger()
 
 
 def current() -> Logger:
+    """Return the logger bound to this context or the disabled logger."""
     return _CURRENT.get() or NULL
 
 
 def emit(level: str, code: str, context: Any = None, *, component: str = "core") -> Any:
+    """Emit a diagnostic through the currently bound logger."""
     return current().log(level, code, context, component=component, code=code)
 
 
@@ -845,6 +877,7 @@ def refuse_project_write() -> None:
 
 
 def annotate(**identity: Any) -> None:
+    """Add identity fields to the active diagnostic context."""
     if _CURRENT.get() is not None:
         _IDENTITY.set({**_IDENTITY.get(), **identity})
 
@@ -870,6 +903,7 @@ def invocation_options(
     components: str | None = None,
     sink: str | None = None,
 ) -> dict[str, Any]:
+    """Extract supported invocation-level diagnostic options."""
     result: dict[str, str | list[str]] = {
         k: v
         for k, v in dict(profile=profile, threshold=threshold, sink=sink).items()
@@ -911,6 +945,7 @@ def configuration(
     session_id: str | None = None,
     invocation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Read effective project diagnostics configuration and invocation overrides."""
     document = _read_config(project / ".pf" / "diagnostics.json")
     return configuration_document(
         document, run_id=run_id, session_id=session_id, invocation=invocation
@@ -920,6 +955,7 @@ def configuration(
 def configuration_document(
     document, *, run_id=None, session_id=None, invocation=None, now=None
 ):
+    """Normalize the stored diagnostics document and its Work options."""
     document = dict(document)
     work = document.pop("work", {})
     sessions = document.pop("sessions", {})
@@ -1044,10 +1080,12 @@ def _build_identity(entry: str | Path | None = None) -> dict[str, Any]:
 
 
 def build_identity(entry: str | Path | None = None) -> dict[str, Any]:
+    """Render portable diagnostic identity fields for the selected entry."""
     return dict(_build_identity(entry))
 
 
 def identity_for(logger: Logger, entry: str | Path) -> dict[str, Any] | None:
+    """Build invocation identity when the active options require it."""
     # Off/none must not read source files to construct unused diagnostic context.
     return (
         build_identity(entry)
@@ -1063,6 +1101,7 @@ def for_project(
     session_id: str | None = None,
     invocation: dict[str, Any] | None = None,
 ) -> Logger:
+    """Construct a diagnostic logger for a selected project."""
     try:
         return _for_project(
             project, run_id=run_id, session_id=session_id, invocation=invocation
@@ -1163,6 +1202,7 @@ def operation(
     defer_project_writes: bool = False,
     **identity: Any,
 ) -> Iterator[Logger]:
+    """Bind diagnostic identity and configuration for an operation."""
     base = dict(_IDENTITY.get())
     base.update(identity)
     base.setdefault("request_id", str(uuid.uuid4()))
@@ -1231,6 +1271,7 @@ def _publish_project_records(records: list[tuple[Logger, dict[str, Any]]]) -> No
 
 @contextlib.contextmanager
 def span(code: str, context: Any = None, *, component: str = "core") -> Iterator[None]:
+    """Record the timing and result of an operation within the active logger."""
     logger = current()
     identity = _IDENTITY.get()
     count = identity.get("span_count", 0)

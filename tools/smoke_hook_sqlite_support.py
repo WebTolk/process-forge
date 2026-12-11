@@ -35,6 +35,7 @@ def event_path(project: Path) -> Path:
 
 
 def events(project: Path) -> list[Any]:
+    """Read event records in the fixture project."""
     path = event_path(project)
     if not path.is_file():
         return []
@@ -138,6 +139,7 @@ def remove_event(project: Path, event_id: str) -> None:
 
 
 def raw_records(project: Path) -> list[Any]:
+    """Read the fixture's persisted raw hook records."""
     path = journal_path(project, "runtime/agent-events/hooks.sqlite3")
     if not path.is_file():
         return []

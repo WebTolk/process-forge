@@ -16,11 +16,13 @@ EXPECTED = {
 
 
 def process_id(path: Path) -> str:
+    """Read the ID declared by a process definition."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return str(data.get("id", "")) if isinstance(data, dict) else ""
 
 
 def main() -> None:
+    """Assert production process packs are canonical official distribution data."""
     official_ids: set[str] = set()
     for pack_name, expected_ids in EXPECTED.items():
         pack_root = ROOT / "packs" / "official" / pack_name

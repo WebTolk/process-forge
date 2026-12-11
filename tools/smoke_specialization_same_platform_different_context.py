@@ -15,6 +15,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Exercise same platform resolves differently for different specializations."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-same-platform-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

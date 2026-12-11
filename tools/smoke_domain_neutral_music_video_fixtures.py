@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Resolve domain-shaped fixture IDs through explicit configuration."""
     with tempfile.TemporaryDirectory(prefix="pf-domain-neutral-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

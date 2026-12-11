@@ -275,6 +275,7 @@ class SelectionUpdater:
     """Private fixed algorithm owned by one repository transaction."""
 
     def __init__(self, sql: SqlSession, p: str, plan: MutationPlan) -> None:
+        """Bind selection updates to the transaction and project identity."""
         self.sql, self.p = sql, p
         self.run_ids = {
             e.after.key.entity_id for e in plan.entities if e.after.key.kind == "run"

@@ -35,6 +35,7 @@ def _assert_total(
 
 
 def check(root: Path) -> int:
+    """Check the fixture result against the expected contract."""
     root = root.resolve()
     directory = root / "authorized-dir"
     directory.mkdir(parents=True, exist_ok=True)
@@ -58,17 +59,17 @@ def check(root: Path) -> int:
     except (OSError, NotImplementedError):
         symlink_supported = False
 
-    sources = [
+    sources: list[dict[str, object]] = [
         {"path": ".", "include": ["**/*.md"]},
         {"path": "../sibling/secret.md", "include": ["*.md"]},
         {"path": str(sibling), "include": ["*.md"]},
     ]
-    file_sources = [
+    file_sources: list[dict[str, object]] = [
         {"path": ".", "include": ["*.md"]},
         {"path": "../sibling/secret.md", "include": ["*.md"]},
         {"path": str(sibling), "include": ["*.md"]},
     ]
-    snapshot = {
+    snapshot: dict[str, object] = {
         "snapshot": {"id": "search-file-root-containment"},
         "local_search_resources": [
             _resource("authorized-directory", directory, sources),
@@ -92,6 +93,7 @@ def check(root: Path) -> int:
 
 
 def main() -> int:
+    """Exercise search source containment at authorized file and directory roots."""
     with tempfile.TemporaryDirectory(prefix="pf-search-containment-") as raw:
         return check(Path(raw))
 

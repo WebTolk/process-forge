@@ -16,9 +16,11 @@ class WorkplaceSetupAnswers:
     """Prepare the existing answer mappings without retaining supplied data."""
 
     def __init__(self) -> None:
+        """Bind setup answer processing to the coordination configuration reader."""
         self.coordination = ProjectCoordinationReader()
 
     def workplace_defaults(self, root: Path, answers: dict[str, Any]) -> dict[str, Any]:
+        """Read workplace defaults declared in setup answers."""
         workplace_answers = (
             answers.get("workplace", {})
             if isinstance(answers.get("workplace"), dict)
@@ -46,6 +48,7 @@ class WorkplaceSetupAnswers:
     def dict_entries_from_answers(
         self, container: Any, item_label: str, scope: str
     ) -> list[dict[str, Any]]:
+        """Read mapping entries from the selected answer section."""
         if not isinstance(container, dict):
             return []
         entries = []
@@ -66,6 +69,7 @@ class WorkplaceSetupAnswers:
     def default_guided_workplace_answers(
         self, workplace: Path, session_id: str
     ) -> dict[str, Any]:
+        """Build the default guided workplace initialization answers."""
         return {
             "schema_version": 1,
             "session": {"id": safe_id(session_id, "setup-session"), "status": "draft"},
@@ -149,6 +153,7 @@ class WorkplaceSetupAnswers:
     def merge_guided_answers(
         self, defaults: dict[str, Any], supplied: dict[str, Any]
     ) -> dict[str, Any]:
+        """Merge supplied guided answers into the default setup document."""
         result = dict(defaults)
         for key, value in supplied.items():
             if isinstance(value, dict) and isinstance(result.get(key), dict):
@@ -167,6 +172,7 @@ class WorkplaceSetupAnswers:
         workplace: Path | None = None,
         session_id: str = "default",
     ) -> dict[str, Any]:
+        """Load optional guided answers and merge them with setup defaults."""
         defaults = self.default_guided_workplace_answers(
             workplace or session_dir, session_id
         )
@@ -184,6 +190,7 @@ class WorkplaceSetupAnswers:
     def guided_answers_to_workplace_init_answers(
         self, workplace: Path, answers: dict[str, Any]
     ) -> dict[str, Any]:
+        """Convert guided answers to the workplace initialization request format."""
         machine_value = answers.get("machine_layout")
         machine = machine_value if isinstance(machine_value, dict) else {}
         discovery_value = answers.get("device_discovery")

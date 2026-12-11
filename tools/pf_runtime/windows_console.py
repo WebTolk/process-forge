@@ -12,6 +12,8 @@ from typing import Any
 
 def _load_api() -> tuple[Any, Any]:
     """Bind native functions on demand, without import-time desktop access."""
+    if sys.platform != "win32":
+        raise OSError("Windows console API unavailable")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     user = ctypes.WinDLL("user32", use_last_error=True)
     kernel.GetConsoleWindow.argtypes = []

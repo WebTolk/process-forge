@@ -36,6 +36,7 @@ class ProjectContextSourcesReader:
         selection_reason: str,
         load_policy: str,
     ) -> dict[str, Any]:
+        """Build the source record for one project context input."""
         root = self.project_root
         exists = path.is_file()
         record: dict[str, Any] = {
@@ -56,6 +57,7 @@ class ProjectContextSourcesReader:
         return record
 
     def read(self, assignment: Path | None = None) -> list[dict[str, Any]]:
+        """Collect current source records for the project snapshot."""
         project_root = self.project_root
         metadata = ProjectMetadataReader(project_root, self.documents)
         flow_root = metadata.flow_root()
@@ -139,12 +141,14 @@ class ProjectContextSourcesReader:
         return records
 
     def fingerprints(self, sources: list[dict[str, Any]]) -> dict[str, str]:
+        """Build the fingerprint mapping for collected context sources."""
         return {
             str(item["path"]): str(item.get("fingerprint", "missing"))
             for item in sources
         }
 
     def texts(self, sources: list[dict[str, Any]]) -> dict[str, str]:
+        """Read the authorized project context source text."""
         project_root = self.project_root
         texts: dict[str, str] = {}
         for item in sources:

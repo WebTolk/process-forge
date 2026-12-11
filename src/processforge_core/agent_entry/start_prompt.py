@@ -145,6 +145,7 @@ def _legacy_matches(text: str, template: str) -> bool:
 def project_start_content(
     raw: bytes | None, generated: str, legacy: list[str]
 ) -> tuple[bytes, str]:
+    """Build the project start document while preserving existing user content."""
     wanted = generated.encode("utf-8")
     if raw is None:
         return wanted, "create"

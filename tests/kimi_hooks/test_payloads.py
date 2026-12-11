@@ -12,6 +12,7 @@ from pf_runtime.kimi_hooks import native_envelope, normalized_event
 
 
 def envelope(payload: dict[str, Any]) -> dict[str, Any]:
+    """Build and require a native ingress envelope for a fixture event."""
     result = native_envelope(payload)
     assert result is not None
     return result
@@ -31,6 +32,7 @@ def envelope(payload: dict[str, Any]) -> dict[str, Any]:
 def test_actual_tool_fields(
     native_payload: Callable[..., dict[str, Any]], hook: str, tool: str, event_type: str
 ) -> None:
+    """Read tool identity and fields from the actual native payload."""
     event = normalized_event(native_payload(hook, tool_name=tool))
     assert event is not None
     assert event["event_type"] == event_type
@@ -46,6 +48,7 @@ def test_actual_tool_fields(
 def test_distinct_tool_occurrences_and_exact_replay(
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Distinguish tool occurrences and deduplicate exact replay."""
     first = native_payload("PostToolUse", tool_call_id="call-one")
     second = native_payload("PostToolUse", tool_call_id="call-two")
     assert normalized_event(first) != normalized_event(second)
@@ -55,6 +58,7 @@ def test_distinct_tool_occurrences_and_exact_replay(
 def test_idless_compactions_use_canonical_payload_identity(
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Use canonical payload identity for events without identifiers."""
     first = native_payload("PreCompact", token_count=12000)
     second = native_payload("PreCompact", token_count=18000)
     a, b = normalized_event(first), normalized_event(second)
@@ -85,6 +89,7 @@ def test_idless_compactions_use_canonical_payload_identity(
 def test_prompt_text_parts(
     native_payload: Callable[..., dict[str, Any]], content: Any, expected: str | None
 ) -> None:
+    """Collect the text parts of a native prompt."""
     result = envelope(native_payload("UserPromptSubmit", prompt=content))
     messages = result.get("derived_conversation_messages", [])
     if expected is None:
@@ -100,6 +105,7 @@ def test_prompt_text_parts(
 def test_subagent_response_and_real_name(
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Preserve subagent reply text and its real name."""
     result = envelope(native_payload("SubagentStop"))
     item = result["derived_conversation_messages"][0]
     assert item["content"] == "Проверка завершена"
@@ -114,6 +120,7 @@ def test_subagent_response_and_real_name(
 def test_no_invented_primary_assistant_text(
     native_payload: Callable[..., dict[str, Any]], hook: str
 ) -> None:
+    """Keep primary assistant text absent when native evidence is absent."""
     result = envelope(native_payload(hook, last_assistant_message="foreign field"))
     assert "derived_conversation_messages" not in result
 
@@ -122,6 +129,7 @@ def test_no_invented_primary_assistant_text(
 def test_incomplete_native_identity_has_no_effect(
     native_payload: Callable[..., dict[str, Any]], field: str
 ) -> None:
+    """Ignore an event with incomplete native identity."""
     payload = native_payload("PostToolUse", **{field: 7})
     assert normalized_event(payload) is None
     result = native_envelope(payload)
@@ -129,6 +137,7 @@ def test_incomplete_native_identity_has_no_effect(
 
 
 def test_unverified_aliases_do_not_enroll() -> None:
+    """Keep unverified aliases out of agent enrollment."""
     assert (
         native_envelope(
             {"event": "SessionStart", "project_root": "fixture", "sid": "x"}
@@ -151,6 +160,7 @@ def test_unverified_aliases_do_not_enroll() -> None:
 def test_native_policy_and_enrollment(
     native_payload: Callable[..., dict[str, Any]], hook: str
 ) -> None:
+    """Apply the native ingress policy and enrollment decision."""
     result = envelope(native_payload(hook))
     policy = KimiHooksPolicy("kimi", "kimi-hooks")
     assert policy.valid_raw_identity(result)
@@ -166,6 +176,7 @@ def test_native_policy_and_enrollment(
 def test_forged_derivations_rejected(
     native_payload: Callable[..., dict[str, Any]], target: str
 ) -> None:
+    """Reject envelope derivations that fail native validation."""
     hook = "UserPromptSubmit" if target in {"message", "participant"} else "PostToolUse"
     result = envelope(native_payload(hook))
     if target == "payload":

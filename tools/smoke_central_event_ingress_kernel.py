@@ -27,6 +27,7 @@ FIXED_TIME = datetime(2026, 8, 15, 12, tzinfo=timezone.utc)
 
 
 def submit(root: str, number: int) -> None:
+    """Submit a native event to the raw ingress kernel."""
     kernel = RawIngressKernel(root)
     receipt = kernel.ingest(
         NativeAgentEvent(
@@ -43,6 +44,7 @@ def submit(root: str, number: int) -> None:
 
 
 def check() -> None:
+    """Check the fixture result against the expected contract."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         kernel = RawIngressKernel(root, max_payload_bytes=128)
@@ -85,7 +87,14 @@ def check() -> None:
         assert recovered.accepted and recovered.deduplicated
 
         try:
-            kernel.ingest(NativeAgentEvent("x", "a", "t", {1: "bad"}), FIXED_TIME)
+            # Non-string keys exercise rejection at the raw ingress boundary.
+            invalid_event = NativeAgentEvent(
+                "x",
+                "a",
+                "t",
+                {1: "bad"},  # type: ignore[dict-item]
+            )
+            kernel.ingest(invalid_event, FIXED_TIME)
         except RawIngressError:
             pass
         else:

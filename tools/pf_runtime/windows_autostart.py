@@ -8,7 +8,7 @@ import json
 import locale
 import os
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import xml.etree.ElementTree as ET  # nosec B405
@@ -22,7 +22,13 @@ Runner = Callable[[list[str]], subprocess.CompletedProcess[bytes]]
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
     """Capture scheduler command output without shell execution."""
-    return subprocess.run(
+    if sys.platform == "win32" and argv and argv[0].casefold() == "schtasks.exe":
+        from processforge_core.common.windows_system import windows_system_directory
+
+        executable = windows_system_directory() / "schtasks.exe"
+        argv = [str(executable), *argv[1:]]
+    # Execute the scheduler argument vector directly.
+    return subprocess.run(  # nosec B603
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
     )
 

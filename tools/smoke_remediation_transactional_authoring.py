@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import importlib
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +17,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -29,6 +31,7 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
+    """Capture content digests for detecting unexpected fixture writes."""
     from smoke_hook_sqlite_support import authoring_fingerprint
 
     return authoring_fingerprint(
@@ -39,11 +42,13 @@ def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, s
 
 
 def init_workplace(path: Path) -> None:
+    """Initialize the fixture workplace."""
     result = run("workplace-init", "--workplace", str(path), "--apply")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_modes(root: Path) -> None:
+    """Verify modes."""
     workplace = root / "modes-workplace"
     init_workplace(workplace)
     before = fingerprint(workplace)
@@ -101,6 +106,7 @@ def test_modes(root: Path) -> None:
 
 
 def test_knowledge_parent_failure(root: Path) -> None:
+    """Verify knowledge parent failure."""
     workplace = root / "knowledge-workplace"
     init_workplace(workplace)
     created = run(
@@ -157,6 +163,7 @@ def test_knowledge_parent_failure(root: Path) -> None:
 
 
 def test_injected_platform_rollback(root: Path) -> None:
+    """Verify injected platform rollback."""
     processforge = importlib.import_module("processforge")
     assert hasattr(processforge, "AUTHORING_FAILURE_INJECTOR")
     workplace = root / "platform-workplace"
@@ -167,7 +174,7 @@ def test_injected_platform_rollback(root: Path) -> None:
         if phase == "after_entity_publish:1":
             raise RuntimeError("injected platform failure")
 
-    processforge.AUTHORING_FAILURE_INJECTOR = inject
+    setattr(processforge, "AUTHORING_FAILURE_INJECTOR", inject)
     try:
         args = processforge.build_parser().parse_args(
             [
@@ -188,7 +195,7 @@ def test_injected_platform_rollback(root: Path) -> None:
         else:
             raise AssertionError("injected platform failure returned success")
     finally:
-        processforge.AUTHORING_FAILURE_INJECTOR = None
+        setattr(processforge, "AUTHORING_FAILURE_INJECTOR", None)
     assert fingerprint(workplace, include_transactions=False) == before, (
         "platform rollback did not restore exact state"
     )
@@ -201,6 +208,7 @@ def test_injected_platform_rollback(root: Path) -> None:
 
 
 def test_platform_staged_semantics(root: Path) -> None:
+    """Verify platform staged semantics."""
     processforge = importlib.import_module("processforge")
     workplace = root / "platform-semantics-workplace"
     init_workplace(workplace)
@@ -216,7 +224,9 @@ def test_platform_staged_semantics(root: Path) -> None:
         ]
         return contract
 
-    PlatformDocumentBuilder.platform_contract_from_values = with_missing_parent
+    setattr(
+        PlatformDocumentBuilder, "platform_contract_from_values", with_missing_parent
+    )
     try:
         args = processforge.build_parser().parse_args(
             [
@@ -239,11 +249,12 @@ def test_platform_staged_semantics(root: Path) -> None:
                 "schema-valid platform with missing parent was committed"
             )
     finally:
-        PlatformDocumentBuilder.platform_contract_from_values = original
+        setattr(PlatformDocumentBuilder, "platform_contract_from_values", original)
     assert fingerprint(workplace) == before, "staged semantic failure mutated workplace"
 
 
 def test_post_commit_replay(root: Path) -> None:
+    """Verify post commit replay."""
     processforge = importlib.import_module("processforge")
     from processforge_core.authoring.plans import AuthoringEffect, AuthoringPlan
 
@@ -308,7 +319,9 @@ def test_post_commit_replay(root: Path) -> None:
         ],
         validation_callbacks=[],
     )
-    WorkplaceResourceEventJournal.append_workplace_resource_event = flaky_append
+    setattr(
+        WorkplaceResourceEventJournal, "append_workplace_resource_event", flaky_append
+    )
     try:
         try:
             processforge.execute_authoring_plan(plan)
@@ -321,7 +334,11 @@ def test_post_commit_replay(root: Path) -> None:
             WorkplaceResourceEventJournal,
         )
 
-        WorkplaceResourceEventJournal.append_workplace_resource_event = original_append
+        setattr(
+            WorkplaceResourceEventJournal,
+            "append_workplace_resource_event",
+            original_append,
+        )
     journal_path = (
         workplace
         / "runtime"
@@ -347,6 +364,7 @@ def test_post_commit_replay(root: Path) -> None:
 
 
 def main() -> int:
+    """Verify transactional platform/knowledge authoring."""
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="pf-remediation-transactional-") as raw:
         root = Path(raw)

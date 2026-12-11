@@ -27,6 +27,7 @@ def definition(
     version=1,
     statements=("CREATE TABLE sample(id INTEGER PRIMARY KEY, value TEXT)",),
 ):
+    """Build a schema definition and its expected checksum for the fixture."""
     data = {"namespace": namespace, "version": version, "statements": statements}
     checksum = (
         "sha256:"
@@ -44,6 +45,7 @@ def definition(
 
 
 def database_at(tmp_path):
+    """Open a database handle for the fixture's assigned path."""
     return Database(
         SQLiteDriver(),
         DatabaseTarget(
@@ -53,6 +55,7 @@ def database_at(tmp_path):
 
 
 def test_missing_inspect_and_explicit_initialize(tmp_path):
+    """Keep missing database inspection read-only until explicit initialization."""
     database = database_at(tmp_path)
     manager = SchemaManager()
     assert manager.inspect(database, (definition(),)).state == "missing"
@@ -74,6 +77,7 @@ def test_missing_inspect_and_explicit_initialize(tmp_path):
 
 
 def test_atomic_ddl_and_namespace_registration(tmp_path):
+    """Commit schema DDL and namespace registration atomically."""
     database = database_at(tmp_path)
     manager = SchemaManager()
     manager.initialize(database, ())
@@ -95,6 +99,7 @@ def test_atomic_ddl_and_namespace_registration(tmp_path):
 
 
 def test_initialize_rollback_on_bad_schema(tmp_path):
+    """Roll back schema initialization when a statement fails."""
     database = database_at(tmp_path)
     with pytest.raises(DatabaseError):
         SchemaManager().initialize(database, (definition(statements=("invalid SQL",)),))
@@ -104,6 +109,7 @@ def test_initialize_rollback_on_bad_schema(tmp_path):
 
 
 def test_drift_future_and_upgrade_refused(tmp_path):
+    """Refuse schema drift, future versions, and implicit upgrades."""
     database = database_at(tmp_path)
     manager = SchemaManager()
     manager.initialize(database, (definition(),))
@@ -135,6 +141,7 @@ def test_drift_future_and_upgrade_refused(tmp_path):
     ],
 )
 def test_foreign_future_and_owner_mismatch(tmp_path, change, code):
+    """Refuse foreign schemas, future versions, and mismatched owners."""
     database = database_at(tmp_path)
     SchemaManager().initialize(database, ())
     with sqlite3.connect(database.target.path) as connection:
@@ -150,6 +157,7 @@ def test_foreign_future_and_owner_mismatch(tmp_path, change, code):
 
 
 def test_corrupt_and_checksum(tmp_path):
+    """Detect corrupt database and schema checksum state."""
     database = database_at(tmp_path)
     database.target.path.write_bytes(b"not a database")
     with pytest.raises(DatabaseError, match="database_corrupt"):

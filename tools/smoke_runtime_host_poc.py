@@ -22,6 +22,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -37,6 +38,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
+    """Create the project used by the smoke scenario."""
     project = root / name
     project.mkdir()
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -64,6 +66,7 @@ def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
 
 
 def write_event(path: Path, payload: dict[str, object]) -> Path:
+    """Write the event fixture."""
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -71,6 +74,7 @@ def write_event(path: Path, payload: dict[str, object]) -> Path:
 
 
 def main() -> int:
+    """Verify the lazy PF Runtime host PoC."""
     with tempfile.TemporaryDirectory(prefix="pf-runtime-host-poc-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

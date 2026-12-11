@@ -23,11 +23,15 @@ EVOLVE_CANDIDATE_CATEGORIES = {
 
 
 class KnowledgeCandidateValidationService:
+    """Validate reuse candidates using targeting and privacy policy."""
+
     def __init__(self) -> None:
+        """Bind the policies used to validate knowledge candidates."""
         self.targeting_policy = KnowledgeCandidateTargetingPolicy()
         self.privacy_policy = EvolvePrivacyPolicy()
 
     def validate(self, data: dict[str, Any]) -> list[Check]:
+        """Report validation findings for the selected candidate."""
         checks: list[Check] = []
         checks.append(
             check(

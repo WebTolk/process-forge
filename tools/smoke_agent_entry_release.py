@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def snapshot(root: Path) -> dict:
+    """Capture release entry files to detect validator mutations."""
     return {
         p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -36,6 +37,7 @@ def snapshot(root: Path) -> dict:
 
 
 def failures(release, root: Path) -> list[str]:
+    """Collect failures returned by the release validator."""
     before = snapshot(root)
     checks = release.release_agent_entry_checks(root)
     assert snapshot(root) == before, "release entry validation wrote files"
@@ -45,6 +47,7 @@ def failures(release, root: Path) -> list[str]:
 
 
 def main() -> int:
+    """Verify release entry integrity and exclusion of private project state."""
     release, validator = load_release_module(ROOT), load_validator(ROOT)
     contract = load_contract(ROOT)
     with tempfile.TemporaryDirectory(prefix="pf-release-entry-") as temporary:

@@ -23,6 +23,7 @@ import processforge_core.common.clock as clock
 def send(
     fixture: tuple[Path, Path, Any], payload: dict[str, Any], provider: str = "kimi"
 ) -> dict[str, Any]:
+    """Send a native Kimi event to the isolated ingress fixture."""
     workplace, project, core = fixture
     producer = native_envelope if provider == "kimi" else codex_envelope
     envelope = producer({**payload, "cwd": str(project)})
@@ -37,6 +38,7 @@ def test_tool_calls_stay_distinct_and_replay_repairs_missing_effect(
     monkeypatch: pytest.MonkeyPatch,
     hook: str,
 ) -> None:
+    """Distinguish repeated calls and repair a missing effect on replay."""
     session = f"kimi-native-{hook}-session"
     payload = native_payload(hook, session_id=session, tool_call_id="one")
     first = send(source_ingress, payload)
@@ -82,6 +84,7 @@ def test_admitted_activity_refreshes_only_exact_existing_presence(
     hook: str,
     overrides: dict[str, Any],
 ) -> None:
+    """Refresh presence only for the exact admitted activity identity."""
     workplace, project, core = source_ingress
     session = f"{provider}-presence-{hook}-{overrides.get('tool_name', 'default')}"
     other = session + "-other"
@@ -164,6 +167,7 @@ def test_subagent_response_captured_under_native_name(
     source_ingress: tuple[Path, Path, Any],
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Record the subagent response under its native name."""
     session = "kimi-native-subagent-session"
     payload = native_payload("SubagentStop", session_id=session)
     first = send(source_ingress, payload)
@@ -198,6 +202,7 @@ def test_rejected_input_preserves_existing_presence(
     monkeypatch: pytest.MonkeyPatch,
     case: str,
 ) -> None:
+    """Preserve existing presence when ingress rejects an event."""
     workplace, project, core = source_ingress
     session = f"kimi-rejected-{case}-session"
     send(
@@ -263,6 +268,7 @@ def test_session_end_checks_out_without_fabricating_answer(
     native_payload: Callable[..., dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Check out on session end while preserving existing conversation records."""
     checkin = Mock(wraps=source_ingress[2].command_agent_checkin)
     checkout = Mock(wraps=source_ingress[2].command_agent_checkout)
     monkeypatch.setattr(source_ingress[2], "command_agent_checkin", checkin)
@@ -327,6 +333,7 @@ def test_prompt_enrolls_and_captures_text_once_without_public_content(
     source_ingress: tuple[Path, Path, Any],
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Enroll once and capture prompt text in private chat state."""
     workplace, project, core = source_ingress
     session = "kimi-native-prompt-session"
     marker = "Private Kimi prompt fixture"
@@ -353,6 +360,7 @@ def test_forged_capture_has_no_effects(
     source_ingress: tuple[Path, Path, Any],
     native_payload: Callable[..., dict[str, Any]],
 ) -> None:
+    """Reject forged capture records before applying their effects."""
     workplace, project, core = source_ingress
     session = "kimi-forged-session"
     envelope = native_envelope(
@@ -376,6 +384,7 @@ def test_first_raw_only_or_unsafe_input_does_not_enroll(
     monkeypatch: pytest.MonkeyPatch,
     hook: str,
 ) -> None:
+    """Keep enrollment pending for raw-only or unsafe first input."""
     workplace, project, core = source_ingress
     session = f"kimi-first-rejected-{hook}"
     checkin = Mock(wraps=core.command_agent_checkin)
@@ -407,6 +416,7 @@ def test_admitted_first_input_enrolls_once_after_activity_effects(
     monkeypatch: pytest.MonkeyPatch,
     hook: str,
 ) -> None:
+    """Enroll after the first admitted input's activity effects."""
     workplace, project, core = source_ingress
     session = f"kimi-first-admitted-{hook}"
     checkin_command = core.command_agent_checkin
@@ -446,6 +456,7 @@ def test_non_lifecycle_replay_with_missing_presence_does_not_enroll(
     monkeypatch: pytest.MonkeyPatch,
     hook: str,
 ) -> None:
+    """Require a lifecycle event to enroll when replay finds no presence."""
     from processforge_core.agents.presence import AgentPresenceReader
 
     workplace, project, core = source_ingress
@@ -480,6 +491,7 @@ def test_first_capture_failure_does_not_enroll(
     native_payload: Callable[..., dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Keep enrollment pending after a failed first capture."""
     from processforge_core.chat.writer import ChatTranscriptWriter
 
     workplace, _project, core = source_ingress

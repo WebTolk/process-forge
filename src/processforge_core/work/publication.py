@@ -22,9 +22,11 @@ class WorkDocumentPublisher:
     )
 
     def write_yaml(self, path: Path, value: dict[str, Any]) -> None:
+        """Publish a Work YAML document through the configured writer."""
         self.text_writer()(path, self.yaml_formatter()(value).rstrip() + "\n")
 
     def write_text(self, path: Path, content: str) -> None:
+        """Replace a Work text document using same-directory staging."""
         path.parent.mkdir(parents=True, exist_ok=True)
         with atomic_staging(path) as temporary:
             temporary.write_text(content, encoding="utf-8")

@@ -158,6 +158,7 @@ def _selected(host: StorageMigrationHost, target: StoreTarget) -> dict[str, Any]
 
 
 def owns_target(host: StorageMigrationHost, target: StoreTarget) -> bool:
+    """Check whether the project owns the selected database target."""
     return _selected(host, target) is not None
 
 

@@ -11,6 +11,7 @@ from update_smoke_helpers import require_ok, run_pf, write_yaml
 
 
 def main() -> int:
+    """Verify that project .pf updates stay in assessment flow, not candidates."""
     with tempfile.TemporaryDirectory(prefix="pf-project-boundary-") as raw:
         project = Path(raw) / "project"
         write_yaml(

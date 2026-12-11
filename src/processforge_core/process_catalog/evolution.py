@@ -23,7 +23,10 @@ EVOLVE_CANDIDATE_TARGETS = {
 
 
 class ProcessEvolutionPolicy:
+    """Build, normalize, and validate the process evolution declaration."""
+
     def default_block(self, *, answers: bool = False) -> dict[str, Any]:
+        """Build default process evolution settings."""
         block: dict[str, Any] = {
             "enabled": True,
             "mode": "optional",
@@ -77,6 +80,7 @@ class ProcessEvolutionPolicy:
         return block
 
     def normalize_block(self, raw: Any, *, answers: bool = False) -> dict[str, Any]:
+        """Normalize a supplied process evolution declaration."""
         block = self.default_block(answers=answers)
         if isinstance(raw, dict):
             block.update(
@@ -161,6 +165,7 @@ class ProcessEvolutionPolicy:
         return block
 
     def validate_block(self, process_id: str, block: Any, *, hard: bool) -> list[Check]:
+        """Report validation findings for process evolution settings."""
         checks: list[Check] = []
         level = "FAIL" if hard else "WARN"
         if not isinstance(block, dict):

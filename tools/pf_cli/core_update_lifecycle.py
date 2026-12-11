@@ -7,7 +7,7 @@ import contextlib
 import io
 import json
 import math
-import subprocess
+import subprocess  # nosec B404
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -107,6 +107,7 @@ def managed_core_update(
 def require_update_plan(
     target: Path, archive: Path, *, expected_installed_version: str | None
 ) -> None:
+    """Require a valid Core update plan and report its blockers."""
     plan = build_plan(
         target, archive, expected_installed_version=expected_installed_version
     )
@@ -119,6 +120,7 @@ def require_update_plan(
 
 
 def stop_runtime_for_update(workplace: Path, core: Any, *, timeout: float) -> None:
+    """Stop the owned Runtime before a confirmed Core update."""
     from pf_runtime import service
 
     stop_args = argparse.Namespace(
@@ -139,6 +141,7 @@ def stop_runtime_for_update(workplace: Path, core: Any, *, timeout: float) -> No
 def start_updated_runtime(
     result: dict[str, Any], target: Path, workplace: Path, core: Any, *, timeout: float
 ) -> tuple[dict[str, Any], int]:
+    """Start the updated Runtime through the supported entry point."""
     from pf_runtime import service
 
     # The target CLI starts the replacement service outside installer containment.

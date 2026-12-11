@@ -17,6 +17,7 @@ _knowledge_resource_index_service = KnowledgeResourceIndexService(
 
 
 def main() -> int:
+    """Check discovery of a project-local knowledge package index."""
     with tempfile.TemporaryDirectory(prefix="pf-project-package-index-") as raw:
         project = Path(raw)
         flow = write_project(project, project_type="software-project")

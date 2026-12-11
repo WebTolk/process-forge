@@ -26,11 +26,13 @@ class ResourceRecordService:
     """Apply resource load and indexing policies to catalog records."""
 
     def load_policy(self, kind: str, requested: str | None = None) -> str:
+        """Resolve the effective resource load policy."""
         if requested:
             return requested
         return "on_demand" if kind in HEAVY_RESOURCE_KINDS else "when_relevant"
 
     def index_policy(self, kind: str, requested: str | None = None) -> str:
+        """Resolve the effective resource indexing policy."""
         if requested:
             return requested
         if kind in {"source_tree"}:
@@ -40,6 +42,7 @@ class ResourceRecordService:
         return "metadata"
 
     def known_root(self, workplace_root: Path, raw_path: str) -> dict[str, Any] | None:
+        """Resolve a known root referenced by the resource record."""
         inputs = ContextContractInputs()
         paths = WorkspacePathReferenceReader(
             workplace_root, workplace_root, inputs=inputs
@@ -100,6 +103,7 @@ class ResourceRecordService:
         source_url: str | None = None,
         workplace_root: Path | None = None,
     ) -> dict[str, Any]:
+        """Render the portable resource reference used in public output."""
         if source_url:
             return {
                 "registry": "external_resources",
@@ -126,6 +130,7 @@ class ResourceRecordService:
         *,
         register_private_path: bool = False,
     ) -> dict[str, Any]:
+        """Normalize a resource record and its scope metadata."""
         record = dict(resource)
         resource_id = safe_id(
             str(record.get("id") or record.get("title") or "resource"), "resource"

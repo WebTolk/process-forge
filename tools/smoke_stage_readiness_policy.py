@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import copy
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
@@ -26,6 +26,7 @@ SCRATCH = None
 
 
 def outcome(call):
+    """Capture the fixture result for behavior comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -231,6 +232,7 @@ def counted(service_type, counts):
 
 
 def run_case(service_type, method, args, kwargs):
+    """Evaluate one stage readiness case with the fixture policy."""
     counts = {"diagnostic": 0, "strings": 0, "blocker": 0, "stages": 0}
     instance = counted(service_type, counts)
     namespace = service_type._required_artifact_ids.__globals__
@@ -250,6 +252,7 @@ def run_case(service_type, method, args, kwargs):
 
 
 def retained(path):
+    """Load the retained implementation for a behavior parity comparison."""
     ns = dict(vars(process_execution))
     # Run the historical source chosen for this offline comparison.
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
@@ -257,6 +260,7 @@ def retained(path):
 
 
 def policy(diagnostic=lambda item: None):
+    """Construct the fixture's policy with the requested overrides."""
     instance = process_execution.ProcessExecutionService(
         Path("project"), Path("work"), SimpleNamespace()
     )
@@ -272,6 +276,7 @@ class ReadinessTests(unittest.TestCase):
     """Check readiness rules and their callbacks against the fixture corpus."""
 
     def test_retained_rules_errors_and_callback_counts(self):
+        """Verify retained rules errors and callback counts."""
         for method, args, kwargs in cases():
             actual = run_case(
                 process_execution.ProcessExecutionService, method, args, kwargs
@@ -282,6 +287,7 @@ class ReadinessTests(unittest.TestCase):
                 )
 
     def test_latest_negative_aliases_and_status_sets(self):
+        """Verify latest negative aliases and status sets."""
         p = policy()
         old = {"kind": "artifact", "artifact_id": "report", "status": "approved"}
         new = {"kind": "input", "input_id": "report", "status": "failed"}
@@ -337,6 +343,7 @@ class ReadinessTests(unittest.TestCase):
         )
 
     def test_optional_artifacts_and_executable_consumers(self):
+        """Verify optional artifacts and executable consumers."""
         p = policy()
         process = {"artifact_definitions": [{"id": "a", "required": False}]}
         stage = {"produced_artifacts": ["a", "b", "a"]}
@@ -376,6 +383,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertIs(gate["diagnostic"], diagnostic)
 
     def test_group_order_and_optional_gate_filter(self):
+        """Verify group order and optional gate filter."""
         p = policy()
         bad = {"id": "x", "satisfied": False}
         good = {"id": "ok", "satisfied": True}
@@ -415,6 +423,7 @@ class ReadinessTests(unittest.TestCase):
         self.assertEqual(p.requirements([], [], [], gates[1:], []), [])
 
     def test_facade_overrides_and_incoming_callback_references(self):
+        """Verify facade overrides and incoming callback references."""
         outcomes = []
         for cls in ([BASELINE] if BASELINE else []) + [
             process_execution.ProcessExecutionService
@@ -453,6 +462,7 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual(outcomes[0], outcomes[1])
 
     def test_callback_exception_identity(self):
+        """Verify callback exception identity."""
         from processforge_core.work.context import ContextContractError
 
         for cls in ([BASELINE] if BASELINE else []) + [
@@ -488,6 +498,8 @@ class ReadinessTests(unittest.TestCase):
                 self.assertIs(caught, error)
 
     def test_pure_construction_and_missing_rules(self):
+        """Verify pure construction and missing rules."""
+
         def forbidden(*args):
             raise AssertionError("unexpected I/O or callback")
 
@@ -513,6 +525,7 @@ class ReadinessTests(unittest.TestCase):
             setattr(p, callback_field, lambda item: None)
 
     def test_live_validation_consumer_rejects_changed_and_missing_files(self):
+        """Verify live validation consumer rejects changed and missing files."""
         import hashlib
 
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
@@ -583,8 +596,10 @@ class ReadinessTests(unittest.TestCase):
             self.assertEqual(len(reads), 7)
 
     def test_package_without_cli(self):
+        """Verify package without CLI."""
         code = "import sys; from processforge_core.evidence.readiness import StageReadinessPolicy; from processforge_core.composition import build_stage_readiness_policy; p=build_stage_readiness_policy(file_diagnostic=lambda x:None,string_list=lambda x:[],stage_definitions=lambda x:[],blocker_callback=lambda *a:{}); assert p.requirements([],[],[],[],[])==[]; assert not any(n=='processforge' or n.startswith('pf_runtime') for n in sys.modules)"
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", code],
             env=dict(
                 os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONDONTWRITEBYTECODE="1"

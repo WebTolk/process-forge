@@ -19,6 +19,7 @@ from process_execution_smoke_support import (
 
 
 def corrupt_pin_is_rejected() -> None:
+    """Verify rejection of a process definition with a corrupted pin."""
     with fixture() as (workplace, project, started):
         path = project / ".pf" / "runs" / started["run_id"] / "run.yaml"
         original = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -62,6 +63,7 @@ def corrupt_pin_is_rejected() -> None:
 
 
 def attestation_does_not_replace_artifact() -> None:
+    """Verify that attestation alone cannot satisfy an artifact requirement."""
     with fixture() as (workplace, project, _started):
         result = call_mcp(
             workplace,
@@ -88,6 +90,7 @@ def attestation_does_not_replace_artifact() -> None:
 
 
 def final_blocker_preserves_state() -> None:
+    """Verify that blocking final evidence preserves Work state."""
     with fixture() as (workplace, project, started):
         transition(workplace, project, "brief", "prepare-ready")
         transition(workplace, project, "change", "build-ready")
@@ -129,6 +132,7 @@ def final_blocker_preserves_state() -> None:
 
 
 def completed_run_is_immutable() -> None:
+    """Verify that completed run records cannot be changed by later transitions."""
     with fixture() as (workplace, project, started):
         transition(workplace, project, "brief", "prepare-ready")
         transition(workplace, project, "change", "build-ready")
@@ -167,6 +171,7 @@ def completed_run_is_immutable() -> None:
 
 
 def main() -> int:
+    """Check that pinned inputs and terminal evidence protect Work history."""
     corrupt_pin_is_rejected()
     attestation_does_not_replace_artifact()
     final_blocker_preserves_state()

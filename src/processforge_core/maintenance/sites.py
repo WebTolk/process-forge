@@ -106,6 +106,7 @@ class UpdateSitePolicy:
         *,
         parent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Build the derived update site record for an installed subject."""
         source_id = self.source_id(site)
         site_id = self.stable_key(subject_type, subject_id, source_id)
         source = {key: site[key] for key in UPDATE_SOURCE_PUBLIC_KEYS if key in site}

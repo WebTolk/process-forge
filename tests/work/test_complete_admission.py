@@ -13,6 +13,8 @@ import yaml
 from process_execution_smoke_support import PROCESS, stage_evidence
 from smoke_sql_project import initialize_sql_project
 
+from processforge_core.process_execution import ProcessExecutionService
+
 
 def make_work(
     root: Path,
@@ -26,7 +28,7 @@ def make_work(
     init_exit = core.main(["workplace-init", "--workplace", str(workplace), "--apply"])
     assert init_exit == 0
     initialize_sql_project(project, workplace)
-    process = copy.deepcopy(PROCESS)
+    process: dict[str, Any] = copy.deepcopy(PROCESS)
     if final_retry:
         process["stages"][-1]["outcomes"] = [
             {"id": "completed", "next_stage": ""},
@@ -57,6 +59,7 @@ def make_work(
     )
     assert refresh_exit == 0
     service = core.process_execution_service(project, str(workplace))
+    assert isinstance(service, ProcessExecutionService)
     started = service.start(
         objective="Complete only the whole Work",
         scope_intent={
@@ -278,6 +281,7 @@ def test_complete_replays_previously_committed_nonterminal_intent(
             )
     assert interrupted and intent.exists()
     fresh = core.process_execution_service(project, str(workplace))
+    assert isinstance(fresh, ProcessExecutionService)
     recovered = fresh.complete(
         **selection, outcome="ignored-invalid-retry", notes="ignored retry note"
     )

@@ -12,6 +12,7 @@ class ProjectClassifierRulePolicy:
     """Match classifier rules against the available project paths."""
 
     def matches(self, rule: dict[str, Any], available_paths: set[str]) -> bool:
+        """Check whether a classifier rule matches the project facts."""
         when = rule.get("when")
         if not isinstance(when, dict):
             return False
@@ -42,10 +43,12 @@ class ProjectClassifierRulePolicy:
 
 
 def normalize_hint(value: str) -> str:
+    """Normalize a classifier hint for comparison."""
     return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
 
 
 def hint_matches(candidate: str, hints: list[str]) -> bool:
+    """Check whether normalized detection hints match the project."""
     candidate_variants = {
         candidate,
         normalize_hint(candidate),

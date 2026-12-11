@@ -12,6 +12,7 @@ class EvolvePrivacyPolicy:
     """Inspect and sanitize evolution values without retaining state."""
 
     def findings(self, text: str) -> list[str]:
+        """Report private content patterns found in the candidate material."""
         findings: list[str] = []
         if not is_public_path_safe(text):
             findings.append("private_absolute_path")
@@ -29,6 +30,7 @@ class EvolvePrivacyPolicy:
         return sorted(set(findings))
 
     def text(self, text: str) -> str:
+        """Sanitize reusable candidate text before publication."""
         sanitized = text
         sanitized = re.sub(
             r"(?<![A-Za-z])[A-Za-z]:" + re.escape(BACKSLASH) + r"[^\n\r\t ]+",
@@ -60,6 +62,7 @@ class EvolvePrivacyPolicy:
         return sanitized
 
     def value(self, value: Any) -> Any:
+        """Sanitize supported values in a candidate document recursively."""
         if isinstance(value, dict):
             return {key: self.value(child) for key, child in value.items()}
         if isinstance(value, list):

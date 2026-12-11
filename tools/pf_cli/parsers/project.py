@@ -20,6 +20,7 @@ class ProjectCommandParser:
         project_mode_set: Callable[[argparse.Namespace], int],
         project_mode_status: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind project initialization, status, and doctor handlers."""
         self._doctor_project = doctor_project
         self._init_project = init_project
         self._project_init_repair = project_init_repair
@@ -29,6 +30,7 @@ class ProjectCommandParser:
         self._project_mode_status = project_mode_status
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register project bootstrap and diagnostic commands."""
         init_project = add_parser(
             "init-project", help="Initialize a ProcessForge project layer."
         )

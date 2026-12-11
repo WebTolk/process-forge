@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import copy
 
-import yaml  # type: ignore
+import yaml
 from specialization_smoke_helpers import ROOT
 
 
 def main() -> None:
+    """Verify that process definitions may declare generic specialization_policy."""
     schema_text = (ROOT / "schemas" / "process-definition.schema.json").read_text(
         encoding="utf-8"
     )

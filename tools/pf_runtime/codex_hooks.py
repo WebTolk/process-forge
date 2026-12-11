@@ -61,6 +61,7 @@ EVENTS = {
 
 
 def runtime_bootstrap() -> Any:
+    """Load Core integration dependencies for the Codex hooks adapter."""
     global _RUNTIME_BOOTSTRAP
     if _RUNTIME_BOOTSTRAP is None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -79,6 +80,7 @@ def runtime_bootstrap() -> Any:
 
 
 def normalized_event(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Derive the normalized event for a supported Codex hook."""
     hook = str(payload.get("hook_event_name") or "")
     mapping = EVENTS.get(hook)
     if not mapping:
@@ -211,6 +213,7 @@ def native_envelope(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
+    """Dispatch an admitted Codex hook through the local integration."""
     from pf_native_control import operation_lease
 
     with operation_lease():
@@ -272,6 +275,7 @@ def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
+    """Read and handle the native Codex hook input."""
     from pf_native_control import NativeControlError, operation_lease
 
     try:

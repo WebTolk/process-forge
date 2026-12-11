@@ -14,9 +14,11 @@ class ConfigurationCommandParser:
         *,
         execute: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the configuration command handler."""
         self._execute = execute
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register configuration settings and requested output options."""
         parser = add_parser(
             "config",
             help="Manage the selected workplace configuration through Core CRUD.",

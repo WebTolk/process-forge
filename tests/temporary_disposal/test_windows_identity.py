@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 import subprocess
+import sys
 from ctypes import wintypes
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -46,6 +47,8 @@ def identity(path: Path) -> tuple[int, int]:
 
 def kernel_api() -> Any:
     """Bind the Win32 calls used to inspect file handles in the fixture."""
+    if sys.platform != "win32":
+        raise RuntimeError("The kernel handle fixture requires Windows")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = [
         wintypes.LPCWSTR,
@@ -127,7 +130,7 @@ def test_mismatched_recorded_identity_preserves_resource(
     marker.write_bytes(b"preserve")
     wrong = list(resource.identity)
     wrong[field] ^= 1
-    forged = replace(disposal.release_owned(resource), identity=tuple(wrong))
+    forged = replace(disposal.release_owned(resource), identity=(wrong[0], wrong[1]))
     receipt = disposal.dispose_owned(forged)
     record(owned_root, "mismatch", asdict(receipt))
     assert receipt.result in {"identity_changed", "cleanup_pending"}
@@ -142,6 +145,8 @@ def test_handle_identity_closes_only_noninheritable_duplicate(
     owned_root: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """Read identity through a noninheritable duplicate and keep the original."""
+    if sys.platform != "win32":
+        raise RuntimeError("The native handle fixture requires Windows")
     import msvcrt
 
     path = owned_root / "object"
@@ -239,6 +244,8 @@ def test_exact_handle_identity_does_not_allow_wrong_kind_deletion(
 
 def test_junction_is_refused_even_with_its_exact_identity(owned_root: Path) -> None:
     """Refuse a junction even when its own recorded identity matches."""
+    if sys.platform != "win32":
+        raise RuntimeError("The junction fixture requires Windows")
     resource = disposal.release_owned(disposal.create_owned_directory(owned_root))
     resource.path.rmdir()
     target = owned_root / "foreign"

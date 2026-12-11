@@ -274,7 +274,9 @@ def test_director_scans_without_admission_and_revalidates_selected_commit(
     grant_command = core.command_agent_lease_grant
 
     def broad_lookup(*_args: object) -> dict[str, Any]:
-        pytest.fail("Director reintroduced an unbounded presence lookup during commit")
+        raise AssertionError(
+            "Director reintroduced an unbounded presence lookup during commit"
+        )
 
     monkeypatch.setattr(core, "read_agent_presence", broad_lookup)
 

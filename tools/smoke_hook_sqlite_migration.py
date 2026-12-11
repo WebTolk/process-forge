@@ -33,11 +33,14 @@ from processforge_core.sqlite_storage import JournalError, JournalMigrationRequi
 spec = importlib.util.spec_from_file_location(
     "hook_migrator", ROOT / "tools/migrate-hook-journals.py"
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the fixture module")
 migrator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migrator)
 
 
 def main():
+    """Verify repeatable SQLite hook migration and rejection of conflicting data."""
     with tempfile.TemporaryDirectory(prefix="pf-hook-migration-") as directory:
         root = Path(directory)
         project, workplace = root / "project", root / "workplace"

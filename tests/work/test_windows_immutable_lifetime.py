@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,8 @@ def test_sole_exclusive_binary_noninheritable_descriptor(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Open one exclusive binary descriptor with inheritance disabled."""
+    if sys.platform != "win32":
+        raise RuntimeError("The descriptor fixture requires Windows")
     original_open, original_link = os.open, os.link
     opened: list[tuple[int, int]] = []
     ordinary_reader: list[int | None] = []
@@ -188,6 +191,8 @@ def test_close_error_cannot_double_close_reused_descriptor(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Preserve a reused descriptor when handling the original close error."""
+    if sys.platform != "win32":
+        raise RuntimeError("The descriptor fixture requires Windows")
     case = writer(kind, tmp_path)
     factory = capsule.tempfile.NamedTemporaryFile
     replacement: list[int] = []

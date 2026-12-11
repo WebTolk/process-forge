@@ -18,6 +18,7 @@ class EvolutionCommandParser:
         evolve_candidate_sanitize: Callable[[argparse.Namespace], int],
         evolve_run: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind evolution and candidate lifecycle operation handlers."""
         self._evolve_candidate_create = evolve_candidate_create
         self._evolve_candidate_export = evolve_candidate_export
         self._evolve_candidate_list = evolve_candidate_list
@@ -25,6 +26,7 @@ class EvolutionCommandParser:
         self._evolve_run = evolve_run
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register project evolution and candidate commands."""
         evolve_run = add_parser(
             "evolve-run",
             help="Create a run evolution report and optionally queue candidate files.",

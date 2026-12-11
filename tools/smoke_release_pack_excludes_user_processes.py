@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def main() -> int:
+    """Verify that release packing excludes user and custom process definitions."""
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
     assert (

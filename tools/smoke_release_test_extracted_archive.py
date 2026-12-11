@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def labels(root: Path) -> set[str]:
+    """Collect labels from the extracted archive validation plan."""
     return {
         command.label
         for command in ReleaseCommandPlanBuilder().release_test_commands(
@@ -23,6 +24,7 @@ def labels(root: Path) -> set[str]:
 
 
 def main() -> int:
+    """Check the release test route through an extracted archive."""
     with tempfile.TemporaryDirectory(prefix="pf-release-test-source-") as raw:
         source_root = Path(raw)
         (source_root / ".git").mkdir()

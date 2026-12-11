@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import importlib
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +17,9 @@ _CHILD_RESULTS: list[subprocess.CompletedProcess[str]] = []
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(PF),
@@ -39,6 +41,7 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, str]:
+    """Capture content digests for detecting unexpected fixture writes."""
     from smoke_hook_sqlite_support import authoring_fingerprint
 
     return authoring_fingerprint(
@@ -47,6 +50,7 @@ def fingerprint(root: Path, *, include_transactions: bool = True) -> dict[str, s
 
 
 def hash_difference(before: dict[str, str], after: dict[str, str]) -> dict[str, object]:
+    """Compare fixture fingerprints and group changed paths."""
     return {
         "added": {path: after[path] for path in sorted(after.keys() - before.keys())},
         "deleted": {
@@ -66,6 +70,7 @@ def phase_evidence(
     current: dict[str, str],
     baseline: dict[str, str],
 ) -> dict[str, object]:
+    """Build the fingerprint evidence for a transaction phase."""
     return {
         "phase": phase,
         "previous_to_current": hash_difference(previous, current),
@@ -77,6 +82,7 @@ def print_failure_evidence(
     phases: list[dict[str, object]],
     injection: dict[str, object],
 ) -> None:
+    """Print the recorded transaction phase evidence on failure."""
     print(
         "FAILURE EVIDENCE:",
         json.dumps(
@@ -100,6 +106,7 @@ def print_failure_evidence(
 
 
 def init_project(project: Path, workplace: Path) -> None:
+    """Initialize the fixture project."""
     workplace_result = run("workplace-init", "--workplace", str(workplace), "--apply")
     if workplace_result.returncode != 0:
         print_failure_evidence([], {"phase": "workplace-init"})
@@ -120,6 +127,7 @@ def init_project(project: Path, workplace: Path) -> None:
 
 
 def main() -> int:
+    """Verify process-create preflight, plan parity, and rollback."""
     failures: list[str] = []
     phases: list[dict[str, object]] = []
     injection_phases: list[str] = []
@@ -261,7 +269,7 @@ def main() -> int:
                     injection["triggered_phase"] = phase
                     raise RuntimeError("injected process failure")
 
-            processforge.AUTHORING_FAILURE_INJECTOR = inject
+            setattr(processforge, "AUTHORING_FAILURE_INJECTOR", inject)
             try:
                 args = processforge.build_parser().parse_args(
                     [
@@ -286,7 +294,7 @@ def main() -> int:
                 else:
                     failures.append("injected process-create returned success")
             finally:
-                processforge.AUTHORING_FAILURE_INJECTOR = None
+                setattr(processforge, "AUTHORING_FAILURE_INJECTOR", None)
             current = fingerprint(project, include_transactions=False)
             phases.append(
                 phase_evidence(

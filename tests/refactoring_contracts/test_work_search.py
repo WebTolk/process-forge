@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 PACKAGE = "fixture.search-versions"
 RESOURCE = f"{PACKAGE}:guide"
@@ -19,6 +19,7 @@ MCP_ENTRY = "tools/pf_runtime/mcp_server.py"
 
 
 def cli(distribution: Any, *args: str | Path) -> str:
+    """Run a fixture CLI command through its selected release distribution."""
     result = distribution.run(*args)
     assert result.returncode == 0, (result.stdout, result.stderr)
     return result.stdout
@@ -30,6 +31,7 @@ def calls(
     project: Path,
     *requests: tuple[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """Send ordered requests to the fixture's stdio MCP interface."""
     frames = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}]
     for number, (tool, arguments) in enumerate(requests, 1):
         frames.append(
@@ -66,6 +68,7 @@ def calls(
 
 
 def declarative_process(distribution: Any) -> dict[str, Any]:
+    """Read the selected distribution's declarative process fixture."""
     # Reuse the selected target's smoke definition in its own isolated interpreter.
     result = subprocess.run(
         [
@@ -89,6 +92,7 @@ def declarative_process(distribution: Any) -> dict[str, Any]:
 
 
 def seed_versions(workplace: Path) -> list[Path]:
+    """Create distinct indexed package versions for the workspace fixture."""
     # Same discriminating corpus as smoke_workplace_search_index.
     package = workplace / "packages" / PACKAGE
     roots, resources = [], []
@@ -135,6 +139,7 @@ def seed_versions(workplace: Path) -> list[Path]:
 def onboard(
     distribution: Any, workplace: Path, project: Path, version: str, process: dict
 ) -> None:
+    """Initialize the project and its workplace against the selected distribution."""
     project.mkdir()
     cli(
         distribution,
@@ -178,6 +183,7 @@ def onboard(
 
 
 def start(distribution: Any, workplace: Path, project: Path) -> dict[str, str]:
+    """Start a fixture Work and return its exact selectors."""
     (started,) = calls(
         distribution,
         workplace,
@@ -195,6 +201,7 @@ def start(distribution: Any, workplace: Path, project: Path) -> dict[str, str]:
 def work_documents(
     project: Path, selectors: dict[str, str], journal: Path
 ) -> tuple[dict, dict, bytes, list[tuple[str, str]]]:
+    """Read the persisted run, assignment, and context for the selected Work."""
     flow = project / ".pf"
     assignment_id = selectors["assignment_id"]
     assignment = yaml.safe_load(
@@ -215,6 +222,7 @@ def work_documents(
 
 
 def assert_work_state(payload: dict, selectors: dict[str, str], stage: str) -> None:
+    """Check the returned Work identity and its current stage."""
     assert payload["run"]["id"] == selectors["run_id"], payload
     assert payload["assignment"]["id"] == selectors["assignment_id"], payload
     assert payload["context"]["id"] == selectors["context_id"], payload
@@ -224,6 +232,7 @@ def assert_work_state(payload: dict, selectors: dict[str, str], stage: str) -> N
 def transition_request(
     selectors: dict[str, str], artifact: str, gate: str
 ) -> dict[str, Any]:
+    """Build a transition request with the selected Work and evidence."""
     return {
         **selectors,
         "outcome": "completed",
@@ -242,6 +251,7 @@ def check_transition(
     sibling: Path,
     other: dict[str, str],
 ) -> None:
+    """Check that a transition published the expected event and state."""
     journal = distribution.event_database(project, workplace)
     sibling_journal = distribution.event_database(sibling, workplace)
     before = work_documents(project, selectors, journal)
@@ -339,6 +349,7 @@ def check_search(
     selectors: dict[str, str],
     number: int,
 ) -> None:
+    """Check search visibility using a distinct marker for each project."""
     own_marker = f"uniquematch{number}"
     other_marker = f"uniquematch{3 - number}"
     requests = (

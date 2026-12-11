@@ -79,6 +79,7 @@ def _relative(value, *, filename=False):
 
 
 def load_profiles(source: Path = SOURCE_ROOT) -> dict:
+    """Load and validate the installed agent entry profiles."""
     try:
         with (source / "templates/agent-entry-profiles.json").open("rb") as stream:
             data = decode_json(stream.read(65537))
@@ -175,6 +176,7 @@ def load_profiles(source: Path = SOURCE_ROOT) -> dict:
 
 
 def observations(value=None) -> dict:
+    """Normalize observed entry facts for profile evaluation."""
     if value is None:
         return {"schema_version": 1}
     keys = (
@@ -269,10 +271,12 @@ def adapter_spec(profile_id: str, route: str) -> dict:
 
 
 def verdict(status, *reasons):
+    """Build the portable profile verdict and its reasons."""
     return {"status": status, "reasons": sorted(set(reasons))}
 
 
 def context_verdict(obs):
+    """Evaluate the profile against project context readiness."""
     ctx = obs.get("context", {})
     reasons = []
     for key, bad, reason in (

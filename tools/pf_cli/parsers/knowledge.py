@@ -23,6 +23,7 @@ class KnowledgeCommandParser:
         knowledge_package_doctor: Callable[[argparse.Namespace], int],
         knowledge_package_release: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the knowledge resource and release command handlers."""
         self._docs_import_plan = docs_import_plan
         self._knowledge_add_resource = knowledge_add_resource
         self._knowledge_add_url = knowledge_add_url
@@ -39,6 +40,7 @@ class KnowledgeCommandParser:
     def register_resources(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register knowledge resource acquisition and index commands."""
         knowledge_add_url = add_parser(
             "knowledge-add-url",
             help="Create or apply a proposal to add a URL-backed knowledge resource.",
@@ -175,6 +177,7 @@ class KnowledgeCommandParser:
     def register_create(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register knowledge package authoring commands."""
         knowledge_package_create = add_parser(
             "knowledge-package-create", help="Author a workplace knowledge package."
         )
@@ -221,6 +224,7 @@ class KnowledgeCommandParser:
     def register_hub_release(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register knowledge hub import, packaging, and release commands."""
         knowledge_hub_init = add_parser(
             "knowledge-hub-init", help="Initialize a file-first knowledge hub."
         )

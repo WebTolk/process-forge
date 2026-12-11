@@ -29,6 +29,7 @@ class GarageModeService:
     def status(
         self, *, snapshot: dict[str, Any] | None = None, session_id: str = ""
     ) -> dict[str, Any]:
+        """Report the effective project operating mode and selection."""
         snapshot = snapshot or self.snapshots.load()
         coordination_value = snapshot.get("workplace_coordination")
         coordination = (

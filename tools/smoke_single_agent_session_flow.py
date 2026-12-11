@@ -17,6 +17,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -32,11 +33,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def read_json(path: Path) -> dict[str, object]:
+    """Read the fixture JSON."""
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     return data if isinstance(data, dict) else {}
 
 
 def main() -> int:
+    """Verify the default single-agent ProcessForge session flow."""
     with tempfile.TemporaryDirectory(prefix="pf-single-agent-session-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

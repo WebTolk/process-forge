@@ -9,6 +9,7 @@ from smoke_domain_neutral_core_helpers import load_processforge
 
 
 def check_flow_state_markers(pf, root: Path) -> None:
+    """Check flow state markers."""
     project = root / "receipt-project"
     receipt = project / ".pf" / "artifacts" / "delivery" / "package.json"
     receipt.parent.mkdir(parents=True)
@@ -160,6 +161,7 @@ def check_marker_parity(pf, root: Path) -> None:
 
 
 def main() -> None:
+    """Verify that project classification changes only with loaded classifier data."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-classifier-data-") as tmp:
         root = Path(tmp)

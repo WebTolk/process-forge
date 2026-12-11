@@ -172,6 +172,7 @@ class CreationScopeService:
     def apply(
         self, assignment: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
+        """Apply the authorized creation scope to a copy of the assignment."""
         result = copy.deepcopy(assignment)
         result.update(copy.deepcopy(intent["assignment"]))
         if "execution_mode" in intent["assignment"]:

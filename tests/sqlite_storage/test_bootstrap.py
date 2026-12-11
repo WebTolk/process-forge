@@ -47,6 +47,7 @@ def test_sqlite_identifier_quotes_embedded_quote() -> None:
 def append(
     kind: Kind, path: Path, identifier: str, driver: SQLiteDriver | None = None
 ) -> bool:
+    """Append a fixture record to the selected native SQLite journal."""
     if kind == "events":
         return ProcessEventJournal(driver=driver).append(path, {"event_id": identifier})
     result = RawHookJournal(driver=driver).accept(
@@ -64,6 +65,7 @@ def append(
 
 
 def headers(path: Path) -> tuple[int, int]:
+    """Read the native application ID and schema version of the database."""
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
         return (
             int(connection.execute("PRAGMA application_id").fetchone()[0]),
@@ -72,6 +74,7 @@ def headers(path: Path) -> tuple[int, int]:
 
 
 def identifiers(kind: Kind, path: Path) -> set[str]:
+    """Return the identity values of the selected journal's records."""
     journal = ProcessEventJournal if kind == "events" else RawHookJournal
     table, column = (
         ("admissions", "event_id") if kind == "events" else ("receipts", "raw_event_id")
@@ -96,6 +99,7 @@ def hold_rollback_writer(path: str, ready: Any, release: Any) -> None:
 def observing_driver(
     *, release: Any = None, timeout: int = 10000, error: sqlite3.Error | None = None
 ) -> tuple[SQLiteDriver, dict[str, Any]]:
+    """Create a driver that records bootstrap and transaction observations."""
     observations: dict[str, Any] = {
         "attempts": [],
         "busy": [],
@@ -159,7 +163,10 @@ def observing_driver(
 
 
 class BootstrapTests(unittest.TestCase):
+    """Exercise first-write schema initialization on native SQLite."""
+
     def setUp(self) -> None:
+        """Prepare isolated journal databases under the configured scratch root."""
         configured = os.environ.get("PF_TEST_SCRATCH_ROOT")
         scratch = Path(configured).resolve() if configured else None
         if scratch is not None:
@@ -171,6 +178,7 @@ class BootstrapTests(unittest.TestCase):
         self.root = Path(directory.name).resolve()
 
     def test_other_initializer_commits_between_header_reads(self) -> None:
+        """Handle another initializer committing between native header reads."""
         for kind in KINDS:
             with self.subTest(kind=kind):
                 path = self.root / (kind + ".sqlite3")
@@ -223,6 +231,7 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(headers(path), (expected_id, 1))
 
     def test_partial_or_foreign_headers_preserve_existing_data(self) -> None:
+        """Preserve existing data under incomplete or foreign database headers."""
         for kind in KINDS:
             expected = EVENTS_ID if kind == "events" else RAW_ID
             for application_id, version in (
@@ -248,6 +257,7 @@ class BootstrapTests(unittest.TestCase):
                     self.assertEqual(headers(path), (application_id, version))
 
     def test_unrecognized_tables_are_not_initialized(self) -> None:
+        """Refuse journal initialization when unknown tables are present."""
         for kind in KINDS:
             with self.subTest(kind=kind):
                 path = self.root / (kind + "-unknown.sqlite3")
@@ -263,6 +273,7 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(headers(path), (0, 0))
 
     def test_read_only_does_not_create_or_initialize(self) -> None:
+        """Keep read-only journal access from initializing missing state."""
         for kind in KINDS:
             with self.subTest(kind=kind):
                 journal = ProcessEventJournal if kind == "events" else RawHookJournal
@@ -284,6 +295,7 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual(headers(path), (0, 0))
 
     def test_migration_barrier_preserves_accepted_record(self) -> None:
+        """Preserve accepted records while the migration barrier holds."""
         for kind in KINDS:
             with self.subTest(kind=kind):
                 path = self.root / (kind + "-pending.sqlite3")
@@ -302,11 +314,14 @@ class BootstrapTests(unittest.TestCase):
 
 
 class WalActivationTests(unittest.TestCase):
+    """Exercise native contention handling around WAL activation."""
+
     root: Path
     setUp = BootstrapTests.setUp
 
     @contextmanager
     def held_journal(self, kind: Kind, suffix: str) -> Iterator[tuple[Path, Any]]:
+        """Hold the selected fixture journal open during a contention scenario."""
         path = self.root / (kind + suffix + ".sqlite3")
         self.assertTrue(append(kind, path, "seed"))
         with closing(sqlite3.connect(path, isolation_level=None)) as connection:
@@ -332,6 +347,7 @@ class WalActivationTests(unittest.TestCase):
             self.assertEqual(process.exitcode, 0, "independent writer failed")
 
     def test_real_busy_activation_then_one_publication(self) -> None:
+        """Retry real busy WAL activation and publish the record exactly once."""
         for kind in KINDS:
             with (
                 self.subTest(kind=kind),
@@ -378,6 +394,7 @@ class WalActivationTests(unittest.TestCase):
                     )
 
     def test_real_busy_deadline_refuses_without_publication(self) -> None:
+        """Refuse busy WAL activation at its deadline without publishing."""
         for kind in KINDS:
             for timeout in (0, 60):
                 with (
@@ -401,6 +418,7 @@ class WalActivationTests(unittest.TestCase):
                     self.assertEqual(identifiers(kind, path), {"seed"})
 
     def test_nonbusy_and_unknown_errors_are_not_retried(self) -> None:
+        """Allow retries only for recognized busy SQLite errors."""
         # Error injection checks classification, not OS concurrency qualification.
         errors = [sqlite3.OperationalError("no native code")]
         with closing(sqlite3.connect(":memory:")) as connection:
@@ -427,6 +445,7 @@ class WalActivationTests(unittest.TestCase):
                     self.assertEqual(identifiers(kind, path), {"seed"})
 
     def test_non_wal_returned_mode_is_refused(self) -> None:
+        """Reject activation that returns a journal mode other than WAL."""
         with closing(sqlite3.connect(":memory:")) as connection:
             with self.assertRaisesRegex(JournalError, "^journal_wal_unavailable$"):
                 _enable_wal(connection)

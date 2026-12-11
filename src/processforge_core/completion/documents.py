@@ -18,6 +18,7 @@ class CompletionDocumentService:
     atomic_text: Callable[[Path, str], Any] = field(repr=False, compare=False)
 
     def summary(self, run: dict[str, Any], assignment: dict[str, Any]) -> str:
+        """Build the completion summary from assignment stage history."""
         history_value = assignment.get("stage_history")
         history = history_value if isinstance(history_value, list) else []
         lines = [
@@ -42,6 +43,7 @@ class CompletionDocumentService:
         return "\n".join(lines) + "\n"
 
     def write_task_index(self, run: dict[str, Any]) -> None:
+        """Publish the completion's updated run task index."""
         path = self.run_path(str(run["id"])).parent / "task-index.md"
         if self.has_task_index():
             text = self.task_index(self.project_root, run)

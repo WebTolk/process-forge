@@ -10,6 +10,7 @@ from context_lock_smoke_helpers import check_json, make_project, refresh, write_
 
 
 def main() -> int:
+    """Check how resource version policies affect context resolution."""
     with tempfile.TemporaryDirectory(prefix="pf-context-versioning-") as raw:
         project = make_project(Path(raw))
         refresh(project)

@@ -10,13 +10,17 @@ from .provider_adapters import AdapterPolicy, WorkerBinding, worker_input_summar
 
 
 class CodexHooksPolicy(AdapterPolicy):
+    """Apply the admission and participant rules for interactive Codex hooks."""
+
     def can_register_session(self, envelope: dict[str, Any]) -> bool:
+        """Check whether this native hook may register its session."""
         hook = envelope.get("native_event_type")
         return bool(envelope.get("source_session_id")) and hook in (
             set(EVENTS) - {"SessionEnd"} | {"UserPromptSubmit", "Stop", "SubagentStop"}
         )
 
     def valid_raw_identity(self, envelope: dict[str, Any]) -> bool:
+        """Check the native provider, scope, and event identity fields."""
         return (
             envelope.get("native_event_id") is None
             and envelope.get("native_id_scope") == "session"
@@ -25,6 +29,7 @@ class CodexHooksPolicy(AdapterPolicy):
         )
 
     def validate(self, envelope: dict[str, Any]) -> bool:
+        """Validate the hook envelope against the native Codex payload."""
         raw = envelope.get("raw_payload")
         if not isinstance(raw, dict):
             return False
@@ -77,6 +82,7 @@ class CodexHooksPolicy(AdapterPolicy):
         return True
 
     def allows_message(self, envelope: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Check that native hook evidence authorizes the message capture."""
         expected = native_envelope(envelope["raw_payload"]) or {}
         fields = (
             "message_role",
@@ -97,6 +103,7 @@ class CodexHooksPolicy(AdapterPolicy):
     def fallback_participants(
         self, envelope: dict[str, Any], item: dict[str, Any]
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """Return the allowed participants for supported lifecycle events."""
         if (
             envelope.get("native_event_type") == "SessionEnd"
             and item.get("message_role") == "assistant"
@@ -106,7 +113,10 @@ class CodexHooksPolicy(AdapterPolicy):
 
 
 class CodexWorkerPolicy(AdapterPolicy):
+    """Apply the admission and capture rules for prepared Codex workers."""
+
     def valid_raw_identity(self, envelope: dict[str, Any]) -> bool:
+        """Validate the project-scoped identity of a prepared worker event."""
         return (
             envelope.get("native_id_scope") == "project"
             and envelope.get("native_event_id_stable") is True
@@ -114,6 +124,7 @@ class CodexWorkerPolicy(AdapterPolicy):
         )
 
     def worker_binding(self, envelope: dict[str, Any]) -> WorkerBinding | None:
+        """Resolve the persisted binding for the given worker attempt."""
         raw = envelope.get("raw_payload")
         if not isinstance(raw, dict):
             return None
@@ -153,6 +164,7 @@ class CodexWorkerPolicy(AdapterPolicy):
         )
 
     def validate(self, envelope: dict[str, Any]) -> bool:
+        """Check the worker envelope against its prepared attempt identity."""
         binding = self.worker_binding(envelope)
         if binding is None or envelope.get("derived_event") is not None:
             return False
@@ -176,6 +188,7 @@ class CodexWorkerPolicy(AdapterPolicy):
         )
 
     def allows_message(self, envelope: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Check that worker output authorizes this message capture."""
         binding = self.worker_binding(envelope)
         if binding is None:
             return False
@@ -218,6 +231,7 @@ class CodexWorkerPolicy(AdapterPolicy):
     def worker_participant(
         self, envelope: dict[str, Any], task: dict[str, Any]
     ) -> dict[str, str]:
+        """Return a participant derived from the verified worker allocation."""
         binding = self.worker_binding(envelope)
         if binding is None:
             return {}
@@ -235,5 +249,6 @@ class CodexWorkerPolicy(AdapterPolicy):
         }
 
     def owns_report(self, envelope: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Check that the report belongs to the selected worker attempt."""
         binding = self.worker_binding(envelope)
         return binding is not None and binding.category == "output"

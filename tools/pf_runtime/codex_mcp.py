@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -15,12 +15,15 @@ SERVER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def run_command(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
+    """Capture output from the selected Codex command."""
+    # Pass the operator-selected command its validated arguments directly.
+    return subprocess.run(  # nosec B603
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False
     )
 
 
 def resolved_root(value: str | Path) -> Path:
+    """Normalize a configured installation root to an absolute path."""
     return Path(value).expanduser().resolve()
 
 
@@ -30,6 +33,7 @@ def expected_transport(
     *,
     python_executable: str,
 ) -> dict[str, Any]:
+    """Build the expected stdio transport for the packaged MCP server."""
     server = resolved_root(distribution_root) / "tools" / "pf_runtime" / "mcp_server.py"
     if not server.is_file():
         raise SystemExit(f"FAIL: ProcessForge MCP server does not exist: {server}")
@@ -41,10 +45,12 @@ def expected_transport(
 
 
 def compatible_python_command(command: str) -> bool:
+    """Recognize allowed Python executable names in the transport."""
     return Path(command).name.casefold() in {"python", "python.exe", "py", "py.exe"}
 
 
 def exact_command_match(expected: str, actual: str) -> bool:
+    """Compare the configured and expected executable paths."""
     expected_path = Path(expected).expanduser()
     actual_path = Path(actual).expanduser()
     expected_is_path = expected_path.is_absolute() or len(expected_path.parts) > 1
@@ -65,6 +71,7 @@ def transport_drift(
     *,
     strict_python_command: bool = False,
 ) -> list[str]:
+    """Report differences between installed and expected MCP transport."""
     drift: list[str] = []
     if actual.get("type") != "stdio":
         drift.append("transport.type")
@@ -100,6 +107,7 @@ def transport_drift(
 
 
 def validate_name(name: str) -> str:
+    """Validate the requested Codex MCP server identifier."""
     if not SERVER_NAME_PATTERN.fullmatch(name):
         raise SystemExit(
             "FAIL: MCP server name may contain only letters, digits, dot, underscore, and hyphen"
@@ -108,6 +116,7 @@ def validate_name(name: str) -> str:
 
 
 def codex_executable(value: str | None) -> str:
+    """Resolve the requested Codex command or find the installed executable."""
     executable = value or shutil.which("codex")
     if not executable:
         raise SystemExit(
@@ -126,6 +135,7 @@ def status_payload(
     runner: Runner = run_command,
     strict_python_command: bool = False,
 ) -> dict[str, Any]:
+    """Inspect the registered server and report transport or version drift."""
     name = validate_name(name)
     expected = expected_transport(
         distribution_root,
@@ -184,6 +194,7 @@ def install_server(
     runner: Runner = run_command,
     strict_python_command: bool = False,
 ) -> dict[str, Any]:
+    """Register the expected ProcessForge transport in Codex."""
     status = status_payload(
         distribution_root,
         workplace_root,
@@ -247,6 +258,7 @@ def remove_server(
     runner: Runner = run_command,
     strict_python_command: bool = False,
 ) -> dict[str, Any]:
+    """Remove the managed ProcessForge server registration from Codex."""
     status = status_payload(
         distribution_root,
         workplace_root,
@@ -278,10 +290,12 @@ def remove_server(
 
 
 def distribution_root(args: Any, core: Any) -> Path:
+    """Resolve the distribution root from CLI options or the current Core."""
     return resolved_root(getattr(args, "distribution_root", None) or core.ROOT)
 
 
 def print_payload(payload: dict[str, Any], *, as_json: bool) -> int:
+    """Render MCP integration results in the requested output format."""
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
     else:
@@ -293,6 +307,7 @@ def print_payload(payload: dict[str, Any], *, as_json: bool) -> int:
 
 
 def command_status(args: Any, core: Any) -> int:
+    """Report the ProcessForge Codex MCP transport status."""
     workplace = core.resolve_workplace_root(args.workplace)
     payload = status_payload(
         distribution_root(args, core),
@@ -306,6 +321,7 @@ def command_status(args: Any, core: Any) -> int:
 
 
 def command_install(args: Any, core: Any) -> int:
+    """Install the ProcessForge Codex MCP integration."""
     workplace = core.resolve_workplace_root(args.workplace)
     payload = install_server(
         distribution_root(args, core),
@@ -321,6 +337,7 @@ def command_install(args: Any, core: Any) -> int:
 
 
 def command_remove(args: Any, core: Any) -> int:
+    """Remove the requested managed Codex MCP integration."""
     workplace = core.resolve_workplace_root(args.workplace)
     payload = remove_server(
         distribution_root(args, core),

@@ -21,6 +21,7 @@ from processforge_core.runtime import command as runtime_command
 
 @pytest.fixture
 def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Prepare a secure local worker launch fixture."""
     project = tmp_path / "project"
     project.mkdir()
     capsule = project / ".pf/contexts/capsule.yaml"
@@ -115,6 +116,7 @@ def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize("git_marker", [False, True])
 def test_prepared_argv_preserves_guards_and_permissions(launch, git_marker):
+    """Preserve the prepared worker's permission and scope guards."""
     if git_marker:
         (launch.project / ".git").mkdir()
     assert worker.main() == 0
@@ -143,6 +145,7 @@ def test_prepared_argv_preserves_guards_and_permissions(launch, git_marker):
 
 
 def test_prepared_argv_leaves_model_and_effort_to_codex_defaults(launch):
+    """Allow the Codex defaults to select an unspecified model and effort."""
     del launch.environment["PF_AGENT_MODEL"]
     del launch.environment["PF_CODEX_REASONING_EFFORT"]
 
@@ -165,6 +168,7 @@ def test_prepared_argv_leaves_model_and_effort_to_codex_defaults(launch):
     ],
 )
 def test_invalid_prepared_launch_refuses_before_spawn(launch, fault, expected):
+    """Refuse an invalid prepared invocation before launching the worker."""
     if fault in {"capsule", "report"}:
         option = "--capsule" if fault == "capsule" else "--output"
         launch.argv[launch.argv.index(option) + 1] = str(launch.project / "foreign")

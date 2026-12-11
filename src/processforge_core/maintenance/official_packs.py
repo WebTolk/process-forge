@@ -55,6 +55,7 @@ def official_pack_target(core: Path, subject_id: object) -> Path:
 
 
 def bootstrap_pack_source(registry: dict[str, Any], pack_id: str) -> dict[str, Any]:
+    """Find the configured source used to bootstrap official process packs."""
     sources = [
         source
         for source in registry.get("sources", [])

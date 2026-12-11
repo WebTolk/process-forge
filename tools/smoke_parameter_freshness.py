@@ -16,6 +16,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that parameter source changes mark project snapshots stale."""
     with tempfile.TemporaryDirectory(prefix="pf-parameter-freshness-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

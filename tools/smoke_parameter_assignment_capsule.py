@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that assignment parameters overlay project snapshot parameters in capsules."""
     with tempfile.TemporaryDirectory(prefix="pf-parameter-capsule-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

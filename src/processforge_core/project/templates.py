@@ -13,6 +13,7 @@ class TemplateCatalogService:
     """Coordinate concrete readers and the existing workplace registry writer."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind template discovery to the installed distribution."""
         self.distribution_root = distribution_root
         self._inputs = ContextContractInputs()
         self._registry_writer = WorkplaceRegistryWriter(distribution_root)
@@ -24,6 +25,7 @@ class TemplateCatalogService:
         *,
         mode: str = "read",
     ) -> tuple[str, Path]:
+        """Resolve the requested template root from its workplace registry."""
         registry_path = workplace_root / "registries" / "templates.yaml"
         data = self._inputs.load_yaml_document(registry_path)
         roots = data.get("template_roots") if isinstance(data, dict) else None
@@ -80,6 +82,7 @@ class TemplateCatalogService:
         return root_id, root_path
 
     def manifest(self, workplace_root: Path, template_id: str) -> Path | None:
+        """Read the selected template manifest from its resolved root."""
         _root_id, root_path = self.resolve_root(workplace_root, None, mode="read")
         candidate = root_path / template_id / "template.yaml"
         if candidate.is_file():

@@ -19,6 +19,7 @@ class OrchestrationConfigService:
     """Read and validate the orchestration configuration used to create Work plans."""
 
     def __init__(self) -> None:
+        """Initialize the orchestration configuration readers."""
         self._context_contract_inputs = ContextContractInputs()
         self._yaml_documents = self._context_contract_inputs.documents
         self._work_paths = WorkPaths()
@@ -26,6 +27,7 @@ class OrchestrationConfigService:
         self._worker_plan_policy = WorkerPlanPolicy()
 
     def orchestrator_plan_path(self, project_root: Path, run_id: str) -> Path:
+        """Locate the default orchestration plan document for a run."""
         return (
             self._work_paths.run_root(project_root, run_id) / "orchestrator-plan.yaml"
         )
@@ -36,6 +38,7 @@ class OrchestrationConfigService:
         plan_arg: str | None = None,
         run_arg: str | None = None,
     ) -> dict[str, Any]:
+        """Load the explicit or default orchestration plan."""
         if plan_arg:
             path = Path(plan_arg).expanduser()
             if not path.is_absolute():
@@ -54,6 +57,7 @@ class OrchestrationConfigService:
     def apply_orchestrator_model_override(
         self, plan: dict[str, Any], model: str | None
     ) -> dict[str, Any]:
+        """Apply the requested model and effort settings to the worker plan."""
         agent_model = self._context_contract_inputs.normalize_agent_model(model)
         if not agent_model:
             return plan
@@ -73,6 +77,7 @@ class OrchestrationConfigService:
     def normalized_orchestrator_plan(
         self, project_root: Path, plan: dict[str, Any]
     ) -> dict[str, Any]:
+        """Normalize the run and worker configuration in a plan."""
         run_value = plan.get("run")
         run = run_value if isinstance(run_value, dict) else {}
         runtime_value = plan.get("runtime")
@@ -170,6 +175,7 @@ class OrchestrationConfigService:
     def build_config_resolution_report(
         self, project_root: Path, plan: dict[str, Any]
     ) -> dict[str, Any]:
+        """Build the plan's effective configuration and diagnostics report."""
         normalized = self.normalized_orchestrator_plan(project_root, plan)
         run_id = str(normalized["run"]["id"])
         runtime_value = plan.get("runtime")
@@ -296,6 +302,7 @@ class OrchestrationConfigService:
     def write_orchestrator_config_resolution_artifacts(
         self, project_root: Path, plan: dict[str, Any]
     ) -> None:
+        """Persist the artifacts describing resolved orchestration configuration."""
         normalized = self.normalized_orchestrator_plan(project_root, plan)
         run_id = str(normalized["run"]["id"])
         root = self._work_paths.run_root(project_root, run_id)

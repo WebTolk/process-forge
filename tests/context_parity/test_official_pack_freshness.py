@@ -30,6 +30,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
     """Use distinct distribution roots and the same project/workplace inputs."""
 
     def setUp(self) -> None:
+        """Prepare project and distribution fixtures for source freshness checks."""
         parent = Path(
             os.environ.get(
                 "PF_CONTEXT_PARITY_TEST_ROOT",
@@ -96,6 +97,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         ).compare(snapshot)
 
     def test_lf_crlf_equivalence_in_both_distribution_directions(self) -> None:
+        """Treat LF and CRLF as equivalent in both distribution layout directions."""
         self.pack_path(self.source).write_bytes(PACK_BYTES.replace(b"\n", b"\r\n"))
         for recorded_root, current_root in (
             (self.source, self.installed),
@@ -107,6 +109,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
                 self.assertEqual(self.compare(current_root, snapshot), [])
 
     def test_classifier_lf_crlf_equivalence_uses_same_policy(self) -> None:
+        """Apply the distribution line-ending policy to classifier inputs."""
         self.classifier_path(self.source).write_bytes(
             CLASSIFIER_BYTES.replace(b"\n", b"\r\n")
         )
@@ -120,6 +123,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
                 )
 
     def test_real_change_with_same_size_and_mtime_remains_stale(self) -> None:
+        """Detect changed content with the same size and modification time."""
         snapshot = self.snapshot(self.source)
         target = self.pack_path(self.installed)
         previous = target.stat()
@@ -131,6 +135,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_reused_service_observes_write_after_equivalent_read(self) -> None:
+        """Observe a subsequent write through a reused freshness service."""
         self.pack_path(self.source).write_bytes(PACK_BYTES.replace(b"\n", b"\r\n"))
         snapshot = self.snapshot(self.source)
         service = ProjectSnapshotSourceCheckService(
@@ -145,6 +150,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_classifier_content_change_remains_stale(self) -> None:
+        """Mark changed classifier content stale."""
         snapshot = self.snapshot(self.source)
         self.classifier_path(self.installed).write_bytes(
             CLASSIFIER_BYTES + b"enabled: false\n"
@@ -157,6 +163,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
     def test_write_between_fingerprint_and_probe_cannot_hide_observed_drift(
         self,
     ) -> None:
+        """Retain observed drift when a source changes during inspection."""
         self.pack_path(self.source).write_bytes(PACK_BYTES.replace(b"\n", b"\r\n"))
         snapshot = self.snapshot(self.source)
         target = self.pack_path(self.installed)
@@ -179,6 +186,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_lone_carriage_returns_are_not_normalized(self) -> None:
+        """Preserve lone carriage returns in source comparisons."""
         snapshot = self.snapshot(self.source)
         self.pack_path(self.installed).write_bytes(PACK_BYTES.replace(b"\n", b"\r"))
         self.assertEqual(
@@ -187,6 +195,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_comments_are_not_semantically_ignored(self) -> None:
+        """Treat comment changes as significant source changes."""
         snapshot = self.snapshot(self.source)
         self.pack_path(self.installed).write_bytes(PACK_BYTES + b"# changed input\n")
         self.assertEqual(
@@ -195,6 +204,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_project_fingerprints_remain_raw_byte_strict(self) -> None:
+        """Keep project source fingerprints byte-exact."""
         snapshot = self.snapshot(self.source)
         self.project_manifest.write_bytes(
             self.project_manifest.read_bytes().replace(b"\n", b"\r\n")
@@ -205,6 +215,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_workplace_registry_fingerprints_remain_raw_byte_strict(self) -> None:
+        """Keep workplace registry fingerprints byte-exact."""
         snapshot = self.snapshot(self.source)
         self.registry.write_bytes(self.registry.read_bytes().replace(b"\n", b"\r\n"))
         self.assertTrue(
@@ -215,6 +226,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_added_classifier_remains_visible(self) -> None:
+        """Detect an added classifier source."""
         snapshot = self.snapshot(self.source)
         target = self.classifier_path(self.installed).with_name("additional.yaml")
         target.write_bytes(b"schema_version: 1\nid: additional\n")
@@ -224,6 +236,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_removed_pack_remains_visible(self) -> None:
+        """Detect a removed process pack."""
         snapshot = self.snapshot(self.source)
         self.pack_path(self.installed).unlink()
         self.assertIn(
@@ -232,6 +245,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_raw_fingerprint_shape_and_digest_are_preserved(self) -> None:
+        """Preserve the raw fingerprint encoding and digest."""
         target = self.pack_path(self.source)
         content = PACK_BYTES.replace(b"\n", b"\r\n")
         target.write_bytes(content)
@@ -244,6 +258,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         self.assertEqual(record["checksum"], hashlib.sha256(content).hexdigest())
 
     def test_no_workplace_keeps_file_only_operation(self) -> None:
+        """Support file-only context evaluation without a workplace."""
         self.local_config.unlink()
         snapshot = self.snapshot(self.source)
         self.assertEqual(self.compare(self.installed, snapshot), [])
@@ -255,6 +270,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         )
 
     def test_inactive_pack_does_not_become_a_context_source(self) -> None:
+        """Exclude inactive packs from the resolved context sources."""
         self.registry.write_text(
             f"schema_version: 1\nprocess_packs:\n  - id: {PACK_ID}\n"
             "    status: disabled\n",
@@ -268,6 +284,7 @@ class OfficialPackFreshnessTests(unittest.TestCase):
         self.assertEqual(self.compare(self.installed, snapshot), [])
 
     def test_core_import_does_not_load_legacy_or_transport(self) -> None:
+        """Keep Core import independent of legacy and transport modules."""
         environment = os.environ.copy()
         environment["PYTHONPATH"] = str(ROOT / "src")
         result = subprocess.run(

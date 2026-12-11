@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 
@@ -25,7 +25,9 @@ else:
 
 
 def capture(child: str, *, timeout: float = 5, check: bool = False) -> dict:
-    result = subprocess.run(
+    """Run the capture fixture and collect its child result."""
+    # The Python interpreter executes source defined by this fixture.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -53,7 +55,8 @@ def capture(child: str, *, timeout: float = 5, check: bool = False) -> dict:
 
 
 def process_alive(pid: int) -> bool:
-    if os.name == "nt":
+    """Check whether the fixture child is still alive on this platform."""
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
 
@@ -89,6 +92,7 @@ def process_alive(pid: int) -> bool:
 
 
 def main() -> int:
+    """Exercise real output capture and timeout cleanup in a UTF-8 interpreter."""
     invalid = capture(
         "import os;os.write(1,b'out:'+b'\\x93'+b':end\\n');os.write(2,b'err:'+b'\\xff'+b':end\\n')"
     )

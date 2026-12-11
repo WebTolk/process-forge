@@ -20,10 +20,12 @@ class PublicSourcePolicy:
     """Audit public source and archive text with the distribution's policies."""
 
     def __init__(self, distribution_root: Path, inputs: ContextContractInputs) -> None:
+        """Bind public source validation to the installed distribution."""
         self._distribution_root = distribution_root
         self._inputs = inputs
 
     def core_hardcode_violations(self, root: Path) -> list[str]:
+        """Find platform or project hardcodes prohibited by Core policy."""
         policy = self._inputs.documents.policy(
             "core-hardcode-policy.yaml", root, distribution_root=self._distribution_root
         )
@@ -120,6 +122,7 @@ class PublicSourcePolicy:
         return violations
 
     def russian_documentation_files(self, root: Path) -> list[Path]:
+        """List the shipped Russian documentation files under validation."""
         files = [root / "README.ru.md", root / "QUICKSTART.ru.md"]
         ru_root = root / "docs" / "ru"
         if ru_root.is_dir():
@@ -129,6 +132,7 @@ class PublicSourcePolicy:
         )
 
     def russian_mojibake_checks(self, root: Path) -> list[Check]:
+        """Check shipped Russian documentation for invalid character encoding."""
         checks: list[Check] = []
         failures: list[str] = []
         for path in self.russian_documentation_files(root):

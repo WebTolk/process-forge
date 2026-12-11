@@ -155,6 +155,7 @@ def write(path, value):
 
 
 def test_full_layers_presence_defaults_false_and_null(tmp_path):
+    """Resolve layered configuration with explicit false, null, and default values."""
     device = write(
         tmp_path / "device.yaml",
         {

@@ -20,11 +20,13 @@ class CompletionIntentReadService:
     )
 
     def path(self, run_id: str) -> Path:
+        """Locate the completion intent record for the selected run."""
         return self.run_path(run_id).parent / "completion-intent.yaml"
 
     def load(
         self, run: dict[str, Any], assignment: dict[str, Any]
     ) -> tuple[dict[str, Any] | None, str | None]:
+        """Read and validate the run's retained completion intent."""
         run_id = str(run.get("id") or "")
         assignment_id = str(assignment.get("id") or "")
         if not self.valid_id(run_id) or not self.valid_id(assignment_id):

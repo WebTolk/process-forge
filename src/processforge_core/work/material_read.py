@@ -26,7 +26,9 @@ class WorkMaterialCapture(Protocol):
         *,
         include_content: bool,
         budget: MaterialBudget,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Capture approved resource material under the Work budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -60,6 +62,7 @@ class WorkMaterialReadService:
         rows: dict[str, dict[str, Any]],
         identity: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Read the authorized resource material for the selected Work."""
         # Authorization and metadata checks for the whole requested set precede any material read.
         for binding in bindings:
             identifier = binding["id"]

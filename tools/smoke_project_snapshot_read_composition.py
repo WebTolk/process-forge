@@ -8,14 +8,15 @@ import hashlib
 import inspect
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
 from dataclasses import fields
 from pathlib import Path
 from textwrap import dedent
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -51,15 +52,18 @@ class MemorySnapshots:
         return False
 
     def load(self, path=None):
+        """Check load for the project snapshot read composition scenario."""
         self.calls.append(("load", path))
         return self.document
 
     def checksum(self, path):
+        """Return the test digest and record the requested path."""
         self.calls.append(("checksum", path))
         return "sha256:memory"
 
 
 def outcome(call):
+    """Capture the fixture result for behavior comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -70,6 +74,8 @@ class SnapshotTests(unittest.TestCase):
     """Check project snapshot construction, loading and reference reads."""
 
     def test_construction_and_forwarding_without_io(self):
+        """Verify construction and forwarding without io."""
+
         def fail(*args):
             self.fail("Construction must not perform I/O")
 
@@ -80,8 +86,12 @@ class SnapshotTests(unittest.TestCase):
         old = ProcessExecutionService(Path("p"), None, core)
         direct = ProcessExecutionService(Path("p"), None, core, snapshots=memory)
         built = build_process_execution_service(Path("p"), None, core, snapshots=memory)
+        # Only the Core fixture is needed to compose the execution service.
         boot = RuntimeBootstrap(
-            Path("distribution"), core, None, None
+            Path("distribution"),
+            cast(ModuleType, core),
+            cast(ModuleType, None),
+            cast(ModuleType, None),
         ).process_execution_service(Path("p"), None, snapshots=memory)
         self.assertIs(built.snapshots, memory)
         self.assertIs(boot.snapshots, memory)
@@ -102,6 +112,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIs(direct._snapshot_reader(), memory)
 
     def test_injected_pin_and_resources(self):
+        """Verify injected pin and resources."""
         reader = MemorySnapshots()
         core = SimpleNamespace(locate_flow_root=lambda root: root / ".pf")
         service = ProcessExecutionService(Path("p"), None, core, snapshots=reader)
@@ -125,6 +136,7 @@ class SnapshotTests(unittest.TestCase):
         )
 
     def test_capsule_immutable_guard_before_load_and_capture_injection(self):
+        """Verify capsule immutable guard before load and capture injection."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             reader = MemorySnapshots()
@@ -153,6 +165,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_start_preflight_uses_injection_before_capsule(self):
+        """Verify start preflight uses injection before capsule."""
         reader = MemorySnapshots()
         core = SimpleNamespace(
             now_utc=lambda: "now",
@@ -243,6 +256,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(reader.calls, [("load", None)])
 
     def test_live_reads_and_raw_checksums_equal_size_mtime(self):
+        """Verify live reads and raw checksums equal size mtime."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             path = root / ".pf/contexts/project-context.snapshot.yaml"
@@ -265,6 +279,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(reader.load(), {})
 
     def test_default_core_hash_and_single_pin_path(self):
+        """Verify default Core hash and single pin path."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             path = root / ".pf/contexts/project-context.snapshot.yaml"
@@ -304,6 +319,7 @@ class SnapshotTests(unittest.TestCase):
             )
 
     def test_imports_and_isolated_package_without_cli(self):
+        """Verify imports and isolated package without CLI."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             target = Path(folder)
             shutil.copytree(
@@ -329,7 +345,8 @@ class SnapshotTests(unittest.TestCase):
     assert pin['snapshot_checksum'] == 'sha256:' + hashlib.sha256(Path('.pf/contexts/project-context.snapshot.yaml').read_bytes()).hexdigest()
     assert not any(name in sys.modules for name in ('processforge', 'processforge_core._legacy_processforge', 'pf_cli', 'pf_runtime'))
     """
-            result = subprocess.run(
+            # The Python interpreter executes source defined by this fixture.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-I", "-B", "-c", dedent(code)],
                 cwd=target,
                 capture_output=True,
@@ -338,6 +355,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_original_method_differential(self):
+        """Verify original method differential."""
         if BASELINE is None:
             self.skipTest("No retained baseline supplied")
         from processforge_core.common.yaml_io import _parse_simple_yaml
@@ -403,6 +421,7 @@ class SnapshotTests(unittest.TestCase):
 
 
 def main():
+    """Verify injected snapshot reads and retained-reader behavior parity."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)

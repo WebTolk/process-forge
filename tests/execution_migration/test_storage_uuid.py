@@ -572,6 +572,7 @@ def test_explicit_new_initializer_pins_before_creation_and_commits_metadata(
     with storage.service.new_store_identity(
         storage.context, storage.target
     ) as identity:
+        assert identity is not None
         assert storage.slot["state"] == "pending" and not storage.target.target.exists()
         storage.create()
         with sqlite3.connect(storage.target.target) as connection:
@@ -685,6 +686,7 @@ def test_explicit_initializer_crash_after_metadata_is_resumable(
         with storage.service.new_store_identity(
             storage.context, storage.target
         ) as identity:
+            assert identity is not None
             storage.create()
             with sqlite3.connect(storage.target.target) as connection:
                 connection.execute("BEGIN IMMEDIATE")

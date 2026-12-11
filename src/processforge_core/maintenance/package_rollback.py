@@ -15,6 +15,7 @@ _FILE_SUBJECT_TYPES = ("tool_definition", "tool_package", "tool")
 
 
 def package_file_mode(subject: dict[str, Any], policy: dict[str, Any]) -> bool:
+    """Read the file mode expected by the installed package contract."""
     return (
         policy.get("mode") == "replace_file"
         or subject.get("type") in _FILE_SUBJECT_TYPES
@@ -110,6 +111,7 @@ class PackageRollback:
         workplace: Path,
         candidate_id: str,
     ) -> PackageRollback:
+        """Load recorded rollback state for the selected candidate."""
         if not candidate_id or safe_id(candidate_id) != candidate_id:
             raise ValueError("package_rollback_candidate_id_invalid")
         logical_root = documents.runtime_root(workplace)
@@ -229,6 +231,7 @@ class PackageRollback:
         return cls(destination, metadata, previous, file_mode)
 
     def restore(self, activation: PackageActivation) -> None:
+        """Restore the recorded package payload and associated metadata."""
         if self.metadata.data["phase"] == "rolled_back":
             return
         if self.preparation_only:

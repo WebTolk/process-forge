@@ -7,6 +7,7 @@ from evolve_smoke_helpers import ROOT
 
 
 def main() -> int:
+    """Check evolve authoring carries split guidance for mixed observations."""
     files = [
         ROOT / "docs" / "concepts" / "evolve-mechanism.md",
         ROOT / "docs" / "concepts" / "knowledge-candidates.md",

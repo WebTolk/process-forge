@@ -92,10 +92,12 @@ class AuthorizedResource:
 
     @property
     def root_id(self) -> str:
+        """Return the stable identifier of the normalized search root."""
         return search_root_id(self.root)
 
     @property
     def index_key(self) -> str:
+        """Build an index key using the resource and its selected version."""
         identity = [
             self.resource_id,
             self.instance_id,
@@ -141,6 +143,7 @@ class ResourceSearchIndex:
         return DatabaseFactory.resolve_driver(provider.current().database)
 
     def status(self, *, verify_files: bool = False) -> dict[str, Any]:
+        """Read search index capabilities and state for this project."""
         return index_status(
             self.project_root,
             self.snapshot,
@@ -151,6 +154,7 @@ class ResourceSearchIndex:
         )
 
     def refresh(self) -> dict[str, Any]:
+        """Refresh the index from the current authorized context snapshot."""
         if self.snapshot is None:
             raise LocalSearchError("snapshot_required")
         return build_index(
@@ -162,6 +166,7 @@ class ResourceSearchIndex:
         )
 
     def rebuild(self) -> dict[str, Any]:
+        """Rebuild the index from the authorized context resources."""
         if self.snapshot is None:
             raise LocalSearchError("snapshot_required")
         return rebuild_index(
@@ -173,6 +178,7 @@ class ResourceSearchIndex:
         )
 
     def mark_dirty(self, *, reason: str = "dirty") -> dict[str, Any]:
+        """Record which paths or resources need index refresh."""
         return mark_index_dirty(
             self.project_root,
             self.snapshot,
@@ -183,6 +189,7 @@ class ResourceSearchIndex:
         )
 
     def maintenance_tick(self, *, verify_files: bool = True) -> dict[str, Any]:
+        """Process pending index maintenance for the authorized snapshot."""
         if self.snapshot is None:
             raise LocalSearchError("snapshot_required")
         return maintenance_tick(
@@ -202,6 +209,7 @@ class ResourceSearchIndex:
         limitstart: Any = None,
         offset: Any = None,
     ) -> dict[str, Any]:
+        """Query the index using this project's current context scope."""
         if self.snapshot is None:
             raise LocalSearchError("snapshot_required")
         return search(
@@ -226,6 +234,7 @@ def search_material(
     error: Callable[[], Callable[[str], Exception]],
     driver: SQLiteDriver | None = None,
 ) -> dict[str, Any]:
+    """Read matching search material from the existing database."""
     try:
         db = (
             driver if driver is not None else DatabaseFactory.resolve_driver()
@@ -317,6 +326,7 @@ def _as_int(value: Any, *, default: int, maximum: int) -> int:
 def pagination(
     *, limit: Any = None, limitstart: Any = None, offset: Any = None
 ) -> tuple[int, int]:
+    """Validate and normalize the requested search page controls."""
     page_limit = _as_int(limit, default=DEFAULT_LIMIT, maximum=MAX_LIMIT)
     if (
         limitstart not in (None, "")
@@ -513,6 +523,7 @@ def normalize_indexing_policy(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def authorized_resource_ids(snapshot: dict[str, Any]) -> list[str]:
+    """Collect search resource identifiers visible to the project."""
     seen: set[str] = set()
     result: list[str] = []
     for row in _resource_records(snapshot):
@@ -524,6 +535,7 @@ def authorized_resource_ids(snapshot: dict[str, Any]) -> list[str]:
 
 
 def indexable_resource_ids(resources: list[AuthorizedResource]) -> list[str]:
+    """Collect the authorized resource identifiers that support indexing."""
     seen: set[str] = set()
     result: list[str] = []
     for resource in resources:
@@ -557,6 +569,7 @@ def authorized_roots(
     strict: bool = False,
     workplace_root: Path | None = None,
 ) -> list[AuthorizedResource]:
+    """Resolve searchable resource roots from the project's context."""
     resources, _ = _select_roots(
         project_root, snapshot, strict=strict, workplace_root=workplace_root
     )
@@ -1056,6 +1069,7 @@ def authorized_coverage(
 
 
 def sqlite_fts5_capability(*, driver: SQLiteDriver | None = None) -> dict[str, Any]:
+    """Report the native SQLite version and FTS5 support."""
     version = sqlite3.sqlite_version
     try:
         db = (
@@ -1390,6 +1404,7 @@ def build_index(
     storage_host: StorageMigrationHost | None = None,
     _rebuild: bool = False,
 ) -> dict[str, Any]:
+    """Build the index for the authorized roots."""
     if _prepared is None:
         resources = authorized_roots(
             project_root, snapshot, strict=True, workplace_root=workplace_root
@@ -1570,6 +1585,7 @@ def rebuild_index(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
+    """Rebuild the index after resolving the snapshot's declared roots."""
     resources = authorized_roots(
         project_root, snapshot, strict=True, workplace_root=workplace_root
     )
@@ -1595,6 +1611,7 @@ def index_status(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
+    """Read index state and native search capability without indexing."""
     capability = sqlite_fts5_capability(driver=driver)
     path = index_path(project_root, workplace_root)
     payload: dict[str, Any] = {
@@ -1758,6 +1775,7 @@ def mark_index_dirty(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
+    """Record invalidations for the selected search index."""
     path = index_path(project_root, workplace_root)
     payload = {
         "schema_version": 1,
@@ -1809,6 +1827,7 @@ def maintenance_tick(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
+    """Refresh pending index invalidations and return the resulting state."""
     before = index_status(
         project_root,
         snapshot,
@@ -1935,6 +1954,7 @@ def search(
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
+    """Search the authorized index and return a bounded result page."""
     if not isinstance(query, str) or not query.strip():
         raise LocalSearchError("invalid_query")
     page_limit, start = pagination(limit=limit, limitstart=limitstart, offset=offset)

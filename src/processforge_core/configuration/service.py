@@ -15,6 +15,7 @@ class ConfigService:
     def __init__(
         self, store: ConfigStore, *, defaults: PFConfig | ProjectPFConfig | None = None
     ):
+        """Bind configuration operations to the selected stores and defaults."""
         self._store = store
         self._defaults = defaults if defaults is not None else PFConfig()
 

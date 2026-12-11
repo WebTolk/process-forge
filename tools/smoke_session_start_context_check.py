@@ -16,6 +16,7 @@ from context_lock_smoke_helpers import (
 
 
 def main() -> int:
+    """Check project context freshness at the entry to a session."""
     with tempfile.TemporaryDirectory(prefix="pf-session-context-") as raw:
         project = make_project(Path(raw))
         refresh(project)

@@ -188,6 +188,7 @@ def case(root: Path, history: int, current: int) -> dict[str, object]:
 
 
 def main() -> int:
+    """Measure isolated execution storage using the configured scratch root."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch-root", type=Path, required=True)
     parser.add_argument("--histories", type=int, nargs="+", default=[0, 510, 400000])

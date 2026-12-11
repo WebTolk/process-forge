@@ -34,6 +34,7 @@ def evidence_contract(kind: str) -> dict[str, list[str]]:
 
 
 def evidence_matches(kind: str, identifier: str, item: dict[str, Any]) -> bool:
+    """Match evidence to a supported requirement type and identifier."""
     kinds, identifiers, _ = _EVIDENCE_RULES[kind]
     if str(item.get("kind") or "") not in kinds:
         return False
@@ -44,6 +45,8 @@ def evidence_matches(kind: str, identifier: str, item: dict[str, Any]) -> bool:
 
 @dataclass(frozen=True)
 class StageReadinessPolicy:
+    """Resolve stage obligations and report evidence readiness."""
+
     file_diagnostic: Callable[[dict[str, Any] | None], dict[str, Any] | None]
     string_list: Callable[[Any], list[str]]
     stage_definitions: Callable[[dict[str, Any]], list[dict[str, Any]]]
@@ -52,6 +55,7 @@ class StageReadinessPolicy:
     def requirement(
         self, kind: str, identifier: str, evidence: list[dict[str, Any]]
     ) -> dict[str, Any]:
+        """Build the readiness result for one stage evidence requirement."""
         statuses = _EVIDENCE_RULES[kind][2]
         match = next(
             (
@@ -89,6 +93,7 @@ class StageReadinessPolicy:
         *,
         phase: str,
     ) -> dict[str, Any]:
+        """Read the configured gate definition for the requested stage."""
         raw_definitions = process.get("gates")
         definitions = raw_definitions if isinstance(raw_definitions, list) else []
         definition = next(
@@ -134,6 +139,7 @@ class StageReadinessPolicy:
     def required_artifact_ids(
         self, process: dict[str, Any], stage: dict[str, Any]
     ) -> list[str]:
+        """Collect the artifact identifiers required by the process stage."""
         declared = self.string_list(stage.get("required_artifacts"))
         if declared:
             return declared
@@ -163,6 +169,7 @@ class StageReadinessPolicy:
         gates: list[dict[str, Any]],
         obligations: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
+        """Collect the requirements and verification rules for a stage."""
         requirements: list[dict[str, Any]] = []
         requirements.extend(
             (
@@ -208,6 +215,7 @@ class StageReadinessPolicy:
     def blocker(
         self, code: str, identifier_key: str, requirement: dict[str, Any]
     ) -> dict[str, Any]:
+        """Build a readiness blocker with its associated requirement identity."""
         blocker = {"code": code, identifier_key: requirement["id"]}
         diagnostic = requirement.get("diagnostic")
         if isinstance(diagnostic, dict):

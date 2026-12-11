@@ -13,6 +13,7 @@ from ..common.ids import safe_id
 
 
 def publication_path(workplace: Path) -> Path:
+    """Locate the package activation publication record."""
     return workplace / "runtime/update/package-publication.json"
 
 
@@ -22,10 +23,12 @@ class PackageUnavailable(RuntimeError):
     code = "package_temporarily_unavailable"
 
     def __init__(self) -> None:
+        """Initialize the package publication error with its public code."""
         super().__init__(self.code)
 
 
 def legacy_pending(workplace: Path) -> Iterator[tuple[str, str]]:
+    """Find legacy pending publications that require recovery."""
     runtime = workplace / "runtime/update"
     for entry in sorted((runtime / "backups").glob("*/installed-subject.yaml")):
         from .update_metadata import _read

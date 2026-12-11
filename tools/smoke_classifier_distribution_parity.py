@@ -32,6 +32,7 @@ rules:
 
 
 def make_distribution(root: Path, project_type: str) -> Path:
+    """Copy the classifier inputs into a disposable distribution."""
     (root / "bin").mkdir(parents=True)
     (root / "tools").mkdir()
     (root / "schemas").mkdir()
@@ -52,6 +53,7 @@ def make_distribution(root: Path, project_type: str) -> Path:
 
 
 def classification_semantics(value: dict) -> dict:
+    """Extract classification fields used for cross-distribution comparisons."""
     return {
         key: value.get(key)
         for key in [
@@ -68,6 +70,7 @@ def classification_semantics(value: dict) -> dict:
 
 
 def main() -> None:
+    """Exercise stable classifier provenance across disposable distribution roots."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-classifier-parity-") as tmp:
         root = Path(tmp)

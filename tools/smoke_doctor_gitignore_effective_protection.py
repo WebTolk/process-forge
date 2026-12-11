@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +17,9 @@ from processforge_core.common.git import git_executable  # noqa: E402
 def cli(
     *args: str, cwd: Path = ROOT, check: bool = True
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Invoke the fixture's command-line entry point."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=cwd,
         text=True,
@@ -32,6 +34,7 @@ def cli(
 
 
 def main() -> int:
+    """Verify doctor-project effective .gitignore protection."""
     with tempfile.TemporaryDirectory(prefix="pf-doctor-gitignore-") as raw:
         root = Path(raw)
         workplace = root / "workplace"
@@ -47,7 +50,8 @@ def main() -> int:
             "generic",
             "--apply",
         )
-        subprocess.run(
+        # Git initializes only the disposable project directory.
+        subprocess.run(  # nosec B603
             [git_executable(), "init", "-q"],
             cwd=project,
             check=True,

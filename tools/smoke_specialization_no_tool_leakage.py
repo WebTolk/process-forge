@@ -15,6 +15,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that specialization tool scope stays bound to its role."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-tools-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

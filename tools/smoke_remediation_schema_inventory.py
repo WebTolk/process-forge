@@ -46,30 +46,37 @@ PACKAGE_KINDS = {
 
 
 def fail(message: str) -> None:
+    """Raise an assertion with the schema inventory diagnostic."""
     raise AssertionError(message)
 
 
 def load_validator(root: Path) -> ModuleType:
+    """Load the validator used by the scenario."""
     path = root / "tools" / "validate-process-forge-schemas.py"
     spec = importlib.util.spec_from_file_location("processforge_schema_validator", path)
     if spec is None or spec.loader is None:
         fail(f"cannot load validator module: {path}")
+    if spec is None or spec.loader is None:
+        raise ImportError("Cannot load the fixture module")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def load_schema(root: Path, name: str) -> dict[str, Any]:
+    """Load the schema used by the scenario."""
     return json.loads((root / "schemas" / name).read_text(encoding="utf-8"))
 
 
 def errors_for(validator: ModuleType, value: Any, schema: dict[str, Any]) -> list[str]:
+    """Run the schema validator against the supplied fixture."""
     return validator.validate_instance(value, schema, schema, "$")
 
 
 def expect_valid(
     validator: ModuleType, value: Any, schema: dict[str, Any], label: str
 ) -> None:
+    """Require the expected valid result."""
     errors = errors_for(validator, value, schema)
     if errors:
         fail(f"{label} unexpectedly failed: {'; '.join(errors)}")
@@ -78,11 +85,13 @@ def expect_valid(
 def expect_invalid(
     validator: ModuleType, value: Any, schema: dict[str, Any], label: str
 ) -> None:
+    """Require the expected invalid result."""
     if not errors_for(validator, value, schema):
         fail(f"{label} unexpectedly passed")
 
 
 def package_manifest(package_id: str, kind: str) -> dict[str, Any]:
+    """Build a fixture package manifest with the requested ID."""
     return {
         "schema_version": 1,
         "id": package_id,
@@ -95,6 +104,7 @@ def package_manifest(package_id: str, kind: str) -> dict[str, Any]:
 
 
 def validate_package_authority(root: Path, validator: ModuleType) -> None:
+    """Validate package authority."""
     schema = load_schema(root, "package-manifest.schema.json")
     if schema["$defs"]["id"]["pattern"] != COMMON_ID_PATTERN:
         fail("package manifest does not use the approved common resource id grammar")
@@ -158,6 +168,7 @@ def validate_package_authority(root: Path, validator: ModuleType) -> None:
 
 
 def validate_template_authority(root: Path, validator: ModuleType) -> None:
+    """Validate template authority."""
     reusable_schema = load_schema(root, "reusable-template.schema.json")
     package_schema = load_schema(root, "template-package.schema.json")
 
@@ -239,6 +250,7 @@ def validate_template_authority(root: Path, validator: ModuleType) -> None:
 
 
 def validate_platform_registry_authority(root: Path, validator: ModuleType) -> None:
+    """Validate platform registry authority."""
     schema = load_schema(root, "platform-registry.schema.json")
     entry = {
         "id": "joomla.cms",
@@ -264,6 +276,7 @@ def validate_platform_registry_authority(root: Path, validator: ModuleType) -> N
 
 
 def validate_release_inventory(root: Path, validator: ModuleType) -> None:
+    """Validate release inventory."""
     source = (root / "tools" / "validate-process-forge-schemas.py").read_text(
         encoding="utf-8"
     )
@@ -289,6 +302,7 @@ def validate_release_inventory(root: Path, validator: ModuleType) -> None:
 
 
 def main() -> int:
+    """Verify the remediation schema authority and inventory."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."

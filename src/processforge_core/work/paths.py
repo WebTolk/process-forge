@@ -13,6 +13,7 @@ class WorkPaths:
     """Resolve canonical project-local paths for Work records and artifacts."""
 
     def run_root(self, project_root: Path, run_id: str) -> Path:
+        """Locate the selected run directory below project state."""
         candidate = str(run_id or "").strip()
         # ProcessExecutionService may append a collision suffix to a truncated id,
         # leaving a valid repeated hyphen such as `review--2`. Preserve that ID.
@@ -24,9 +25,11 @@ class WorkPaths:
         return ProjectMetadataReader(project_root).flow_root() / "runs" / normalized
 
     def run_document(self, project_root: Path, run_id: str) -> Path:
+        """Locate the persisted run document."""
         return self.run_root(project_root, run_id) / "run.yaml"
 
     def assignment_document(self, project_root: Path, task_id: str) -> Path:
+        """Locate the persisted task assignment document."""
         return (
             ProjectMetadataReader(project_root).flow_root()
             / "assignments"
@@ -34,6 +37,7 @@ class WorkPaths:
         )
 
     def task_artifacts(self, project_root: Path, run_id: str, task_id: str) -> Path:
+        """Locate the artifact directory for the selected run and task."""
         return (
             ProjectMetadataReader(project_root).flow_root()
             / "artifacts"
@@ -43,9 +47,11 @@ class WorkPaths:
         )
 
     def summary(self, project_root: Path, run_id: str) -> Path:
+        """Locate the summary document for the selected run."""
         return self.run_root(project_root, run_id) / "summary.md"
 
     def handoff(self, project_root: Path, run_id: str) -> Path:
+        """Locate the handoff document for a validated run identifier."""
         candidate = str(run_id or "").strip()
         normalized = (
             candidate
@@ -60,6 +66,7 @@ class WorkPaths:
         )
 
     def worker_prompt(self, project_root: Path, run_id: str, task_id: str) -> Path:
+        """Locate the immutable worker prompt for the selected task."""
         return (
             self.run_root(project_root, run_id)
             / "worker-prompts"
@@ -67,6 +74,7 @@ class WorkPaths:
         )
 
     def agent_run(self, project_root: Path, run_id: str, task_id: str) -> Path:
+        """Locate the worker attempt state directory for the task."""
         return (
             ProjectMetadataReader(project_root).flow_root()
             / "runtime"
@@ -78,6 +86,7 @@ class WorkPaths:
     def worker_run(
         self, project_root: Path, run_id: str, task_id: str
     ) -> dict[str, Path]:
+        """Locate the worker run files derived from the attempt directory."""
         root = self.agent_run(project_root, run_id, task_id)
         return {
             "root": root,

@@ -6,7 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -21,6 +21,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=120)
     if result.returncode != expect:
         raise AssertionError(
@@ -30,6 +31,7 @@ def pf(*args: str, expect: int = 0) -> str:
 
 
 def save(path: Path, payload: dict[str, object]) -> Path:
+    """Write the JSON fixture payload and return its path."""
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return path
 
@@ -41,6 +43,7 @@ def native_event(
     payload: dict[str, object],
     derived: dict[str, object] | None,
 ) -> dict[str, object]:
+    """Build a native Codex hook event for ingress."""
     return {
         "provider": "codex",
         "adapter": "codex-hooks",
@@ -59,6 +62,7 @@ def native_event(
 def derived(
     project: Path, session: str, event_type: str, event_id: str
 ) -> dict[str, object]:
+    """Build a normalized event for testing derived ingress."""
     return {
         "schema_version": 1,
         "event_type": event_type,
@@ -76,6 +80,7 @@ def existing_runtime_event_id(event_id: str) -> str:
 
 
 def raw_records(workplace: Path) -> list[dict[str, object]]:
+    """Collect raw ingress records across the fixture projects."""
     return [
         row
         for project in workplace.parent.iterdir()
@@ -85,6 +90,7 @@ def raw_records(workplace: Path) -> list[dict[str, object]]:
 
 
 def main() -> int:
+    """Verify native hook ingestion, normalization, and durable raw records."""
     with tempfile.TemporaryDirectory(prefix="pf-central-ingress-") as directory:
         root = Path(directory)
         workplace = root / "workplace"
@@ -177,16 +183,16 @@ def main() -> int:
                 "codex:PostToolUse:central-session:turn-1:tool-1",
             ),
         )
-        assert (
-            normalized_event(start["raw_payload"])["event_type"]
-            == "agent.session.started"
-        )
-        assert (
-            normalized_event(tool["raw_payload"])["event_type"]
-            == "agent.command.completed"
-        )
-        non_bash = {**tool["raw_payload"], "tool_name": "Read"}
-        assert normalized_event(non_bash)["event_type"] == "agent.tool.completed"
+        start_payload = start["raw_payload"]
+        tool_payload = tool["raw_payload"]
+        assert isinstance(start_payload, dict) and isinstance(tool_payload, dict)
+        start_normalized = normalized_event(start_payload)
+        tool_normalized = normalized_event(tool_payload)
+        assert start_normalized is not None and tool_normalized is not None
+        assert start_normalized["event_type"] == "agent.session.started"
+        assert tool_normalized["event_type"] == "agent.command.completed"
+        non_bash = normalized_event({**tool_payload, "tool_name": "Read"})
+        assert non_bash is not None and non_bash["event_type"] == "agent.tool.completed"
         assert (
             normalized_event(
                 {
@@ -253,7 +259,8 @@ def main() -> int:
             pf("runtime", "stop", "--workplace", str(workplace), "--timeout", "10")
 
         adapter_env = dict(os.environ, PF_CODEX_HOOK_DEBUG="1")
-        unknown_hook = subprocess.run(
+        # The local hook adapter receives fixture event JSON on stdin.
+        unknown_hook = subprocess.run(  # nosec B603
             [sys.executable, str(ROOT / "tools" / "pf_runtime" / "codex_hooks.py")],
             input=json.dumps(
                 {

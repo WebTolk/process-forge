@@ -30,7 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class YamlInventoryTests(unittest.TestCase):
+    """Check YAML inventory behavior on isolated fixtures and the catalog corpus."""
+
     def setUp(self):
+        """Allocate a temporary project and bind its YAML inventory."""
         self.directory = tempfile.TemporaryDirectory(prefix="pf-yaml-inventory-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
@@ -44,23 +47,27 @@ class YamlInventoryTests(unittest.TestCase):
         self.lifecycle = ProcessExecutionService(self.root, self.root, adapter)
 
     def write(self, path, value):
+        """Write the fixture record to its destination."""
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(yaml.safe_dump(value, sort_keys=False), encoding="utf-8")
         return path
 
     def run_doc(self, run_id, tasks):
+        """Write a fixture run record into the YAML inventory."""
         return self.write(
             self.flow / "runs" / run_id / "run.yaml",
             {"id": run_id, "status": "open", "tasks": tasks},
         )
 
     def task_doc(self, task_id, run_id):
+        """Write a fixture assignment record into the YAML inventory."""
         return self.write(
             self.inventory.assignment_path(task_id),
             {"id": task_id, "run_id": run_id, "status": "open"},
         )
 
     def test_missing_nonmapping_and_invalid_documents(self):
+        """Verify missing nonmapping and invalid documents."""
         path = self.root / "doc.yaml"
         self.assertEqual(self.reader.read(path), {})
         for value in (None, [1, 2], "text", 4):
@@ -75,12 +82,14 @@ class YamlInventoryTests(unittest.TestCase):
         self.assertEqual(self.reader.read(path), {"__yaml_error__": ""})
 
     def test_file_read_errors_are_not_parser_errors(self):
+        """Verify file read errors are not parser errors."""
         path = self.write(self.root / "doc.yaml", {"value": 1})
         with patch.object(Path, "read_text", side_effect=PermissionError("denied")):
             with self.assertRaises(PermissionError):
                 self.reader.load(path)
 
     def test_absent_pyyaml_preserves_each_injected_fallback(self):
+        """Verify absent pyyaml preserves each injected fallback."""
         path = self.root / "doc.yaml"
         path.write_text("nested:\n  value: true\ncount: 3\n", encoding="utf-8")
         with patch.dict(sys.modules, {"yaml": None}):
@@ -90,6 +99,7 @@ class YamlInventoryTests(unittest.TestCase):
             self.assertEqual(catalog.load_yaml_document(path), expected)
 
     def test_core_and_catalog_share_parsing_not_mutable_results(self):
+        """Verify Core and catalog share parsing not mutable results."""
         path = self.write(self.root / "doc.yaml", {"values": [1, 2]})
         with request_scope() as scope:
             first = core.load_yaml_document(path)
@@ -98,6 +108,7 @@ class YamlInventoryTests(unittest.TestCase):
             self.assertEqual((scope.parses, scope.hits), (1, 1))
 
     def test_same_metadata_changes_deletion_and_new_run_are_visible(self):
+        """Verify same metadata changes deletion and new run are visible."""
         path = self.run_doc("a", [])
         metadata = path.stat()
         with request_scope():
@@ -115,6 +126,7 @@ class YamlInventoryTests(unittest.TestCase):
             self.assertEqual([p.parent.name for p, _ in self.inventory.runs()], ["b"])
 
     def test_garage_placeholder_rules_are_not_lifecycle_rules(self):
+        """Verify garage placeholder rules are not lifecycle rules."""
         self.run_doc("a", [])
         self.run_doc("b", [{"id": "missing", "status": "draft"}, "ignored"])
         self.write(
@@ -128,6 +140,7 @@ class YamlInventoryTests(unittest.TestCase):
         self.assertEqual(self.lifecycle._work_records(include_historical=True), [])
 
     def test_lifecycle_retains_validation_and_historical_filtering(self):
+        """Verify lifecycle retains validation and historical filtering."""
         self.run_doc("a", [{"id": "t"}, {"id": "bad"}, {"id": "../unsafe"}])
         task = self.task_doc("t", "a")
         self.task_doc("bad", "other")
@@ -143,6 +156,7 @@ class YamlInventoryTests(unittest.TestCase):
         self.assertEqual(len(self.lifecycle._work_records(include_historical=True)), 1)
 
     def test_completion_intent_keeps_terminal_work_active(self):
+        """Verify completion intent keeps terminal work active."""
         self.run_doc("a", [{"id": "t"}])
         self.write(
             self.inventory.assignment_path("t"),
@@ -158,12 +172,13 @@ class YamlInventoryTests(unittest.TestCase):
             self.assertTrue(record["pending_completion"])
 
     def test_new_ambiguity_and_mismatched_identity_are_not_hidden(self):
+        """Verify new ambiguity and mismatched identity are not hidden."""
         self.run_doc("a", [{"id": "t"}])
         self.task_doc("t", "a")
         with request_scope():
-            self.assertEqual(
-                self.lifecycle._select_work(run_id="a", assignment_id="t")[1]["id"], "t"
-            )
+            selected = self.lifecycle._select_work(run_id="a", assignment_id="t")
+            assert selected is not None
+            self.assertEqual(selected[1]["id"], "t")
             with self.assertRaisesRegex(ValueError, "work_identity_mismatch"):
                 self.lifecycle._select_work(run_id="other", assignment_id="t")
             self.run_doc("a", [{"id": "t"}, {"id": "u"}])
@@ -176,6 +191,7 @@ class YamlInventoryTests(unittest.TestCase):
             )
 
     def test_legacy_aliases_duplicate_discovery_and_invalid_selectors(self):
+        """Verify legacy aliases duplicate discovery and invalid selectors."""
         path = self.run_doc("a", [{"id": "alias"}])
         self.write(
             self.inventory.assignment_path("alias"), {"id": "real", "status": "open"}
@@ -197,6 +213,7 @@ class YamlInventoryTests(unittest.TestCase):
             self.lifecycle._select_work(assignment_id="../unsafe")
 
     def test_catalog_precedence_strict_warnings_and_fresh_references(self):
+        """Verify catalog precedence strict warnings and fresh references."""
         user = self.write(
             self.root / "processes" / "user" / "p.yaml", {"id": "p", "name": "User"}
         )
@@ -221,6 +238,7 @@ class YamlInventoryTests(unittest.TestCase):
 
 
 def compare_catalog_corpus():
+    """Compare inventory reads with the existing YAML loader."""
     paths = sorted((ROOT / "processes").rglob("*.yaml"))
     count = 0
     for path in paths:

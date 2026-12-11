@@ -20,6 +20,7 @@ class WorkBoundaryAdvisoryService:
     load_document: Callable[[Path], dict[str, Any]] = field(repr=False, compare=False)
 
     def advisory(self, process: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+        """Build a stage boundary advisory using the run's pinned process."""
         pin_value = run.get("process_execution")
         pin = pin_value if isinstance(pin_value, dict) else {}
         current = str(run.get("process") or "")

@@ -46,6 +46,7 @@ class ProjectAgentHookConfigurator:
         *,
         coordination: ProjectCoordinationReader | None = None,
     ) -> None:
+        """Bind the project hook configurator to its installed distribution."""
         self.distribution_root = (
             Path(distribution_root)
             if distribution_root is not None

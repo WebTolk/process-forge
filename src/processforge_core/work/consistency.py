@@ -60,11 +60,13 @@ class RunTaskInputReader:
     """Read the declared inputs for a project's runs and worker assignments."""
 
     def __init__(self) -> None:
+        """Initialize document readers for persisted run and task state."""
         self._context_contract_inputs = ContextContractInputs()
         self._yaml_documents = self._context_contract_inputs.documents
         self._work_paths = WorkPaths()
 
     def require_flow_root(self, project_root: Path) -> Path:
+        """Require an initialized ProcessForge flow root for the project."""
         flow_root = self._context_contract_inputs.locate_flow_root(project_root)
         manifest = flow_root / "process-forge.yaml"
         if not manifest.is_file():
@@ -75,6 +77,7 @@ class RunTaskInputReader:
         return flow_root
 
     def event_runtime_paths(self, project_root: Path) -> tuple[Path, Path]:
+        """Return the project's process event storage paths."""
         runtime = (
             self._context_contract_inputs.locate_flow_root(project_root)
             / "runtime"
@@ -89,6 +92,7 @@ class RunTaskInputReader:
         )
 
     def active_run_ids(self, project_root: Path) -> list[str]:
+        """List runs whose persisted status is active."""
         root = self.run_directory(project_root)
         ids: list[str] = []
         if not root.is_dir():
@@ -100,6 +104,7 @@ class RunTaskInputReader:
         return ids
 
     def run_directory(self, project_root: Path) -> Path:
+        """Locate the directory containing the project's runs."""
         return self._context_contract_inputs.locate_flow_root(project_root) / "runs"
 
     def read_run_activity(self, path: Path) -> tuple[str, str | None]:
@@ -127,6 +132,7 @@ class RunTaskInputReader:
         return status, run_id
 
     def task_process_id(self, task: dict[str, Any]) -> str:
+        """Read the process identifier from the task declaration."""
         value = task.get("process")
         if isinstance(value, dict):
             return str(value.get("id", ""))
@@ -154,6 +160,7 @@ class RunTaskInputReader:
                 yield task
 
     def next_iteration_id(self, task: dict[str, Any]) -> str:
+        """Select an unused identifier for the next task iteration."""
         raw_iterations = task.get("iterations")
         iterations = raw_iterations if isinstance(raw_iterations, list) else []
         used = {str(item.get("id")) for item in iterations if isinstance(item, dict)}
@@ -174,6 +181,7 @@ class RunTaskConsistencyService(RunTaskInputReader):
         *,
         configuration: ConfigurationProvider | None = None,
     ) -> None:
+        """Bind the consistency service to the selected configuration."""
         super().__init__()
         self.configuration = configuration
         self.distribution_root = distribution_root
@@ -197,6 +205,7 @@ class RunTaskConsistencyService(RunTaskInputReader):
         ).context()
 
     def process_definition_exists(self, project_root: Path, process_id: str) -> bool:
+        """Check whether the selected process definition can be resolved."""
         return catalog_process_definition_exists(
             self._process_catalog_context(project_root), process_id
         )
@@ -204,6 +213,7 @@ class RunTaskConsistencyService(RunTaskInputReader):
     def validate_run_consistency(
         self, project_root: Path, run_id: str, include_runtime_events: bool = False
     ) -> list[Check]:
+        """Validate persisted run, task, and process references."""
         flow_root = self.require_flow_root(project_root)
         checks: list[Check] = []
         path = self._work_paths.run_document(project_root, run_id)
@@ -382,6 +392,7 @@ class RunTaskConsistencyService(RunTaskInputReader):
     def validate_task_consistency(
         self, project_root: Path, task_id: str
     ) -> list[Check]:
+        """Validate the selected task's assignment contract and run state."""
         self.require_flow_root(project_root)
         checks: list[Check] = []
         path = self._work_paths.assignment_document(project_root, task_id)

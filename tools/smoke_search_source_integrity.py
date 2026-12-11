@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(root: Path) -> int:
+    """Check the fixture result against the expected contract."""
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     source_root = root / "source"
@@ -169,6 +170,7 @@ def check(root: Path) -> int:
 
 
 def main() -> int:
+    """Verify search results respect overlapping sources and path authorization."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root",

@@ -10,6 +10,7 @@ from context_lock_smoke_helpers import check_json, make_project, refresh, write_
 
 
 def main() -> int:
+    """Check the configured actions for current and stale project context."""
     with tempfile.TemporaryDirectory(prefix="pf-context-policy-") as raw:
         simple = make_project(Path(raw) / "simple")
         refresh(simple)

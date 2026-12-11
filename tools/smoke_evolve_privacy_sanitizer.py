@@ -16,6 +16,7 @@ from evolve_smoke_helpers import (
 
 
 def main() -> int:
+    """Check evolve export blocks raw private data and sanitizer redacts it."""
     with tempfile.TemporaryDirectory(prefix="pf-evolve-privacy-") as raw:
         base = Path(raw)
         project = base / "project"

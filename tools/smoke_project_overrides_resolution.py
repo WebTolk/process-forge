@@ -16,6 +16,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that project overrides affect only resolved context."""
     with tempfile.TemporaryDirectory(prefix="pf-overrides-resolution-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import zipfile
@@ -55,6 +55,7 @@ def write_native_archive(
     *,
     version: str = "2.0.0",
 ) -> None:
+    """Write the native archive fixture."""
     candidate = fixture_publication(files, version=version)
     with zipfile.ZipFile(path, "w") as archive:
         for name, raw in {
@@ -85,6 +86,7 @@ def apply_fixture_update(
     force_local_modifications: bool = False,
     workplace_root: Path | None = None,
 ) -> dict[str, Any]:
+    """Apply an update archive to the isolated Core target."""
     return apply_update(
         target,
         archive,
@@ -133,7 +135,8 @@ sys.argv = [str(script), *sys.argv[3:]]
 sys.path[:0] = [str(root / 'tools'), str(root / 'src')]
 raise SystemExit(importlib.import_module(script.stem).main())
 """
-        return subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        return subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-I",
@@ -154,7 +157,9 @@ raise SystemExit(importlib.import_module(script.stem).main())
 
 
 def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, "-B", str(ROOT / "bin" / "pf.py"), *args],
         cwd=ROOT,
         text=True,
@@ -172,12 +177,14 @@ def init_workplace_fixture(workplace: Path) -> None:
 
 
 def sha_text(value: str) -> str:
+    """Return the SHA-256 digest of UTF-8 text."""
     import hashlib
 
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
 def write_archive(path: Path, files: dict[str, str], *, version: str = "2.0.0") -> None:
+    """Write the archive fixture."""
     manifest = make_core_manifest(
         version=version,
         source={"fixture": True},
@@ -197,6 +204,7 @@ def write_archive(path: Path, files: dict[str, str], *, version: str = "2.0.0") 
 
 
 def install_old_core(core: Path) -> None:
+    """Populate the target with the prior Core files and ownership data."""
     old_files = {"a.txt": "old-a", "dir/b.txt": "old-b", "dir/c.txt": "same-c"}
     for item_path, content in old_files.items():
         target = core / item_path
@@ -238,6 +246,7 @@ def snapshot_object(path: Path):
 
 
 def snapshot_core_state(core: Path, user_paths: tuple[str, ...] = ()):
+    """Check snapshot Core state for the Core update manifest scenario."""
     owned_paths = ("a.txt", "dir/b.txt", "dir/c.txt")
     return {
         "owned": {
@@ -261,6 +270,7 @@ def assert_refused_without_mutation(
     user_paths: tuple[str, ...],
     force: bool,
 ) -> None:
+    """Assert refused without mutation."""
     try:
         apply_fixture_update(entry, archive, force_local_modifications=force)
     except CoreUpdateError as exc:
@@ -273,6 +283,7 @@ def assert_refused_without_mutation(
 
 
 def main() -> int:
+    """Exercise manifest-based ProcessForge core update planning and apply."""
     with tempfile.TemporaryDirectory(prefix="pf-core-update-") as raw:
         root = Path(raw)
         core = root / "core"

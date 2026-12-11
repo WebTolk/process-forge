@@ -11,6 +11,7 @@ from processforge_core.resources.local_search import build_index, index_status, 
 
 
 def main():
+    """Keep same-name documents from distinct authorized roots searchable and fresh."""
     with tempfile.TemporaryDirectory(prefix="pf-multiple-roots-") as raw:
         # Match the canonical roots used by the index when injecting a failure.
         root = Path(raw).resolve()

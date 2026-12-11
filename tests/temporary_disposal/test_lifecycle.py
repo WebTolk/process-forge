@@ -53,7 +53,8 @@ def test_notifications_do_not_authorize_retention(owned_root, mode, age):
 def test_actual_publisher_success_and_failure(owned_root, monkeypatch):
     """Apply cleanup policy to successful and failed document publication."""
     publisher = WorkDocumentPublisher(
-        text_writer=lambda: None, yaml_formatter=lambda: None
+        text_writer=lambda: lambda _path, _text: None,
+        yaml_formatter=lambda: lambda _document: "",
     )
     target = owned_root / "output"
     publisher.write_text(target, "durable")

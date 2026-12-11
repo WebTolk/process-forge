@@ -18,6 +18,7 @@ class RuntimeDriverSelectionService:
     """Resolve a task's Runtime driver from the applicable catalogs."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind worker driver selection to the installed catalog."""
         self.catalog = RuntimeDriverCatalogReader(distribution_root)
         self.definition_policy = RuntimeDriverDefinitionPolicy()
         self.paths = WorkPaths()
@@ -25,6 +26,7 @@ class RuntimeDriverSelectionService:
     def for_task(
         self, project_root: Path, task: dict[str, Any], driver_arg: str | None = None
     ) -> dict[str, Any]:
+        """Resolve the driver requested by a task and CLI overrides."""
         driver_id = driver_arg or str(task.get("runtime_driver") or "manual")
         workplace_manifest = ProjectMetadataReader(project_root).workplace_manifest()
         driver = self.catalog.resolve(
@@ -51,6 +53,7 @@ class RuntimeDriverSelectionService:
         state: dict[str, Any],
         fallback_driver_ref: str | None = None,
     ) -> dict[str, Any]:
+        """Resolve the driver retained by a recorded worker execution."""
         task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
         run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
         command = json_read(

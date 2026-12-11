@@ -79,6 +79,7 @@ class ContributorInstallTests(unittest.TestCase):
         self.addCleanup(self.profile_patch.stop)
 
     def archive(self, extra_path: str | None = None) -> bytes:
+        """Build an in-memory contributor setup archive with an optional extra path."""
         stream = io.BytesIO()
         document = b"A shared reference document.\n"
         with zipfile.ZipFile(stream, "w") as archive:

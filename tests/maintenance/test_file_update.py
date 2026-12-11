@@ -2317,7 +2317,7 @@ def test_public120_manifest_cannot_claim_other_private_state(
 
 def directory_link(path: Path, target: Path) -> None:
     """Exercise the native directory alias on this OS without crossing hosts."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         created = subprocess.run(
             ["cmd.exe", "/d", "/c", "mklink", "/J", str(path), str(target)],
             capture_output=True,

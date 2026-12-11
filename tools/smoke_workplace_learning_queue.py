@@ -10,6 +10,7 @@ from evolve_smoke_helpers import init_project, load_yaml, run_pf, write_candidat
 
 
 def main() -> int:
+    """Check durable workplace learning queue layout."""
     with tempfile.TemporaryDirectory(prefix="pf-learning-queue-") as raw:
         base = Path(raw)
         project = base / "project"

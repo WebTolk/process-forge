@@ -17,11 +17,13 @@ class WorkplaceRegistryValidationService:
     """Preserve ordered registry diagnostics using current operation roots."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind registry diagnostics to the shared YAML document reader."""
         self.documents = YamlDocumentReader(_parse_simple_yaml)
         self.inputs = ContextContractInputs(documents=self.documents)
         self.package_catalog = ProjectPackageCatalogReader(distribution_root)
 
     def paths(self, workplace_root: Path, workplace_manifest: Path) -> list[Check]:
+        """Read and validate workplace path registry entries."""
         paths = WorkspacePathReferenceReader(
             workplace_root,
             workplace_root,
@@ -142,6 +144,7 @@ class WorkplaceRegistryValidationService:
         return checks
 
     def packages(self, workplace_root: Path) -> list[Check]:
+        """Check registered package locations and manifest records."""
         checks: list[Check] = []
         registry_path = workplace_root / "registries" / "package-roots.yaml"
         if not registry_path.is_file():

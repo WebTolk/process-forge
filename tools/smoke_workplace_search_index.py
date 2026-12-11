@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from contextlib import closing
@@ -30,6 +30,7 @@ from processforge_core.resources.local_search import ResourceSearchIndex, search
 
 
 def snapshot(resource_id: str, content_root: Path) -> dict:
+    """Capture the fixture state for comparison across operations."""
     return {
         "snapshot": {
             "id": f"project-{resource_id}",
@@ -47,6 +48,7 @@ def call_search_tools(
     *,
     expected_error: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Invoke the fixture search tools interface."""
     requests = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}]
     for call_id, (name, project, arguments) in enumerate(calls, start=1):
         requests.append(
@@ -60,7 +62,8 @@ def call_search_tools(
                 },
             }
         )
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "tools/pf_runtime/mcp_server.py"),
@@ -95,6 +98,7 @@ def call_search_tools(
 def select_version(
     project: Path, workplace: Path, package_id: str, resource_id: str, version: str
 ) -> None:
+    """Create a project with the requested platform version selection."""
     project.mkdir()
     run_cli(
         "project-onboard",
@@ -130,6 +134,7 @@ def select_version(
 
 
 def maintain_workplace(workplace: Path) -> None:
+    """Refresh the workplace search index and read the maintenance report."""
     result = run_cli(
         "search-index-maintain", "--workplace", str(workplace), "--apply", "--json"
     )
@@ -142,6 +147,7 @@ def maintain_workplace(workplace: Path) -> None:
 def check_version_search(
     workplace: Path, projects: list[tuple[Path, Path]], resource_id: str
 ) -> None:
+    """Check version search."""
     calls: list[tuple[str, Path, dict[str, Any]]] = []
     for number, (project, _) in enumerate(projects, start=1):
         calls.extend(
@@ -194,7 +200,8 @@ def check_context_search_precedence(
     malformed = [("pf.search", project, {"query": " "})]
 
     def assert_context(status: str, exit_code: int) -> None:
-        checked = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        checked = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools/processforge.py"),
@@ -242,6 +249,7 @@ def check_context_search_precedence(
 def check_project_search_grants(
     workplace: Path, project: Path, selected_root: Path, resource_id: str
 ) -> None:
+    """Check project search grants."""
     calls: list[tuple[str, Path, dict[str, Any]]] = [
         ("pf.search", project, {"query": "sharedmatch"}),
     ]
@@ -281,6 +289,7 @@ def check_project_search_grants(
 
 
 def check_rank_isolation(workplace: Path, project: Path, other_document: Path) -> None:
+    """Check rank isolation."""
     calls: list[tuple[str, Path, dict[str, Any]]] = [
         ("pf.search", project, {"query": "sharedmatch", "limit": 1, "offset": offset})
         for offset in (0, 1)
@@ -303,6 +312,7 @@ def check_rank_isolation(workplace: Path, project: Path, other_document: Path) -
 
 
 def smoke_selected_versions(scratch_root: Path) -> None:
+    """Exercise selected versions."""
     with tempfile.TemporaryDirectory(
         prefix="pf-search-versions-", dir=scratch_root
     ) as raw:
@@ -423,6 +433,7 @@ def smoke_selected_versions(scratch_root: Path) -> None:
 
 
 def main() -> int:
+    """Verify the workplace-wide local resource search index."""
     scratch_root = Path(
         os.environ.get("PF_TEST_SCRATCH_ROOT") or tempfile.gettempdir()
     ).resolve(strict=True)

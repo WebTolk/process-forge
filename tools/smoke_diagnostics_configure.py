@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import diagnostics as d
@@ -43,7 +44,7 @@ def main():
     """Check diagnostic configuration plan, apply and locked settings."""
     check_max_duration()
     now = time.time()
-    original = {
+    original: dict[str, Any] = {
         "schema_version": 1,
         "sink": "none",
         "work": {"other": {"profile": "quiet"}},
@@ -61,7 +62,7 @@ def main():
     )
     expired.values["expires_at"] = "2000-01-01T00:00:00Z"
     assert expired.effective()["values"]["profile"] == "normal"
-    rejected = [
+    rejected: list[tuple[dict[str, Any], dict[str, Any]]] = [
         ({"profile": "quiet", "locked": ["profile"]}, {}),
         (
             {"work": {"one": {"profile": "quiet", "locked": ["profile"]}}},

@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "schema_check", ROOT / "tools/validate-process-forge-schemas.py"
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the fixture module")
 validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(validator)
 SCHEMA = json.loads(
@@ -41,6 +43,7 @@ COUNT = 0
 
 
 def check(value):
+    """Check the fixture result against the expected contract."""
     global COUNT
     errors = validator.validate_instance(value, SCHEMA, SCHEMA, "$")
     assert not errors, errors
@@ -49,6 +52,7 @@ def check(value):
 
 
 def observed(profile="P-CODEX", **changes):
+    """Build a native observation using the selected entry profile."""
     p = next(x for x in PROFILES["profiles"] if x["id"] == profile)
     obs = dict(
         schema_version=1,
@@ -69,6 +73,7 @@ def observed(profile="P-CODEX", **changes):
 
 
 def fixture(base):
+    """Create isolated state for the scenario."""
     root = base / "project"
     (root / ".pf").mkdir(parents=True)
     (root / ".git").mkdir()
@@ -80,6 +85,7 @@ def fixture(base):
 
 
 def diag(root, obs=None, profile="P-CODEX", cwd="."):
+    """Diagnose fixture entry state and check the reported verdicts."""
     result = check(diagnose_entry(root, profile_id=profile, observation=obs, cwd=cwd))
     assert result["verdicts"]["delivery"]["status"] != "verified"
     assert result["verdicts"]["behavior"]["status"] == "unverified"
@@ -91,6 +97,7 @@ def diag(root, obs=None, profile="P-CODEX", cwd="."):
 
 
 def tree(root):
+    """Capture the fixture tree's relative paths, content, and modification times."""
     return {
         p.relative_to(root).as_posix(): (digest(p.read_bytes()), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -99,6 +106,7 @@ def tree(root):
 
 
 def reject(call):
+    """Assert that the operation raises the expected entry error."""
     try:
         call()
     except EntryError:
@@ -107,6 +115,7 @@ def reject(call):
 
 
 def discovery(root):
+    """Check entry discovery from nested working directories."""
     result = diag(root, observed(), cwd="sub/deep")
     assert result["verdicts"]["file_consistency"]["status"] == "verified"
     assert result["verdicts"]["discovery"]["status"] == "conditional"
@@ -143,12 +152,13 @@ def discovery(root):
     assert "nested_project_boundary" in r["verdicts"]["discovery"]["reasons"]
     assert "entry_contract_not_selected" in r["blockers"]
     (root / "sub/.git").unlink()
-    for change, reason in [
+    boundary_cases: list[tuple[dict[str, object], str]] = [
         ({"injection": "disabled"}, "instruction_injection_disabled"),
         ({"trusted": False}, "project_untrusted"),
         ({"limit": 0}, "project_instruction_budget_zero"),
-    ]:
-        assert reason in diag(root, observed(**change))["blockers"]
+    ]
+    for boundary_change, reason in boundary_cases:
+        assert reason in diag(root, observed(**boundary_change))["blockers"]
     assert (
         "unsupported_profile"
         in diag(root, profile="UNSUPPORTED_PRIVATE_SENTINEL")["blockers"]
@@ -156,6 +166,7 @@ def discovery(root):
 
 
 def budgets(root):
+    """Check entry size boundaries against the selected profile."""
     for size in (32767, 32768, 32769):
         (root / "AGENTS.md").write_bytes(
             b"x" * (size - len(CONTRACT.raw) - 1) + b"\n" + CONTRACT.raw
@@ -232,6 +243,7 @@ def budgets(root):
 
 
 def context_and_inputs(root):
+    """Exercise context availability and profile input validation."""
     ctx = dict(
         mcp="available",
         cli="available",
@@ -291,6 +303,7 @@ def context_and_inputs(root):
 
 
 def cli_readonly(root):
+    """Verify that CLI diagnosis leaves the fixture tree unchanged."""
     config = root / "observed.json"
     config.write_bytes(encoded(observed()))
     baseline = tree(root)
@@ -323,7 +336,8 @@ def cli_readonly(root):
         ),
     ]
     for args, code in cases:
-        result = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", str(ROOT / "bin/pf.py"), "agent-entry", *args],
             cwd=ROOT,
             capture_output=True,
@@ -339,7 +353,8 @@ def cli_readonly(root):
         )
     config.write_text('{"schema_version":1,"schema_version":2}', encoding="utf-8")
     baseline = tree(root)
-    result = subprocess.run(
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -366,6 +381,7 @@ def cli_readonly(root):
 
 
 def main():
+    """Verify entry profile discovery, budgets, and input normalization."""
     check(PROFILES)
     with tempfile.TemporaryDirectory(prefix="pf-entry-profiles-") as temp:
         root = fixture(Path(temp))

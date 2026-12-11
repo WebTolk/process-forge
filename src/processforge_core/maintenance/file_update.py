@@ -187,6 +187,7 @@ class _Failure(Exception):
 
 
 def installer_writer_identity(root: Path, archive_sha256: str) -> dict[str, str]:
+    """Read the native identity of the current Core update writer."""
     from pf_native_control import native_job_session
 
     return {

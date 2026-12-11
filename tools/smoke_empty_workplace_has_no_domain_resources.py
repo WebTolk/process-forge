@@ -13,6 +13,7 @@ from smoke_domain_neutral_core_helpers import (
 
 
 def main() -> None:
+    """Verify that an empty workplace contains no active domain resources."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-empty-neutral-") as tmp:
         workplace = Path(tmp) / "workplace"

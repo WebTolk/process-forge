@@ -5,18 +5,21 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
 from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.common import request_scope
 from processforge_core.composition import build_project_context_service
+from processforge_core.documents.reader import YamlDocumentReader
+from processforge_core.ports import ProjectSnapshotReadPort
 from processforge_core.project.context import ProjectContextReaders
 from processforge_core.project.metadata import ProjectMetadataReader
 from processforge_core.work.context_documents import ContextContractInputs
@@ -37,7 +40,10 @@ class MetadataRejectingCore:
 
 
 class ProjectMetadataTests(unittest.TestCase):
+    """Compare real project metadata reads with the retained implementation."""
+
     def test_real_manifest_shapes_and_identity(self) -> None:
+        """Verify real manifest shapes and identity."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
             root = Path(temp) / "Проект — Example"
             manifest = root / ".pf" / "process-forge.yaml"
@@ -79,6 +85,7 @@ class ProjectMetadataTests(unittest.TestCase):
             self.assertEqual(reader.project_id(), fallback)
 
     def test_fresh_reads_and_manifest_result_isolation(self) -> None:
+        """Verify fresh reads and manifest result isolation."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
             root = Path(temp)
             manifest = root / ".pf" / "process-forge.yaml"
@@ -109,6 +116,8 @@ class ProjectMetadataTests(unittest.TestCase):
             )
 
     def test_borrowed_document_reader_and_io_failure(self) -> None:
+        """Verify borrowed document reader and io failure."""
+
         class Documents:
             def __init__(self) -> None:
                 self.paths: list[Path] = []
@@ -119,14 +128,18 @@ class ProjectMetadataTests(unittest.TestCase):
 
         documents = Documents()
         root = Path("borrowed")
-        reader = ProjectMetadataReader(root, documents)
+        # This fixture implements only the document read used by the consumers.
+        document_reader = cast(YamlDocumentReader, documents)
+        reader = ProjectMetadataReader(root, document_reader)
         with self.assertRaisesRegex(OSError, "retained I/O failure"):
             reader.project_id()
         with self.assertRaisesRegex(OSError, "retained I/O failure"):
-            ContextContractInputs(documents).project_id(root)
+            ContextContractInputs(document_reader).project_id(root)
         self.assertEqual(documents.paths, [root / ".pf" / "process-forge.yaml"] * 2)
 
     def test_context_factory_no_io_and_borrowed_falsey_owner(self) -> None:
+        """Verify context factory no io and borrowed falsey owner."""
+
         class Documents:
             def __init__(self):
                 self.paths = []
@@ -142,7 +155,7 @@ class ProjectMetadataTests(unittest.TestCase):
 
         root, workplace = Path("uncreated-project"), Path("workplace")
         documents = Documents()
-        metadata = FalseyMetadata(root, documents)
+        metadata = FalseyMetadata(root, cast(YamlDocumentReader, documents))
         with (
             patch.object(
                 Path,
@@ -173,12 +186,13 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertTrue(dependency.kw_only)
         self.assertFalse(dependency.repr or dependency.compare)
         with self.assertRaises(FrozenInstanceError):
-            borrowed.metadata = default.metadata
+            setattr(borrowed, "metadata", default.metadata)
         self.assertEqual(borrowed.project_id(), "17")
         self.assertIs(borrowed.metadata.manifest(), documents.document)
         self.assertEqual(documents.paths, [root / ".pf/process-forge.yaml"] * 2)
 
     def test_default_context_factory_live_projects_and_request_isolation(self) -> None:
+        """Verify default context factory live projects and request isolation."""
         from processforge_core.common.ids import safe_id
 
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
@@ -349,7 +363,7 @@ class ProjectMetadataTests(unittest.TestCase):
                         )
                         service = replace(
                             service,
-                            snapshots=Snapshots(),
+                            snapshots=cast(ProjectSnapshotReadPort, Snapshots()),
                             context_check=check,
                             context_readers=readers,
                             resource_readiness=readiness,
@@ -404,6 +418,7 @@ class ProjectMetadataTests(unittest.TestCase):
                         self.assertIsNone(request_scope._CURRENT.get())
 
     def test_copied_core_default_without_monolith(self) -> None:
+        """Verify copied Core default without monolith."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
             directory = Path(temp)
             shutil.copytree(
@@ -484,7 +499,8 @@ assert not any(name.startswith('pf_runtime') for name in sys.modules)
 assert not any(name.startswith('processforge_core.interfaces') for name in sys.modules)
 print('COPIED_CORE_METADATA_PASS')
 """
-            result = subprocess.run(
+            # The Python interpreter executes source defined by this fixture.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-I", "-B", "-c", code, str(directory)],
                 capture_output=True,
                 text=True,

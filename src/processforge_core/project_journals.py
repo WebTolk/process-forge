@@ -49,10 +49,12 @@ PROJECT_JOURNALS = SchemaDefinition(
 
 
 def is_project_database(connection: sqlite3.Connection) -> bool:
+    """Check whether a native SQLite connection is a project database."""
     return connection.execute("PRAGMA application_id").fetchone()[0] == _APPLICATION_ID
 
 
 def metadata_key(connection: sqlite3.Connection, domain: str, key: str) -> str:
+    """Scope a metadata key to its domain in a unified project database."""
     return f"{domain}.{key}" if is_project_database(connection) else key
 
 
@@ -66,6 +68,7 @@ def _project_root(context: StorageMigrationContext) -> Path:
 def bound_database(
     host: StorageMigrationHost, context: StorageMigrationContext, main: StoreTarget
 ) -> Database | None:
+    """Resolve the authoritative database bound to the project context."""
     from .executions.composition import _fresh_initialization
     from .project.metadata import ProjectMetadataReader
 
@@ -113,6 +116,7 @@ def journal_database(
     *,
     context: StorageMigrationContext | None = None,
 ) -> tuple[Database, str] | None:
+    """Select the database owning the requested project journal."""
     context = context if context is not None else host.context
     selected = next((t for t in context.targets if t.target == path), None)
     if selected is None or selected.scope != "project" or selected.kind != kind:
@@ -222,6 +226,7 @@ def inventory(
 
 
 def require_execution(connection: sqlite3.Connection, database: Database) -> None:
+    """Check that the execution storage domain is initialized."""
     from .executions.schema import EXECUTION_SCHEMA
 
     identity = database.target.identity
@@ -239,6 +244,7 @@ def require_execution(connection: sqlite3.Connection, database: Database) -> Non
 def require_domains(
     connection: sqlite3.Connection, expected: Mapping[str, str] | None = None
 ) -> dict[str, str]:
+    """Require the requested journal domains in a unified database."""
     rows = connection.execute(
         "SELECT kind,store_id FROM project_journal_domains ORDER BY kind"
     ).fetchall()
@@ -279,6 +285,7 @@ def open_journal(
     migrating: bool = False,
     legacy_path: Path | None = None,
 ) -> Iterator[sqlite3.Connection]:
+    """Open the selected journal with its bound native storage access."""
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
     with driver._admin(database.target, mode=mode, timeout_ms=10000) as db:
@@ -300,6 +307,7 @@ def open_journal(
 def initialize_fresh_domains(
     host: StorageMigrationHost, ids: dict[str, str], *, create: bool
 ) -> None:
+    """Initialize the journal domains of a newly bound database."""
     context = host.context
     main = next(t for t in context.targets if t.kind == "main")
     db = bound_database(host, context, main)
@@ -347,6 +355,7 @@ def archive_payload(journal: Path, record: str) -> str:
 
 
 def read_payload(journal: Path, value: str) -> str:
+    """Read a stored journal payload and verify its content reference."""
     if not value.startswith("sha256:"):
         return value
     digest = value.removeprefix("sha256:")

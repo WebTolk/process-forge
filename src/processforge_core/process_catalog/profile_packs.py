@@ -13,11 +13,13 @@ class OfficialPackProfileReader:
     """Select profile entries using the canonical live manifest reader."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind profile pack selection to its installed distribution."""
         self.distribution_root = distribution_root
 
     def official_pack_registry_entries_for_profile(
         self, profile: str
     ) -> list[dict[str, Any]]:
+        """Read official pack entries selected by the requested profile."""
         selected: list[dict[str, Any]] = []
         for _path, manifest in official_pack_manifest_records(self.distribution_root):
             activation_value = manifest.get("activation")

@@ -58,6 +58,7 @@ def main(
     configuration_builder: Callable[..., ConfigurationProvider] | None = None,
     host_factory: Callable[..., StorageMigrationHost] | None = None,
 ) -> int:
+    """Run the native storage migration CLI for the selected project."""
     from pf_native_control import NativeControlError
 
     from processforge_core.maintenance.storage_migration import StorageMigrationService

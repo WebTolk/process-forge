@@ -31,6 +31,7 @@ class CompletionIntentReplayService:
         session_id: str = "",
         remove_intent: bool = True,
     ) -> dict[str, Any]:
+        """Replay the writes and effects recorded by the completion intent."""
         run_id = str(intent["run_id"])
         assignment_id = str(intent["assignment_id"])
         final = intent["final"]

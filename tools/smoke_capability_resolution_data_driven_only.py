@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def assert_unsatisfied(project: Path, workplace: Path) -> None:
+    """Assert unsatisfied."""
     result = run_pf(
         "context-resolve",
         "--project-root",
@@ -42,6 +43,7 @@ def assert_unsatisfied(project: Path, workplace: Path) -> None:
 
 
 def main() -> None:
+    """Verify that capability resolution uses only workspace data."""
     with tempfile.TemporaryDirectory(prefix="pf-data-driven-cap-") as tmp:
         root = Path(tmp)
 

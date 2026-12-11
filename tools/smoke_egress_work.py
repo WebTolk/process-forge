@@ -6,7 +6,7 @@ import argparse
 import copy
 import importlib.util
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -40,15 +40,19 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "egress_schema_validation", ROOT / "tools/validate-process-forge-schemas.py"
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the fixture module")
 schema_validation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(schema_validation)
 
 
 def schema_errors(schema, value):
+    """Return schema validation errors for the supplied fixture."""
     return schema_validation.validate_instance(value, schema, schema, "$")
 
 
 def run_checks():
+    """Exercise egress through a governed Work and its local broker."""
     checks = []
     with support.fixture() as (workplace, project, original):
         old_path = core.assignment_capsule_path(project, original["assignment_id"])
@@ -224,7 +228,8 @@ def run_checks():
             )
             checks.append("A01 real governed Work to independently capturing broker")
 
-            result = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            cli_result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -245,12 +250,12 @@ def run_checks():
                 capture_output=True,
                 timeout=90,
             )
-            assert result.returncode == 0, (
-                result.stdout.decode(errors="replace"),
-                result.stderr.decode(errors="replace"),
+            assert cli_result.returncode == 0, (
+                cli_result.stdout.decode(errors="replace"),
+                cli_result.stderr.decode(errors="replace"),
             )
             assert (
-                json.loads(result.stdout)["enforcement"] == "mediated_session"
+                json.loads(cli_result.stdout)["enforcement"] == "mediated_session"
                 and len(captured) == 2
             )
             checks.append("A26 actual CLI connected loopback capture")

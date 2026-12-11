@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def process_definitions(root: Path) -> dict[str, list[str]]:
+    """Index discovered process definitions by ID."""
     found: dict[str, list[str]] = {}
     for path in root.glob("**/processes/*.yaml"):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -21,6 +22,7 @@ def process_definitions(root: Path) -> dict[str, list[str]]:
 
 
 def main() -> None:
+    """Reject example process definitions that shadow official process IDs."""
     official = process_definitions(ROOT / "packs" / "official")
     examples = process_definitions(ROOT / "examples")
     duplicates = {

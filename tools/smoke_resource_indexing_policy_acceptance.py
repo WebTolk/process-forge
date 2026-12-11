@@ -22,6 +22,7 @@ from processforge_core.resources.local_search import (  # noqa: E402
 
 
 def fulltext_resource(resource_id: str, root: Path, *, title: str = "") -> dict:
+    """Build a resource fixture that permits full-text indexing."""
     return {
         "id": resource_id,
         "resource_id": resource_id,
@@ -46,6 +47,7 @@ def metadata_resource(
     kind: str = "source_tree",
     version: str = "",
 ) -> dict:
+    """Build a resource fixture that permits metadata indexing only."""
     return {
         "id": resource_id,
         "resource_id": resource_id,
@@ -65,6 +67,7 @@ def metadata_resource(
 
 
 def snapshot(snapshot_id: str, resources: list[dict]) -> dict:
+    """Capture the fixture state for comparison across operations."""
     return {
         "snapshot": {"id": snapshot_id, "checksum": snapshot_id},
         "local_search_resources": resources,
@@ -74,6 +77,7 @@ def snapshot(snapshot_id: str, resources: list[dict]) -> dict:
 def assert_found(
     project: Path, workplace: Path, snap: dict, query: str, resource_id: str
 ) -> dict:
+    """Assert found."""
     payload = search(project, snap, query=query, workplace_root=workplace)
     assert payload["search_status"] == "fresh", payload
     assert payload["results"], query
@@ -82,12 +86,14 @@ def assert_found(
 
 
 def assert_not_found(project: Path, workplace: Path, snap: dict, query: str) -> None:
+    """Assert not found."""
     payload = search(project, snap, query=query, workplace_root=workplace)
     assert payload["search_status"] == "fresh", payload
     assert payload["results"] == [], payload
 
 
 def main() -> int:
+    """Verify declarative resource indexing policy."""
     with tempfile.TemporaryDirectory(prefix="pf-index-policy-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

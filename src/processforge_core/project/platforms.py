@@ -16,10 +16,12 @@ class PlatformContractReader:
     """Read the existing seed, project and workplace platform overlays."""
 
     def __init__(self, distribution_root: Path):
+        """Bind the platform contract catalog to the configured distribution."""
         self.distribution_root = distribution_root
         self._inputs = ContextContractInputs()
 
     def contract_id(self, platform_id: str) -> str:
+        """Read the canonical contract identifier from the supplied reference."""
         return (
             platform_id
             if platform_id.startswith("platform.")
@@ -30,6 +32,7 @@ class PlatformContractReader:
     def registry_entry(
         self, workplace_manifest: Path | None, contract_id: str
     ) -> dict[str, Any] | None:
+        """Build a registry entry for a discovered platform contract."""
         references = WorkspacePathReferenceReader(
             self.distribution_root,
             workplace_manifest.parent if workplace_manifest else None,
@@ -52,6 +55,7 @@ class PlatformContractReader:
         return None
 
     def seed_paths(self, distribution_root: Path | None = None) -> list[Path]:
+        """Find platform contracts shipped with the distribution."""
         root = distribution_root or self.distribution_root
         seed_root = root / "seeds" / "platform-contracts"
         if not seed_root.is_dir():
@@ -59,6 +63,7 @@ class PlatformContractReader:
         return sorted([*seed_root.glob("*.yaml"), *seed_root.glob("*.yml")])
 
     def project_paths(self, project_root: Path | None) -> list[Path]:
+        """Find platform contracts declared inside the selected project."""
         if not project_root:
             return []
         candidates: list[Path] = []
@@ -76,6 +81,7 @@ class PlatformContractReader:
     def record(
         self, path: Path, source: str, registry_entry: dict[str, Any] | None = None
     ) -> tuple[str, dict[str, Any]] | None:
+        """Read a platform contract and its provenance fields."""
         data = self._inputs.load_yaml_document(path)
         if not data or yaml_error(data):
             return None
@@ -94,6 +100,7 @@ class PlatformContractReader:
     def index(
         self, workplace_manifest: Path | None, project_root: Path | None = None
     ) -> dict[str, dict[str, Any]]:
+        """Index platform contracts visible to the workplace and project."""
         index: dict[str, dict[str, Any]] = {}
         for path in self.seed_paths(self.distribution_root):
             record = self.record(path, "seed")
@@ -136,6 +143,7 @@ class PlatformContractReader:
         contract_id: str,
         project_root: Path | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any] | None, str, str]:
+        """Read the matching platform contract by its normalized identity."""
         normalized_id = self.contract_id(contract_id)
         entry = self.index(workplace_manifest, project_root).get(normalized_id)
         if entry:
@@ -164,5 +172,6 @@ class PlatformContractReader:
         )
 
     def normalize_id_pair(self, raw: str) -> tuple[str, str]:
+        """Return the related platform and contract identifiers."""
         platform_id = safe_id(raw.removeprefix("platform."), "platform")
         return platform_id, self.contract_id(platform_id)

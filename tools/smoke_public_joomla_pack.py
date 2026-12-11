@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import zipfile
 from pathlib import Path
@@ -61,7 +61,8 @@ def main() -> int:
 
     def run(label: str, *options: str | Path) -> str:
         """Run an extracted Core command and retain its output."""
-        result = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", str(core / "bin/pf.py"), *map(str, options)],
             cwd=core,
             env=environment,

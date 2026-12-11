@@ -22,6 +22,7 @@ class KnowledgePackageValidationService:
     """Observe each supplied workplace without retaining parsed documents."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind package diagnostics to the selected distribution and readers."""
         self.distribution_root = distribution_root
         self.packages = ProjectPackageCatalogReader(distribution_root)
         self.documents = UpdateDocumentReader(distribution_root)
@@ -32,6 +33,7 @@ class KnowledgePackageValidationService:
     def doctor(
         self, workplace_root: Path, package_id: str, package_root_id: str | None = None
     ) -> list[Check]:
+        """Check a workplace package within package read admission."""
         with package_read(workplace_root):
             return self._checks(workplace_root, package_id, package_root_id)
 

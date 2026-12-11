@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from typing import Any
 
 import yaml
 from test_agent_hooks import ROOT, HookFixture
@@ -18,7 +19,10 @@ from test_agent_hooks import ROOT, HookFixture
     os.name == "nt", "The bundled hook command currently uses the Windows py launcher"
 )
 class LocalIngressTests(HookFixture):
+    """Exercise generated hook commands against real local event ingress."""
+
     def cli(self, *arguments, expect=0):
+        """Run the fixture CLI and check its expected exit status."""
         result = subprocess.run(
             [
                 sys.executable,
@@ -39,6 +43,7 @@ class LocalIngressTests(HookFixture):
         return result
 
     def seed_real_workplace(self):
+        """Initialize the fixture's real workplace and device inputs."""
         device = self.root / "device"
         self.cli(
             "workplace-init",
@@ -71,6 +76,7 @@ class LocalIngressTests(HookFixture):
         return device
 
     def onboard(self, device):
+        """Onboard the project with the selected device fixture."""
         return self.cli(
             "project-onboard",
             "--project-root",
@@ -83,6 +89,7 @@ class LocalIngressTests(HookFixture):
         )
 
     def run_generated_handler(self, event, payload):
+        """Invoke the native handler command generated for the given event."""
         groups = json.loads(self.target.read_text(encoding="utf-8"))["hooks"][event]
         handler = groups[0]["hooks"][0]
         result = subprocess.run(
@@ -110,6 +117,7 @@ class LocalIngressTests(HookFixture):
         return [row for _, row, _ in records]
 
     def test_fresh_cli_identity_precedes_journal_and_survives_repeat(self):
+        """Assign project identity before journal startup and preserve it on retry."""
         device = self.seed_real_workplace()
         expected = [
             "project.onboarding.started",
@@ -141,7 +149,7 @@ class LocalIngressTests(HookFixture):
                     str(answers),
                     "--apply",
                 )
-                history = []
+                history: list[dict[str, Any]] = []
                 manifest_before = None
                 for extra in ((), (), ("--force",)):
                     initialized = yaml.safe_load(self.cli(*arguments, *extra).stdout)
@@ -179,6 +187,7 @@ class LocalIngressTests(HookFixture):
                     history = events
 
     def test_real_init_generated_command_and_ingress_binding_replay_and_mcp(self):
+        """Exercise hook generation, admission, replay, and MCP binding."""
         device = self.seed_real_workplace()
         initialized = yaml.safe_load(self.onboard(device).stdout)
         self.assertEqual(initialized["status"], "complete")
@@ -241,6 +250,7 @@ class LocalIngressTests(HookFixture):
         self.assertFalse(configuration.config.runtime.garage_hooks)
         self.assertTrue(collecting)
         forged = copy.deepcopy(codex_hooks.native_envelope(completed))
+        assert forged is not None
         forged["derived_event"]["session_id"] = "different-session"
         denied = host.ingest_event(forged, device, runtime.core)
         self.assertEqual(denied["routing_status"], "denied")
@@ -299,6 +309,7 @@ class LocalIngressTests(HookFixture):
             )
 
     def test_real_cli_malformed_configuration_fails_without_base_rewrites(self):
+        """Refuse malformed configuration without rewriting project state."""
         device = self.seed_real_workplace()
         self.onboard(device)
         self.target.write_text("{malformed-private-config", encoding="utf-8")
@@ -405,6 +416,7 @@ class LocalIngressTests(HookFixture):
         self.assertFalse(config.config.runtime.garage_hooks)
         self.assertTrue(collect)
         forged = copy.deepcopy(codex_hooks.native_envelope(completed))
+        assert forged is not None
         forged["derived_event"]["session_id"] = "different-session"
         denied = host.ingest_event(forged, device, runtime.core)
         self.assertEqual(denied["routing_status"], "denied")

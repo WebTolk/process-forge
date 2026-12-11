@@ -30,6 +30,7 @@ class ScopeConflictService:
         return self._keys[value]
 
     def overlap(self, left: str, right: str) -> tuple[bool, str]:
+        """Check whether two normalized writable paths or patterns overlap."""
         left_key, right_key = self._key(left), self._key(right)
         pair = (left_key, right_key)
         if pair not in self._pairs:
@@ -82,6 +83,7 @@ class ScopeConflictService:
         *,
         reason_prefix: str = "",
     ) -> list[dict[str, str]]:
+        """Report scope conflicts with other registered writers."""
         conflicts: list[dict[str, str]] = []
         for current_item in current_scope:
             for other_item in other_scope:

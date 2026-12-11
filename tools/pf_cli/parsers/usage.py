@@ -10,6 +10,7 @@ class UsageCommandParser:
     """Expose the common usage service through one discoverable CLI family."""
 
     def __init__(self, *, execute: Callable[[argparse.Namespace], int]) -> None:
+        """Bind the usage command's CLI handler."""
         self._execute = execute
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:

@@ -18,6 +18,7 @@ class UpdateAssessmentRenderer:
         channel: str,
         latest: dict[str, Any] | None,
     ) -> str:
+        """Render release update information and its available version."""
         available_version = str(latest.get("version", "none")) if latest else "none"
         migration = (
             latest.get("migration", {})

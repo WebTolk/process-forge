@@ -10,6 +10,7 @@ from evolve_smoke_helpers import init_project, run_pf, write_candidate
 
 
 def main() -> int:
+    """Check package build from imported candidates."""
     with tempfile.TemporaryDirectory(prefix="pf-package-build-") as raw:
         base = Path(raw)
         project = base / "project"

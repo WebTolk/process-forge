@@ -26,6 +26,7 @@ class UsageCommand:
         *,
         discover: Callable[..., WorkplaceAccounting] = WorkplaceAccounting.discover,
     ) -> None:
+        """Bind usage reporting to its collection and discovery handlers."""
         self._discover = discover
 
     def execute(self, args: argparse.Namespace) -> int:

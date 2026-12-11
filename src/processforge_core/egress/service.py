@@ -29,6 +29,7 @@ from .windows import no_reparse, read_source, verify_private
 
 
 def policy_file(path):
+    """Read the project's bounded egress policy document."""
     return validate_policy(
         bounded_json(read_source(Path(path).absolute(), 1048576), 1048576)
     )
@@ -44,6 +45,7 @@ def work_session(
     store_root,
     credential_path=None,
 ):
+    """Open the egress session for the selected Work and policy."""
     from processforge_core.work.paths import WorkPaths
 
     assignment_path = WorkPaths().assignment_document(project, assignment_id)
@@ -167,6 +169,7 @@ def qualify(core_root: Path, store: Store):
 
 
 def command(args, core):
+    """Dispatch the configured egress CLI operation."""
     try:
         action = args.egress_command
         project = (

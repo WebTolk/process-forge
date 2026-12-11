@@ -15,6 +15,7 @@ from release_metadata_contract import (
 
 
 def main() -> int:
+    """Verify that repository release metadata and final distribution artifacts exist."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     args = parser.parse_args()

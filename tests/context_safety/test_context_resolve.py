@@ -30,7 +30,10 @@ from specialization_smoke_helpers import (  # noqa: E402
 
 
 class ContextResolveSafetyTests(unittest.TestCase):
+    """Verify canonical context reads and explicit context writes."""
+
     def setUp(self) -> None:
+        """Prepare an isolated fixture project for context resolution."""
         self.temp_parent = Path(tempfile.gettempdir()).resolve()
         self.temporary = self.temp_parent / f"pf-context-safety-{uuid.uuid4().hex}"
         self.temporary.mkdir()
@@ -47,11 +50,13 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.snapshot = self.flow / "contexts/project-context.snapshot.yaml"
 
     def remove_fixture(self) -> None:
+        """Remove the isolated context resolution fixture."""
         selected = self.temporary.resolve()
         self.assertEqual(self.temp_parent, selected.parent)
         shutil.rmtree(selected)
 
     def seed_legacy_files(self) -> None:
+        """Populate legacy context files with sentinel content."""
         for relative in (
             "contexts/context-index.yaml",
             "contexts/resolved-rules.yaml",
@@ -64,6 +69,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
             os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
 
     def inventory(self, flow: Path | None = None) -> dict:
+        """Record the fixture context files and their bytes."""
         selected = flow or self.flow
         return {
             path.relative_to(selected).as_posix(): (
@@ -76,12 +82,14 @@ class ContextResolveSafetyTests(unittest.TestCase):
         }
 
     def fresh_snapshot(self) -> dict:
+        """Write a fresh context snapshot for the fixture."""
         _, paths, snapshot, _ = pf.write_project_context_snapshot_outputs(self.root)
         self.assertTrue(all(path.is_relative_to(self.root) for path in paths.values()))
         self.assertEqual("fresh", pf.project_context_check_result(self.root)["status"])
         return snapshot
 
     def invoke(self, *options: str, root: Path | None = None) -> tuple[int, str]:
+        """Invoke context resolution with the selected CLI options."""
         args = pf.build_parser().parse_args(
             ["context-resolve", "--project-root", str(root or self.root), *options]
         )
@@ -91,12 +99,14 @@ class ContextResolveSafetyTests(unittest.TestCase):
         return code, output.getvalue()
 
     def read_json(self, *options: str, root: Path | None = None) -> tuple[int, dict]:
+        """Read a single JSON response from context resolution."""
         code, output = self.invoke(*options, "--json", root=root)
         return code, json.loads(output)
 
     def test_default_json_reads_canonical_snapshot_and_preserves_unknown_fields(
         self,
     ) -> None:
+        """Read the canonical snapshot and preserve unknown JSON fields."""
         self.seed_legacy_files()
         snapshot = self.fresh_snapshot()
         snapshot["legacy_extension"] = {"unrecognized": ["keep", "значение"]}
@@ -110,6 +120,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_default_yaml_is_structured_and_does_not_write(self) -> None:
+        """Read structured YAML while preserving existing project files."""
         snapshot = self.fresh_snapshot()
         before = self.inventory()
         code, output = self.invoke()
@@ -120,6 +131,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_missing_snapshot_returns_json_error_without_creating_context(self) -> None:
+        """Report missing snapshots in JSON before writing context files."""
         before = self.inventory()
         code, payload = self.read_json()
         self.assertEqual(1, code)
@@ -133,6 +145,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertFalse((self.flow / "runtime/cache").exists())
 
     def test_missing_snapshot_does_not_overwrite_legacy_sentinels(self) -> None:
+        """Preserve legacy sentinel files when the snapshot is absent."""
         self.seed_legacy_files()
         before = self.inventory()
         code, payload = self.read_json()
@@ -141,6 +154,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_broken_snapshot_is_not_repaired(self) -> None:
+        """Report an invalid snapshot while preserving the original bytes."""
         self.seed_legacy_files()
         for text in ("snapshot: [unterminated\n", "schema_version: 1\n", "[]\n"):
             with self.subTest(snapshot=text):
@@ -153,6 +167,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
                 self.assertEqual(before, self.inventory())
 
     def test_stale_context_preserves_policy_and_never_refreshes(self) -> None:
+        """Retain the stale snapshot and its configured readiness policy."""
         snapshot = self.fresh_snapshot()
         snapshot["snapshot"]["valid_until"] = "2000-01-01T00:00:00Z"
         for action, expected_code in (("ask_operator", 0), ("block", 1)):
@@ -168,6 +183,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
                 self.assertEqual(before, self.inventory())
 
     def test_subsequent_read_observes_same_size_same_mtime_change(self) -> None:
+        """Observe a same-size, same-time snapshot change on the next read."""
         snapshot = self.fresh_snapshot()
         snapshot["legacy_extension"] = "alpha"
         self.snapshot.write_text(pf.dump_yaml(snapshot), encoding="utf-8")
@@ -186,6 +202,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_workplace_only_keeps_default_branch_and_forwards_override(self) -> None:
+        """Apply the workplace override to the default context lookup."""
         self.fresh_snapshot()
         workplace = write_workspace(self.temporary)
         before = self.inventory()
@@ -199,6 +216,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_explicit_selector_branches_keep_payload_and_exit_codes(self) -> None:
+        """Preserve explicit selector payloads and exit status."""
         workplace = write_workspace(self.temporary)
         write_specialization(
             workplace, "fixture.specialization.dev", tool="fixture.tool.a"
@@ -234,6 +252,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
                 self.assertEqual(before, self.inventory(flow))
 
     def test_selector_conflict_stays_json_and_does_not_write(self) -> None:
+        """Report selector conflicts in JSON before making changes."""
         before = self.inventory()
         code, payload = self.read_json("--specialization", "fixture.missing")
         self.assertEqual(1, code)
@@ -241,6 +260,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_cli_json_is_one_document_for_path_with_spaces(self) -> None:
+        """Emit one JSON document for a project path containing spaces."""
         self.fresh_snapshot()
         self.seed_legacy_files()
         before = self.inventory()
@@ -271,6 +291,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
         self.assertEqual(before, self.inventory())
 
     def test_missing_project_and_flow_keep_existing_guards(self) -> None:
+        """Preserve existing validation for missing projects or flow roots."""
         for root, message in (
             (self.root / "missing", "project root not found"),
             (self.temporary, "FAIL:"),
@@ -285,6 +306,7 @@ class ContextResolveSafetyTests(unittest.TestCase):
     def test_explicit_snapshot_writer_still_creates_generation_and_preserves_capsule(
         self,
     ) -> None:
+        """Create a new snapshot generation while retaining the pinned capsule."""
         capsule = self.flow / "contexts/assignment-capsules/fixture.capsule.yaml"
         capsule.parent.mkdir(parents=True)
         capsule.write_text("immutable: keep\n", encoding="utf-8")
@@ -300,12 +322,14 @@ class ContextResolveSafetyTests(unittest.TestCase):
         )
 
     def test_explicit_legacy_writer_still_writes_four_outputs(self) -> None:
+        """Write the four expected legacy context artifacts on explicit request."""
         status, paths = pf.write_context_outputs(self.root)
         self.assertNotEqual("blocked", status)
         self.assertEqual(4, len(paths))
         self.assertTrue(all(path.is_file() for path in paths.values()))
 
     def test_explicit_compile_still_writes_and_refuses_existing_ecp(self) -> None:
+        """Write a requested context package and refuse overwriting an existing one."""
         assignment = self.root / "fixture-assignment.md"
         assignment.write_text("# Fixture assignment\n", encoding="utf-8")
         pf.write_context_outputs(self.root)

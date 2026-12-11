@@ -11,6 +11,7 @@ from evolve_smoke_helpers import init_project, run_pf, write_candidate
 
 
 def main() -> int:
+    """Check package release writes update manifest."""
     with tempfile.TemporaryDirectory(prefix="pf-package-release-") as raw:
         base = Path(raw)
         project = base / "project"

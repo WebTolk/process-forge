@@ -21,6 +21,7 @@ FENCE_LANGUAGES = {"", "bash", "sh", "shell", "console", "text", "powershell", "
 
 
 def document_paths() -> list[Path]:
+    """List the Markdown documents covered by the CLI contract check."""
     return sorted(
         set(ROOT.glob("*.md"))
         | {path for root in DOC_ROOTS for path in root.rglob("*.md")}
@@ -28,6 +29,7 @@ def document_paths() -> list[Path]:
 
 
 def load_processforge_module():
+    """Load the processforge module used by the scenario."""
     path = ROOT / "tools" / "processforge.py"
     spec = importlib.util.spec_from_file_location("processforge_docs_contract", path)
     if spec is None or spec.loader is None:
@@ -39,6 +41,7 @@ def load_processforge_module():
 
 
 def iter_markdown_fences(text: str) -> list[tuple[str, list[str]]]:
+    """Yield markdown fences covered by the scenario."""
     blocks: list[tuple[str, list[str]]] = []
     language = ""
     lines: list[str] = []
@@ -76,6 +79,7 @@ def command_lines(lines: list[str]) -> list[str]:
 
 
 def cli_tokens(line: str) -> list[str] | None:
+    """Extract CLI arguments from a documented command line."""
     line = re.sub(r"^\s*(?:[$>]\s*)", "", line)
     # Ignore prose before tokenizing: apostrophes outside commands are not shell errors.
     if not re.match(r"^(?:python(?:3|\.exe)?|py|pf)(?:\s|$)", line):
@@ -99,6 +103,7 @@ def cli_tokens(line: str) -> list[str] | None:
 
 
 def placeholder_value(flag: str) -> str:
+    """Resolve a safe fixture value for a documentation placeholder."""
     if flag in {"--type", "--project-type"}:
         return "generic"
     if flag == "--status":
@@ -109,6 +114,7 @@ def placeholder_value(flag: str) -> str:
 
 
 def normalize_cli_tokens(tokens: list[str]) -> list[str]:
+    """Replace documentation placeholders with parser fixture values."""
     normalized: list[str] = []
     previous_flag = ""
     for token in tokens:
@@ -125,6 +131,7 @@ def normalize_cli_tokens(tokens: list[str]) -> list[str]:
 
 
 def check_command_docs(parser) -> int:
+    """Check command docs."""
     checked = 0
     for path in document_paths():
         for language, lines in iter_markdown_fences(path.read_text(encoding="utf-8")):
@@ -161,6 +168,7 @@ def check_command_docs(parser) -> int:
 
 
 def check_local_links() -> int:
+    """Check local links."""
     checked = 0
     link_pattern = re.compile(r"(?<!!)!?\[[^]]*\]\(([^)]+)\)")
     for path in document_paths():
@@ -195,6 +203,7 @@ def check_local_links() -> int:
 
 
 def assignment_example() -> dict:
+    """Load the documented assignment example for contract checks."""
     text = (ROOT / "docs" / "concepts" / "assignment-front-matter.md").read_text(
         encoding="utf-8"
     )
@@ -216,6 +225,7 @@ def assignment_example() -> dict:
 
 
 def check_assignment_required_outputs(parser_module) -> None:
+    """Check assignment required outputs."""
     data = assignment_example()
     from processforge_core.work.context_documents import ContextContractInputs
 
@@ -238,6 +248,7 @@ def check_assignment_required_outputs(parser_module) -> None:
 
 
 def json_blocks(text: str) -> list[dict]:
+    """Decode JSON examples from fenced Markdown blocks."""
     result: list[dict] = []
     for language, lines in iter_markdown_fences(text):
         if language != "json":
@@ -252,6 +263,7 @@ def json_blocks(text: str) -> list[dict]:
 
 
 def check_declarative_contract() -> None:
+    """Check declarative contract."""
     from processforge_core.process_execution import ProcessExecutionService
 
     service = object.__new__(ProcessExecutionService)
@@ -328,6 +340,7 @@ def check_declarative_contract() -> None:
 
 
 def check_batch_workflow() -> None:
+    """Check batch workflow."""
     markers = [
         "run-create",
         "task-create",
@@ -370,6 +383,7 @@ def check_batch_workflow() -> None:
 
 
 def check_ru_update_examples() -> None:
+    """Check ru update examples."""
     text = (ROOT / "docs/ru/getting-started/update-system.md").read_text(
         encoding="utf-8"
     )
@@ -384,6 +398,7 @@ def check_ru_update_examples() -> None:
 
 
 def check_checksum_text() -> None:
+    """Check checksum text."""
     text = (ROOT / "docs/validation/validation.md").read_text(encoding="utf-8").lower()
     if (
         "checks only public file inventories" not in text
@@ -397,6 +412,7 @@ def check_checksum_text() -> None:
 
 
 def main() -> int:
+    """Verify public documentation and the current CLI contract."""
     parser_module = load_processforge_module()
     assert cli_tokens("It's prose, not a shell command") is None
     assert cli_tokens(

@@ -15,6 +15,7 @@ import processforge as pf  # noqa: E402, F401
 
 
 def main() -> int:
+    """Check that worker environment reports redact secret values."""
     inherited_key = "PF_TEST_INHERITED_VALUE"
     inherited_value = "sentinel-private-value"
     previous = os.environ.get(inherited_key)

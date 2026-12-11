@@ -15,6 +15,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, cwd: Path = ROOT, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command([sys.executable, str(CLI), *args], cwd=cwd, timeout=60)
     if result.returncode != expect:
         raise AssertionError(
@@ -24,6 +25,7 @@ def pf(*args: str, cwd: Path = ROOT, expect: int = 0) -> str:
 
 
 def project(base: Path, workplace: Path) -> tuple[Path, str, str]:
+    """Create the isolated project used in this scenario."""
     root = base / "project-a"
     root.mkdir()
     (root / "README.md").write_text("# verification smoke\n", encoding="utf-8")
@@ -90,10 +92,12 @@ def project(base: Path, workplace: Path) -> tuple[Path, str, str]:
 
 
 def rebuild(root: Path) -> None:
+    """Rebuild the fixture project's runtime projections."""
     pf("runtime-host", "rebuild-projections", "--project-root", str(root), "--json")
 
 
 def main() -> int:
+    """Verify declaration-driven verification state and work state."""
     with tempfile.TemporaryDirectory(prefix="pf-verification-state-") as tmp:
         base = Path(tmp)
         workplace = base / "workplace"

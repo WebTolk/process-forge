@@ -26,11 +26,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def put(path, value):
+    """Create parent directories and write a fixture JSON record."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def main():
+    """Verify runtime metric records, budget handling, and publication."""
     with tempfile.TemporaryDirectory(prefix="pf-metrics-") as temp:
         base = Path(temp)
         wp, project = base / "workplace", base / "project"
@@ -287,8 +289,9 @@ def main():
                         {"runtime.metrics.interval_seconds": period}
                     )
                 )
-            runtime.stop_event = OneCycle()
+            one_cycle = OneCycle()
             with (
+                patch.object(runtime, "stop_event", one_cycle),
                 patch.object(service.time, "monotonic", side_effect=[0, elapsed]),
                 patch.object(
                     metrics,
@@ -300,9 +303,7 @@ def main():
             ):
                 runtime.metrics_loop()
                 assert publish_mock.call_count == 1
-            assert runtime.stop_event.delay == (
-                period - elapsed if elapsed < period else period
-            )
+            assert one_cycle.delay == (period - elapsed if elapsed < period else period)
             sample = metrics.collect(
                 wp,
                 [],

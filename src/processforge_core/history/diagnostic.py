@@ -16,6 +16,7 @@ _ACTIVE = contextvars.ContextVar("pf_diagnostic_sink_active", default=False)
 
 
 def segment(con, created: float, updated: float) -> int:
+    """Resolve the retained diagnostic segment for the selected record."""
     result = con.execute(
         "INSERT INTO history_diagnostic_segments(created,updated,bytes) VALUES(?,?,0)",
         (created, updated),
@@ -29,6 +30,7 @@ def segment(con, created: float, updated: float) -> int:
 def add(
     con, owner: History, group: int, record: dict[str, Any], size: int, stamp: float
 ) -> int:
+    """Append a structured diagnostic record to history."""
     seq = owner.insert(con, "diagnostics", str(group), record)
     con.execute(
         "UPDATE history_diagnostic_segments SET bytes=bytes+?,updated=? WHERE id=?",
@@ -49,10 +51,12 @@ class DiagnosticSink:
     """Persist bounded diagnostic records in a project's history store."""
 
     def __init__(self, project: Path, limits: dict[str, Any]):
+        """Bind the diagnostic sink to its project history owner."""
         self.owner = History(project, "project")
         self.limits = limits
 
     def __call__(self, record: dict[str, Any]) -> None:
+        """Store an encoded diagnostic record within its configured limits."""
         from ..diagnostics import _epoch, encode
 
         if _ACTIVE.get():

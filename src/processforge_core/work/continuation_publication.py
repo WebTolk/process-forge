@@ -11,19 +11,25 @@ from typing import Any, Callable, Protocol
 class ContinuationBindingReader(Protocol):
     """Read the pinned binding and records for continuation publication."""
 
-    def __call__(self, binding: dict) -> tuple[dict, dict, dict, dict]: ...
+    def __call__(self, binding: dict) -> tuple[dict, dict, dict, dict]:
+        """Read the exact Work records bound to the retained continuation."""
+        ...
 
 
 class ContinuationStatusReader(Protocol):
     """Read the current state of a published continuation."""
 
-    def __call__(self, *, continuation_id: str) -> dict: ...
+    def __call__(self, *, continuation_id: str) -> dict:
+        """Read continuation state for the given identifier."""
+        ...
 
 
 class ContinuationDocumentWriter(Protocol):
     """Persist continuation metadata one document at a time."""
 
-    def __call__(self, path: Path, document: dict) -> Any: ...
+    def __call__(self, path: Path, document: dict) -> Any:
+        """Persist the selected continuation document."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -74,6 +80,7 @@ class ContinuationPublicationService:
         apply: bool = False,
         **unused: Any,
     ) -> dict:
+        """Publish the retained selection and context for a new continuation."""
         if unused:
             raise self.error()("invalid_arguments")
         path = self.record_path()(continuation_id)
@@ -127,6 +134,7 @@ class ContinuationPublicationService:
         }
 
     def resume(self, *, continuation_id: str, session_id: str = "") -> dict:
+        """Publish the resumed status of the selected continuation."""
         path = self.record_path()(continuation_id)
         record = self.record_loader()(path)
         if record.get("schema_version") == 1:

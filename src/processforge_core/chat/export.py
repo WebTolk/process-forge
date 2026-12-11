@@ -13,6 +13,7 @@ class ChatExportService:
     def redact_chat_content(
         self, content: str, max_chars: int | None = None
     ) -> tuple[str, str]:
+        """Redact private values in text before exporting chat content."""
         redacted = content
         redaction = "none"
         for pattern in SECRET_VALUE_PATTERNS:
@@ -27,6 +28,7 @@ class ChatExportService:
     def chat_participant(
         self, participant_id: str, role: str, participant_type: str | None = None
     ) -> dict[str, Any]:
+        """Build a portable participant identity for a transcript record."""
         inferred_type = participant_type or (
             "human"
             if participant_id in {"operator", "user"}
@@ -37,6 +39,7 @@ class ChatExportService:
     def chat_export_messages(
         self, messages: list[dict[str, Any]], *, include_content: bool
     ) -> list[dict[str, Any]]:
+        """Render the selected chat transcript messages for export."""
         exported: list[dict[str, Any]] = []
         for item in messages:
             raw_body = item.get("message")

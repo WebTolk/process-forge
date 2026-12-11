@@ -35,6 +35,7 @@ DEFINITION = "processes/example.yaml"
 
 
 def child(point: str, workplace: Path, candidate: str) -> None:
+    """Run a package update child with a fault at the selected boundary."""
     import processforge as cli
 
     from processforge_core.maintenance import update_metadata
@@ -139,7 +140,10 @@ def child(point: str, workplace: Path, candidate: str) -> None:
 
 
 class PackageInterruption(unittest.TestCase):
+    """Exercise package activation and recovery when a process is interrupted."""
+
     def setUp(self) -> None:
+        """Prepare a workplace with an installed package and update candidate."""
         temporary = tempfile.TemporaryDirectory(prefix="pf-package-switch-")
         self.addCleanup(temporary.cleanup)
         self.workplace = Path(temporary.name).resolve()
@@ -199,6 +203,7 @@ class PackageInterruption(unittest.TestCase):
         self.backup = self.runtime / "backups" / self.candidate
 
     def update(self, action, *options):
+        """Run the chosen package update operation against the fixture."""
         return run_pf(
             "update",
             action,
@@ -210,6 +215,7 @@ class PackageInterruption(unittest.TestCase):
         )
 
     def observe(self):
+        """Read the package's current observable state through the CLI."""
         return run_pf(
             "process-show",
             str(self.definition),
@@ -220,6 +226,7 @@ class PackageInterruption(unittest.TestCase):
         )
 
     def launch(self, point):
+        """Start the update child with the selected interruption point."""
         return subprocess.Popen(
             [
                 sys.executable,
@@ -236,6 +243,7 @@ class PackageInterruption(unittest.TestCase):
         )
 
     def reach(self, process):
+        """Wait for the child to reach its expected update boundary."""
         lines = []
         completed = threading.Event()
 
@@ -253,10 +261,12 @@ class PackageInterruption(unittest.TestCase):
         self.assertIn("AT_BOUNDARY", lines, lines)
 
     def offline(self):
+        """Remove update discovery inputs to exercise offline recovery."""
         (self.runtime / "candidates.json").unlink(missing_ok=True)
         self.site.unlink(missing_ok=True)
 
     def assert_restored(self):
+        """Confirm restored package state on repeated reads."""
         for _ in range(2):
             require_ok(self.update("rollback"))
             self.assertEqual(self.before, snapshot_tree(self.live))
@@ -271,6 +281,7 @@ class PackageInterruption(unittest.TestCase):
         self.assertIn("old-definition", require_ok(self.observe()))
 
     def test_preparation_preserves_the_old_generation(self):
+        """Preserve the old generation through package update preparation."""
         for point, expected in (("disk-full", 1), ("extract-exit", 73)):
             with self.subTest(point=point), self.launch(point) as process:
                 output, _ = process.communicate(timeout=90)
@@ -291,6 +302,7 @@ class PackageInterruption(unittest.TestCase):
         self.assert_restored()
 
     def test_reader_and_offline_recovery_between_directory_renames(self):
+        """Keep reading and offline recovery safe across the directory rename gap."""
         with self.launch("parked") as process:
             try:
                 self.reach(process)
@@ -313,6 +325,7 @@ class PackageInterruption(unittest.TestCase):
         self.assert_restored()
 
     def test_published_payload_and_registry_can_each_be_rolled_back(self):
+        """Roll back payload publication and registry changes independently."""
         for point, version in (
             ("new-visible", "1.0.0"),
             ("registry-published", "1.1.0"),
@@ -336,6 +349,7 @@ class PackageInterruption(unittest.TestCase):
                 cache.write_bytes(saved)
 
     def test_failed_invalidation_cannot_report_success(self):
+        """Require invalidation to succeed before reporting success."""
         with self.launch("invalidation-failed") as process:
             output, _ = process.communicate(timeout=90)
             self.assertEqual(process.returncode, 1, output)
@@ -347,6 +361,7 @@ class PackageInterruption(unittest.TestCase):
         self.assert_restored()
 
     def test_version_one_interrupted_history_blocks_reads_until_rollback(self):
+        """Refuse reads through interrupted version-one history until rollback."""
         require_ok(self.update("apply", "--confirm"))
         metadata_path = self.backup / "installed-subject.yaml"
         data = yaml.safe_load(metadata_path.read_bytes())
@@ -364,6 +379,7 @@ class PackageInterruption(unittest.TestCase):
         self.assert_restored()
 
     def test_interrupted_rollback_preserves_the_only_backup(self):
+        """Keep the only backup recoverable when rollback is interrupted."""
         require_ok(self.update("apply", "--confirm"))
         before = snapshot_tree(self.backup)
         self.offline()
@@ -378,6 +394,7 @@ class PackageInterruption(unittest.TestCase):
         self.assert_restored()
 
     def test_preparation_can_be_cancelled_offline(self):
+        """Cancel prepared work using only the installed transaction state."""
         with self.launch("extract-exit") as process:
             output, _ = process.communicate(timeout=90)
             self.assertEqual(process.returncode, 73, output)
@@ -386,6 +403,7 @@ class PackageInterruption(unittest.TestCase):
         self.assertFalse((self.runtime / "preparing" / self.candidate).exists())
 
     def test_reader_started_before_a_complete_update(self):
+        """Complete a read started before a concurrent update finishes."""
         with self.launch("read-across-switch") as process:
             try:
                 self.reach(process)

@@ -16,6 +16,7 @@ from .platforms import PlatformContractReader
 
 
 def registry_text(workplace_manifest: Path, registry_name: str) -> str:
+    """Read the selected registry text relative to the workplace manifest."""
     root = workplace_manifest.parent
     path = root / "registries" / registry_name
     if path.is_file():
@@ -42,6 +43,7 @@ class ProjectDiscoveryReader:
         workplace_manifest: Path | None = None,
         explicit_classifier_paths: list[Path] | None = None,
     ) -> dict[str, Any]:
+        """Classify the project using its resolved classifier files."""
         files = self.classifiers.list_classifier_files(project_root)
         available_paths = self.classifiers.project_available_paths(project_root, files)
         project_types: set[str] = set()
@@ -131,6 +133,7 @@ class ProjectDiscoveryReader:
         workplace_manifest: Path | None = None,
         explicit_classifier_paths: list[Path] | None = None,
     ) -> dict[str, Any]:
+        """Detect project properties from the configured inventory."""
         files = self.detection.files(project_root)
         top_dirs = sorted(
             {
@@ -184,6 +187,7 @@ class ProjectResourceMatcher:
         required: list[str],
         optional: list[str],
     ) -> dict[str, list[str]]:
+        """Match workplace resources against the selected project needs."""
         tools_text = registry_text(workplace_manifest, "tools.yaml")
         mcp_text = registry_text(workplace_manifest, "mcp.yaml")
         templates_text = registry_text(workplace_manifest, "templates.yaml")

@@ -10,12 +10,16 @@ from processforge_core.process_catalog.evolution import ProcessEvolutionPolicy
 
 
 class ProcessAuthoringDefinitionBuilder:
+    """Normalize and materialize process definitions for authoring."""
+
     def __init__(self) -> None:
+        """Initialize process evolution and validation policy readers."""
         self._evolution = ProcessEvolutionPolicy()
 
     def defaults(
         self, process_id: str, title: str, description: str = ""
     ) -> dict[str, Any]:
+        """Build a default authoring declaration for the requested process."""
         process_id = safe_id(process_id, "new-process")
         title = title or title_from_id(process_id)
         return {
@@ -189,6 +193,7 @@ class ProcessAuthoringDefinitionBuilder:
         fallback_id: str = "new-process",
         fallback_title: str = "",
     ) -> dict[str, Any]:
+        """Normalize a draft against the supported process authoring fields."""
         base = self.defaults(fallback_id, fallback_title or title_from_id(fallback_id))
         if not raw:
             return base
@@ -272,6 +277,7 @@ class ProcessAuthoringDefinitionBuilder:
         return base
 
     def build(self, answers: dict[str, Any]) -> dict[str, Any]:
+        """Build a process definition from structured authoring answers."""
         process_value = answers.get("process")
         process = process_value if isinstance(process_value, dict) else {}
         process_id = safe_id(str(process.get("id", "new-process")), "new-process")
@@ -664,6 +670,7 @@ class ProcessAuthoringDefinitionBuilder:
         return transitions
 
     def materialize_responsibility_boundaries(self, value: Any) -> dict[str, list[str]]:
+        """Materialize the process's declared responsibility boundaries."""
         if not isinstance(value, dict):
             return {}
         if all(
@@ -726,6 +733,7 @@ class ProcessAuthoringDefinitionBuilder:
         return output
 
     def from_definition(self, process: dict[str, Any]) -> dict[str, Any]:
+        """Project an existing process definition into an authoring draft."""
         process_id = safe_id(str(process.get("id", "process")), "process")
         answers: dict[str, Any] = {
             "schema_version": 1,

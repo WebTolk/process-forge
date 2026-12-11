@@ -7,7 +7,7 @@ import json
 import os
 import shutil
 import signal
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
@@ -39,6 +39,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -54,10 +55,12 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def runtime_dir(workplace: Path) -> Path:
+    """Locate the runtime state directory for the fixture workplace."""
     return workplace / "runtime" / "pf-runtime"
 
 
 def service_state(workplace: Path) -> dict[str, object]:
+    """Read the runtime service state recorded by the fixture."""
     return json.loads(
         (runtime_dir(workplace) / "service.json").read_text(encoding="utf-8")
     )
@@ -71,6 +74,7 @@ def _runtime_pid(workplace: Path) -> int:
 
 
 def token(workplace: Path) -> str:
+    """Read the local runtime token used by the fixture client."""
     return str(
         json.loads((runtime_dir(workplace) / "token.json").read_text(encoding="utf-8"))[
             "token"
@@ -113,6 +117,7 @@ def http_json(
 def check_concurrent_registrations(
     endpoint: str, bearer: str, project_a: Path, project_b: Path
 ) -> None:
+    """Check concurrent registrations."""
     projects = [project_a, project_b] * 6
 
     def register(item: tuple[int, Path]) -> float:
@@ -373,7 +378,8 @@ def kill_pid(pid: int) -> None:
         windows_directory = windows_system_directory()
         taskkill = windows_directory / "taskkill.exe"
         tasklist = windows_directory / "tasklist.exe"
-        subprocess.run(
+        # The Windows utility receives the fixture child's numeric PID.
+        subprocess.run(  # nosec B603
             [str(taskkill), "/PID", str(pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -384,7 +390,8 @@ def kill_pid(pid: int) -> None:
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
         if sys.platform == "win32":
-            probe = subprocess.run(
+            # The Windows utility receives the fixture child's numeric PID filter.
+            probe = subprocess.run(  # nosec B603
                 [str(tasklist), "/FI", f"PID eq {pid}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
@@ -402,6 +409,7 @@ def kill_pid(pid: int) -> None:
 
 
 def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
+    """Create the project used by the smoke scenario."""
     project = root / name
     project.mkdir()
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -429,6 +437,7 @@ def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
 
 
 def write_event(path: Path, payload: dict[str, object]) -> Path:
+    """Write the event fixture."""
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -436,6 +445,7 @@ def write_event(path: Path, payload: dict[str, object]) -> Path:
 
 
 def start_runtime(workplace: Path) -> dict[str, object]:
+    """Start the fixture runtime and return its reported state."""
     return json.loads(
         pf(
             "runtime",
@@ -450,10 +460,12 @@ def start_runtime(workplace: Path) -> dict[str, object]:
 
 
 def stop_runtime(workplace: Path) -> None:
+    """Stop the running fixture runtime."""
     pf("runtime", "stop", "--workplace", str(workplace), timeout=30)
 
 
 def check_doctor_versions(workplace: Path, client_root: Path) -> None:
+    """Check doctor versions."""
     from contextlib import redirect_stdout
     from io import StringIO
     from unittest.mock import patch
@@ -484,6 +496,7 @@ def check_doctor_versions(workplace: Path, client_root: Path) -> None:
 
 
 def assert_runtime_ready(workplace: Path) -> dict[str, object]:
+    """Assert runtime ready."""
     status = json.loads(
         pf("runtime", "status", "--workplace", str(workplace), "--json").stdout
     )
@@ -493,6 +506,7 @@ def assert_runtime_ready(workplace: Path) -> dict[str, object]:
 
 
 def pid_liveness_checks() -> None:
+    """Verify native child-process liveness and PID handling."""
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -581,7 +595,8 @@ def pid_liveness_checks() -> None:
             WorkerObservationInputService,
         )
 
-        with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
+        # The Python interpreter executes source defined by this fixture.
+        with subprocess.Popen([sys.executable, "-c", "pass"]) as child:  # nosec B603
             os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
             if WorkerObservationInputService().process_pid_running(child.pid):
                 raise AssertionError(
@@ -592,6 +607,7 @@ def pid_liveness_checks() -> None:
 
 @contextmanager
 def smoke_workspace():
+    """Exercise workspace."""
     parent = Path(tempfile.gettempdir()).resolve()
     root = Path(tempfile.mkdtemp(prefix="pf-long-lived-runtime-", dir=parent))
     try:
@@ -610,6 +626,7 @@ def smoke_workspace():
 
 
 def main() -> int:
+    """Verify the long-lived local PF Runtime process."""
     pid_liveness_checks()
     # public-cleanliness: allow-private-path-fixture
     extended_drive = r"\\?\C:\fixture\runtime"
@@ -898,7 +915,8 @@ def main() -> int:
 
             stale_root = runtime_dir(workplace)
             stale_root.mkdir(parents=True, exist_ok=True)
-            starting = subprocess.Popen(
+            # The Python interpreter executes source defined by this fixture.
+            starting = subprocess.Popen(  # nosec B603
                 [sys.executable, "-c", "import time; time.sleep(30)"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -989,7 +1007,8 @@ def main() -> int:
 
             stop_runtime(workplace)
             runtime_started = False
-            pid_reused = subprocess.Popen(
+            # The Python interpreter executes source defined by this fixture.
+            pid_reused = subprocess.Popen(  # nosec B603
                 [sys.executable, "-c", "import time; time.sleep(30)"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

@@ -243,6 +243,7 @@ class CollectionRecoveryStore:
     def read(
         self, task: dict[str, Any], state: dict[str, Any], *, run_id: str
     ) -> CollectionRecoveryRequired | None:
+        """Read the captured output for an exact worker attempt."""
         try:
             metadata = self._metadata(task, state, run_id)
             if metadata is None:
@@ -285,6 +286,7 @@ class CollectionRecoveryStore:
         run_id: str,
         error: BaseException,
     ) -> bool:
+        """Record why a worker result still requires collection recovery."""
         reason = collection_refusal_reason(error)
         if reason is None:
             return False

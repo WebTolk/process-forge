@@ -20,6 +20,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -35,6 +36,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def make_project(root: Path) -> Path:
+    """Create the project used by the smoke scenario."""
     workplace = root / "workplace"
     project = root / "project"
     project.mkdir()
@@ -54,6 +56,7 @@ def make_project(root: Path) -> Path:
 
 
 def write_plan(path: Path, driver: str) -> None:
+    """Write the plan fixture."""
     path.write_text(
         f"""schema_version: 1
 run:
@@ -94,6 +97,7 @@ integration:
 
 
 def main() -> int:
+    """Verify supervisor tick failure propagation."""
     with tempfile.TemporaryDirectory(prefix="pf-supervisor-tick-") as temp:
         root = Path(temp)
         project = make_project(root)

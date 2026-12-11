@@ -26,6 +26,7 @@ class DerivedReportLifecycleService:
     flow_root: Callable[[], Path] = field(kw_only=True)
 
     def status(self, *, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Report the state of artifacts derived from the project snapshot."""
         snapshot = snapshot or self.snapshots.load()
         snapshot_meta_value = snapshot.get("snapshot")
         snapshot_meta = (

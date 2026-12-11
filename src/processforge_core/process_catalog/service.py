@@ -40,6 +40,7 @@ def _as_list(value: Any) -> list[Any]:
 
 
 def process_catalog_metadata(process: dict[str, Any]) -> dict[str, Any]:
+    """Read the normalized catalog fields of a process definition."""
     catalog_value = process.get("catalog")
     catalog = catalog_value if isinstance(catalog_value, dict) else {}
     status = str(process.get("status") or "draft")
@@ -67,6 +68,7 @@ def process_catalog_metadata(process: dict[str, Any]) -> dict[str, Any]:
 
 
 def process_catalog_role(process: dict[str, Any]) -> str:
+    """Read the declared process role from its catalog metadata."""
     catalog_value = process.get("catalog")
     catalog = catalog_value if isinstance(catalog_value, dict) else {}
     role = str(catalog.get("role") or "").strip()
@@ -267,6 +269,7 @@ def official_process_definition_refs(
     *,
     include_available: bool = False,
 ) -> list[ProcessDefinitionRef]:
+    """List the process definition references exposed by official packs."""
     return _official_process_definition_refs(
         context,
         include_available=include_available,
@@ -303,6 +306,7 @@ def _process_root_candidates(
 def process_root_candidates(
     context: ProcessCatalogContext,
 ) -> list[tuple[Path, str, bool]]:
+    """Enumerate eligible roots for process discovery."""
     return _process_root_candidates(context)
 
 
@@ -326,6 +330,7 @@ def _process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
 
 
 def process_root_yaml_files(root: Path, *, legacy_flat: bool) -> list[Path]:
+    """List process YAML files in the selected process root."""
     return _process_root_yaml_files(root, legacy_flat=legacy_flat)
 
 
@@ -335,6 +340,7 @@ def process_catalog_entries(
     strict: bool = False,
     include_available_official: bool = False,
 ) -> list[ProcessDefinitionRef]:
+    """Read the applicable catalog entries under package read admission."""
     with package_read(context.workplace_root, context.package_generation):
         return _process_catalog_entries(
             context,
@@ -414,6 +420,7 @@ def resolve_process_definition(
     *,
     include_available_official: bool = False,
 ) -> ProcessDefinitionRef:
+    """Resolve the process definition under package read admission."""
     with package_read(context.workplace_root, context.package_generation):
         return _resolve_process_definition(
             context,
@@ -490,6 +497,7 @@ def _resolve_process_definition(
 def require_official_process_active(
     context: ProcessCatalogContext, process_id: str
 ) -> None:
+    """Require the process's official pack to be active."""
     normalized = safe_id(process_id, "process")
     effective = next(
         (
@@ -516,6 +524,7 @@ def require_official_process_active(
 
 
 def process_definition_exists(context: ProcessCatalogContext, process_id: str) -> bool:
+    """Check whether the given process can be resolved."""
     try:
         resolve_process_definition(context, process_id)
         return True
@@ -524,6 +533,7 @@ def process_definition_exists(context: ProcessCatalogContext, process_id: str) -
 
 
 def process_is_public_stable(process: dict[str, Any]) -> bool:
+    """Check whether the catalog declares the process public and stable."""
     meta = process_catalog_metadata(process)
     return (
         meta["classification"] == "PUBLIC_STABLE"
@@ -533,6 +543,7 @@ def process_is_public_stable(process: dict[str, Any]) -> bool:
 
 
 def process_catalog_contexts(process: dict[str, Any]) -> dict[str, str]:
+    """Describe the coordination contexts supported by the process."""
     coordination_value = process.get("coordination_requirements")
     coordination = coordination_value if isinstance(coordination_value, dict) else {}
     mode = str(coordination.get("mode") or "")

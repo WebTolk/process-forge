@@ -17,12 +17,14 @@ class ContinuationCommandParser:
         continuation_resume: Callable[[argparse.Namespace], int],
         continuation_status: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind continuation discovery, creation, and resume handlers."""
         self._continuation_create = continuation_create
         self._continuation_doctor = continuation_doctor
         self._continuation_resume = continuation_resume
         self._continuation_status = continuation_status
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the Work continuation lifecycle CLI commands."""
         continuation_create = add_parser(
             "continuation-create", help="Create a continuation capsule."
         )

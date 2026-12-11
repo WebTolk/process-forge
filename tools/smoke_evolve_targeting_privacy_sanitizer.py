@@ -10,6 +10,7 @@ from evolve_smoke_helpers import candidate_data, init_project, run_pf, write_yam
 
 
 def main() -> int:
+    """Check the evolve sanitizer scans new targeting fields."""
     with tempfile.TemporaryDirectory(prefix="pf-evolve-targeting-sanitize-") as raw:
         base = Path(raw)
         project = base / "project"

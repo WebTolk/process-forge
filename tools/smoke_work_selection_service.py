@@ -7,7 +7,7 @@ import ast
 import copy
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import types
@@ -407,7 +407,8 @@ else:
     raise AssertionError('Required dependency failure hidden')
 assert calls == ['run','assignment']
 """
-    result = subprocess.run(
+    # The Python interpreter executes source defined by this fixture.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", code],
         env={
             **os.environ,

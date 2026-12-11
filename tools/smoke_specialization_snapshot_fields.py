@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that project snapshot records specialization fields."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-snapshot-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

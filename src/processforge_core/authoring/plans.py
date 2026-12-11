@@ -53,6 +53,7 @@ class AuthoringPlanRenderer:
     """Render a pending authoring transaction for operator review."""
 
     def render(self, plan: AuthoringPlan, root: Path) -> None:
+        """Render the authoring plan and its proposed file operations."""
         print(f"PLAN: {plan.command}")
         print("TRANSACTION: <generated-on-apply>")
         rows: list[tuple[str, str, str, str]] = []

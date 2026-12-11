@@ -52,11 +52,13 @@ class EgressError(ValueError):
     """Only stable codes cross an untrusted boundary; never echo exception text."""
 
     def __init__(self, code: str):
+        """Record the public egress error code."""
         self.code = code
         super().__init__(code)
 
 
 def encoded(value) -> bytes:
+    """Serialize egress data to a stable UTF-8 representation."""
     return json.dumps(
         value,
         ensure_ascii=False,
@@ -67,10 +69,12 @@ def encoded(value) -> bytes:
 
 
 def digest(raw: bytes) -> str:
+    """Return the algorithm-qualified content digest."""
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 def fingerprint(value) -> str:
+    """Fingerprint a stable encoded contract value."""
     return digest(encoded(value))
 
 
@@ -83,6 +87,7 @@ DETECTOR_DIGEST = fingerprint(
 
 
 def exact(value, required: set, optional: set | None = None):
+    """Require the exact mandatory and optional fields of an object."""
     if (
         not isinstance(value, dict)
         or not required <= value.keys()
@@ -92,18 +97,21 @@ def exact(value, required: set, optional: set | None = None):
 
 
 def identifier(value):
+    """Validate an identifier used in egress policy."""
     if not isinstance(value, str) or not ID.fullmatch(value):
         raise EgressError("egress_contract_invalid")
     return value
 
 
 def checksum(value):
+    """Validate and return a qualified SHA-256 digest."""
     if not isinstance(value, str) or not DIGEST.fullmatch(value):
         raise EgressError("egress_contract_invalid")
     return value
 
 
 def relative(value):
+    """Validate a contained relative resource reference."""
     if (
         not isinstance(value, str)
         or not value
@@ -121,6 +129,7 @@ def relative(value):
 
 
 def bounded_json(raw: bytes, maximum: int, depth: int = 16):
+    """Decode JSON within the configured byte bound."""
     if len(raw) > maximum:
         raise EgressError("content_budget_exceeded")
     try:
@@ -163,6 +172,7 @@ def bounded_json(raw: bytes, maximum: int, depth: int = 16):
 
 
 def validate_limits(value):
+    """Validate the policy's positive budget limits."""
     exact(value, set(LIMITS))
     if any(
         type(value[k]) is not int or not 1 <= value[k] <= maximum
@@ -174,6 +184,7 @@ def validate_limits(value):
 
 
 def route(value):
+    """Validate and normalize an egress route definition."""
     exact(value, {"id", "purpose", "endpoint", "transport"})
     identifier(value["id"])
     identifier(value["purpose"])
@@ -214,6 +225,7 @@ def route(value):
 
 
 def validate_policy(value):
+    """Validate the supported egress policy representation."""
     exact(
         value,
         {
@@ -299,6 +311,7 @@ def validate_policy(value):
 
 
 def binding_for(policy):
+    """Build a stable Work binding from a validated egress policy."""
     policy = validate_policy(policy)
     return {
         "policy_id": policy["id"],
@@ -312,6 +325,7 @@ def binding_for(policy):
 
 
 def validate_binding(value):
+    """Validate the declared egress binding and its retained budget."""
     exact(
         value,
         {
@@ -335,6 +349,7 @@ def validate_binding(value):
 
 
 def security_intent(value):
+    """Validate the security intent and its allowed read declarations."""
     exact(value, {"egress", "allowed_read_files"}, {"predecessor"})
     result = {"egress": validate_binding(value["egress"])}
     paths = value["allowed_read_files"]
@@ -355,6 +370,7 @@ def security_intent(value):
 
 
 def require_v2(contract):
+    """Require the supported version of the Work egress contract."""
     if not isinstance(contract, dict) or contract.get("contract_version") != 2:
         raise EgressError("egress_contract_required")
     binding = validate_binding(contract.get("egress"))

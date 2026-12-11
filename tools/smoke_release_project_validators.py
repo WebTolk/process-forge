@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
@@ -218,6 +218,7 @@ def prepare_consumer(base: Path, env: dict[str, str]) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run project release gates on a fresh consumer, never on the distribution."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", required=True, choices=["events-validate", "doctor-project"]

@@ -26,6 +26,8 @@ OBSERVATIONS: list[dict[str, Any]] = []
 
 @dataclass
 class Writer:
+    """Hold the destination, serializer, and native publication call for a test."""
+
     kind: str
     target: Path
     invoke: Callable[[], Any]
@@ -39,6 +41,7 @@ def physical(text: str) -> bytes:
 
 
 def state(path: Path) -> tuple[bytes, int, int]:
+    """Capture a file's contents, size, and modification time."""
     info = path.stat()
     return path.read_bytes(), info.st_dev, info.st_ino
 
@@ -47,6 +50,7 @@ def state(path: Path) -> tuple[bytes, int, int]:
 def writer(
     request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Writer:
+    """Select the real native metadata writer for the fixture."""
     kind = request.param
     invoke: Callable[[], Any]
     calls: list[dict[str, Any]] = []
@@ -127,7 +131,10 @@ class StopPublication(BaseException):
 
 
 class FaultStream:
+    """Wrap a stream with controlled staging faults and an operation trace."""
+
     def __init__(self, stream: Any, mode: str, error: BaseException, events: list[str]):
+        """Save the wrapped stream and requested fault mode."""
         self.stream, self.mode, self.error, self.events = stream, mode, error, events
 
     def __enter__(self) -> FaultStream:
@@ -142,6 +149,7 @@ class FaultStream:
             raise self.error
 
     def write(self, text: str) -> Any:
+        """Record writes and inject the selected write failure."""
         self.events.append("write")
         if self.mode in {"write", "base", "short"}:
             count = self.stream.write(text[: min(3, len(text))])
@@ -154,12 +162,14 @@ class FaultStream:
         return True if self.mode == "bool" else None if self.mode == "none" else count
 
     def flush(self) -> None:
+        """Record flushes and inject the selected flush failure."""
         self.events.append("flush")
         if self.mode == "flush":
             raise self.error
         self.stream.flush()
 
     def fileno(self) -> int:
+        """Return the wrapped stream's descriptor."""
         return self.stream.fileno()
 
 
@@ -170,6 +180,7 @@ def faults(
     error: BaseException,
     events: list[str],
 ) -> None:
+    """Inject faults at the native staging and publication boundaries."""
     original_open, original_replace, original_fsync = Path.open, os.replace, os.fsync
 
     def opened(path: Path, *args: Any, **kwargs: Any) -> Any:
@@ -197,12 +208,14 @@ def faults(
 
 
 def staging(writer: Writer) -> list[Path]:
+    """List temporary staging entries next to the destination."""
     return sorted(writer.target.parent.glob("*.tmp"))
 
 
 def test_success_bytes_and_order(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check durable output bytes and staging operation order."""
     prior = state(writer.target)
     events: list[str] = []
     faults(monkeypatch, writer, "success", OSError("unused"), events)
@@ -236,6 +249,7 @@ def test_success_bytes_and_order(
 def test_handled_failure(
     writer: Writer, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
+    """Preserve existing metadata and clean up after a handled failure."""
     if mode in {"flush", "fsync"} and writer.kind != "usage":
         pytest.skip("writer has no explicit flush/fsync operation")
     prior = state(writer.target)
@@ -260,6 +274,7 @@ def test_handled_failure(
 
 
 def test_serialization_failure(writer: Writer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the destination unchanged when serialization fails."""
     prior = state(writer.target)
     error = TypeError("serialization fixture failure")
 
@@ -280,6 +295,7 @@ def test_serialization_failure(writer: Writer, monkeypatch: pytest.MonkeyPatch) 
 def test_primary_and_cleanup_denial(
     writer: Writer, monkeypatch: pytest.MonkeyPatch, base: bool
 ) -> None:
+    """Retain the primary error when cleanup is also denied."""
     prior = state(writer.target)
     error = StopPublication("primary survives") if base else OSError("primary survives")
     events: list[str] = []
@@ -331,6 +347,7 @@ def test_primary_and_cleanup_denial(
 def test_cleanup_only_reports_failure(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Report a standalone staging cleanup failure."""
     error = PermissionError(13, "fixture cleanup denied")
 
     def denied(resource: disposal.OwnedTemporary) -> disposal.CleanupReceipt:
@@ -358,6 +375,7 @@ def test_cleanup_only_reports_failure(
 def test_foreign_and_nested_publishers(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep staging isolated across foreign and nested publishers."""
     foreign = [
         writer.target.with_name("." + writer.target.name + ".tmp"),
         writer.target.with_suffix(writer.target.suffix + ".tmp"),
@@ -390,6 +408,7 @@ def test_foreign_and_nested_publishers(
 
 
 def test_repeat100(writer: Writer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Repeat publication and verify that staging remains bounded."""
     rows = []
     for index in range(100):
         prior = state(writer.target)
@@ -430,6 +449,7 @@ def test_repeat100(writer: Writer, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_exclusive_uuid_collision(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve the existing file at a collided exclusive staging path."""
     from types import SimpleNamespace
 
     foreign = writer.target.with_name(
@@ -449,6 +469,7 @@ def test_exclusive_uuid_collision(
 def test_changed_staging_identity_is_not_deleted(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep a staging entry whose identity changed after creation."""
     prior = state(writer.target)
     error = OSError("replacement failed after fixture identity change")
     original = os.replace
@@ -474,6 +495,7 @@ def test_changed_staging_identity_is_not_deleted(
 
 
 def test_relative_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Publish metadata to a relative destination."""
     monkeypatch.chdir(tmp_path)
     target = Path("relative.json")
     executor._write_json_atomic(target, PAYLOAD)
@@ -496,6 +518,7 @@ def test_relative_destination(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 def test_capture_identity_rejection_is_unchanged(
     writer: Writer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve a staging path that fails ownership capture."""
     if writer.kind != "input":
         pytest.skip("capture admission applies only to worker input")
     monkeypatch.setenv("PF_AGENT_RUN_DIR", str(writer.target.parent / "foreign"))
@@ -509,6 +532,7 @@ def test_capture_identity_rejection_is_unchanged(
 def test_optional_exit_path_and_empty_serialization(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Handle optional exit paths and empty serialized content."""
     worker.write_exit_contract(None, 0)
     target = tmp_path / "empty.json"
     monkeypatch.setattr(json, "dumps", lambda *a, **k: "")
@@ -518,6 +542,7 @@ def test_optional_exit_path_and_empty_serialization(
 
 @pytest.fixture(scope="session", autouse=True)
 def save_observations() -> Iterator[None]:
+    """Save the native observations collected by the test session."""
     OBSERVATIONS.append(
         {
             "case": "runtime",

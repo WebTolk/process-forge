@@ -23,6 +23,7 @@ class DeliveryCommandParser:
         version: Callable[[argparse.Namespace], int],
         distribution_root: Path,
     ) -> None:
+        """Bind Core release and distribution validation handlers."""
         self._clean = clean
         self._dev_test = dev_test
         self._examples_check = examples_check
@@ -34,6 +35,7 @@ class DeliveryCommandParser:
         self._distribution_root = distribution_root
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register release packing and validation commands."""
         release_check = add_parser(
             "release-check", help="Run MVP release hygiene checks."
         )
@@ -319,12 +321,14 @@ class CoreUpdateCommandParser:
         core_update_repair: Callable[[argparse.Namespace], int],
         core_update_status: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the Core update lifecycle handlers."""
         self._core_update_apply = core_update_apply
         self._core_update_plan = core_update_plan
         self._core_update_repair = core_update_repair
         self._core_update_status = core_update_status
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register installed Core update management commands."""
         core_update = add_parser(
             "core-update",
             help="Plan and apply manifest-based ProcessForge core archive updates.",

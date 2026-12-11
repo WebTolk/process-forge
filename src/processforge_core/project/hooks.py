@@ -15,15 +15,18 @@ class HookConfigurationReader:
     """Own hook paths and checks without dispatching hook effects."""
 
     def __init__(self) -> None:
+        """Bind project hook configuration to its metadata reader."""
         self.documents = YamlDocumentReader(_parse_simple_yaml)
 
     def path(self, project_root: Path) -> Path:
+        """Locate the project hook configuration file."""
         return (
             ProjectMetadataReader(project_root, documents=self.documents).flow_root()
             / "hooks.yaml"
         )
 
     def validate(self, project_root: Path) -> list[Check]:
+        """Validate the project's declared hook configuration."""
         path = self.path(project_root)
         checks: list[Check] = []
         if not path.is_file():

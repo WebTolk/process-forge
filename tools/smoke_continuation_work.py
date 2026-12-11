@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import runpy
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,6 +32,7 @@ _worker_assignment_service = WorkerAssignmentService()
 
 
 def records(project):
+    """Snapshot persisted Work records for side-effect comparisons."""
     return {
         str(p.relative_to(project)): p.read_bytes()
         for folder in ("assignments", "runs", "contexts/assignment-capsules")
@@ -143,6 +144,7 @@ def check_stopped_preparation(
     service: ProcessExecutionService,
     continuation: ContinuationService,
 ) -> None:
+    """Check stopped preparation."""
     from smoke_worker_run_shell import driver_yaml_path
 
     report = ".pf/artifacts/stopped-worker/report.md"
@@ -200,6 +202,7 @@ def check_stopped_preparation(
 
 
 def main():
+    """Verify pinned continuation, CLI and MCP parity, and cancellation recovery."""
     with fixture() as (workplace, project, empty):
         service = bind_work_summaries(
             bind_process_events(
@@ -551,7 +554,8 @@ def main():
             == "in_progress"
         )
         for command in ["prepare", "start"]:
-            pending = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            pending = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     str(ROOT / "tools/processforge.py"),
@@ -632,7 +636,8 @@ def main():
             service.state(assignment_id=later["assignment_id"])["assignment"]["status"]
             == "in_progress"
         )
-        p = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        p = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools/processforge.py"),
@@ -649,11 +654,13 @@ def main():
         )
         assert p.returncode != 0 and "work_is_terminal" in p.stdout, p.stdout + p.stderr
         # Cancellation requires intact identity but remains possible when required sources changed.
+        declared_assignment = scope["assignment"]
+        assert isinstance(declared_assignment, dict)
         stale = service.start(
             objective="Cancel work with changed source",
             scope_intent={
                 **scope,
-                "assignment": {**scope["assignment"], "allowed_files": ["other.txt"]},
+                "assignment": {**declared_assignment, "allowed_files": ["other.txt"]},
             },
         )
         source.write_text("changed again", encoding="utf-8")

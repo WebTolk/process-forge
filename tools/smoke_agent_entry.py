@@ -12,7 +12,7 @@ import os
 import runpy
 import shutil
 import stat
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
@@ -47,6 +47,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def tree(root):
+    """Capture the fixture tree's relative paths, content, and modification times."""
     return {
         p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -55,6 +56,7 @@ def tree(root):
 
 
 def targets(root):
+    """Capture current contents of the managed entry files."""
     return {
         name: (root / name).read_bytes() if (root / name).exists() else None
         for name in TARGETS
@@ -62,6 +64,7 @@ def targets(root):
 
 
 def reject(reason, call):
+    """Assert that the operation raises the expected entry error."""
     try:
         call()
     except EntryError as exc:
@@ -79,6 +82,7 @@ def budget(
     overflow="truncate",
     source="explicit",
 ):
+    """Build the synthetic entry budget with the selected metric and limit."""
     return [
         {
             "id": "fixture",
@@ -94,6 +98,7 @@ def budget(
 
 
 def source_checks(base):
+    """Verify managed entry rendering, byte budget, and source digest."""
     contract = load_contract()
     assert len(contract.raw) <= 4096 and contract.sha256 == digest(contract.raw)
     assert (
@@ -225,6 +230,7 @@ Use ProcessForge as a file-first process system. Work through assignments, execu
 
 
 def ownership_checks(base, contract):
+    """Verify preservation of user-authored bytes around the managed block."""
     root = base / "ownership"
     (root / ".pf").mkdir(parents=True)
     prefix, suffix = (
@@ -291,6 +297,7 @@ def ownership_checks(base, contract):
 
 
 def conflict_checks(base, contract, source):
+    """Verify that conflicting entry markers and placements are rejected."""
     cases = [
         (contract.raw * 2, "managed_markers_invalid"),
         (
@@ -378,8 +385,24 @@ def conflict_checks(base, contract, source):
         from processforge_core.common.windows_system import windows_system_directory
 
         cmd = windows_system_directory() / "cmd.exe"
-        out = subprocess.run(
-            [str(cmd), "/d", "/c", "mklink", "/J", str(root / ".pf"), str(outside)],
+        if any(
+            char in str(value)
+            for value in (root / ".pf", outside)
+            for char in '"%&|<>^()\r\n'
+        ):
+            raise ValueError("Unsupported character in junction fixture path")
+        # The fixed Windows command receives checked junction fixture paths.
+        out = subprocess.run(  # nosec B603
+            [
+                str(cmd),
+                "/d",
+                "/v:off",
+                "/c",
+                "mklink",
+                "/J",
+                str(root / ".pf"),
+                str(outside),
+            ],
             capture_output=True,
         )
         assert out.returncode == 0, "junction fixture unavailable"
@@ -395,6 +418,7 @@ def conflict_checks(base, contract, source):
 
 
 def budget_checks(base, contract):
+    """Exercise boundary sizes and the entry budget policy."""
     root = base / "budgets"
     root.mkdir()
     path = root / "AGENTS.md"
@@ -467,6 +491,7 @@ def budget_checks(base, contract):
 
 
 def fault_checks(base):
+    """Inject entry transaction failures and verify rollback."""
     points = [
         "staged",
         "replaced_data:AGENTS.md",
@@ -500,12 +525,14 @@ def fault_checks(base):
     before = targets(root)
     receipt = apply_entry(root, plan_entry(root), apply=True)
 
-    def fault(actual, transaction):
+    def rollback_fault(actual, transaction):
         if actual == "replaced_data:AGENTS.md":
             raise OSError("injected during ACL restore")
 
     assert (
-        rollback_entry(root, receipt["transaction"], apply=True, _fault=fault)["action"]
+        rollback_entry(root, receipt["transaction"], apply=True, _fault=rollback_fault)[
+            "action"
+        ]
         == "incomplete"
     )
     assert (
@@ -592,6 +619,7 @@ def fault_checks(base):
 
 
 def platform_boundary_checks():
+    """Exercise unsupported and unsafe native entry paths."""
     from processforge_platforms.file_security import file_security_for
 
     try:
@@ -606,7 +634,8 @@ def platform_boundary_checks():
         "file_security_for('posix'); "
         "assert 'processforge_platforms.windows_file_security' not in sys.modules"
     )
-    result = subprocess.run(
+    # The Python interpreter executes source defined by this fixture.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-X", "utf8", "-B", "-c", code],
         cwd=ROOT / "src",
         capture_output=True,
@@ -616,7 +645,8 @@ def platform_boundary_checks():
 
 
 def windows_acl_checks(base):
-    if os.name != "nt":
+    """Verify Windows ACL handling on isolated entry paths."""
+    if sys.platform != "win32":
         return
     import ctypes
     from ctypes import wintypes as w
@@ -839,11 +869,13 @@ def windows_acl_checks(base):
 
 
 def process_checks(base):
+    """Verify recovery after process death and native lock contention."""
     root = base / "killed"
     root.mkdir()
     (root / "AGENTS.md").write_bytes(b"keep after process death")
     before = targets(root)
-    child = subprocess.run(
+    # The Python child re-enters this smoke script with fixed fixture arguments.
+    child = subprocess.run(  # nosec B603
         [sys.executable, "-X", "utf8", "-B", __file__, "child-crash", str(root)],
         capture_output=True,
     )
@@ -856,7 +888,8 @@ def process_checks(base):
     root.mkdir()
     plan = plan_entry(root)
     ready = base / "lock-ready"
-    child = subprocess.Popen(
+    # The Python child re-enters this smoke script with fixed fixture arguments.
+    lock_child = subprocess.Popen(  # nosec B603
         [
             sys.executable,
             "-X",
@@ -873,7 +906,9 @@ def process_checks(base):
     try:
         deadline = time.monotonic() + 10
         while (
-            not ready.exists() and time.monotonic() < deadline and child.poll() is None
+            not ready.exists()
+            and time.monotonic() < deadline
+            and lock_child.poll() is None
         ):
             time.sleep(0.02)
         assert ready.exists(), "child did not acquire lock"
@@ -881,19 +916,21 @@ def process_checks(base):
         reject("entry_writer_busy", lambda: apply_entry(root, plan, apply=True))
         assert targets(root) == before
     finally:
-        child.terminate()
-        child.communicate(timeout=10)
+        lock_child.terminate()
+        lock_child.communicate(timeout=10)
     assert apply_entry(root, plan, apply=True)["action"] == "applied", (
         "OS did not release killed owner's lock"
     )
 
 
 def cli_checks(base):
+    """Exercise entry inspection and apply via the repository CLI."""
     root = base / "cli"
     root.mkdir()
 
     def cli(*args):
-        p = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        p = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-X",
@@ -934,6 +971,7 @@ def cli_checks(base):
 
 
 def main():
+    """Verify contract ownership, budgets, atomic recovery, and native locking."""
     if len(sys.argv) > 1 and sys.argv[1] == "child-crash":
         root = Path(sys.argv[2])
 

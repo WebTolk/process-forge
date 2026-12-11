@@ -9,6 +9,7 @@ class WorkplaceTermsBuilder:
     """Build the existing vocabulary with fresh mappings on each operation."""
 
     def build_terms(self) -> dict[str, Any]:
+        """Build the workplace terms used in project context."""
         return {
             "schema_version": 1,
             "terms": {

@@ -9,6 +9,7 @@ from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
 
 def main() -> int:
+    """Verify derived report stale markers in pf.context."""
     with tempfile.TemporaryDirectory(prefix="pf-derived-report-") as raw:
         root = Path(raw)
         workplace = root / "workplace"
@@ -28,7 +29,7 @@ def main() -> int:
         os.utime(report, (1, 1))
         context = call_mcp(workplace, "pf.context", {"project_root": str(project)})
         reports = context.get("derived_reports", {}).get("reports", [])
-        profile = next(
+        profile: dict = next(
             (
                 item
                 for item in reports

@@ -2,6 +2,7 @@
 
 
 def permission_readiness(scope: dict, mode: dict) -> dict:
+    """Report whether the assignment can perform each required action."""
     actions = set(scope.get("allowed_actions") or []) - set(
         scope.get("forbidden_actions") or []
     )

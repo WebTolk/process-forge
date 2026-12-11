@@ -34,6 +34,7 @@ class UpdateCommandParser:
         update_stage: Callable[[argparse.Namespace], int],
         update_verify: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind candidate, notification, and project upgrade handlers."""
         self._project_upgrade_check = project_upgrade_check
         self._self_update_check = self_update_check
         self._update_apply = update_apply
@@ -57,6 +58,7 @@ class UpdateCommandParser:
         self._update_verify = update_verify
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register installed entity update lifecycle commands."""
         update = add_parser(
             "update", help="Read and validate ProcessForge update framework state."
         )

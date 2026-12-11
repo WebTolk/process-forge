@@ -24,11 +24,17 @@ class ResourceSearchReadPort(Protocol):
 
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the current snapshot through the search context services."""
+        ...
 
-    def context_checker(self) -> ProjectContextCheck: ...
+    def context_checker(self) -> ProjectContextCheck:
+        """Return the checker for the project's context readiness."""
+        ...
 
-    def search_roots_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]: ...
+    def search_roots_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Return a resolver for search roots declared by a snapshot."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -268,13 +274,19 @@ class ResourceSearchService:
 class ResourceResolveReadPort(Protocol):
     """Read resource resolution state and authorized project context."""
 
-    def project_id(self) -> str: ...
+    def project_id(self) -> str:
+        """Return the identifier for the selected project."""
+        ...
 
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the current snapshot through the resource context services."""
+        ...
 
-    def path_ref_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]: ...
+    def path_ref_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Return a resolver for declared workspace path references."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -302,6 +314,7 @@ class ResourceResolveService:
             )
 
     def resolve(self, *, resource_id: str | None = None) -> dict[str, Any]:
+        """Resolve a resource within the admitted project context."""
         payload: dict[str, Any] = {
             "schema_version": 1,
             "kind": "pf.resolve",

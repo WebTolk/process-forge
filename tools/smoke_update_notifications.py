@@ -11,6 +11,7 @@ from update_smoke_helpers import make_update_fixture, require_ok, run_pf
 
 
 def main() -> int:
+    """Exercise update notification create/list/acknowledge."""
     with tempfile.TemporaryDirectory(prefix="pf-update-notifications-") as raw:
         workplace = Path(raw)
         (workplace / "director" / "inbox").mkdir(parents=True)

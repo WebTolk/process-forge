@@ -9,7 +9,7 @@ import hashlib
 import json
 import re
 import runpy
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -45,6 +45,7 @@ ASSIGNMENT_SCHEMA = json.loads(
 
 
 def records(project):
+    """Snapshot persisted Work records for side-effect comparisons."""
     return {
         str(p.relative_to(project)): p.read_bytes()
         for folder in ("assignments", "runs", "contexts/assignment-capsules")
@@ -53,6 +54,7 @@ def records(project):
 
 
 def assert_saved_mode(project, result, expected):
+    """Assert saved mode."""
     path = project / ".pf/assignments" / (result["assignment_id"] + ".yaml")
     assignment = yaml.safe_load(path.read_text(encoding="utf-8"))
     errors = validate_instance(assignment, ASSIGNMENT_SCHEMA, ASSIGNMENT_SCHEMA, "$")
@@ -110,6 +112,7 @@ def scope_fixture_directory(prefix: str) -> Iterator[str]:
 
 
 def assert_scope_conflict_contract():
+    """Assert scope conflict contract."""
     with scope_fixture_directory(prefix="pf-scope-contract-") as directory:
         project = Path(directory)
         files = [
@@ -466,6 +469,7 @@ def assert_future_scope_admission():
 
 
 def main():
+    """Verify that operator scope is preserved in the executable Work capsule."""
     assert_scope_conflict_contract()
     assert_future_scope_admission()
     with fixture() as (workplace, project, initial):
@@ -744,7 +748,8 @@ def main():
             ]
             cli_path = project / f"scope-assurance-{index}.json"
             cli_path.write_text(json.dumps(cli_spec), encoding="utf-8")
-            cli_result = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            cli_result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -815,7 +820,8 @@ def main():
             str(path),
             "--json",
         ]
-        completed = subprocess.run(
+        # The command vector is assembled from the selected CLI and fixture inputs.
+        completed = subprocess.run(  # nosec B603
             command, capture_output=True, text=True, encoding="utf-8"
         )
         assert completed.returncode == 0, completed.stdout + completed.stderr

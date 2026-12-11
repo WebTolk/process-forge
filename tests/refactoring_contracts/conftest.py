@@ -32,6 +32,7 @@ class ContractDistribution:
 
     @property
     def environment(self) -> dict[str, str]:
+        """Build the isolated environment for the selected distribution profile."""
         env = {
             key: value
             for key, value in os.environ.items()
@@ -72,6 +73,7 @@ class ContractDistribution:
         input_text: str | None = None,
         timeout: float = 120.0,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a native command through the selected distribution fixture."""
         return subprocess.run(
             [sys.executable, "-B", str(self.root / entry), *map(str, args)],
             cwd=self.root,
@@ -96,6 +98,7 @@ def _git(root: Path, environment: dict[str, str], *args: str) -> str:
 
 
 def git_checkout_identity(root: Path, environment: dict[str, str]) -> tuple[str, str]:
+    """Read checkout and revision identity from its owning Git directory."""
     checkout = Path(_git(root, environment, "rev-parse", "--show-toplevel"))
     if checkout.resolve() != root:
         raise pytest.UsageError(
@@ -108,6 +111,7 @@ def git_checkout_identity(root: Path, environment: dict[str, str]) -> tuple[str,
 
 
 def verify_published_archive(root: Path, archive: Path) -> None:
+    """Verify the published archive digest against its expected release metadata."""
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     assert digest == PUBLISHED_ARCHIVE_SHA256, (archive, digest)
@@ -135,6 +139,7 @@ def verify_published_archive(root: Path, archive: Path) -> None:
 
 @pytest.fixture(scope="session")
 def contract_distribution() -> ContractDistribution:
+    """Select and verify the distribution under the requested contract profile."""
     profile = os.environ.get("PF_CONTRACT_PROFILE", "candidate")
     root_value = os.environ.get("PF_CONTRACT_ROOT")
     if profile != "candidate" and not root_value:

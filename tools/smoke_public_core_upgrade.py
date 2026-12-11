@@ -9,7 +9,7 @@ import json
 import os
 import platform as host_info
 import sqlite3
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import time
 import zipfile
@@ -24,12 +24,14 @@ PUBLIC_SIDECAR_SHA256 = (
 
 
 def sha256(raw: bytes) -> str:
+    """Calculate the SHA-256 digest of the supplied fixture data."""
     return hashlib.sha256(raw).hexdigest()
 
 
 def verify_archive(
     archive: Path, sidecar: Path, expected_sha256: str, expected_commit: str
 ) -> dict[str, Any]:
+    """Verify archive."""
     raw = archive.read_bytes()
     metadata = json.loads(sidecar.read_bytes())
     assert sha256(raw) == expected_sha256, "archive hash differs from selected input"
@@ -56,6 +58,7 @@ def verify_archive(
 
 
 def snapshot(root: Path) -> dict[str, str]:
+    """Capture the fixture state for comparison across operations."""
     return {
         path.relative_to(root).as_posix(): sha256(path.read_bytes())
         for path in sorted(root.rglob("*"))
@@ -163,7 +166,8 @@ def file_recovery(args: argparse.Namespace) -> int:
             *options,
         ]
         tick = time.monotonic()
-        result = subprocess.run(
+        # The fixture builds the selected Core CLI argument vector.
+        result = subprocess.run(  # nosec B603
             argv,
             cwd=root,
             env=environment,
@@ -199,7 +203,7 @@ def file_recovery(args: argparse.Namespace) -> int:
     handle = None
     denied = core / "tools"
     mode = denied.stat().st_mode
-    if os.name == "nt":
+    if sys.platform == "win32":
         from ctypes import wintypes
 
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -310,7 +314,7 @@ def file_recovery(args: argparse.Namespace) -> int:
         assert second["failure_history"][0] == progress["failure_history"][0]
         report["matrix"]["recovery_fails_again"] = "pass"
     finally:
-        if os.name == "nt":
+        if sys.platform == "win32":
             assert kernel.CloseHandle(handle)
         else:
             denied.chmod(mode)
@@ -344,6 +348,7 @@ def file_recovery(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    """Qualify public Core replacement, explicit migration and retained Work/worker."""
     parser = argparse.ArgumentParser(__doc__)
     for name in ("public-dir", "candidate", "sidecar", "root", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -416,7 +421,8 @@ def main() -> int:
         tick = time.monotonic()
         budget = 180 if label == "07-apply" else 90
         try:
-            process = subprocess.run(
+            # The fixture builds the selected Core CLI argument vector.
+            process = subprocess.run(  # nosec B603
                 command,
                 cwd=root,
                 env=environment,
@@ -808,13 +814,13 @@ def main() -> int:
             "SELECT attempt,phase,outcome FROM execution_attempts WHERE run_id=? AND task_id=?",
             (work["run_id"], work["assignment_id"]),
         ).fetchall() == [(2, "prepared", None)]
-    for scope in ("project", "workplace"):
+    for update_scope in ("project", "workplace"):
         _, history = run(
-            f"15-history-{scope}",
+            f"15-history-{update_scope}",
             core / "tools/migrate-storage.py",
             *migration_args,
             "--history",
-            scope,
+            update_scope,
             "--apply",
         )
         assert history["status"] == "ready", history

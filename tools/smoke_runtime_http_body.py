@@ -190,7 +190,8 @@ class RuntimeHttpBodyTests(unittest.TestCase):
     def test_actual_http_handler_dispatch_and_recovery(self):
         """Check recovery and dispatch over an isolated loopback connection."""
         completed = threading.Event()
-        original_post = self.handler.do_POST
+        # The runtime factory adds the POST handler to the generated class.
+        original_post = getattr(self.handler, "do_POST")
 
         def observed_post(handler):
             try:

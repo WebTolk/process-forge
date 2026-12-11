@@ -30,6 +30,7 @@ BASE_PLAN = (
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -45,11 +46,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    """Load the YAML used by the scenario."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return data if isinstance(data, dict) else {}
 
 
 def write_yaml(path: Path, data: dict[str, Any]) -> None:
+    """Write the YAML fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(data, sort_keys=False, allow_unicode=False), encoding="utf-8"
@@ -57,6 +60,7 @@ def write_yaml(path: Path, data: dict[str, Any]) -> None:
 
 
 def new_plan(run_id: str) -> dict[str, Any]:
+    """Load the fixture plan and assign a distinct run identity."""
     plan = load_yaml(BASE_PLAN)
     plan["run"]["id"] = run_id
     plan["run"]["title"] = run_id.replace("-", " ").title()
@@ -64,6 +68,7 @@ def new_plan(run_id: str) -> dict[str, Any]:
 
 
 def bootstrap(root: Path) -> tuple[Path, Path]:
+    """Create the workplace and project required by the scenario."""
     root.mkdir(parents=True, exist_ok=True)
     workplace = root / "workplace"
     project = root / "project"
@@ -84,26 +89,23 @@ def bootstrap(root: Path) -> tuple[Path, Path]:
 
 
 def overlap_status(project: Path, task_id: str) -> str:
+    """Read the saved scope overlap verdict for the assignment."""
     assignment = load_yaml(project / ".pf" / "assignments" / f"{task_id}.yaml")
-    non_overlap = (
-        assignment.get("non_overlap")
-        if isinstance(assignment.get("non_overlap"), dict)
-        else {}
-    )
-    check = (
-        non_overlap.get("overlap_check")
-        if isinstance(non_overlap.get("overlap_check"), dict)
-        else {}
-    )
-    return str(check.get("status") or "")
+    non_overlap = assignment.get("non_overlap")
+    if not isinstance(non_overlap, dict):
+        return ""
+    check = non_overlap.get("overlap_check")
+    return str(check.get("status") or "") if isinstance(check, dict) else ""
 
 
 def assert_true(condition: bool, message: str) -> None:
+    """Require the fixture condition with a diagnostic on failure."""
     if not condition:
         raise AssertionError(message)
 
 
 def test_allow_overlap_completes(root: Path) -> None:
+    """Verify that a run can complete under an allow-overlap policy."""
     workplace, project = bootstrap(root / "allow")
     plan_path = root / "plans" / "allow-overlap.yaml"
     write_yaml(plan_path, new_plan("allow-overlap"))
@@ -152,6 +154,7 @@ def test_allow_overlap_completes(root: Path) -> None:
 
 
 def test_deny_overlap_fails_validation(root: Path) -> None:
+    """Verify that a conflicting scope fails validation under deny-overlap."""
     _workplace, project = bootstrap(root / "deny")
     plan = new_plan("deny-overlap")
     plan["allow_write_scope_overlap"] = False
@@ -172,6 +175,7 @@ def test_deny_overlap_fails_validation(root: Path) -> None:
 
 
 def test_unknown_field_fails_validation(root: Path) -> None:
+    """Verify unknown field fails validation."""
     _workplace, project = bootstrap(root / "unknown")
     plan = new_plan("unknown-field")
     plan["unsupported_public_knob"] = True
@@ -192,6 +196,7 @@ def test_unknown_field_fails_validation(root: Path) -> None:
 
 
 def test_wrong_type_fails_validation(root: Path) -> None:
+    """Verify wrong type fails validation."""
     _workplace, project = bootstrap(root / "wrong-type")
     plan = new_plan("wrong-type")
     plan["allow_write_scope_overlap"] = "true"
@@ -212,6 +217,7 @@ def test_wrong_type_fails_validation(root: Path) -> None:
 
 
 def test_missing_subagent_reports_fail_collect(root: Path) -> None:
+    """Verify missing subagent reports fail collect."""
     _workplace, project = bootstrap(root / "missing-subagents")
     plan = new_plan("missing-subagents")
     plan["runtime"]["start_policy"] = "prepare"
@@ -250,6 +256,7 @@ def test_missing_subagent_reports_fail_collect(root: Path) -> None:
 
 
 def test_unknown_runtime_driver_fails_validation(root: Path) -> None:
+    """Verify unknown runtime driver fails validation."""
     _workplace, project = bootstrap(root / "unknown-driver")
     plan = new_plan("unknown-driver")
     plan["workers"][0]["runtime_driver"] = "missing-driver"
@@ -270,6 +277,7 @@ def test_unknown_runtime_driver_fails_validation(root: Path) -> None:
 
 
 def test_manual_start_policy_does_not_autostart(root: Path) -> None:
+    """Verify manual start policy does not autostart."""
     _workplace, project = bootstrap(root / "manual")
     plan = new_plan("manual-start")
     plan["runtime"]["start_policy"] = "manual"
@@ -300,6 +308,7 @@ def test_manual_start_policy_does_not_autostart(root: Path) -> None:
 
 
 def main() -> int:
+    """Verify shell-agent plan validation, overlap checks, and startup policies."""
     with tempfile.TemporaryDirectory(prefix="pf-config-behavior-") as temp:
         root = Path(temp)
         for test in [

@@ -23,6 +23,7 @@ class WorkerPlanPolicy:
         paths: WorkPaths | None = None,
         documents: YamlDocumentReader | None = None,
     ) -> None:
+        """Bind orchestration plan policy to the shared document readers."""
         self._documents = (
             documents
             if documents is not None
@@ -34,6 +35,7 @@ class WorkerPlanPolicy:
         self._work_paths = paths if paths is not None else WorkPaths()
 
     def subagent_policy(self, worker: dict[str, Any]) -> dict[str, Any]:
+        """Normalize the subagent policy declared by a planned worker."""
         raw_value = worker.get("subagent_policy")
         raw = raw_value if isinstance(raw_value, dict) else {}
         policy = self._inputs.normalize_subagent_policy(raw)
@@ -42,6 +44,7 @@ class WorkerPlanPolicy:
         return policy
 
     def default_task_plan(self, run_id: str, title: str) -> dict[str, Any]:
+        """Build the default orchestration plan for a run's tasks."""
         run_id = safe_id(run_id, "run")
         return {
             "schema_version": 1,
@@ -126,6 +129,7 @@ class WorkerPlanPolicy:
         }
 
     def worker_map(self, plan: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Index the plan's worker declarations by task identifier."""
         workers_value = plan.get("workers")
         workers = workers_value if isinstance(workers_value, list) else []
         result: dict[str, dict[str, Any]] = {}
@@ -138,6 +142,7 @@ class WorkerPlanPolicy:
     def task_dependency_ids(
         self, task: dict[str, Any], worker: dict[str, Any] | None = None
     ) -> list[str]:
+        """Read the task identifiers required by a worker task."""
         values: list[str] = []
         dependencies_value = task.get("dependencies")
         dependencies = (
@@ -155,6 +160,7 @@ class WorkerPlanPolicy:
         task: dict[str, Any],
         worker: dict[str, Any] | None = None,
     ) -> bool:
+        """Check that each dependency of the selected task is complete."""
         for dep_id in self.task_dependency_ids(task, worker):
             dep_path = self._work_paths.assignment_document(project_root, dep_id)
             if not dep_path.is_file():
@@ -165,6 +171,7 @@ class WorkerPlanPolicy:
         return True
 
     def dependency_set(self, worker: dict[str, Any]) -> set[str]:
+        """Collect dependencies declared by the selected worker plan."""
         result: set[str] = set()
         for key in ["dependencies", "depends_on"]:
             for item in as_list(worker.get(key)):
@@ -179,6 +186,7 @@ class WorkerPlanPolicy:
         dependency_id: str,
         seen: set[str] | None = None,
     ) -> bool:
+        """Check whether a worker depends on another task transitively."""
         seen = seen or set()
         if worker_id in seen:
             return False
@@ -193,4 +201,5 @@ class WorkerPlanPolicy:
         )
 
     def allows_write_scope_overlap(self, plan: dict[str, Any]) -> bool:
+        """Check whether the orchestration plan allows write-scope overlap."""
         return plan.get("allow_write_scope_overlap") is True

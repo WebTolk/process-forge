@@ -13,6 +13,7 @@ from processforge import process_catalog_entries  # noqa: E402
 
 
 def main() -> int:
+    """Verify the root-aware process directory layout."""
     core = ROOT / "processes" / "core"
     user = ROOT / "processes" / "user"
     custom = ROOT / "processes" / "custom"

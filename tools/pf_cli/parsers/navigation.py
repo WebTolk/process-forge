@@ -19,6 +19,7 @@ class ResourceIndexCommandParser:
         search_index_status: Callable[[argparse.Namespace], int],
         search_index_tick: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind workspace path and search command handlers."""
         self._path_resolve = path_resolve
         self._search_index_doctor = search_index_doctor
         self._search_index_rebuild = search_index_rebuild
@@ -27,6 +28,7 @@ class ResourceIndexCommandParser:
         self._search_index_tick = search_index_tick
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register path resolution and project search commands."""
         path_resolve = add_parser(
             "path-resolve", help="Resolve a workplace path using path_constants."
         )

@@ -35,6 +35,7 @@ class ConfigurationCommand:
             ..., ConfigurationProvider
         ] = build_configuration_provider,
     ) -> None:
+        """Bind configuration commands to the selected Core service factory."""
         self._service_factory = service_factory
         self._project_service_factory = project_service_factory
         self._flow_root = flow_root
@@ -42,6 +43,7 @@ class ConfigurationCommand:
         self._configuration_factory = configuration_factory
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Execute the requested configuration operation and format its result."""
         try:
             device_scope = bool(getattr(args, "device", False))
             project_ref = getattr(args, "project_root", None)

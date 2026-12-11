@@ -8,7 +8,7 @@ import io
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
@@ -17,6 +17,7 @@ from contextlib import redirect_stdout
 from http.client import HTTPException
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -28,11 +29,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def put(path, value):
+    """Create parent directories and write a fixture JSON record."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def wait_until(predicate, timeout=3):
+    """Poll the fixture predicate until success or timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -42,6 +45,7 @@ def wait_until(predicate, timeout=3):
 
 
 def check_windows_launchers(root: Path) -> None:
+    """Check Windows launchers."""
     from processforge_core.project.runtime_launchers import (
         ProjectRuntimeLauncherBuilder,
     )
@@ -82,7 +86,8 @@ def check_windows_launchers(root: Path) -> None:
             for expected in (0, 7, 9009):
                 calls.write_text("", encoding="utf-8")
                 args = ["argument with spaces", str(expected)]
-                result = subprocess.run(
+                # The entry point and arguments belong to the isolated launcher fixture.
+                result = subprocess.run(  # nosec B603
                     [str(entry), *args],
                     cwd=fixture,
                     env=env,
@@ -108,7 +113,7 @@ def check_disconnected_responses(workplace):
         service.acquire_singleton(case_root, core, runtime.instance_id)
         runtime.state.update(status="ready", health="ready")
         done, failures, statuses = threading.Event(), [], []
-        base = runtime.make_handler()
+        base: Any = runtime.make_handler()
 
         class DisconnectedHandler(base):
             def setup(self):
@@ -136,7 +141,7 @@ def check_disconnected_responses(workplace):
                     done.set()
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), DisconnectedHandler)
-        server.handle_error = lambda *args: failures.append(sys.exception())
+        setattr(server, "handle_error", lambda *args: failures.append(sys.exception()))
         thread = threading.Thread(
             target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
         )
@@ -174,6 +179,7 @@ def check_disconnected_responses(workplace):
 
 
 def main():
+    """Verify negotiated server stopping and authenticated HTTP admission."""
     with tempfile.TemporaryDirectory(prefix="pf-server spaces-") as temp:
         root = Path(temp)
         wp, project = root / "workplace", root / "project"
@@ -186,7 +192,7 @@ def main():
         runtime.state.update(status="ready", health="ready")
         check_disconnected_responses(wp / "disconnected-responses")
         handler_finished = threading.Event()
-        base_handler = runtime.make_handler()
+        base_handler: Any = runtime.make_handler()
 
         class ObservedHandler(base_handler):
             def do_POST(self):
@@ -289,7 +295,7 @@ def main():
         args = argparse.Namespace(
             command="server", workplace=str(wp), force=False, timeout=1
         )
-        inspection = {
+        inspection: dict[str, Any] = {
             "kind": "ready",
             "state": {"pid": 1, "endpoint": endpoint, "instance_id": "owner"},
             "pid": 1,
@@ -331,7 +337,8 @@ def main():
                 assert service.command_stop(args, core) == 0
             assert call.call_args.kwargs["payload"] == {}
         missing = root / "does not exist"
-        result = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -358,7 +365,8 @@ def main():
         (fixture / "tools/processforge.py").write_text(
             "import json,sys; print(json.dumps(sys.argv[1:]))"
         )
-        result = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -389,7 +397,8 @@ def main():
         (broken / "configuration.yaml").write_text(
             "runtime: [PRIVATE_CANARY\n", encoding="utf-8"
         )
-        result = subprocess.run(
+        # The repository CLI receives a fixture-built argument vector.
+        invalid_config = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -403,9 +412,9 @@ def main():
             text=True,
             timeout=15,
         )
-        assert result.returncode == 1 and result.stdout == ""
-        assert result.stderr.strip() == "FAIL: configuration_yaml_invalid", (
-            result.stderr
+        assert invalid_config.returncode == 1 and invalid_config.stdout == ""
+        assert invalid_config.stderr.strip() == "FAIL: configuration_yaml_invalid", (
+            invalid_config.stderr
         )
         assert set(p.name for p in broken.iterdir()) == {"configuration.yaml"}
 

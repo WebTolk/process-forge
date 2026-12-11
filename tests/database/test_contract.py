@@ -28,25 +28,28 @@ tmp_path = isolated_path
     "value", [True, False, 2**63, -(2**63) - 1, float("inf"), float("nan"), object()]
 )
 def test_invalid_values(value):
+    """Reject unsupported values in the portable database contract."""
     with pytest.raises(DatabaseError, match="^database_constraint_failed$"):
         SqlStatement("SELECT ?", (value,))
 
 
 def test_row_and_statement():
+    """Check row access and statement validation."""
     row = SqlRow(("a", "b"), (1, b"x"))
     assert row[0] == row["a"] == 1
     assert row[-1] == b"x"
     with pytest.raises(KeyError):
         row["missing"]
     with pytest.raises(FrozenInstanceError):
-        row.columns = ("c",)
+        row.columns = ("c",)  # type: ignore[misc]
     with pytest.raises(DatabaseError):
         SqlRow(("a", "a"), (1, 2))
     with pytest.raises(DatabaseError, match="database_dialect_unsupported"):
-        SqlStatement("SELECT 1", dialect="other")
+        SqlStatement("SELECT 1", dialect="other")  # type: ignore[arg-type]
 
 
 def test_cold_import_and_factory(tmp_path):
+    """Keep database imports cold until driver creation is requested."""
     code = """
 import sqlite3
 from pathlib import Path
@@ -72,6 +75,7 @@ assert database.timeout_ms == 100
 
 
 def test_wildcard_only_for_inspection(tmp_path):
+    """Allow a wildcard only for schema inspection."""
     target = DatabaseTarget(
         tmp_path / "missing.sqlite3", DatabaseIdentity(None, "project", "p")
     )
@@ -85,6 +89,7 @@ def test_wildcard_only_for_inspection(tmp_path):
 
 
 def test_invalid_target_and_identity():
+    """Reject invalid database target and identity values."""
     for store in ("", "bad", "a" * 31):
         with pytest.raises(DatabaseError):
             DatabaseIdentity(store, "project", "p")

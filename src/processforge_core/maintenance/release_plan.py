@@ -16,6 +16,7 @@ class ReleaseCommandPlanBuilder:
     def release_test_commands(
         self, root: Path, *, clean_first: bool = True, public: bool = False
     ) -> list[ReleaseCommand]:
+        """Build the acceptance commands for the selected release artifact."""
         commands: list[ReleaseCommand] = [
             ReleaseCommand(
                 "py_compile",

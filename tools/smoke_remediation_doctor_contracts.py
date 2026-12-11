@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +15,9 @@ PF = ROOT / "bin" / "pf.py"
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -27,11 +29,13 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def require_success(*args: str) -> None:
+    """Require success."""
     result = run(*args)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def require_failure(*args: str) -> None:
+    """Require failure."""
     result = run(*args)
     assert result.returncode != 0, (
         f"doctor accepted invalid state: {' '.join(args)}\n"
@@ -45,14 +49,17 @@ def require_failure(*args: str) -> None:
 
 
 def write_yaml(path: Path, data: dict) -> None:
+    """Write the YAML fixture."""
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
 def bytes_if_exists(path: Path) -> bytes | None:
+    """Read the file bytes when the fixture path is a file."""
     return path.read_bytes() if path.is_file() else None
 
 
 def main() -> int:
+    """Verify authoritative, observational PF-AUD-006 doctors."""
     with tempfile.TemporaryDirectory(prefix="pf-remediation-doctors-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"

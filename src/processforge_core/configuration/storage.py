@@ -25,10 +25,16 @@ class ConfigSnapshot:
 class ConfigStore(Protocol):
     """Address a configuration store through immutable revision snapshots."""
 
-    def read(self) -> ConfigSnapshot: ...
+    def read(self) -> ConfigSnapshot:
+        """Read the current configuration snapshot."""
+        ...
 
     def write(
         self, config: PFConfig | ProjectPFConfig, *, expected_revision: str | None
-    ) -> ConfigSnapshot: ...
+    ) -> ConfigSnapshot:
+        """Replace configuration when the expected revision matches."""
+        ...
 
-    def delete(self, *, expected_revision: str) -> ConfigSnapshot: ...
+    def delete(self, *, expected_revision: str) -> ConfigSnapshot:
+        """Delete configuration when the expected revision matches."""
+        ...
