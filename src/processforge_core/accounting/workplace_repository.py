@@ -23,7 +23,10 @@ from .storage import (
 
 
 class WorkplaceRepository(SQLiteAccountingRepository):
-    def __init__(self, owner: History, origin_id: str, *, writable: bool):
+    """Store accounting data in the verified database owned by a Workplace."""
+
+    def __init__(self, owner: History, origin_id: str, *, writable: bool) -> None:
+        """Bind the owner database and its declared accounting origin."""
         self.owner = owner
         self.origin_id = origin_id
         self.writable = writable
@@ -78,10 +81,11 @@ class WorkplaceRepository(SQLiteAccountingRepository):
                 dst.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
                 for ddl in _SCHEMA:
                     dst.execute(ddl)
+                # Use only the bundled accounting tables and bind each row.
                 for table in _COLUMNS:
-                    rows = source.execute(f'SELECT * FROM "{table}"')
+                    rows = source.execute(f'SELECT * FROM "{table}"')  # nosec B608
                     params = ",".join("?" for _ in rows.description)
-                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)
+                    dst.executemany(f'INSERT INTO "{table}" VALUES({params})', rows)  # nosec B608
         except BaseException:
             destination.unlink(missing_ok=True)
             raise

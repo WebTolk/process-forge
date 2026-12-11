@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Barrier
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pf_native_control as native
@@ -19,7 +20,7 @@ from processforge_core.database import SchemaManager
 from processforge_core.executions.composition import select_execution_storage
 from processforge_core.maintenance import fresh_project as fresh
 from processforge_core.maintenance import fresh_workplace
-from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.contracts import MaintenanceError, StoreTarget
 from processforge_core.maintenance.storage_migration import _slot
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
@@ -27,7 +28,8 @@ from processforge_core.sqlite_storage import adapter_identity_access
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a fresh project without a native worker backend."""
     monkeypatch.setattr(native, "supports_owned_execution", lambda: False)
     root = tmp_path / "project"
     flow = root / ".pf"
@@ -37,11 +39,13 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return root
 
 
-def provider():
+def provider() -> ConfigurationProvider:
+    """Pin the default configuration for the fixture's operations."""
     return ConfigurationProvider.pinned(PFConfig())
 
 
 def host_for(project, workplace=None):
+    """Bind the fixture's storage host to its project and optional Workplace."""
     return build_storage_migration_host(
         project_root=project,
         workplace_root=workplace,
@@ -51,28 +55,43 @@ def host_for(project, workplace=None):
 
 
 def target_for(host, kind, scope="project"):
+    """Select the declared fixture target for one storage domain and scope."""
     return next(t for t in host.context.targets if t.kind == kind and t.scope == scope)
 
 
 def initialize(project, workplace=None):
+    """Require the fixture's pending project storage to become ready."""
     assert fresh.initialize_project_storage(
         project, workplace, configuration=provider()
     )
 
 
+def _creation_receipt(project: Path) -> dict[str, Any]:
+    receipt = fresh._receipt(project)
+    assert receipt is not None, "expected the project creation receipt"
+    return receipt
+
+
+def _slot_receipt(flow: Path, target: StoreTarget) -> dict[str, Any]:
+    receipt = _slot(flow, target)
+    assert receipt is not None, "expected the storage slot receipt"
+    return receipt
+
+
 @pytest.fixture
 def released_layout(project):
     """Model the version-one creation receipt for its supported recovery paths."""
-    receipt = fresh._receipt(project)
+    receipt = _creation_receipt(project)
     receipt["schema_version"] = 1
     (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(receipt), encoding="utf-8")
     return project
 
 
 def test_ready_before_first_domain_write_and_lazy_raw(project):
+    """Admit journal writes only after the parent database publishes readiness."""
     initialize(project)
     host = host_for(project)
-    receipt = fresh._receipt(project)
+    receipt = _creation_receipt(project)
     assert receipt["state"] == "ready"
     main = target_for(host, "main").target
     for kind, journal in (("events", ProcessEventJournal), ("raw", RawHookJournal)):
@@ -98,6 +117,7 @@ def test_ready_before_first_domain_write_and_lazy_raw(project):
 def test_adapter_selects_once_and_refreshes_owner_on_next_access(
     project, kind, writable
 ):
+    """Bind one owner per open and resolve the owner anew on the following open."""
     initialize(project)
     host = host_for(project)
     target = target_for(host, kind)
@@ -136,6 +156,7 @@ def test_adapter_selects_once_and_refreshes_owner_on_next_access(
 
 
 def test_operation_journal_selects_owner_on_open(project):
+    """Defer owner selection until the journal opens its database connection."""
     from processforge_core.agents.process_events import ProcessEventRecorder
     from processforge_core.project.configuration_inputs import (
         configuration_operation,
@@ -147,7 +168,10 @@ def test_operation_journal_selects_owner_on_open(project):
     with configuration_operation(project, None, configuration=provider()):
         host = operation_storage_host(target.target)
         assert host is not None
-        selected = Mock(wraps=type(host).context.fget)
+        context_property = vars(type(host))["context"]
+        assert isinstance(context_property, property)
+        assert context_property.fget is not None
+        selected = Mock(wraps=context_property.fget)
         with patch.object(type(host), "context", property(selected)):
             journal = ProcessEventRecorder().event_journal_for_project(project)
             selected.assert_not_called()
@@ -179,6 +203,7 @@ def test_operation_journal_rejects_adopted_read_after_owner_removed(project):
 
 @pytest.mark.parametrize("boundary", ["before_schema", "after_schema", "before_ready"])
 def test_domain_interruption_preserves_uuid_and_blocks_read(released_layout, boundary):
+    """Keep the pending UUID through interruption and refuse early reads."""
     project = released_layout
     host = host_for(project)
     events = target_for(host, "events")
@@ -202,14 +227,15 @@ def test_domain_interruption_preserves_uuid_and_blocks_read(released_layout, bou
     ):
         with pytest.raises(RuntimeError, match="interrupted"):
             initialize(project)
-    slot = _slot(project / ".pf", events)
+    slot = _slot_receipt(project / ".pf", events)
     assert slot["state"] == "pending"
     with pytest.raises(MaintenanceError, match="storage_resume_required"):
         with adapter_identity_access(events.target, host):
             pytest.fail("pending read admitted")
     initialize(project)
-    assert _slot(project / ".pf", events)["store_id"] == slot["store_id"]
-    assert _slot(project / ".pf", events)["state"] == "ready"
+    ready = _slot_receipt(project / ".pf", events)
+    assert ready["store_id"] == slot["store_id"]
+    assert ready["state"] == "ready"
 
 
 def test_execution_interruption_recovers_recorded_binding(project):
@@ -257,7 +283,7 @@ def test_pending_rejects_foreign_domain_without_relabeling(released_layout):
     with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
         initialize(project)
     assert target.target.read_bytes() == before
-    assert _slot(project / ".pf", target)["state"] == "pending"
+    assert _slot_receipt(project / ".pf", target)["state"] == "pending"
 
 
 def test_unknown_existing_root_is_not_fresh(tmp_path):
@@ -279,11 +305,12 @@ def test_existing_root_never_acquires_fresh_receipt(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("change", ["owner", "physical", "workplace"])
 def test_receipt_recovery_rejects_identity_and_routing_changes(project, change):
+    """Reject recovery after the project owner, physical root or routing changes."""
     initialize(project)
     if change == "owner":
         (project / ".pf/process-forge.yaml").write_text("project:\n  id: other\n")
     elif change == "physical":
-        value = fresh._receipt(project)
+        value = _creation_receipt(project)
         value["root_identity"][1] += 1
         (project / ".pf" / fresh.RECEIPT).write_text(json.dumps(value))
     workplace = project.parent / "workplace" if change == "workplace" else None
@@ -340,14 +367,14 @@ def test_explicit_workplace_index_resumes_its_planned_store(workplace_index, aft
                 target.target, host, writable=True, building_search_index=True
             ):
                 pytest.fail("index opened before initialization completed")
-    pending = _slot(workplace, target)
+    pending = _slot_receipt(workplace, target)
     assert pending["state"] == "pending"
     assert target.target.is_file() == after_sql
     with adapter_identity_access(
         target.target, host, writable=True, building_search_index=True
     ) as identity:
         assert identity == (target, pending["store_id"])
-    assert _slot(workplace, target)["state"] == "ready"
+    assert _slot_receipt(workplace, target)["state"] == "ready"
     target.target.unlink()
     with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
         with adapter_identity_access(
@@ -400,10 +427,11 @@ def test_first_index_leaves_racing_writer_data_intact(workplace_index, monkeypat
         assert db.execute("SELECT name FROM sqlite_schema").fetchall() == [
             ("existing_data",)
         ]
-    assert _slot(workplace, target)["state"] == "pending"
+    assert _slot_receipt(workplace, target)["state"] == "pending"
 
 
 def test_concurrent_first_workplace_index_has_one_identity(project, workplace_index):
+    """Share the ready index identity between concurrent first opens."""
     workplace, _, target = workplace_index
     start = Barrier(2)
 
@@ -413,24 +441,28 @@ def test_concurrent_first_workplace_index_has_one_identity(project, workplace_in
         with adapter_identity_access(
             target.target, host, writable=True, building_search_index=True
         ) as identity:
+            assert identity is not None
             return identity[1]
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         builds = [pool.submit(build) for _ in range(2)]
         ids = [result.result(timeout=45) for result in builds]
-    pin = _slot(workplace, target)
+    pin = _slot_receipt(workplace, target)
     assert pin["state"] == "ready"
     assert ids == [pin["store_id"], pin["store_id"]]
 
 
 def test_lazy_project_search_has_ready_uuid_before_use(project):
+    """Publish the lazy search UUID before returning a writable identity."""
     initialize(project)
     host = host_for(project)
     target = target_for(host, "search")
     assert not target.target.exists()
     with adapter_identity_access(target.target, host, writable=True) as identity:
-        assert identity[1] == _slot(project / ".pf", target)["store_id"]
-        assert _slot(project / ".pf", target)["state"] == "ready"
+        assert identity is not None
+        pin = _slot_receipt(project / ".pf", target)
+        assert identity[1] == pin["store_id"]
+        assert pin["state"] == "ready"
 
 
 def test_existing_and_forced_roots_never_receive_creation_authority(project):
@@ -450,14 +482,14 @@ def test_lazy_pending_resume_uses_same_uuid_without_old_writer_proof(released_la
         with pytest.raises(RuntimeError):
             with adapter_identity_access(target.target, host, writable=True):
                 pass
-    before = _slot(project / ".pf", target)
+    before = _slot_receipt(project / ".pf", target)
     from dataclasses import replace
 
     context = replace(host.context, targets=(target,))
     with patch.object(host.service, "safety", side_effect=AssertionError("old proof")):
         result = host.service.resume(context)
     assert result["status"] == "ready"
-    assert _slot(project / ".pf", target)["store_id"] == before["store_id"]
+    assert _slot_receipt(project / ".pf", target)["store_id"] == before["store_id"]
 
 
 def test_native_host_coordinator_repairs_fresh_execution_without_old_proof(project):
@@ -479,6 +511,7 @@ def test_native_host_coordinator_repairs_fresh_execution_without_old_proof(proje
 def test_cli_initializes_sql_journals_before_first_onboarding_event(
     tmp_path, monkeypatch
 ):
+    """Persist journal readiness before the CLI emits its first onboarding event."""
     import importlib.util
     import sys
 
@@ -489,6 +522,7 @@ def test_cli_initializes_sql_journals_before_first_onboarding_event(
     spec = importlib.util.spec_from_file_location(
         name, source / "tools/processforge.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)
     spec.loader.exec_module(module)
@@ -506,7 +540,7 @@ def test_cli_initializes_sql_journals_before_first_onboarding_event(
         assert event == "project.onboarding.started"
         host = host_for(project)
         target = target_for(host, "events")
-        assert fresh._receipt(project)["state"] == "ready"
+        assert _creation_receipt(project)["state"] == "ready"
         with ProcessEventJournal.connection(target.target, storage_host=host) as db:
             assert (
                 db.execute("SELECT count(*) FROM project_journal_domains").fetchone()[0]
@@ -531,6 +565,7 @@ def test_cli_initializes_sql_journals_before_first_onboarding_event(
 
 @pytest.mark.parametrize("force", [False, True])
 def test_cli_existing_root_refuses_before_authoring(tmp_path, monkeypatch, force):
+    """Require migration for an existing storage root before CLI authoring."""
     import importlib.util
     import sys
 
@@ -541,6 +576,7 @@ def test_cli_existing_root_refuses_before_authoring(tmp_path, monkeypatch, force
     spec = importlib.util.spec_from_file_location(
         name, source / "tools/processforge.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)
     spec.loader.exec_module(module)
@@ -898,11 +934,12 @@ def test_initializer_storage_failures_keep_pending_identity(
 )
 @pytest.mark.parametrize("entry", ["initializer", "ordinary"])
 def test_malformed_receipt_fields_refuse_with_typed_error(project, field, value, entry):
+    """Reject malformed receipt fields before making storage changes."""
     initialize(project)
     host = host_for(project)
     target = target_for(host, "raw")
     receipt_path = project / ".pf" / fresh.RECEIPT
-    document = fresh._receipt(project)
+    document = _creation_receipt(project)
     document[field] = value
     receipt_path.write_text(json.dumps(document), encoding="utf-8")
 

@@ -25,6 +25,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
 
+def _native_safe_yaml(text: str) -> object:
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
+
+
 class YamlCacheTests(unittest.TestCase):
     def setUp(self):
         scope._PARSE_CACHE.clear()
@@ -94,9 +102,9 @@ class YamlCacheTests(unittest.TestCase):
         self.assertEqual(scope._PARSE_CACHE.info()["parses"], 1)
 
     def test_safe_scalar_collection_and_timestamp_types_match_native(self):
+        """Compare cached safe YAML values with the native loader."""
         text = "date: 2026-10-17\ntime: 2026-10-17T07:00:00Z\nbytes: !!binary aGVsbG8=\nset: !!set {one: null, two: null}\nordered: !!omap [{a: 1}, {b: 2}]\n"
-        loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
-        expected = yaml.load(text, Loader=loader)
+        expected = _native_safe_yaml(text)
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope.safe_load(text), expected)
         self.assertEqual(scope._PARSE_CACHE.info()["parses"], 1)
@@ -104,9 +112,8 @@ class YamlCacheTests(unittest.TestCase):
     def test_invalid_unsafe_and_surrogate_input_keep_native_errors(self):
         for text in ("a: [", "!!python/object/apply:os.system ['exit']", "a: '\ud800'"):
             scope._PARSE_CACHE.clear()
-            loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
             try:
-                yaml.load(text, Loader=loader)
+                _native_safe_yaml(text)
             except Exception as expected:
                 for _ in range(2):
                     with self.assertRaises(type(expected)) as caught:

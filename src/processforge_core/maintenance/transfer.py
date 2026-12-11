@@ -3,13 +3,33 @@
 from __future__ import annotations
 
 import shutil
+from http.client import HTTPMessage
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from urllib.error import HTTPError
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .documents import UpdateDocumentReader
 from .sites import UpdateSitePolicy
+
+
+class _UpdateRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> Request | None:
+        """Keep redirects on the remote update transports."""
+        if urlparse(newurl).scheme not in {"http", "https"}:
+            raise HTTPError(
+                req.full_url, code, "Unsupported update redirect scheme", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class UpdateTransferService:
@@ -38,7 +58,8 @@ class UpdateTransferService:
             return data, warnings
         if scheme in {"http", "https"}:
             try:
-                with urlopen(location, timeout=15) as response:
+                opener = build_opener(_UpdateRedirectHandler())
+                with opener.open(location, timeout=15) as response:
                     text = response.read().decode("utf-8")
             except Exception as exc:
                 return {}, [f"manifest fetch failed: {exc}"]
@@ -66,7 +87,11 @@ class UpdateTransferService:
             return destination
         if parsed.scheme in {"http", "https"}:
             destination = target / Path(parsed.path).name
-            with urlopen(url, timeout=30) as response, destination.open("wb") as output:
+            opener = build_opener(_UpdateRedirectHandler())
+            with (
+                opener.open(url, timeout=30) as response,
+                destination.open("wb") as output,
+            ):
                 shutil.copyfileobj(response, output)
             return destination
         raise ValueError(f"unsupported artifact URL scheme: {parsed.scheme}")

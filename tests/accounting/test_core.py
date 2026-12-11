@@ -13,6 +13,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any, cast
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
@@ -32,6 +33,7 @@ from processforge_core.accounting.service import AccountingService
 from processforge_core.accounting.storage import (
     APPLICATION_ID,
     AccountingStorageError,
+    Kind,
     RevisionConflict,
     SchemaVersionError,
     SQLiteAccountingRepository,
@@ -43,6 +45,12 @@ PROVENANCE = Provenance(
     source_hash="private-content-hash",
     adapter_version="fixture-v1",
 )
+
+
+def _items(payload: dict[str, object]) -> list[dict[str, Any]]:
+    items = payload["items"]
+    assert isinstance(items, list) and all(isinstance(item, dict) for item in items)
+    return items
 
 
 def usage(
@@ -136,9 +144,11 @@ class CoreTests(unittest.TestCase):
             raise ValueError("temporary directory escaped test scope")
         shutil.rmtree(self.directory)
 
-    def summary(self, projects: tuple[str, ...] = ("p1",), **filters: object) -> dict:
+    def summary(
+        self, projects: tuple[str, ...] = ("p1",), *, filters: QueryFilter | None = None
+    ) -> dict[str, Any]:
         """Return the public summary for a fixed authorized scope."""
-        return self.service.summary(projects, QueryFilter(**filters)).to_dict()
+        return self.service.summary(projects, filters).to_dict()
 
     def test_nullable_counters_subsets_and_zero(self) -> None:
         """Preserve explicit zero, unknown counters and token subset accounting."""
@@ -168,7 +178,7 @@ class CoreTests(unittest.TestCase):
         """Reject invalid token bounds, missing ownership and invalid revisions."""
         for bad in (-1, True, 1.5, "2"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                TokenCounts(input_total=bad)
+                TokenCounts(input_total=cast(int, bad))
         for counters in (
             {"input_total": 10, "input_cache_read": 11},
             {"input_total": 10, "input_cache_read": 6, "input_cache_write": 5},
@@ -182,7 +192,7 @@ class CoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             replace(usage(), revision=True)
         with self.assertRaises(ValueError):
-            replace(usage(), revision=None)
+            replace(usage(), revision=cast(int, None))
         with self.assertRaises(ValueError):
             replace(usage().attribution, attempt=2**64)
 
@@ -291,18 +301,21 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.summary(("p1", "p2"))["execution_seconds"], 1200)
 
     def test_open_interval_has_only_confirmed_lower_bound(self) -> None:
+        """Report elapsed time for an open interval without a confirmed end."""
         self.service.ingest(activity=[activity("crashed", 0, None, elapsed=180)])
         result = self.summary()
         self.assertEqual(result["execution_seconds"], 180)
         self.assertIsNone(result["occupied_seconds"])
         self.assertEqual(result["execution_quality"], "lower_bound")
-        item = self.service.details(["p1"], kind="activity").to_dict()["items"][0]
+        item = _items(self.service.details(["p1"], kind="activity").to_dict())[0]
         self.assertIsNone(item["confirmed_end"])
         self.assertEqual(item["clock_quality"], "monotonic_only")
         self.assertEqual(result["coverage"]["partial_activity"], 1)
         self.assertEqual(result["as_of"], "2026-10-22T13:00:00.000000+00:00")
         self.assertIsNone(
-            self.summary(start=BASE + timedelta(minutes=5))["execution_seconds"]
+            self.summary(filters=QueryFilter(start=BASE + timedelta(minutes=5)))[
+                "execution_seconds"
+            ]
         )
         self.service.ingest(activity=[activity("no-confirmation", 0, None)])
         self.assertEqual(self.summary()["execution_seconds"], 180)
@@ -348,6 +361,7 @@ class CoreTests(unittest.TestCase):
             QueryFilter(start=BASE, end=BASE)
 
     def test_independent_clock_drift_survives_replay_reopen_and_backup(self) -> None:
+        """Preserve monotonic duration and civil-time discrepancy across storage."""
         interval = activity("drift", 0, 10, elapsed=600.125)
         self.assertEqual(self.service.ingest(activity=[interval]), 1)
         self.assertEqual(self.service.ingest(activity=[interval]), 0)
@@ -358,30 +372,40 @@ class CoreTests(unittest.TestCase):
                     SQLiteAccountingRepository(path), clock=lambda: BASE
                 )
                 result = service.summary(["p1"]).to_dict()
-                self.assertAlmostEqual(result["execution_seconds"], 600.125)
+                seconds = result["execution_seconds"]
+                assert isinstance(seconds, (int, float))
+                self.assertAlmostEqual(seconds, 600.125)
                 self.assertEqual(result["occupied_seconds"], 600)
                 self.assertEqual(result["occupied_quality"], "partial")
                 self.assertEqual(result["execution_quality"], "measured")
-                self.assertEqual(result["coverage"]["clock_quality"]["discrepant"], 1)
-                self.assertEqual(result["coverage"]["partial_activity"], 1)
-                item = service.details(["p1"], kind="activity").to_dict()["items"][0]
+                coverage = result["coverage"]
+                assert isinstance(coverage, dict)
+                self.assertEqual(coverage["clock_quality"]["discrepant"], 1)
+                self.assertEqual(coverage["partial_activity"], 1)
+                item = _items(service.details(["p1"], kind="activity").to_dict())[0]
                 self.assertEqual(item["utc_span_seconds"], 600)
                 self.assertAlmostEqual(item["clock_discrepancy_seconds"], 0.125)
                 self.assertTrue(item["partial"])
 
     def test_independent_clock_window_requires_confirmed_mapping(self) -> None:
         self.service.ingest(activity=[activity("drift", 0, 10, elapsed=599.75)])
-        whole = self.summary(start=BASE, end=BASE + timedelta(minutes=10))
+        whole = self.summary(
+            filters=QueryFilter(start=BASE, end=BASE + timedelta(minutes=10))
+        )
         self.assertAlmostEqual(whole["execution_seconds"], 599.75)
         clipped_result = self.summary(
-            start=BASE + timedelta(minutes=2), end=BASE + timedelta(minutes=7)
+            filters=QueryFilter(
+                start=BASE + timedelta(minutes=2), end=BASE + timedelta(minutes=7)
+            )
         )
         self.assertIsNone(clipped_result["execution_seconds"])
         self.assertEqual(clipped_result["execution_quality"], "unknown")
         self.assertEqual(clipped_result["coverage"]["unknown_duration"], 1)
         self.assertEqual(clipped_result["occupied_seconds"], 300)
         self.assertIsNone(
-            self.summary(start=BASE + timedelta(minutes=10))["execution_seconds"]
+            self.summary(filters=QueryFilter(start=BASE + timedelta(minutes=10)))[
+                "execution_seconds"
+            ]
         )
 
     def test_concurrent_agents_sum_monotonic_time_despite_drift(self) -> None:
@@ -425,13 +449,17 @@ class CoreTests(unittest.TestCase):
         # SQL must select by both observed endpoints, even when the start moved
         # past the end; clipping cannot reconstruct time spent inside this window.
         clipped_result = self.summary(
-            start=BASE + timedelta(minutes=6), end=BASE + timedelta(minutes=8)
+            filters=QueryFilter(
+                start=BASE + timedelta(minutes=6), end=BASE + timedelta(minutes=8)
+            )
         )
         self.assertEqual(clipped_result["coverage"]["activity_intervals"], 1)
         self.assertIsNone(clipped_result["execution_seconds"])
         self.assertIsNone(clipped_result["occupied_seconds"])
         whole = self.summary(
-            start=BASE + timedelta(minutes=5), end=BASE + timedelta(minutes=11)
+            filters=QueryFilter(
+                start=BASE + timedelta(minutes=5), end=BASE + timedelta(minutes=11)
+            )
         )
         self.assertEqual(whole["execution_seconds"], 120)
 
@@ -475,54 +503,69 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(self.summary()["totals"]["total"], 2400)
         self.assertEqual(self.summary(("p1", "p2"))["totals"]["total"], 3600)
         self.assertEqual(self.summary()["attribution"]["usage_project_unassigned"], 1)
-        self.assertEqual(self.summary(assignment_id="task")["totals"]["total"], 1200)
+        self.assertEqual(
+            self.summary(filters=QueryFilter(assignment_id="task"))["totals"]["total"],
+            1200,
+        )
         with self.assertRaises(PermissionError):
-            self.summary(project_id="p2")
+            self.summary(filters=QueryFilter(project_id="p2"))
         self.assertIsNone(self.summary(())["totals"]["total"])
         self.assertEqual(self.service.projects([]).to_dict()["items"], [])
 
     def test_binding_revision_moves_current_contribution(self) -> None:
+        """Move a quarantined usage record into its newly assigned project."""
         self.service.ingest([usage(project=None, assignment=None)])
         self.service.ingest([usage(revision=2)])
         self.assertEqual(self.summary()["totals"]["total"], 1200)
-        self.assertEqual(len(self.service.details(["p1"]).to_dict()["items"]), 1)
+        self.assertEqual(len(_items(self.service.details(["p1"]).to_dict())), 1)
 
     def test_time_filter_clips_activity_but_never_tokens(self) -> None:
+        """Clip overlapping activity to the window and select usage by its timestamp."""
         self.service.ingest([usage(minute=12)], [activity("span", 0, 15)])
         result = self.summary(
-            start=BASE + timedelta(minutes=5), end=BASE + timedelta(minutes=10)
+            filters=QueryFilter(
+                start=BASE + timedelta(minutes=5), end=BASE + timedelta(minutes=10)
+            )
         )
         self.assertEqual(result["execution_seconds"], 300)
         self.assertIsNone(result["totals"]["total"])
         self.assertEqual(
-            self.summary(start=BASE + timedelta(minutes=12))["totals"]["total"], 1200
+            self.summary(filters=QueryFilter(start=BASE + timedelta(minutes=12)))[
+                "totals"
+            ]["total"],
+            1200,
         )
         self.assertIsNone(
-            self.summary(end=BASE + timedelta(minutes=12))["totals"]["total"]
+            self.summary(filters=QueryFilter(end=BASE + timedelta(minutes=12)))[
+                "totals"
+            ]["total"]
         )
-        outside = self.summary(start=BASE + timedelta(minutes=15))
+        outside = self.summary(filters=QueryFilter(start=BASE + timedelta(minutes=15)))
         self.assertIsNone(outside["execution_seconds"])
 
     def test_filters_and_stable_bounded_pagination(self) -> None:
+        """Keep stable pages and global totals under filters and bounded offsets."""
         self.service.ingest([usage(record) for record in ("z", "a", "m")])
         first = self.service.details(["p1"], QueryFilter(limit=2)).to_dict()
         second = self.service.details(["p1"], QueryFilter(limit=2, offset=2)).to_dict()
         self.assertEqual(
-            [item["key"]["record_id"] for item in first["items"]], ["a", "m"]
+            [item["key"]["record_id"] for item in _items(first)], ["a", "m"]
         )
-        self.assertEqual([item["key"]["record_id"] for item in second["items"]], ["z"])
-        self.assertEqual(first["pagination"]["next_offset"], 2)
-        self.assertIsNone(second["pagination"]["next_offset"])
+        self.assertEqual([item["key"]["record_id"] for item in _items(second)], ["z"])
+        first_page, second_page = first["pagination"], second["pagination"]
+        assert isinstance(first_page, dict) and isinstance(second_page, dict)
+        self.assertEqual(first_page["next_offset"], 2)
+        self.assertIsNone(second_page["next_offset"])
         self.assertEqual(first["totals"], second["totals"])
-        for name, value in (
-            ("source_id", "missing"),
-            ("model", "missing"),
-            ("run_id", "missing"),
-            ("attempt", 2),
+        for name, filters in (
+            ("source_id", QueryFilter(source_id="missing")),
+            ("model", QueryFilter(model="missing")),
+            ("run_id", QueryFilter(run_id="missing")),
+            ("attempt", QueryFilter(attempt=2)),
         ):
             with self.subTest(filter=name):
                 self.assertEqual(
-                    self.summary(**{name: value})["coverage"]["usage_records"], 0
+                    self.summary(filters=filters)["coverage"]["usage_records"], 0
                 )
         for kwargs in (
             {"limit": 0},
@@ -534,7 +577,7 @@ class CoreTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 QueryFilter(**kwargs)
         with self.assertRaises(ValueError):
-            self.service.details(["p1"], kind="raw")
+            self.service.details(["p1"], kind=cast(Kind, "raw"))
 
     def test_public_dto_is_json_safe_and_omits_private_provenance(self) -> None:
         """Serialize public reports without exposing source provenance."""
@@ -604,9 +647,12 @@ class CoreTests(unittest.TestCase):
         result = self.service.projects(
             ["p3", "p2", "p1"], QueryFilter(limit=2)
         ).to_dict()
-        self.assertEqual([item["project_id"] for item in result["items"]], ["p1", "p2"])
-        self.assertEqual(result["pagination"]["total"], 3)
-        for item in result["items"]:
+        items = _items(result)
+        self.assertEqual([item["project_id"] for item in items], ["p1", "p2"])
+        pagination = result["pagination"]
+        assert isinstance(pagination, dict)
+        self.assertEqual(pagination["total"], 3)
+        for item in items:
             expected = self.service.summary(
                 [item["project_id"]],
                 QueryFilter(project_id=item["project_id"], limit=2),
@@ -614,23 +660,24 @@ class CoreTests(unittest.TestCase):
             self.assertEqual(item["summary"], expected)
 
     def test_reopen_backup_and_refuse_overwrite(self) -> None:
+        """Retain totals and cursor through backup and reject overwriting it."""
         self.service.ingest([usage()], cursor=cursor())
         backup = self.directory / "backup.sqlite3"
         self.repository.backup(backup)
         reopened = SQLiteAccountingRepository(backup)
         self.assertEqual(reopened.get_cursor("origin", "source"), cursor())
-        self.assertEqual(
-            AccountingService(reopened).summary(["p1"]).to_dict()["totals"]["total"],
-            1200,
-        )
+        totals = AccountingService(reopened).summary(["p1"]).to_dict()["totals"]
+        assert isinstance(totals, dict)
+        self.assertEqual(totals["total"], 1200)
         with self.assertRaises(FileExistsError):
             self.repository.backup(backup)
-        self.assertEqual(
+        current_totals = (
             AccountingService(SQLiteAccountingRepository(self.path))
             .summary(["p1"])
-            .to_dict()["totals"]["total"],
-            1200,
+            .to_dict()["totals"]
         )
+        assert isinstance(current_totals, dict)
+        self.assertEqual(current_totals["total"], 1200)
 
     def test_foreign_future_and_incomplete_schema_fail_closed(self) -> None:
         """Reject foreign and incompatible stores before accounting reads."""

@@ -10,8 +10,9 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, TypedDict, cast
 
 from codex_exec_worker import capture_worker_input, prompt_payload
 from pf_runtime.codex_hooks import native_envelope
@@ -21,8 +22,23 @@ from smoke_hook_sqlite_support import event_path, history_records
 from smoke_hook_sqlite_support import events as sqlite_events
 from smoke_hook_sqlite_support import remove_event as sqlite_remove_event
 
+from processforge_core.common.values import as_dict
+
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
+
+
+class _EventResult(TypedDict, total=False):
+    accepted: bool
+    status: str
+    chat_message_ids: list[str]
+    diagnostics: dict[str, object]
+
+
+class _TranscriptRow(TypedDict, total=False):
+    message_id: str
+    message: dict[str, object]
+    participant: dict[str, object]
 
 
 def pf(*args: str, expect: int = 0) -> str:
@@ -35,14 +51,14 @@ def pf(*args: str, expect: int = 0) -> str:
     return result.stdout
 
 
-def write(path: Path, value: dict[str, object]) -> Path:
+def write(path: Path, value: Mapping[str, object]) -> Path:
     """Write a synthetic event envelope in the fixture directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps(dict(value), ensure_ascii=False), encoding="utf-8")
     return path
 
 
-def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, object]:
+def event(workplace: Path, payload: Mapping[str, object], path: Path) -> _EventResult:
     """Deliver one fixture event through the public runtime host command."""
     return json.loads(
         pf(
@@ -57,9 +73,11 @@ def event(workplace: Path, payload: dict[str, object], path: Path) -> dict[str, 
     )
 
 
-def transcript(project: Path, session: str) -> list[dict[str, object]]:
+def transcript(project: Path, session: str) -> list[_TranscriptRow]:
     """Read the scoped conversation records from the fixture journal."""
-    return history_records(event_path(project), "chat", session)
+    return cast(
+        list[_TranscriptRow], history_records(event_path(project), "chat", session)
+    )
 
 
 def events(project: Path) -> list[dict[str, object]]:
@@ -234,7 +252,8 @@ def setup_worker_project(root: Path) -> tuple[Path, Path, Path, str, str, str, s
 
 def worker_input_capture(
     project: Path, run_id: str, task_id: str, attempt: str, report_rel: str
-) -> dict[str, object]:
+) -> _EventResult:
+    """Capture prepared worker input with the fixture's attempt identity."""
     state_root = project / ".pf" / "runtime" / "agent-runs" / run_id / task_id
     payload = prompt_payload(
         project / ".pf" / "runs" / run_id / "worker-prompts" / f"{task_id}.md",
@@ -254,7 +273,7 @@ def worker_input_capture(
             "PF_AGENT_RUN_DIR": str(state_root),
         }
     ):
-        return capture_worker_input(payload, project / report_rel)
+        return cast(_EventResult, capture_worker_input(payload, project / report_rel))
 
 
 def worker_envelope(
@@ -268,10 +287,11 @@ def worker_envelope(
     *,
     source_project: Path | None = None,
     source_session: str | None = None,
-    content_source: dict[str, object] | None = None,
-    raw_extra: dict[str, object] | None = None,
+    content_source: Mapping[str, object] | None = None,
+    raw_extra: Mapping[str, object] | None = None,
     native_event_id: str | None = None,
 ) -> dict[str, object]:
+    """Construct the native worker envelope needed by the capture scenarios."""
     role = "assistant" if event_type == "WorkerExpectedReportCaptured" else "system"
     kind = "pf_codex_exec_output" if role == "assistant" else "pf_codex_exec_input"
     provenance = (
@@ -334,7 +354,7 @@ def worker_envelope(
                 "session_id": session,
                 "turn_id": f"worker-turn:{run_id}:{task_id}:attempt:{attempt}",
                 "content": content,
-                "content_source": content_source
+                "content_source": dict(content_source or {})
                 or {
                     "kind": kind,
                     "provider": "processforge",
@@ -352,15 +372,10 @@ def worker_envelope(
     }
 
 
-def assert_denied(result: dict[str, object], reason: str) -> None:
-    diagnostics = (
-        result.get("diagnostics") if isinstance(result.get("diagnostics"), dict) else {}
-    )
-    conversation = (
-        diagnostics.get("conversation")
-        if isinstance(diagnostics.get("conversation"), dict)
-        else {}
-    )
+def assert_denied(result: _EventResult, reason: str) -> None:
+    """Verify that a recorded event did not add a transcript message."""
+    diagnostics = as_dict(result.get("diagnostics"))
+    conversation = as_dict(diagnostics.get("conversation"))
     if (
         not result.get("accepted")
         or result.get("chat_message_ids") != []
@@ -372,8 +387,8 @@ def assert_denied(result: dict[str, object], reason: str) -> None:
 
 
 def deliver_parallel(
-    workplace: Path, payload: dict[str, object], first: Path, second: Path
-) -> list[dict[str, object]]:
+    workplace: Path, payload: Mapping[str, object], first: Path, second: Path
+) -> list[_EventResult]:
     """Deliver independent copies of one envelope in parallel CLI processes."""
     write(first, payload)
     write(second, payload)
@@ -412,7 +427,7 @@ def deliver_parallel(
         )
         for command in commands
     ]
-    results: list[dict[str, object]] = []
+    results: list[_EventResult] = []
     for process in processes:
         stdout, stderr = process.communicate(timeout=120)
         if process.returncode != 0:
@@ -931,7 +946,7 @@ def smoke_worker_capture(root: Path) -> None:
         root / "parallel-a.json",
         root / "parallel-b.json",
     )
-    ids = [item.get("chat_message_ids") for item in parallel]
+    ids = [item["chat_message_ids"] for item in parallel]
     assert len(ids[0]) == 1 and ids[0] == ids[1]
     concurrent_message = str(ids[0][0])
     assert (

@@ -1018,9 +1018,10 @@ def authorized_coverage(
             for start in range(0, len(indexed_keys), 128):
                 page = indexed_keys[start : start + 128]
                 marks = ",".join("?" for _ in page)
+                # Interpolate only placeholders and bind the selected keys.
                 counts.update(
                     db.execute(
-                        f"SELECT root_id, count(*) FROM documents WHERE root_id IN ({marks}) GROUP BY root_id",
+                        f"SELECT root_id, count(*) FROM documents WHERE root_id IN ({marks}) GROUP BY root_id",  # nosec B608
                         page,
                     ).fetchall()
                 )
@@ -1168,12 +1169,13 @@ def _delete_instances(db: sqlite3.Connection, instance_keys: set[str]) -> None:
     for start in range(0, len(keys), 128):
         page = keys[start : start + 128]
         marks = ",".join("?" for _ in page)
+        # Both deletes interpolate only placeholders and bind the selected keys.
         db.execute(
-            f"DELETE FROM documents_fts WHERE rowid IN ("
+            f"DELETE FROM documents_fts WHERE rowid IN ("  # nosec B608
             f"SELECT id FROM documents WHERE root_id IN ({marks}))",
             page,
         )
-        db.execute(f"DELETE FROM documents WHERE root_id IN ({marks})", page)
+        db.execute(f"DELETE FROM documents WHERE root_id IN ({marks})", page)  # nosec B608
 
 
 def _error_code(exc: BaseException) -> str:
@@ -1200,9 +1202,10 @@ def _stored_fingerprint_map(
 ) -> dict[str, str]:
     if not instance_keys:
         return {}
+    # Interpolate only placeholders and bind the selected keys.
     placeholders = ",".join("?" for _ in instance_keys)
     rows = db.execute(
-        f"SELECT root_id, relative_path, fingerprint FROM documents WHERE root_id IN ({placeholders})",
+        f"SELECT root_id, relative_path, fingerprint FROM documents WHERE root_id IN ({placeholders})",  # nosec B608
         instance_keys,
     ).fetchall()
     return {_document_key(row[0], row[1]): str(row[2]) for row in rows}
@@ -1216,8 +1219,9 @@ def _stored_resource_instances(
     for start in range(0, len(ids), 128):
         page = ids[start : start + 128]
         marks = ",".join("?" for _ in page)
+        # Interpolate only placeholders and bind the resource IDs.
         for resource_id, fingerprint in db.execute(
-            f"SELECT resource_id, fingerprint FROM resources WHERE resource_id IN ({marks}) AND status='fresh'",
+            f"SELECT resource_id, fingerprint FROM resources WHERE resource_id IN ({marks}) AND status='fresh'",  # nosec B608
             page,
         ):
             try:
@@ -1434,12 +1438,13 @@ def build_index(
         _ensure_schema(db)
         retained: dict[str, dict[str, str]] = {}
         if _rebuild:
+            # Clear only the fixed tables in the derived index schema.
             for table in ("documents_fts", "documents", "resources", "index_state"):
-                db.execute("DELETE FROM " + table)
+                db.execute("DELETE FROM " + table)  # nosec B608
         elif scope_key == "workplace":
             # The complete catalogue also retires removed instances.
             for table in ("documents_fts", "documents", "resources"):
-                db.execute("DELETE FROM " + table)
+                db.execute("DELETE FROM " + table)  # nosec B608
         else:
             if (
                 not _identity_format_current(db)
