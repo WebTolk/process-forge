@@ -21,7 +21,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the historical class for comparison of completion documents."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -41,6 +42,7 @@ def retained(path):
 
 
 def fixture(cls, root, **dependencies):
+    """Create the selected execution class with fixture document writers."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -48,6 +50,7 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Check completion summaries and task index publication."""
     rows = []
 
     class UnusedCore:
@@ -125,19 +128,22 @@ def suite(cls, root):
                 _run_path=path,
                 _atomic_text=atomic,
             )
-            original = copy.deepcopy(run)
-            assert svc._write_task_index(run) is None and run == original
+            before_write = copy.deepcopy(run)
+            assert svc._write_task_index(run) is None and run == before_write
             assert log[0] == ["path", "r"] and log[-1][1] == ".pf/runs/r/task-index.md"
             assert log[-1][2].endswith("\n")
             assert (["render"] in log) == custom
             rows.append({"custom": custom, "tasks": tasks, "calls": log})
     for failure in ["path", "render", "write"]:
         error = OSError(failure)
-        log = []
+        writes: list[str] = []
         run = {"id": "r", "tasks": []}
 
         def fail(*a):
             raise error
+
+        def unexpected_write(*args):
+            writes.append("write")
 
         core = SimpleNamespace(
             render_task_index=fail if failure == "render" else lambda *a: "text"
@@ -148,7 +154,7 @@ def suite(cls, root):
             core=core,
             _work_summaries=SimpleNamespace(render_task_index=core.render_task_index),
             _run_path=fail if failure == "path" else lambda rid: root / "run.yaml",
-            _atomic_text=fail if failure == "write" else lambda *a: log.append("write"),
+            _atomic_text=fail if failure == "write" else unexpected_write,
         )
         try:
             svc._write_task_index(run)
@@ -156,15 +162,15 @@ def suite(cls, root):
             assert actual is error
         else:
             raise AssertionError("publication failure hidden")
-        assert not log
+        assert not writes
         rows.append({"failure": failure, "identity": True})
 
     class LazyCore:
         @property
         def render_task_index(self):
-            raise error
+            raise capability_error
 
-    error = RuntimeError("capability failed")
+    capability_error = RuntimeError("capability failed")
     svc = fixture(
         cls,
         root,
@@ -182,6 +188,7 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Check default rendering via the standalone document service."""
     try:
         from processforge_core.composition import build_completion_document_service
     except ImportError:
@@ -201,6 +208,7 @@ def direct(root):
 
 
 def main():
+    """Run document publication checks with optional historical comparison."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

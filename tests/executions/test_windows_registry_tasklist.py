@@ -50,7 +50,7 @@ def test_registry_binding_uses_absolute_tasklist(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows admission fallback")
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tasklist observation seam")
 def test_published_registry_uses_safe_windows_fallback() -> None:
     """Retain the v2 liveness answer when the native process query is unavailable."""
     system_directory = windows_system_directory()
@@ -73,7 +73,7 @@ def test_published_registry_uses_safe_windows_fallback() -> None:
     assert launcher.call_args.args[0][0] == str(system_directory / "tasklist.exe")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="non-Windows admission binding")
+@pytest.mark.skipif(sys.platform == "win32", reason="native Linux required")
 def test_other_platforms_keep_the_published_probe() -> None:
     """Keep the original process probe on platforms without the Windows fallback."""
     assert execution_admission.subprocess is subprocess
