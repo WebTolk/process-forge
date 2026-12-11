@@ -54,6 +54,7 @@ class MemoryRecords:
     """Return mutable fixture documents and record each Work read."""
 
     def __init__(self):
+        """Create the fixture's run, assignment and capsule documents."""
         self.run: dict[str, Any] = {
             "id": "r",
             "status": "open",
@@ -87,6 +88,8 @@ class MemoryRecords:
 
 
 class ReadScenario(ProcessExecutionService):
+    """Supply deterministic state and evidence to Work record reader tests."""
+
     def _load_completion_intent(self, run, assignment):
         return None, None
 
@@ -326,6 +329,8 @@ class InjectedReadTests(unittest.TestCase):
 
 
 class LiveReaderTests(unittest.TestCase):
+    """Check Work reads against project records in a disposable directory."""
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.directory.cleanup)
@@ -609,7 +614,8 @@ class LiveReaderTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original method differential proof")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -843,7 +849,8 @@ class LiveReaderTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original partial-document differential")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )

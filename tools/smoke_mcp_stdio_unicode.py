@@ -28,7 +28,10 @@ class CheckFailure(Exception):
 
 
 class FixtureError(Exception):
+    """Carry the expected error code from a stdio fixture."""
+
     def __init__(self, code: str):
+        """Save the expected diagnostic code from the fixture."""
         self.code = code
 
 
@@ -38,6 +41,7 @@ class BorrowedText:
     reconfigure = None
 
     def __init__(self, value: str = ""):
+        """Initialize the in-memory stream with the supplied text."""
         self.text = io.StringIO(value)
 
     def __iter__(self):
@@ -100,7 +104,7 @@ def load_server(server: Path, expected_sha: str):
     module = ModuleType("unicode_stdio_fixture_server")
     module.__file__ = str(server)
     # Compile the sealed bytes themselves, avoiding a second loader read/race.
-    exec(compile(raw, str(server), "exec"), module.__dict__)
+    exec(compile(raw, str(server), "exec"), module.__dict__)  # nosec B102
     require(
         all(a is b for a, b in zip(streams, (sys.stdin, sys.stdout, sys.stderr))),
         "import replaced a borrowed stream",

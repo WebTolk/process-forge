@@ -36,7 +36,10 @@ SCRATCH = None
 
 
 class MemorySnapshots:
+    """Supply a project snapshot with repeated resource declarations."""
+
     def __init__(self):
+        """Initialize repeated and unsorted resource declarations for the fixture."""
         self.document = {
             "snapshot": {"id": "memory"},
             "resolved": {"knowledge_resources": ["z", "a", "a"]},
@@ -64,6 +67,8 @@ def outcome(call):
 
 
 class SnapshotTests(unittest.TestCase):
+    """Check project snapshot construction, loading and reference reads."""
+
     def test_construction_and_forwarding_without_io(self):
         def fail(*args):
             self.fail("Construction must not perform I/O")
@@ -408,7 +413,8 @@ def main():
         SCRATCH.mkdir(parents=True, exist_ok=True)
     if args.baseline:
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,6 +34,7 @@ class WorkerObservationInputService:
     """Read worker state and evidence used to reconcile execution."""
 
     def __init__(self) -> None:
+        """Initialize the Work path and YAML readers used during observation."""
         self._work_paths = WorkPaths()
         self._yaml_documents = YamlDocumentReader(fallback=_parse_simple_yaml)
 

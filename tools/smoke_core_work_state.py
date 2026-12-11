@@ -110,6 +110,8 @@ def logger(profile="normal", *, sinks=None, **options):
 
 
 class NormalizedTests(unittest.TestCase):
+    """Supply a normalized assignment to Work-state fixture tests."""
+
     def setUp(self):
         self.normalization = patch(
             "processforge_core.work.context.normalized_assignment_contract",
@@ -120,6 +122,8 @@ class NormalizedTests(unittest.TestCase):
 
 
 class FixtureTests(NormalizedTests):
+    """Check Work-state output and retained record details."""
+
     def test_ready_shape_and_unknown_fields_preserved(self):
         service = fixture()
         service.run["future"] = {"value": [1]}
@@ -232,7 +236,8 @@ class FixtureTests(NormalizedTests):
         if BASELINE is None:
             self.skipTest("pass --baseline for differential characterization")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -297,6 +302,8 @@ class PolicyTests(unittest.TestCase):
 
 
 class ObserverTests(NormalizedTests):
+    """Check diagnostic observers and their effect on Work-state responses."""
+
     def test_profiles_noop_result_and_duration(self):
         expected = fixture().state()
         for profile in ("off", "normal", "diagnostic", "trace"):
@@ -435,6 +442,8 @@ class ObserverTests(NormalizedTests):
 
 
 class CompositionTests(unittest.TestCase):
+    """Exercise Work-state service construction and injected dependencies."""
+
     def test_constructor_and_factory_no_io(self):
         dependency = object()
         observer = logger(sinks=[])
@@ -491,6 +500,8 @@ class CompositionTests(unittest.TestCase):
 
 
 class AdapterTests(NormalizedTests):
+    """Check Work-state output through the CLI and Runtime adapters."""
+
     def test_cli_factory_and_output_parity(self):
         import processforge as core
         from pf_cli.commands.work import WorkStateCommand

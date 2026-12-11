@@ -16,6 +16,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -32,8 +33,8 @@ from processforge_core.work.context_documents import ContextContractInputs
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SCRATCH = None
-BASELINE = None
+SCRATCH: Path | None = None
+BASELINE: Path | None = None
 
 
 def write(path: Path, text: str) -> None:
@@ -43,6 +44,8 @@ def write(path: Path, text: str) -> None:
 
 def retained_module(name: str, path: Path):
     spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ValueError("The selected historical module has no Python loader")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -58,9 +61,16 @@ def observed(operation):
 
 
 class CatalogTests(unittest.TestCase):
-    def setUp(self):
-        SCRATCH.mkdir(parents=True, exist_ok=True)
-        self.root = SCRATCH / ("case-" + uuid.uuid4().hex)
+    """Check process catalog behavior with isolated project and release data."""
+
+    def setUp(self) -> None:
+        """Create an isolated project, Workplace registry and distribution."""
+        scratch = SCRATCH
+        if scratch is None:
+            self.fail("A scratch root is required for catalog fixtures")
+        self.scratch = scratch
+        self.scratch.mkdir(parents=True, exist_ok=True)
+        self.root = self.scratch / ("case-" + uuid.uuid4().hex)
         self.root.mkdir()
         self.project = self.root / "project"
         self.distribution = self.root / "distribution"
@@ -103,9 +113,10 @@ class CatalogTests(unittest.TestCase):
             self.project, distribution_root=self.distribution
         )
 
-    def tearDown(self):
+    def tearDown(self) -> None:
+        """Remove the test case directory from its verified scratch root."""
         # Verify the resolved deletion target is a child of the selected scratch.
-        self.root.resolve().relative_to(SCRATCH.resolve())
+        self.root.resolve().relative_to(self.scratch.resolve())
         shutil.rmtree(self.root)
 
     def test_precedence_metadata_warnings_and_available(self):
@@ -224,7 +235,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_real_definition_guards_and_independent_results(self):
         reader = ProcessDefinitionReadService(self.project, catalog=self.catalog)
-        definition = {"id": "old", "future": {"values": [1]}}
+        definition: dict[str, Any] = {"id": "old", "future": {"values": [1]}}
         pin = {
             "definition": definition,
             "process_fingerprint": canonical_fingerprint(definition),
@@ -265,7 +276,11 @@ class CatalogTests(unittest.TestCase):
         )
 
     def test_definition_exact_exception_and_falsey_catalog_boundaries(self):
+        """Check exact exception forwarding from a supplied catalog."""
+
         class FalseCatalog:
+            error: BaseException
+
             def __bool__(self):
                 return False
 
@@ -273,7 +288,9 @@ class CatalogTests(unittest.TestCase):
                 raise self.error
 
         catalog = FalseCatalog()
-        reader = ProcessDefinitionReadService(self.project, catalog=catalog)
+        reader = ProcessDefinitionReadService(
+            self.project, catalog=cast(ProcessCatalogReadService, catalog)
+        )
         for error in [OSError("io"), SystemExit("exit"), ValueError("value")]:
             catalog.error = error
             self.assertEqual(reader.effective_process({"process": "p"})[1], "missing")
@@ -415,10 +432,12 @@ print('copied Core default passed without monolith/Host')
             "as_list": original_service._as_list,
             "path_string_is_absolute": ContextContractInputs().path_string_is_absolute,
         }
-        exec((BASELINE / "legacy-constants.py").read_text(), namespace)
+        # Load retained constants from the requested comparison directory.
+        exec((BASELINE / "legacy-constants.py").read_text(), namespace)  # nosec B102
         functions = json.loads((BASELINE / "legacy-functions.json").read_text())
         for source in functions.values():
-            exec(source, namespace)
+            # Run retained function bodies from the requested comparison directory.
+            exec(source, namespace)  # nosec B102
         namespace["resolve_registry_relative_path"] = lambda base, raw, manifest: (
             namespace["path_resolution_to_path"](
                 namespace["resolve_path_with_constants"](
@@ -505,9 +524,10 @@ print('copied Core default passed without monolith/Host')
             legacy_resolve, canonical_fingerprint
         )
         new = ProcessDefinitionReadService(self.project, catalog=self.catalog)
+        definitions: list[object] = [None, [], {}, {"id": "old", "future": [1]}]
         for ident in ["shared", "active", "inactive", "absent"]:
-            for definition in [None, [], {}, {"id": "old", "future": [1]}]:
-                pins = [
+            for definition in definitions:
+                pins: list[dict[str, Any] | None] = [
                     None,
                     {},
                     {"definition": definition},
@@ -530,7 +550,8 @@ print('copied Core default passed without monolith/Host')
         print("Retained original comparisons:", comparisons)
 
 
-def main():
+def main() -> int:
+    """Run catalog checks with optional retained-source comparisons."""
     global SCRATCH, BASELINE
     parser = argparse.ArgumentParser()
     parser.add_argument("--scratch-root", type=Path, required=True)

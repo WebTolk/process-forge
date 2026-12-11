@@ -33,7 +33,10 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
@@ -45,9 +48,12 @@ def fixture(cls, root, **dependencies):
 
 
 class RoutePath:
+    """Model a route file and record its lookup operations."""
+
     name = "process-routes.yaml"
 
     def __init__(self, exists, log):
+        """Configure whether the routing document exists and where to log checks."""
         self.available = exists
         self.log = log
 

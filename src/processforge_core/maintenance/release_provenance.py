@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
+import subprocess  # nosec B404
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -21,11 +21,13 @@ class ReleaseGitProvenance:
     """Read Git revision and worktree provenance for release manifests."""
 
     def __init__(self, source_policy: ReleaseSourcePolicy) -> None:
+        """Use the release source policy to validate Git provenance."""
         self._source_policy = source_policy
 
     def git_release_output(self, root: Path, *args: str) -> str:
         """Return the successful Git output from the selected source checkout."""
-        result = subprocess.run(
+        # Resolve the operator's Git before entering the selected checkout.
+        result = subprocess.run(  # nosec B603
             [git_executable(), *args],
             cwd=root,
             text=True,

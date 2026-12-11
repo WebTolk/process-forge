@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from contextlib import contextmanager
@@ -129,7 +129,8 @@ def qualify(core_root: Path, store: Store):
         "smoke_egress_work.py",
         "smoke_egress_transport.py",
     ):
-        result = subprocess.run(
+        # The local qualification runs only the named checks shipped with Core.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", str(core_root / "tools" / script), "--json"],
             cwd=core_root,
             capture_output=True,

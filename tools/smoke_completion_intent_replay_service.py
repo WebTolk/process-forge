@@ -33,7 +33,10 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
@@ -77,7 +80,10 @@ def intent_data(stage="finish"):
 
 
 class Journal:
+    """Record journal removal and simulate the requested failure."""
+
     def __init__(self, log, failure, error):
+        """Bind the removal trace and the error to raise at the selected step."""
         self.log = log
         self.failure = failure
         self.error = error

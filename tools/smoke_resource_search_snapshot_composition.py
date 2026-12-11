@@ -180,6 +180,7 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied path resolver and loader for resource search."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
@@ -192,7 +193,10 @@ class FixtureSnapshots:
 
 
 class MemorySnapshots:
+    """Supply a stored snapshot for the resource search fixtures."""
+
     def __init__(self):
+        """Set the sentinel snapshot content and initialize its access trace."""
         self.calls = []
         self.document = {"marker": "injected", "unknown": ["kept"]}
 
@@ -209,6 +213,8 @@ class MemorySnapshots:
 
 
 class SearchSnapshotTests(unittest.TestCase):
+    """Check search readiness and results at the snapshot boundary."""
+
     def test_readonly_policy_and_error_contract(self):
         options = [
             ("readiness", {}),
@@ -539,7 +545,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

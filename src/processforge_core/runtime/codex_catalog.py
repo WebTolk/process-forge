@@ -11,7 +11,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Full, Queue
-from subprocess import Popen
+from subprocess import Popen  # nosec B404
 from threading import Event, Thread
 from typing import Any
 
@@ -23,6 +23,7 @@ PAGE_SIZE = 50
 RPC_TIMEOUT_SECONDS = 10.0
 MAX_CURSOR_LENGTH = 256
 
+# The caller supplies the owned process used by the catalog client.
 CatalogProcess = Callable[
     [list[str], Path, Mapping[str, str]], AbstractContextManager[Popen[bytes]]
 ]
@@ -247,6 +248,7 @@ class CodexCatalogClient:
     """Call the Codex catalog over a bounded stdio session."""
 
     def __init__(self, process: Popen[bytes], deadline: float) -> None:
+        """Track replies and enforce the deadline for the supplied child process."""
         self.process = process
         self.deadline = deadline
         self.frames: Queue[bytes | CatalogError] = Queue(maxsize=4)

@@ -229,6 +229,7 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied path resolver and loader for policy reads."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
@@ -241,7 +242,10 @@ class FixtureSnapshots:
 
 
 class MemorySnapshots:
+    """Supply an in-memory Garage snapshot and record the reads."""
+
     def __init__(self, document=None):
+        """Retain the chosen policy document and start an empty access trace."""
         self.document = DEFAULT_DOCUMENT if document is None else document
         self.calls = []
 
@@ -258,6 +262,8 @@ class MemorySnapshots:
 
 
 class ModeSnapshotTests(unittest.TestCase):
+    """Check Garage mode selection against snapshot and session inputs."""
+
     def test_retained_mode_policy_and_errors(self):
         options = [
             {},
@@ -542,14 +548,16 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),
             BASELINE,
         )
         if args.context_baseline:
-            exec(
+            # Load the context source selected with --context-baseline.
+            exec(  # nosec B102
                 compile(
                     args.context_baseline.read_text(encoding="utf-8"),
                     str(args.context_baseline),

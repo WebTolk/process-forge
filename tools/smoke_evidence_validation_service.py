@@ -136,11 +136,14 @@ def run_case(service_type, root, method, args):
 
 def retained(path):
     ns = dict(vars(process_execution))
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    # Run the historical source chosen for this offline comparison.
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
     return ns["ProcessExecutionService"]
 
 
 class ValidationTests(unittest.TestCase):
+    """Validate evidence handling against files in an isolated project."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.temp.cleanup)

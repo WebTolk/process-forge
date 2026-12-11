@@ -111,6 +111,8 @@ def run_case(service_type, method, args):
 
 
 class CollectionTests(unittest.TestCase):
+    """Check evidence collection against policy and optional retained behavior."""
+
     def test_retained_algorithms(self):
         for method, args in cases():
             actual = run_case(process_execution.ProcessExecutionService, method, args)
@@ -233,7 +235,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(vars(process_execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

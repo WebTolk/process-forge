@@ -21,7 +21,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the historical execution class for the journal comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -33,11 +34,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Bind the execution class to controlled journal and validation callbacks."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -45,12 +50,21 @@ def fixture(cls, root, **dependencies):
 
 
 class JournalPath:
-    def __init__(self, present, log, error=None):
+    """Record journal existence checks and inject the selected read failure."""
+
+    def __init__(
+        self,
+        present: bool,
+        log: list[str | list[str]],
+        error: BaseException | None = None,
+    ) -> None:
+        """Configure the journal presence check and its optional read error."""
         self.present = present
         self.log = log
         self.error = error
 
-    def is_file(self):
+    def is_file(self) -> bool:
+        """Record the check and return presence unless the fixture raises."""
         self.log.append("is_file")
         if self.error:
             raise self.error
@@ -58,7 +72,9 @@ class JournalPath:
 
 
 def suite(cls, root):
+    """Check journal selection, lazy reads, diagnostics and failure identity."""
     rows = []
+    log: list[str | list[str]]
     for run_id, assignment_id in [
         ("r", "a"),
         ("", "a"),
@@ -120,14 +136,14 @@ def suite(cls, root):
         log = []
         path = JournalPath(True, log)
 
-        def fail(path):
+        def fail_load(path):
             log.append("load")
             raise error
 
         svc = fixture(
             cls,
             root,
-            core=SimpleNamespace(load_yaml_document=fail),
+            core=SimpleNamespace(load_yaml_document=fail_load),
             _completion_intent_path=lambda rid: path,
             _validate_completion_intent=lambda *a: (_ for _ in ()).throw(
                 AssertionError("validation after load error")
@@ -161,17 +177,21 @@ def suite(cls, root):
         log = []
         path = JournalPath(True, log, error if location == "is_file" else None)
 
-        def fail(*a):
+        def fail_required(*a):
             raise error
 
         svc = fixture(
             cls,
             root,
             core=SimpleNamespace(
-                load_yaml_document=fail if location == "load" else lambda path: {}
+                load_yaml_document=fail_required
+                if location == "load"
+                else lambda path: {}
             ),
-            _completion_intent_path=fail if location == "path" else lambda rid: path,
-            _validate_completion_intent=fail
+            _completion_intent_path=fail_required
+            if location == "path"
+            else lambda rid: path,
+            _validate_completion_intent=fail_required
             if location == "validate"
             else lambda *a: None,
         )
@@ -184,8 +204,11 @@ def suite(cls, root):
         rows.append({"required_failure": location, "identity": True})
 
     class UnusedCore:
+        """Fail if a missing or invalid journal needs the document loader."""
+
         @property
         def load_yaml_document(self):
+            """Reject access when no journal document should be loaded."""
             raise AssertionError("unused loader")
 
     svc = fixture(
@@ -215,10 +238,15 @@ def suite(cls, root):
     assert first[0]["sequence"] == 1 and second[0]["sequence"] == 2
     rows.append({"live_reads": [first, second]})
     log = []
+
+    def locate_run(run_id: str) -> Path:
+        log.append(run_id)
+        return root / ".pf/runs" / run_id / "run.yaml"
+
     svc = fixture(
         cls,
         root,
-        _run_path=lambda rid: log.append(rid) or root / ".pf/runs" / rid / "run.yaml",
+        _run_path=locate_run,
     )
     result = svc._completion_intent_path("r")
     assert result == root / ".pf/runs/r/completion-intent.yaml" and log == ["r"]
@@ -227,19 +255,26 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Verify the standalone reader with distinct run and intent paths."""
     try:
         from processforge_core.composition import build_completion_intent_read_service
     except ImportError:
         return
-    path = JournalPath(True, [])
+    path = root / "selected-intent.yaml"
+    path.touch()
     document = {"keep": True}
     seen = []
+
+    def validate(value, run, assignment, path):
+        seen.append(value)
+        return None
+
     service = build_completion_intent_read_service(
         run_path=lambda rid: root / "run.yaml",
         intent_path=lambda rid: path,
         valid_id=lambda value: True,
         load_document=lambda path: document,
-        validate=lambda value, run, assignment, path: seen.append(value) or None,
+        validate=validate,
     )
     assert service.path("r") == root / "completion-intent.yaml"
     result = service.load({"id": "r"}, {"id": "a"})
@@ -249,6 +284,7 @@ def direct(root):
 
 
 def main():
+    """Run the completion intent checks against current and optional old code."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

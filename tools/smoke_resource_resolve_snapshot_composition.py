@@ -150,6 +150,7 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied callbacks to resolve and load the resource snapshot."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
@@ -162,7 +163,10 @@ class FixtureSnapshots:
 
 
 class MemorySnapshots:
+    """Provide resource resolution snapshots and record their use."""
+
     def __init__(self, document=None):
+        """Select the policy document and start recording resolution reads."""
         self.document = DEFAULT_DOCUMENT if document is None else document
         self.calls = []
 
@@ -179,6 +183,8 @@ class MemorySnapshots:
 
 
 class ResolveSnapshotTests(unittest.TestCase):
+    """Check resource resolution policies, results and failure order."""
+
     def test_retained_resolver_and_failure_order(self):
         options = [
             {},
@@ -513,7 +519,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

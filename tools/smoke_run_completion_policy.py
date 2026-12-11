@@ -11,6 +11,7 @@ import tempfile
 import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = next(
     p
@@ -21,7 +22,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load a historical execution class for the completion comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -33,11 +35,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Bind the selected execution class to fixture completion callbacks."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -45,6 +51,7 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Check completion blockers, diagnostics and in-place task updates."""
     rows = []
     diagnostic = {"detail": {"values": ["keep"]}}
     gates = {
@@ -64,6 +71,7 @@ def suite(cls, root):
             "diagnostic": [],
         },
     }
+    calls: list[list[Any] | str]
     for gate_ids in [[], list(gates), ["missing", "missing"], None]:
         calls = []
         evidence = [{"unknown": {"keep": True}}]
@@ -81,7 +89,7 @@ def suite(cls, root):
 
         svc = fixture(cls, root, _accumulated_evidence=accumulate, _gate_state=state)
         process = {"run_completion": {"gates": gate_ids}, "unknown": {"keep": True}}
-        run = {
+        run: dict[str, Any] = {
             "tasks": [
                 {"id": "selected", "status": "open"},
                 {"id": "open", "status": "open", "extra": 1},
@@ -110,12 +118,22 @@ def suite(cls, root):
                     and blocker["diagnostic"]["detail"] is not diagnostic["detail"]
                 )
         rows.append({"gate_ids": gate_ids, "blockers": result, "calls": calls})
-    for completion, tasks in [(None, None), ([], {}), ({}, "bad")]:
+    malformed_cases: list[tuple[object, object]] = [
+        (None, None),
+        ([], {}),
+        ({}, "bad"),
+    ]
+    for completion, tasks in malformed_cases:
         calls = []
+
+        def empty_evidence(value):
+            calls.append("evidence")
+            return []
+
         svc = fixture(
             cls,
             root,
-            _accumulated_evidence=lambda value: calls.append("evidence") or [],
+            _accumulated_evidence=empty_evidence,
         )
         assert (
             svc._run_completion_blockers(
@@ -125,15 +143,17 @@ def suite(cls, root):
         )
         rows.append({"malformed": completion, "tasks": tasks, "calls": calls})
     calls = []
+
+    def blocked_gate(process, gate_id, ev, *, phase):
+        calls.append([gate_id, ev, phase])
+        return {"required": True, "blocking": True, "satisfied": False}
+
     svc = fixture(
         cls,
         root,
         _accumulated_evidence=lambda value: ["custom"],
         _string_list=lambda value: ["custom"],
-        _gate_state=lambda process, gate_id, ev, *, phase: (
-            calls.append([gate_id, ev, phase])
-            or {"required": True, "blocking": True, "satisfied": False}
-        ),
+        _gate_state=blocked_gate,
     )
     rows.append({"overrides": svc._run_completion_blockers({}, {}, {}), "calls": calls})
     for failing in ["_accumulated_evidence", "_string_list", "_gate_state"]:
@@ -156,7 +176,7 @@ def suite(cls, root):
         else:
             raise AssertionError("required failure masked")
         rows.append({"failure": failing})
-    for tasks, target in [
+    task_status_cases: list[tuple[object, str]] = [
         (
             [
                 {"id": "a", "status": "open", "custom": {"keep": True}},
@@ -169,7 +189,8 @@ def suite(cls, root):
         ([{"id": 0, "custom": 1}, {"id": None}, {"id": ""}], ""),
         (None, "a"),
         ({}, "a"),
-    ]:
+    ]
+    for tasks, target in task_status_cases:
         svc = fixture(cls, root)
         run = {"tasks": copy.deepcopy(tasks), "unknown": "keep"}
         original_tasks = run["tasks"]
@@ -190,13 +211,14 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Verify the standalone policy copies gate diagnostics and updates tasks."""
     try:
         from processforge_core.composition import build_run_completion_policy
     except ImportError:
         return
     diag = {"nested": ["keep"]}
     service = build_run_completion_policy(
-        accumulated_evidence=lambda a: ["injected"],
+        accumulated_evidence=lambda a: [{"id": "injected"}],
         string_list=lambda value: ["g"],
         gate_state=lambda process, gate_id, evidence, *, phase: {
             "required": True,
@@ -218,6 +240,7 @@ def direct(root):
 
 
 def main():
+    """Run the completion checks and compare an optional retained source."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

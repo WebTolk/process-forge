@@ -137,7 +137,8 @@ def original(directory):
             )
             if names & wanted:
                 nodes.append(node)
-        exec(
+        # Load the selected declarations from the requested baseline checkout.
+        exec(  # nosec B102
             compile(
                 ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                 name,
@@ -241,7 +242,10 @@ def refs():
 
 
 class OriginalReads:
+    """Adapt the retained resource readers to the current fixture project."""
+
     def __init__(self, project, workplace):
+        """Bind the retained readers to the fixture project and Workplace."""
         self.project, self.workplace = project, workplace
         self.core = SimpleNamespace(**BASELINE)
 
@@ -258,6 +262,8 @@ class OriginalReads:
 
 
 class ResolveCoreTests(unittest.TestCase):
+    """Compare Core resource resolution with retained behavior."""
+
     def compare(self, actual, expected):
         global COMPARISONS
         self.assertEqual(actual, expected)
@@ -665,13 +671,15 @@ class ResolveCoreTests(unittest.TestCase):
             self.assertEqual(reader.resolve(ref)["status"], "missing")
 
     def test_copied_core_default_without_cli_host(self):
+        """Resolve resources from an isolated Core and its platform adapters."""
         with fixture_directory() as directory:
             root = Path(directory)
-            shutil.copytree(
-                ROOT / "src/processforge_core",
-                root / "processforge_core",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
+            for package in ("processforge_core", "processforge_platforms"):
+                shutil.copytree(
+                    ROOT / "src" / package,
+                    root / package,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
             project, workplace = fixture(root)
             write(
                 project / ".pf/contexts/project-context.snapshot.yaml",

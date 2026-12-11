@@ -11,6 +11,7 @@ import tempfile
 import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = next(
     p
@@ -21,7 +22,8 @@ sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the historical process execution class for comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -33,11 +35,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Create the selected execution service with injectable snapshot reads."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -45,18 +51,27 @@ def fixture(cls, root, **dependencies):
 
 
 class Reader:
-    def __init__(self, snapshot, log):
+    """Record reads of the snapshot used to select a process pin."""
+
+    error: OSError
+
+    def __init__(
+        self, snapshot: dict[str, object], log: list[list[str | None]]
+    ) -> None:
+        """Set the snapshot and share the caller's read trace."""
         self.snapshot = snapshot
         self.log = log
-        self.fail = None
+        self.fail: str | None = None
 
-    def load(self, path=None):
+    def load(self, path: Path | None = None) -> dict[str, object]:
+        """Return the snapshot or propagate the configured load failure."""
         self.log.append(["load", None if path is None else path.name])
         if self.fail == "load":
             raise self.error
         return self.snapshot
 
-    def checksum(self, path):
+    def checksum(self, path: Path) -> str:
+        """Return the fixture checksum or propagate the configured failure."""
         self.log.append(["checksum", path.name])
         if self.fail == "checksum":
             raise self.error
@@ -64,9 +79,11 @@ class Reader:
 
 
 def suite(cls, root):
+    """Check pin contents, snapshot freshness and reader failure propagation."""
     rows = []
-    for meta in [{"id": "snap-1"}, None, [], {"id": 0}]:
-        log = []
+    snapshot_metadata: list[object] = [{"id": "snap-1"}, None, [], {"id": 0}]
+    for meta in snapshot_metadata:
+        log: list[list[str | None]] = []
         reader = Reader({"snapshot": meta}, log)
 
         def read():
@@ -74,7 +91,7 @@ def suite(cls, root):
             return reader
 
         svc = fixture(cls, root, _flow_root=lambda: root / ".pf", _snapshot_reader=read)
-        process = {
+        process: dict[str, Any] = {
             "id": "process",
             "version": "1.0",
             "unknown": {"tuple": (1, 2), "text": "Русский"},
@@ -120,10 +137,11 @@ def suite(cls, root):
             )["snapshot_id"]
             == "snap-2"
         )
-    for process in [
+    external_processes: list[dict[str, Any]] = [
         {"id": "outside", "version": 2, "extra": True},
         {"id": "", "version": None},
-    ]:
+    ]
+    for process in external_processes:
         svc = fixture(
             cls,
             root,
@@ -201,11 +219,12 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Exercise the standalone pin reader with injected record helpers."""
     try:
         from processforge_core.composition import build_process_pin_read_service
     except ImportError:
         return
-    log = []
+    log: list[list[str | None]] = []
     reader = Reader({"resolved": {"knowledge_resources": ["b", "a"]}}, log)
     fingerprints = []
 
@@ -235,6 +254,7 @@ def direct(root):
 
 
 def main():
+    """Run the pin reader checks with an optional historical comparison."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

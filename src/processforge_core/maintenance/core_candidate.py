@@ -8,7 +8,7 @@ import json
 import os
 import shutil
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -87,7 +87,8 @@ def run_update_python(
 ) -> int:
     """Wait for the launcher whose detached Runtime has its own lifecycle."""
     command, env = _update_python_command(args, env)
-    process = subprocess.Popen(
+    # Keep the interpreter and its argument vector from the verified update path.
+    process = subprocess.Popen(  # nosec B603
         command,
         cwd=cwd,
         env=env,

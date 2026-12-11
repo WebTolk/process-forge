@@ -251,7 +251,8 @@ def run_case(service_type, method, args, kwargs):
 
 def retained(path):
     ns = dict(vars(process_execution))
-    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)
+    # Run the historical source chosen for this offline comparison.
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), ns)  # nosec B102
     return ns["ProcessExecutionService"]
 
 
@@ -268,6 +269,8 @@ def policy(diagnostic=lambda item: None):
 
 
 class ReadinessTests(unittest.TestCase):
+    """Check readiness rules and their callbacks against the fixture corpus."""
+
     def test_retained_rules_errors_and_callback_counts(self):
         for method, args, kwargs in cases():
             actual = run_case(

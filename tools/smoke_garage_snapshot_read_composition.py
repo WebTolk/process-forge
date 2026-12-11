@@ -36,7 +36,10 @@ SCRATCH = None
 
 
 class Core:
+    """Supply Garage snapshot paths and controllable read outcomes."""
+
     def __init__(self, document=None, *, paths=None, path_error=None, load_error=None):
+        """Configure snapshot paths, content and optional path or load errors."""
         self.document = document
         self.paths = (
             paths if paths is not None else (Path("snapshot.yaml"), Path("snapshot.md"))
@@ -61,6 +64,7 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Record policy reads using the supplied path and load callbacks."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
@@ -73,7 +77,10 @@ class FixtureSnapshots:
 
 
 class MemorySnapshots:
+    """Provide an injected Garage snapshot with retained extra fields."""
+
     def __init__(self):
+        """Start with a trace-free snapshot containing an unknown field."""
         self.calls = []
         self.document = {"snapshot": {"id": "memory"}, "unknown": ["retained"]}
 
@@ -102,6 +109,8 @@ def outcome(fn):
 
 
 class GarageSnapshotTests(unittest.TestCase):
+    """Check snapshot reading and injected dependencies in Garage."""
+
     def test_no_io_constructor_and_falsey_injection(self):
         core = Core()
         reader = composition.build_project_context_snapshot_read_service(Path("p"))
@@ -552,7 +561,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

@@ -85,6 +85,8 @@ class MemoryContext:
 
 
 class MemoryRecords:
+    """Provide fixed run and assignment records to the Work context tests."""
+
     def runs(self):
         yield Path("runs/r/run.yaml"), self.load_run("r")
 
@@ -96,6 +98,8 @@ class MemoryRecords:
 
 
 class ReadScenario(ProcessExecutionService):
+    """Supply injected Work context behavior with guarded filesystem reads."""
+
     def _flow_root(self):
         raise AssertionError("Injected state must not resolve filesystem")
 
@@ -191,6 +195,8 @@ assert 'processforge_core._legacy_processforge' not in sys.modules
 
 
 class InjectedContextTests(unittest.TestCase):
+    """Check Work context using explicitly supplied records and dependencies."""
+
     def test_fake_context_state_requires_no_paths_or_legacy_core(self):
         context = MemoryContext()
         state = scenario(context).state(
@@ -284,7 +290,8 @@ class InjectedContextTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original state proof")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -536,7 +543,8 @@ class CapsuleTests(unittest.TestCase):
         if BASELINE is None:
             self.skipTest("Use --baseline for original validation proof")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -579,6 +587,8 @@ class CapsuleTests(unittest.TestCase):
 
 
 class DefaultCoreTests(unittest.TestCase):
+    """Check default Work inputs in source and copied Core packages."""
+
     def test_real_default_inputs_and_copied_core_without_cli(self):
         """Validate pinned Work in a copied Core without loading the CLI or host."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as raw:
