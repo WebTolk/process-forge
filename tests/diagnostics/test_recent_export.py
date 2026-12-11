@@ -9,6 +9,7 @@ from processforge_core import diagnostics as diag
 
 @pytest.fixture
 def logs(tmp_path, monkeypatch):
+    """Freeze the diagnostic clock and create an isolated set of logs."""
     monkeypatch.setattr(diag.time, "time", lambda: 1000.0)
     monkeypatch.setattr(diag, "configuration", lambda *a, **k: diag.resolve_config())
     monkeypatch.setattr(diag, "build_identity", lambda: {})
@@ -18,6 +19,7 @@ def logs(tmp_path, monkeypatch):
 
 
 def record(code, timestamp="1970-01-01T00:16:40Z", **context):
+    """Build an exportable diagnostic record with selected context values."""
     return {
         "timestamp": timestamp,
         "code": code,
@@ -27,6 +29,7 @@ def record(code, timestamp="1970-01-01T00:16:40Z", **context):
 
 
 def export(logs, **filters):
+    """Export a diagnostic bundle and read the serialized result."""
     project, _ = logs
     output = project / "bundle.json"
     result = diag.export_bundle(project, output, **filters)
@@ -36,6 +39,7 @@ def export(logs, **filters):
 
 
 def test_current_file_survives_old_rotation_input_budget(logs):
+    """Keep the current log when an old rotation exhausts the input budget."""
     _, root = logs
     recent = record("recent", password="canary", note="canary", path="C:/private/file")
     (root / "diagnostics.jsonl").write_bytes(diag.encode(recent))
@@ -57,6 +61,7 @@ def test_current_file_survives_old_rotation_input_budget(logs):
 
 
 def test_chronology_and_equal_timestamp_visit_order(logs):
+    """Sort records by time and preserve visit order for equal timestamps."""
     _, root = logs
     (root / "diagnostics.jsonl").write_bytes(
         diag.encode(record("current-a")) + diag.encode(record("current-b"))
@@ -75,6 +80,7 @@ def test_chronology_and_equal_timestamp_visit_order(logs):
 
 
 def test_record_cap_preserves_current_file(logs):
+    """Preserve the current log when the export reaches its record limit."""
     _, root = logs
     (root / "diagnostics.jsonl").write_bytes(diag.encode(record("current")) * 2001)
     (root / "diagnostics.1.jsonl").write_bytes(diag.encode(record("rotation")))
@@ -84,6 +90,7 @@ def test_record_cap_preserves_current_file(logs):
 
 
 def test_export_refuses_linked_known_file(logs):
+    """Refuse a linked file even when it has a known diagnostic log name."""
     project, root = logs
     target = project / "synthetic.jsonl"
     target.write_bytes(diag.encode(record("target")))
@@ -97,6 +104,7 @@ def test_export_refuses_linked_known_file(logs):
 
 
 def test_malformed_record_is_rejected_without_repair(logs):
+    """Reject a malformed record without rewriting the current log."""
     _, root = logs
     raw = b'{"timestamp":null}\n' + diag.encode(record("valid"))
     path = root / "diagnostics.jsonl"
@@ -108,6 +116,7 @@ def test_malformed_record_is_rejected_without_repair(logs):
 
 
 def test_output_budget_trims_old_rotations_before_chronological_sort(logs):
+    """Trim old rotations for the output limit before sorting records."""
     _, root = logs
     # NaN becomes the longer safe non-finite placeholder. Both input files fit
     # the input cap while their sanitized records exceed the output cap.
@@ -126,6 +135,8 @@ def test_output_budget_trims_old_rotations_before_chronological_sort(logs):
 
 
 def traceback_error(depth):
+    """Create a traceback at the requested depth with a redaction canary."""
+
     def innermost():
         raise RuntimeError("token=canary C:/private/location")
 
@@ -143,6 +154,7 @@ def traceback_error(depth):
 
 @pytest.mark.parametrize("depth,scan_cut", [(12, False), (80, True)])
 def test_tail_frames_and_explicit_bounded_scan(depth, scan_cut):
+    """Keep tail frames under an explicit traceback scan budget."""
     error = traceback_error(depth)
     error.admission_reason = "contention_timeout"
     error.admission_phase = "acquire"
@@ -166,6 +178,8 @@ def test_tail_frames_and_explicit_bounded_scan(depth, scan_cut):
 
 
 def test_hostile_and_malformed_exception_metadata():
+    """Handle hostile exception attributes and malformed lock metadata."""
+
     class Hostile(OSError):
         @property
         def registry_lock_phase(self):

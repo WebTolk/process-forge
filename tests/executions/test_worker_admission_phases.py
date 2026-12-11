@@ -30,6 +30,7 @@ from .test_repository import isolated_path as isolated_path
 
 @pytest.fixture
 def legacy_manual(sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Create a legacy manual execution fixture with live status files."""
     root, _repository, args, driver_path = sql_cli_fixture
     monkeypatch.setattr(
         core, "_execution_storage", lambda *_args, **_kwargs: ExecutionStorage("legacy")
@@ -52,6 +53,7 @@ def test_legacy_recovery_reconciles_unknown_tree_without_managed_scratch(
     legacy_manual: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Reconcile an unknown legacy execution tree without managed scratch."""
     root, args, paths, _task, state = legacy_manual
     state.update(status="running", pid=None)
     core._core_common_json_io.json_write(paths["status"], state)
@@ -72,6 +74,7 @@ def test_legacy_recovery_reconciles_unknown_tree_without_managed_scratch(
 
 
 def independent_admission(project: Path, workplace: Path) -> None:
+    """Probe the Workplace admission gate from an independent process."""
     candidate = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -105,6 +108,7 @@ with ExecutionAdmission().start(Path(sys.argv[1]),Path(sys.argv[2]),deadline=tim
 def test_real_collection_proof_releases_global_gate_and_revalidates_commit(
     legacy_manual: Any, monkeypatch: pytest.MonkeyPatch, drift: bool
 ) -> None:
+    """Release global admission during collection proof and revalidate commit."""
     root, args, paths, task, state = legacy_manual
     workplace = root / "fixture-workplace"
     write_yaml_file(workplace / "workplace.yaml", {"id": "fixture-workplace"})
@@ -206,6 +210,7 @@ def test_real_collection_proof_releases_global_gate_and_revalidates_commit(
 
 @pytest.fixture
 def sql_manual(sql_cli_fixture: Any) -> Any:
+    """Prepare an indexed manual execution using the existing SQL fixture."""
     root, _repository, args, driver_path = sql_cli_fixture
     driver = RuntimeDriverDefinitionPolicy().default_documents()["manual"]
     driver["id"] = "fixture-manual"
@@ -221,6 +226,7 @@ def sql_manual(sql_cli_fixture: Any) -> Any:
 def test_actual_start_waits_for_heavy_planner_without_holding_workplace_gate(
     sql_manual: Any, monkeypatch: pytest.MonkeyPatch, stopping: bool
 ) -> None:
+    """Release Workplace admission while an actual start waits for planning."""
     root, args, _paths, task, state = sql_manual
     workplace = root / "fixture-workplace"
     write_yaml_file(workplace / "workplace.yaml", {"id": "fixture-workplace"})

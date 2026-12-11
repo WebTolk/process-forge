@@ -33,6 +33,7 @@ from .test_repository import (
 def test_controller_death_and_exit_without_tree_proof_stay_current(
     harness: Harness,
 ) -> None:
+    """Keep current ownership when a controller exits without tree proof."""
     starting = harness.start()
     # No TTL reclamation: losing the controller before Popen/attach stays current.
     assert harness.repo.current().records == (starting,)
@@ -55,6 +56,7 @@ def test_controller_death_and_exit_without_tree_proof_stay_current(
 
 
 def test_untrustworthy_exit_does_not_invent_success(harness: Harness) -> None:
+    """Avoid reporting success from an unverified process exit."""
     starting = harness.start()
     absent = harness.repo.apply_observation(
         receipt(starting, "absence", tree_absent=True),
@@ -69,6 +71,7 @@ def test_untrustworthy_exit_does_not_invent_success(harness: Harness) -> None:
 
 
 def test_unattached_absence_and_spawn_failure(harness: Harness) -> None:
+    """Distinguish unattached absence from confirmed spawn failure."""
     record = harness.start()
     with pytest.raises(ExecutionError, match="execution_activity_unknown"):
         harness.repo.apply_observation(
@@ -98,6 +101,7 @@ def test_unattached_absence_and_spawn_failure(harness: Harness) -> None:
 def test_heartbeat_timestamp_is_evidence_not_observation_clock(
     harness: Harness,
 ) -> None:
+    """Keep the worker heartbeat timestamp distinct from observation time."""
     record = harness.start()
     first = harness.repo.apply_observation(
         receipt(record, "heartbeat", 10), expected_revision=2, generation=1
@@ -115,6 +119,7 @@ def test_heartbeat_timestamp_is_evidence_not_observation_clock(
 
 
 def test_collection_refusal_failure_replay_do_not_revive(harness: Harness) -> None:
+    """Keep execution terminal through refused, failed and replayed collection."""
     done = harness.finish(harness.start())
     refused = harness.repo.record_collection(
         done.key,
@@ -150,6 +155,7 @@ def test_collection_refusal_failure_replay_do_not_revive(harness: Harness) -> No
 
 
 def test_pid_birth_mismatch_never_attaches(harness: Harness) -> None:
+    """Refuse process attachment when PID birth identity differs."""
     start = harness.start()
     attached = harness.repo.apply_observation(
         receipt(start, "process"), expected_revision=2, generation=1
@@ -173,6 +179,7 @@ def test_pid_birth_mismatch_never_attaches(harness: Harness) -> None:
 
 
 def test_real_os_birth_and_tree_cannot_be_inferred() -> None:
+    """Distinguish observed birth identity from unproved tree identity."""
     current = process_identity.capture_process(os.getpid())
     assert current is not None and current.birth_id
     assert process_identity.probe_process(current) == "same"
@@ -193,6 +200,8 @@ def test_real_os_birth_and_tree_cannot_be_inferred() -> None:
 
 
 def test_denied_process_probe_remains_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep process activity unknown when the native probe is denied."""
+
     def denied(pid: int, *, tree_id: str | None = None) -> None:
         raise ExecutionError("execution_activity_unknown")
 
@@ -205,6 +214,8 @@ def test_denied_process_probe_remains_unknown(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_linux_parser_handles_comm_parentheses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Parse Linux process names that include parentheses."""
+
     def text(path: Path, encoding: str) -> str:
         if path.name == "boot_id":
             return "boot-identity\n"
@@ -220,6 +231,7 @@ def test_linux_parser_handles_comm_parentheses(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_private_prepared_finalization_and_stale_cas(harness: Harness) -> None:
+    """Finalize private prepared input only with the current compare-and-swap."""
     from processforge_core.executions.projection import canonical_json
 
     from .test_repository import payload
@@ -250,6 +262,7 @@ def test_private_prepared_finalization_and_stale_cas(harness: Harness) -> None:
 def test_private_manual_collection_never_invents_execution(
     harness: Harness, collection: Literal["collected", "failed", "refused"]
 ) -> None:
+    """Collect private manual output without inventing an execution record."""
     from processforge_core.executions.projection import (
         canonical_json,
         projected_payload,
@@ -284,6 +297,7 @@ def test_private_manual_collection_never_invents_execution(
 def test_private_cancel_before_reservation_has_no_physical_history(
     harness: Harness, status: str
 ) -> None:
+    """Keep physical history empty when cancelling before reservation."""
     from processforge_core.executions.projection import (
         canonical_json,
         projected_payload,
@@ -644,6 +658,7 @@ def sql_cli_fixture(isolated_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_real_sql_cli_prepare_start_status_collect_and_replay(sql_cli_fixture, capsys):
+    """Run the actual SQL-backed CLI lifecycle through collection and replay."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -668,6 +683,7 @@ def test_real_sql_cli_prepare_start_status_collect_and_replay(sql_cli_fixture, c
 def test_real_sql_cli_manual_collect_or_unlaunched_stop(
     sql_cli_fixture, cancel, capsys
 ):
+    """Handle manual collection and stop of an unlaunched SQL execution."""
     import processforge as core
 
     from processforge_core.common.yaml_io import write_yaml_file
@@ -706,6 +722,7 @@ def test_real_sql_cli_manual_collect_or_unlaunched_stop(
 def test_scale_tool_uses_actual_guard_routes(
     isolated_path: Path, history: int, current: int
 ) -> None:
+    """Exercise production guard paths in the worker storage scale fixture."""
     from smoke_worker_storage_scale import case
 
     result = case(isolated_path, history, current)
@@ -715,6 +732,7 @@ def test_scale_tool_uses_actual_guard_routes(
 
 
 def test_old_prepared_input_launches_without_new_native_grants(sql_cli_fixture):
+    """Launch old prepared inputs without adding native grants."""
     import processforge as core
 
     from processforge_core.executions.projection import canonical_json
@@ -755,6 +773,7 @@ def test_old_prepared_input_launches_without_new_native_grants(sql_cli_fixture):
 def test_native_sql_detached_stop_and_signal_failure(
     sql_cli_fixture, monkeypatch, denied
 ):
+    """Stop an owned detached SQL execution and handle native signal failure."""
     import time
 
     import prepared_executor
@@ -810,6 +829,7 @@ def test_linux_signal_reopen_failure_is_bounded_by_worker_handler(
     monkeypatch,
     capsys,
 ):
+    """Bound Linux signal reopen failure through the worker handler."""
     import pf_linux_native_control as linux
     import prepared_executor
     import processforge as core
@@ -834,6 +854,7 @@ def test_linux_signal_reopen_failure_is_bounded_by_worker_handler(
 
 
 def test_sql_timeout_failed_stop_keeps_durable_decision(sql_cli_fixture, monkeypatch):
+    """Retain the persisted timeout decision after a failed stop."""
     import time
 
     import pf_native_control as native
@@ -888,6 +909,7 @@ def test_sql_first_stop_admits_root_exit_and_stops_live_descendant(
     monkeypatch,
     interrupted,
 ):
+    """Allow first stop to observe root exit and stop owned descendants."""
     import subprocess
     import time
     from uuid import uuid4
@@ -986,6 +1008,7 @@ os._exit(0)
 
 
 def test_sql_ambiguous_spawn_retains_committed_current(sql_cli_fixture, monkeypatch):
+    """Keep committed SQL ownership when spawn completion is ambiguous."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -1002,6 +1025,7 @@ def test_sql_ambiguous_spawn_retains_committed_current(sql_cli_fixture, monkeypa
 
 
 def test_sql_collection_repairs_marker_before_sql_crash(sql_cli_fixture, monkeypatch):
+    """Recover collection after its marker was written before SQL commit."""
     import processforge as core
 
     from processforge_core.database import DatabaseError
@@ -1028,6 +1052,7 @@ def test_sql_collection_repairs_marker_before_sql_crash(sql_cli_fixture, monkeyp
 def test_native_stop_never_signals_a_foreign_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Leave a foreign native host untouched during stop."""
     import prepared_executor
 
     from .test_repository import PROCESS
@@ -1055,6 +1080,7 @@ def test_native_stop_never_signals_a_foreign_host(
 def test_real_legacy_cli_timeout_cleans_owned_grandchild(
     sql_cli_fixture, monkeypatch, detached
 ):
+    """Clean up a controlled grandchild after a legacy CLI timeout."""
     import time
 
     import processforge as core
@@ -1131,6 +1157,7 @@ def _assert_legacy_unknown(root, paths, state, before_attempts):
 def test_legacy_terminal_unknown_ownership_does_not_signal(
     sql_cli_fixture, monkeypatch, terminal_status, capsys
 ):
+    """Refuse to signal after terminal legacy execution with unknown owner."""
     import processforge as core
 
     from processforge_core.executions.composition import ExecutionStorage
@@ -1173,6 +1200,7 @@ def test_legacy_terminal_unknown_ownership_does_not_signal(
 def test_legacy_ambiguous_spawn_never_releases_ownership(
     sql_cli_fixture, monkeypatch, capsys
 ):
+    """Retain legacy ownership when native spawn completion is ambiguous."""
     import pf_native_control
     import processforge as core
 
@@ -1225,6 +1253,7 @@ def test_legacy_ambiguous_spawn_never_releases_ownership(
 def test_legacy_controller_crash_after_native_receipt_is_recoverable(
     sql_cli_fixture, monkeypatch
 ):
+    """Recover legacy launch after a controller crash following native receipt."""
     import processforge as core
 
     from processforge_core.common.yaml_io import write_yaml_file
@@ -1272,6 +1301,7 @@ def test_legacy_controller_crash_after_native_receipt_is_recoverable(
 def test_legacy_guard_refuses_terminal_wrapper_without_tree_proof(
     sql_cli_fixture, monkeypatch
 ):
+    """Keep a terminal legacy wrapper guarded until its tree is proved gone."""
     import processforge as core
 
     from processforge_core.executions import composition
@@ -1308,6 +1338,7 @@ def test_legacy_guard_refuses_terminal_wrapper_without_tree_proof(
 def test_terminal_rejection_precedes_storage_and_provider(
     sql_cli_fixture, monkeypatch, capsys, operation, cancellation
 ):
+    """Reject terminal executions before opening storage or provider state."""
     import subprocess
 
     import processforge as core
@@ -1343,6 +1374,7 @@ def test_terminal_rejection_precedes_storage_and_provider(
 def test_real_missing_id_legacy_cli_refuses_prepare_start_and_retry(
     sql_cli_fixture, monkeypatch, capsys
 ):
+    """Refuse prepare, start and retry for a legacy request missing its ID."""
     import argparse
     import shutil
 
@@ -1605,6 +1637,7 @@ def _phase_history_guard(root, monkeypatch):
 def test_sql_phase_public_cycle_ignores_archived_attempts(
     sql_cli_fixture, monkeypatch, explicit_prepare
 ):
+    """Keep archived attempts outside the current SQL lifecycle projection."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -1623,6 +1656,7 @@ def test_sql_phase_public_cycle_ignores_archived_attempts(
 
 
 def test_sql_phase_prepare_skipped_keeps_real_owned_child(sql_cli_fixture, monkeypatch):
+    """Preserve a real owned child when phase preparation is skipped."""
     import time
 
     import processforge as core
@@ -1663,6 +1697,7 @@ def test_sql_phase_prepare_skipped_keeps_real_owned_child(sql_cli_fixture, monke
     "selected", ["assignment", "capsule", "command", "prepared", "receipt"]
 )
 def test_sql_phase_current_file_conflict_still_refuses(sql_cli_fixture, selected):
+    """Refuse a conflicting file in the current SQL attempt."""
     import processforge as core
 
     root, _repository, args, _driver = sql_cli_fixture
@@ -1688,6 +1723,7 @@ def test_sql_phase_current_file_conflict_still_refuses(sql_cli_fixture, selected
 def test_sql_phase_archive_change_does_not_veto_current_publication(
     sql_cli_fixture, monkeypatch
 ):
+    """Publish the current attempt despite an unrelated archived change."""
     import processforge as core
 
     root, _repository, args, _driver = sql_cli_fixture
@@ -1701,6 +1737,7 @@ def test_sql_phase_archive_change_does_not_veto_current_publication(
 
 
 def test_sql_phase_empty_head_ignores_status_projection(sql_cli_fixture, monkeypatch):
+    """Ignore projection files when the SQL execution head is empty."""
     import processforge as core
 
     root, repository, _args, _driver = sql_cli_fixture
@@ -1719,6 +1756,7 @@ def test_sql_phase_empty_head_ignores_status_projection(sql_cli_fixture, monkeyp
 def test_sql_phase_existing_new_directory_refuses_without_ready_or_spawn(
     sql_cli_fixture,
 ):
+    """Refuse an existing new attempt directory before readiness or spawn."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -1733,6 +1771,7 @@ def test_sql_phase_existing_new_directory_refuses_without_ready_or_spawn(
 
 @pytest.mark.parametrize("kind", ["file", "redirect"])
 def test_sql_phase_invalid_current_directory_refuses(sql_cli_fixture, kind):
+    """Reject an invalid current directory in the SQL phase."""
     import subprocess
 
     import processforge as core
@@ -1759,6 +1798,7 @@ def test_sql_phase_invalid_current_directory_refuses(sql_cli_fixture, kind):
 
 
 def test_sql_phase_broken_binding_never_reads_history(sql_cli_fixture, monkeypatch):
+    """Check SQL binding before reading any execution history."""
     import processforge as core
 
     root, _repository, args, _driver = sql_cli_fixture
@@ -1772,6 +1812,7 @@ def test_sql_phase_broken_binding_never_reads_history(sql_cli_fixture, monkeypat
 
 
 def test_legacy_phase_retains_archived_file_conflict(sql_cli_fixture, monkeypatch):
+    """Preserve an archived file conflict in the legacy phase."""
     import processforge as core
 
     from processforge_core.executions.composition import ExecutionStorage

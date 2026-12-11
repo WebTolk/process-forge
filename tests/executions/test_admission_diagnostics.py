@@ -15,6 +15,7 @@ from processforge_core.runtime import execution_admission as module
 
 @pytest.fixture
 def capture():
+    """Record diagnostics in memory with a fixture logger."""
     records = []
     logger = diag.Logger(sinks=[records.append])
     token = diag._CURRENT.set(logger)
@@ -29,6 +30,7 @@ def capture():
 @pytest.mark.parametrize("phase", ["acquire", "release"])
 @pytest.mark.parametrize("kind", ["io", "timeout", "exit"])
 def test_normalized_failure_is_correlated_and_sanitized(tmp_path, capture, phase, kind):
+    """Correlate a normalized lock failure and redact private details."""
     failure = {
         "io": OSError(errno.EBADF, "PRIVATE_LOCK_MESSAGE"),
         "timeout": TimeoutError("PRIVATE_LOCK_MESSAGE"),
@@ -88,6 +90,7 @@ def test_normalized_failure_is_correlated_and_sanitized(tmp_path, capture, phase
 def test_inner_business_error_is_same_object_and_not_lock_failure(
     tmp_path, capture, failure
 ):
+    """Propagate the original business exception as an operation error."""
     calls = []
 
     @contextmanager
@@ -106,6 +109,7 @@ def test_inner_business_error_is_same_object_and_not_lock_failure(
 
 
 def test_nested_failure_logs_only_after_all_gates_release(tmp_path, monkeypatch):
+    """Emit nested admission diagnostics after every gate has been released."""
     events = []
 
     @contextmanager
@@ -133,6 +137,7 @@ def test_nested_failure_logs_only_after_all_gates_release(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("hostile", [False, True])
 def test_optional_sink_cannot_change_failure_or_success(tmp_path, monkeypatch, hostile):
+    """Keep the original outcome when an optional diagnostic sink fails."""
     calls = []
 
     def unavailable(*args, **kwargs):
@@ -159,6 +164,8 @@ def test_optional_sink_cannot_change_failure_or_success(tmp_path, monkeypatch, h
 
 
 def test_malformed_lock_metadata_does_not_escape_or_change_error(tmp_path, capture):
+    """Keep malformed lock metadata from escaping or changing the error."""
+
     class Hostile(OSError):
         @property
         def registry_lock_phase(self):
@@ -182,6 +189,7 @@ def test_malformed_lock_metadata_does_not_escape_or_change_error(tmp_path, captu
 
 
 def test_real_logger_contains_hostile_sink_failure(tmp_path):
+    """Contain exceptions raised by a hostile diagnostic sink."""
     calls = []
 
     def sink(record):
@@ -207,11 +215,13 @@ def test_real_logger_contains_hostile_sink_failure(tmp_path):
 
 @contextmanager
 def failing_lock(*args, **kwargs):
+    """Raise a synthetic native failure before acquiring the admission lock."""
     raise OSError(13, "synthetic private failure")
     yield
 
 
 def test_sink_reentry_sequential_and_copied_context(tmp_path, monkeypatch):
+    """Check sink reentry across sequential calls and copied contexts."""
     calls = []
     contexts = []
     errors = []
@@ -246,6 +256,7 @@ def test_sink_reentry_sequential_and_copied_context(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt("sink"), SystemExit("sink")])
 def test_emit_baseexception_restores_guard(tmp_path, monkeypatch, failure):
+    """Restore the logging guard after a BaseException escapes emission."""
     calls = []
 
     def emit(*args, **kwargs):
@@ -265,6 +276,7 @@ def test_emit_baseexception_restores_guard(tmp_path, monkeypatch, failure):
 
 
 def test_other_thread_emits_while_sink_active(tmp_path, monkeypatch):
+    """Allow diagnostics from a second thread while the sink is active."""
     from threading import local
 
     state = local()
