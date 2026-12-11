@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import processforge as core
@@ -24,7 +25,15 @@ from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.raw_hook_journal import RawHookJournal
 
 
+def _fixture_envelope(payload: dict[str, Any]) -> dict[str, Any]:
+    envelope = native_envelope(payload)
+    if envelope is None:
+        raise AssertionError("The native hook adapter refused the fixture payload")
+    return envelope
+
+
 def main():
+    """Exercise hook ingress, projection refresh and Work recovery in SQLite."""
     with tempfile.TemporaryDirectory(prefix="pf-sqlite-runtime-") as directory:
         workplace, project = setup_basic_project(Path(directory), "project")
         core.configuration_service(workplace / "configuration.yaml").update(
@@ -37,7 +46,7 @@ def main():
         journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
         raw_journal = RawHookJournal(storage_host=journal.storage_host)
         baseline = journal.count(path)
-        start = native_envelope(
+        start = _fixture_envelope(
             {
                 "hook_event_name": "SessionStart",
                 "source": "startup",
@@ -45,7 +54,7 @@ def main():
                 "session_id": "live",
             }
         )
-        prompt = native_envelope(
+        prompt = _fixture_envelope(
             {
                 "hook_event_name": "UserPromptSubmit",
                 "cwd": str(project),
@@ -84,7 +93,7 @@ def main():
             == "Decision without optional history"
         )
         assert journal.count(path) == baseline
-        pending = native_envelope(
+        pending = _fixture_envelope(
             {
                 "hook_event_name": "PostToolUse",
                 "cwd": str(project),
@@ -132,7 +141,7 @@ def main():
         )
         project_service.create()
         project_service.update({"logging.events": True})
-        tool = native_envelope(
+        tool = _fixture_envelope(
             {
                 "hook_event_name": "PostToolUse",
                 "cwd": str(project),
@@ -147,7 +156,7 @@ def main():
         project_service.update({"logging.events": False, "logging.raw_hooks": True})
         tool["raw_payload"]["tool_use_id"] = "read-2"
         # Rebuild the adapter envelope so the trust boundary still verifies it.
-        host.ingest_event(native_envelope(tool["raw_payload"]), workplace, core)
+        host.ingest_event(_fixture_envelope(tool["raw_payload"]), workplace, core)
         assert journal.count(path) == baseline + 1
         assert raw_journal.count(raw_path) == 1
         host.refresh_stage_obligations(project, core)
@@ -189,7 +198,7 @@ def main():
         )
         journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
         event_path = RunTaskInputReader().event_runtime_paths(project)[0]
-        before = journal.count(event_path)
+        events_before = journal.count(event_path)
         service = bind_work_summaries(
             bind_process_events(
                 ProcessExecutionService(project, workplace, core),
@@ -208,7 +217,7 @@ def main():
         ).transition(run_id=started["run_id"], outcome="completed")
         assert result["action"] == "run_completed", result
         assert not paths(project, started)["intent"].exists()
-        assert journal.count(event_path) == before
+        assert journal.count(event_path) == events_before
         assert all(
             journal.contains(event_path, event["event_id"])
             for event in intent["final"]["events"]
