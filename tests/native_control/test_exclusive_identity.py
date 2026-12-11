@@ -20,6 +20,7 @@ def _control(root: Path) -> native.NativeControl:
 
 
 def test_shared_lease_cannot_supply_exclusive_identity(tmp_path: Path) -> None:
+    """Refuse exclusive identity for a lease opened in shared mode."""
     control = _control(tmp_path)
     with control.operation():
         assert native._native_life_held(control)
@@ -49,6 +50,7 @@ except native.NativeControlError:
 def test_fork_unwind_cannot_unlock_original_process_lease(
     tmp_path: Path, exception: bool, exclusive: bool
 ) -> None:
+    """Keep a forked child's unwind from unlocking the parent's lease."""
     import select
     import signal
     import subprocess
@@ -121,6 +123,7 @@ def test_fork_unwind_cannot_unlock_original_process_lease(
 
 
 def test_exclusive_identity_comes_from_live_locked_object(tmp_path: Path) -> None:
+    """Bind the exclusive identity to the live locked object."""
     control = _control(tmp_path)
     with control.exclusive():
         identity = native._exclusive_lease_identity(control)
@@ -142,6 +145,7 @@ def test_exclusive_identity_comes_from_live_locked_object(tmp_path: Path) -> Non
 def test_retained_outer_identity_survives_private_nested_gate(
     tmp_path: Path, inner_exclusive: bool
 ) -> None:
+    """Retain the outer identity across an independent nested guard."""
     outer = _control(tmp_path)
     inner_root = tmp_path / "installation"
     inner_root.mkdir()
@@ -177,6 +181,7 @@ def test_retained_outer_identity_survives_private_nested_gate(
 def test_expired_context_cannot_borrow_successor_lease_after_exception(
     tmp_path: Path,
 ) -> None:
+    """Keep an expired context from inheriting a successor's lease."""
     control = _control(tmp_path)
     with pytest.raises(RuntimeError, match="fixture unwind"), control.exclusive():
         borrowed = contextvars.copy_context()
@@ -190,6 +195,7 @@ def test_expired_context_cannot_borrow_successor_lease_after_exception(
 def test_copied_context_in_other_thread_cannot_borrow_live_exclusive_lease(
     tmp_path: Path,
 ) -> None:
+    """Refuse exclusive ownership copied into a different thread."""
     control = _control(tmp_path)
     with control.exclusive():
         borrowed = contextvars.copy_context()
@@ -205,6 +211,7 @@ def test_copied_context_in_other_thread_cannot_borrow_live_exclusive_lease(
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Real fork only")
 def test_fork_cannot_borrow_parent_exclusive_lease(tmp_path: Path) -> None:
+    """Keep the forked child from claiming the parent's exclusive lease."""
     import select
     import signal
 
@@ -243,6 +250,7 @@ def test_fork_cannot_borrow_parent_exclusive_lease(tmp_path: Path) -> None:
     not sys.platform.startswith("linux"), reason="POSIX replacement case"
 )
 def test_replaced_guard_is_not_the_locked_object(tmp_path: Path) -> None:
+    """Refuse a replacement guard even when its path still matches."""
     control = _control(tmp_path)
     original = control.guard.stat()
     with control.exclusive():

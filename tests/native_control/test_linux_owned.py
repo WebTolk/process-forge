@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def wait_file(path: Path) -> None:
+    """Wait for a disposable process fixture to publish its output file."""
     deadline = time.monotonic() + 10
     while not path.exists():
         assert time.monotonic() < deadline, "target did not publish"
@@ -28,6 +29,7 @@ def wait_file(path: Path) -> None:
 
 
 def absent(pid: int) -> bool:
+    """Check whether a numeric process ID remains observable."""
     try:
         raw = Path(f"/proc/{pid}/stat").read_text()
         return raw[raw.rindex(")") + 2 :].split()[0] in {"Z", "X"}
@@ -36,6 +38,7 @@ def absent(pid: int) -> bool:
 
 
 def test_success_reopens_exact_persisted_tree(tmp_path: Path) -> None:
+    """Reopen exactly the process tree recorded in the durable receipt."""
     receipt = tmp_path / "native.json"
     identity = {"run_id": "run", "task_id": "task", "attempt": 1}
     process = native.spawn_owned(
@@ -63,6 +66,7 @@ def test_success_reopens_exact_persisted_tree(tmp_path: Path) -> None:
 def test_root_exit_keeps_escaped_descendant_owned(
     tmp_path: Path, carrier_death: bool
 ) -> None:
+    """Retain ownership of a detached descendant after the root exits."""
     marker = tmp_path / "descendant.json"
     script = """
 import json, os, pathlib, sys, time
@@ -107,6 +111,7 @@ os._exit(0)
 
 
 def test_controller_exit_allows_exact_restart(tmp_path: Path) -> None:
+    """Reopen the original durable ownership after its controller exits."""
     receipt = tmp_path / "native.json"
     script = """
 import os, pathlib, sys
@@ -130,6 +135,7 @@ os._exit(73)
 def test_publication_refusal_never_executes_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the target inert when publishing ownership fails."""
     marker = tmp_path / "must-not-exist"
     launched: list[subprocess.Popen[bytes]] = []
     popen = subprocess.Popen
@@ -161,6 +167,7 @@ def test_publication_refusal_never_executes_target(
 def test_foreign_pid_birth_token_and_owner_refuse_without_signal(
     tmp_path: Path,
 ) -> None:
+    """Refuse a mismatched process identity without signaling the target."""
     process = native.spawn_owned([sys.executable, "-c", "import time; time.sleep(60)"])
     victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     job = getattr(process, "native_job")
@@ -194,6 +201,7 @@ def test_foreign_pid_birth_token_and_owner_refuse_without_signal(
 def test_denied_observation_stays_unknown_and_does_not_signal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Keep denied process observation unknown and avoid sending signals."""
     from prepared_executor import ExecutorError, owned_tree_absent, signal_owned_tree
 
     from processforge_core.runtime.process_identity import capture_process
@@ -218,6 +226,7 @@ def test_denied_observation_stays_unknown_and_does_not_signal(
 
 
 def test_controller_death_before_go_does_not_execute_target(tmp_path: Path) -> None:
+    """Keep a target inert when its controller dies before commitment."""
     proof, receipt, marker = (
         tmp_path / name for name in ("proof.json", "native.json", "target")
     )
@@ -263,6 +272,7 @@ spawn_owned([sys.executable, "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]
     reason="Seccomp syscall fixture uses x86_64 unshare number",
 )
 def test_kernel_denied_namespace_refuses_before_target(tmp_path: Path) -> None:
+    """Refuse a kernel-denied namespace before executing the target."""
     marker = tmp_path / "target"
     script = """
 import ctypes, pathlib, sys
@@ -297,6 +307,7 @@ else:
 def test_wrapper_rejects_token_mismatch_before_receipts_or_target(
     tmp_path: Path,
 ) -> None:
+    """Refuse a mismatched wrapper token before writing receipts or launching."""
     script = """
 import os, pathlib, sys
 from prepared_executor import ExecutionReceipts
@@ -338,6 +349,7 @@ ExecutionReceipts(dict(os.environ), document, root / "heartbeat.json", root / "e
 def test_target_preload_runs_only_inside_committed_namespace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: bool
 ) -> None:
+    """Run target preload only inside the committed namespace."""
     marker = tmp_path / "preload.log"
     source, library = tmp_path / "preload.c", tmp_path / "preload.so"
     source.write_text(

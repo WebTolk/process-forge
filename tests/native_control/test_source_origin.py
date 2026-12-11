@@ -12,7 +12,10 @@ from unittest.mock import patch
 
 
 class SourceOriginTests(unittest.TestCase):
+    """Check native caller origin against the accepted file and code identity."""
+
     def setUp(self) -> None:
+        """Set the repository root for native source origin assertions."""
         self.root = Path(__file__).resolve().parents[2]
         leaf = self.root / "tools/pf_native_control.py"
         self.source = leaf.read_bytes()
@@ -35,6 +38,7 @@ class SourceOriginTests(unittest.TestCase):
     def check(
         self, filename: str, *, code: bytes | None = None, file_value: str | None = None
     ) -> None:
+        """Evaluate caller origin for one filename and code evidence pair."""
         caller = types.SimpleNamespace(
             f_globals={"__file__": filename if file_value is None else file_value},
             f_code=compile(
@@ -47,6 +51,7 @@ class SourceOriginTests(unittest.TestCase):
         self.native._snapshot_origin(self.root, self.source, self.publication, caller)
 
     def test_supported_spellings(self) -> None:
+        """Accept the supported filename spellings for the authorized source."""
         for filename in (
             str(self.entry),
             self.entry.as_posix(),
@@ -56,6 +61,7 @@ class SourceOriginTests(unittest.TestCase):
                 self.check(filename)
 
     def test_different_file_or_code_is_refused(self) -> None:
+        """Refuse a caller with a different source file or mismatched code."""
         for filename, code, file_value in (
             (str(self.entry.with_name("other.py")), None, None),
             (str(self.entry), None, str(self.entry.with_name("other.py"))),

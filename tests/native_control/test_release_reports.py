@@ -33,6 +33,7 @@ from processforge_subprocess import (  # noqa: E402
 
 @pytest.fixture
 def tmp_path() -> Path:
+    """Use a test-owned root for disposable release reports."""
     # Explicit test-owned root avoids restrictive host temp ACL setup.
     root = Path(os.environ["PF_RELEASE_REPORT_TEST_ROOT"]) / uuid.uuid4().hex
     root.mkdir(parents=True)
@@ -40,6 +41,7 @@ def tmp_path() -> Path:
 
 
 def load_native() -> Any:
+    """Load the real native control module without service initialization."""
     spec = importlib.util.spec_from_file_location(
         "report_native", ROOT / "tools/pf_native_control.py"
     )
@@ -54,6 +56,7 @@ def load_native() -> Any:
 def sealed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
 ) -> Any:
+    """Capture a sealed native view for controlled report publication."""
     native = load_native()
     payload = {"tools/source.py": b"captured", "schema.json": b"{}"}
     payload.update(getattr(request, "param", {}))
@@ -84,6 +87,7 @@ def sealed(
     "name", ["latest-report.json", "latest-report.md", "latest-trace.ndjson"]
 )
 def test_exact_outputs(sealed: Any, opener: Any, name: str) -> None:
+    """Publish the exact release report files allowed by the contract."""
     _, image = sealed
     path = image.root / ".pf/runtime/release-test" / name
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -104,6 +108,7 @@ def test_exact_outputs(sealed: Any, opener: Any, name: str) -> None:
     ],
 )
 def test_refuses_unrelated(sealed: Any, opener: Any, name: str) -> None:
+    """Refuse unrelated report destinations."""
     native, image = sealed
     with pytest.raises(native.NativeControlError):
         opener.open(image.root / name, "w")
@@ -111,6 +116,7 @@ def test_refuses_unrelated(sealed: Any, opener: Any, name: str) -> None:
 
 
 def release_namespace() -> dict[str, Any]:
+    """Load the actual release report functions into an isolated namespace."""
     names = {
         "ReleaseCommandResult",
         "format_command",
@@ -165,6 +171,7 @@ def release_namespace() -> dict[str, Any]:
 
 @pytest.mark.parametrize("code", [0, 3])
 def test_schema_only_no_clean_finalizes(sealed: Any, code: int) -> None:
+    """Keep a schema-only report from finalizing without cleanup evidence."""
     _, image = sealed
     ns = release_namespace()
     plan = types.SimpleNamespace(
@@ -198,6 +205,7 @@ def test_schema_only_no_clean_finalizes(sealed: Any, code: int) -> None:
     indirect=True,
 )
 def test_report_write_error_propagates(sealed: Any) -> None:
+    """Propagate a report publication failure to the caller."""
     native, image = sealed
     ns = release_namespace()
     with pytest.raises(native.NativeControlError):
@@ -216,6 +224,7 @@ def test_report_write_error_propagates(sealed: Any) -> None:
 def test_full_child_evidence_before_tail(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], timeout: bool
 ) -> None:
+    """Verify complete child evidence before recording the report tail."""
     ns = release_namespace()
     events = []
     ns["diagnostics"] = types.SimpleNamespace(
@@ -249,6 +258,7 @@ def test_full_child_evidence_before_tail(
 
 
 def test_linked_report_refused(sealed: Any) -> None:
+    """Refuse to publish through a linked report destination."""
     native, image = sealed
     original = image.root / "original"
     # The hardlink target is outside the accepted image, created before opening.
@@ -267,6 +277,7 @@ def test_archive_evidence_survives_disposal(
     capsys: pytest.CaptureFixture[str],
     mode: str,
 ) -> None:
+    """Preserve archive evidence after the extracted fixture is disposed."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
     script = "import sys,time; print('EARLY-'+'x'*7000,flush=True); print('ERR-'+'y'*7000,file=sys.stderr,flush=True); "
     script += "time.sleep(5)" if mode == "timeout" else "sys.exit(7)"
@@ -307,6 +318,7 @@ def test_archive_evidence_survives_disposal(
 
 
 def archive_args(root: Path) -> argparse.Namespace:
+    """Build release arguments for the disposable archive fixture."""
     return argparse.Namespace(
         archive=str(root / "tiny.zip"),
         manifest=None,
@@ -319,6 +331,7 @@ def archive_args(root: Path) -> argparse.Namespace:
 def archive_fixture(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[dict[str, Any], Path]:
+    """Prepare an isolated release archive, extraction and report namespace."""
     import shutil
     from contextlib import contextmanager
 
@@ -394,6 +407,7 @@ def archive_fixture(
 def test_archive_evidence_destination_refused_before_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse an archive evidence destination before running its child."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
     destination = tmp_path / ".pf/runtime/release-test/commands"
     destination.parent.mkdir(parents=True)
@@ -407,6 +421,7 @@ def test_archive_evidence_destination_refused_before_child(
 def test_archive_evidence_publication_failure_nonzero(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Propagate archive evidence publication failure as a nonzero result."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
 
     def child(command: list[str], cwd: Path, timeout: int) -> CommandResult:
@@ -439,6 +454,7 @@ def test_archive_evidence_default_root(
     mode: str,
     code: int,
 ) -> None:
+    """Publish archive evidence under the default authorized root."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
     caller = tmp_path / "caller"
     caller.mkdir()
@@ -491,6 +507,7 @@ def test_archive_evidence_default_root(
 def test_archive_evidence_default_root_refused_before_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse an invalid default evidence root before running the child."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
     caller = tmp_path / "caller"
     destination = caller / ".pf/runtime/release-test/commands"
@@ -508,6 +525,7 @@ def test_archive_evidence_default_root_refused_before_child(
 def test_archive_evidence_publication_preserves_primary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve the original failure when archive evidence publication fails."""
     ns, extraction = archive_fixture(tmp_path, monkeypatch)
 
     def child(command: list[str], cwd: Path, timeout: int) -> CommandResult:
@@ -528,6 +546,7 @@ def test_archive_evidence_publication_preserves_primary(
 def test_release_selection_public_notes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Verify the public notes from the release selection policy."""
     monkeypatch.syspath_prepend(str(ROOT / "src"))
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
