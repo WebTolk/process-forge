@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common.ids import opaque_identity_digest, safe_id
-from ..maintenance.contracts import MaintenanceError
+from ..maintenance.contracts import MaintenanceError, StoreTarget
 from ..maintenance.project_event_publication import _publish_staged, _sync_parent
 from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.storage_migration import StorageMigrationHost, _safe
@@ -315,11 +315,12 @@ def _prepare_workplace_registry(
     resume: bool,
     verified_host_backup: Path | None,
     verified_journal_backup: Path | None,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], tuple[StoreTarget, ...]]:
     from ..project.metadata import declared_workplace_id
     from ..runtime.execution_admission import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
     from . import registry_checkpoint, source_checkpoint
+    from .workplace import legacy_database_targets
 
     registry = HostRegistry(owner.root)
     bundle = _safe(owner.root / "maintenance/history-v1")
@@ -411,7 +412,9 @@ def _prepare_workplace_registry(
         if any(state != "verified" for state in inputs.values()):
             raise HistoryRecoveryError(inputs)
         if host is None:
-            return available
+            return available, ()
+        # SQLite backups need the same Host binding even with no file journals.
+        databases = legacy_database_targets(owner, host)
         if has_ledger:
             missing_selector = not registry._safe(registry.selector).exists()
             if missing_selector:
@@ -423,10 +426,11 @@ def _prepare_workplace_registry(
                 if host.service.safety(context).state != "proven":
                     raise MaintenanceError("storage_offline_confirmation_required")
             registry.ensure(legacy_ledger_migration=missing_selector)
-        elif files:
+        elif files or databases:
             registry.ensure()
         if (
             files
+            or databases
             or checkpoint.started
             or initial is not None
             or verified_journal_backup is not None
@@ -438,7 +442,7 @@ def _prepare_workplace_registry(
             if not checkpoint.bound:
                 registry_checkpoint.bind(registry, receipt)
             source_checkpoint.pin(registry, available, checkpoint.inventory)
-        return available
+        return available, databases
 
 
 def migrate(
@@ -453,10 +457,11 @@ def migrate(
     """Migrate verified legacy records into their bound history database."""
     files = list(sources(owner))
     expected: dict[str, str] | None = None
+    databases: tuple[StoreTarget, ...] = ()
     if owner.scope == "workplace":
         if apply and host is None:
             raise MaintenanceError("storage_host_required")
-        expected = _prepare_workplace_registry(
+        expected, databases = _prepare_workplace_registry(
             owner,
             files,
             host if apply else None,
@@ -489,7 +494,7 @@ def migrate(
         if apply and owner.scope == "workplace":
             from .workplace import import_databases
 
-            report["native_records"] = import_databases(con, owner, host)
+            report["native_records"] = import_databases(con, owner, host, databases)
         if apply and owner.scope == "project":
             from .output import import_worker_outputs
 

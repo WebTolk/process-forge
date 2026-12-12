@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -17,6 +18,8 @@ from ..raw_hook_journal import SCHEMA as RAW_DDL
 from ..sqlite_storage import quote_identifier
 
 if TYPE_CHECKING:
+    from ..maintenance.contracts import StoreTarget
+    from ..maintenance.storage_migration import StorageMigrationHost
     from .store import History
 
 _DDL = (
@@ -117,7 +120,81 @@ def native_inventory(context):
     return result
 
 
-def import_databases(con, history, host) -> int:
+def legacy_database_targets(
+    history: History, host: StorageMigrationHost
+) -> tuple[StoreTarget, ...]:
+    """Select existing, enrolled databases before preparing the Host or copying data."""
+    from ..maintenance.storage_migration import _slot
+
+    targets: dict[str, StoreTarget] = {
+        t.kind: t
+        for t in host.context.targets
+        if t.scope == "workplace" and t.kind in LEGACY
+    }
+    selected = []
+    for kind, relative in LEGACY.items():
+        path = _safe(history.root / relative)
+        target = targets.get(kind)
+        if not path.exists():
+            if target is not None and _slot(history.root, target) is not None:
+                raise MaintenanceError("history_source_missing")
+            continue
+        if target is None or target.target != path:
+            raise MaintenanceError("storage_enrollment_conflict")
+        if not path.is_file():
+            raise MaintenanceError("backup_unsafe_path")
+        selected.append(target)
+    return tuple(selected)
+
+
+def _pending_backups(
+    con: sqlite3.Connection, history: History, targets: tuple[StoreTarget, ...]
+) -> list[tuple[StoreTarget, Path, tuple[int, int]]]:
+    """Bind the physical sources before copying any of them, outside SQL rollback."""
+    from ..maintenance.project_event_publication import (
+        PublicationConflict,
+        publish_immutable_bytes,
+    )
+    from .registry_checkpoint import _token
+    from .source_checkpoint import database_inventory
+
+    root = _safe(history.root / "maintenance/history-v1")
+    selected = {target.kind for target in targets}
+    receipts = {kind: _safe(root / f"sqlite-{kind}-source") for kind in LEGACY}
+    known = {kind for kind, receipt in receipts.items() if receipt.exists()}
+    imported = dict(
+        con.execute(
+            "SELECT kind,owner_id FROM workplace_journal_domains WHERE backup IS NOT NULL"
+        )
+    )
+    if not (known | imported.keys()) <= selected:
+        raise MaintenanceError("history_source_missing")
+    pending = []
+    # Validate any previous batch before publishing receipts for additional inputs.
+    for target in sorted(targets, key=lambda item: item.kind not in known):
+        kind = target.kind
+        if kind in imported:
+            if imported[kind] != target.owner_id:
+                raise MaintenanceError("storage_identity_conflict")
+            continue
+        token = _token(con)
+        if token is None or database_inventory(con) is None:
+            raise MaintenanceError("history_backup_invalid")
+        info = _safe(target.target).stat()
+        identity = (info.st_dev, info.st_ino)
+        binding = _hash([token, sorted(selected), kind, target.owner_id, identity])
+        try:
+            publish_immutable_bytes(receipts[kind], binding.encode("ascii"))
+        except PublicationConflict as error:
+            raise MaintenanceError("history_source_changed") from error
+        # A retry can locate the one copy even if the import transaction rolled back.
+        pending.append((target, _safe(root / "sql" / binding[-32:]), identity))
+    return pending
+
+
+def import_databases(
+    con, history, host, expected_targets: tuple[StoreTarget, ...] | None = None
+) -> int:
     """Import records from selected native workplace databases."""
     from itertools import zip_longest
 
@@ -135,31 +212,17 @@ def import_databases(con, history, host) -> int:
         _slot,
     )
 
+    targets = legacy_database_targets(history, host)
+    if expected_targets is not None and targets != expected_targets:
+        raise MaintenanceError("history_source_changed")
     backup = SQLiteBackupService(timeout=3600, driver=host.service.driver)
-    context = host.context
-    targets = {
-        t.kind: t
-        for t in context.targets
-        if t.scope == "workplace" and t.kind in LEGACY
-    }
     total = 0
-    for kind, relative in LEGACY.items():
-        path = _safe(history.root / relative)
-        target = targets.get(kind)
-        if not path.exists():
-            if target is not None and _slot(history.root, target) is not None:
-                raise MaintenanceError("history_source_missing")
-            continue
-        if target is None or target.target != path:
-            raise MaintenanceError("storage_enrollment_conflict")
-        prior = con.execute(
-            "SELECT backup,digest FROM workplace_journal_domains WHERE kind=?", (kind,)
-        ).fetchone()
-        if prior and prior[0]:
-            continue
-        evidence = _safe(history.root / "maintenance/history-v1/sql" / uuid4().hex)
+    for target, evidence, identity in _pending_backups(con, history, targets):
+        kind = target.kind
+        path = _safe(target.target)
         evidence.parent.mkdir(parents=True, exist_ok=True)
-        proof = backup.create(path, evidence)
+        existing = evidence.exists()
+        proof = backup.verify(evidence) if existing else backup.create(path, evidence)
         slot = _slot(history.root, target)
         with _connection(evidence / "database.sqlite3", host.service.driver) as src:
             facts = _legacy_facts(
@@ -170,6 +233,10 @@ def import_databases(con, history, host) -> int:
                 slot["state"] != "ready" or slot["store_id"] != source_id
             ):
                 raise MaintenanceError("storage_identity_conflict")
+            if existing:
+                with _connection(path, host.service.driver) as original:
+                    original.execute("BEGIN")
+                    _verify_original(original, src, allow_frozen=False)
             for table in _TABLES["raw"] if kind == "raw" else tuple(_COLUMNS):
                 quoted_table = quote_identifier(table)
                 columns = [
@@ -205,6 +272,8 @@ def import_databases(con, history, host) -> int:
             if kind == "raw":
                 _finish_metadata(src, con, "raw")
         info = path.stat()
+        if (info.st_dev, info.st_ino) != identity:
+            raise MaintenanceError("history_source_changed")
         con.execute(
             "INSERT OR REPLACE INTO workplace_journal_domains VALUES(?,?,?,?,?,?)",
             (
@@ -213,18 +282,45 @@ def import_databases(con, history, host) -> int:
                 target.owner_id,
                 evidence.name,
                 proof["sha256"],
-                json.dumps([info.st_dev, info.st_ino]),
+                json.dumps(identity),
             ),
         )
     return total
 
 
-def freeze_imports(history, host) -> None:
-    """Released writers check user_version before accepting more records."""
+def _verify_original(
+    original: sqlite3.Connection, reference: sqlite3.Connection, *, allow_frozen: bool
+) -> None:
+    """Compare the live database with its snapshot before import or retirement."""
     from itertools import zip_longest
 
-    from ..maintenance.backup import SQLiteBackupService
     from ..maintenance.project_database import _records
+
+    versions = (1, 2) if allow_frozen else (1,)
+    if original.execute("PRAGMA user_version").fetchone()[0] not in versions:
+        raise MaintenanceError("history_source_changed")
+    if (
+        original.execute("PRAGMA application_id").fetchone()
+        != reference.execute("PRAGMA application_id").fetchone()
+    ):
+        raise MaintenanceError("history_source_changed")
+    tables = "SELECT name,sql FROM sqlite_schema WHERE type='table' ORDER BY name"
+    expected = reference.execute(tables).fetchall()
+    if original.execute(tables).fetchall() != expected:
+        raise MaintenanceError("history_source_changed")
+    for table, _ in expected:
+        if not table.replace("_", "").isalnum() or any(
+            a != b
+            for a, b in zip_longest(
+                _records(original, table), _records(reference, table)
+            )
+        ):
+            raise MaintenanceError("history_source_changed")
+
+
+def freeze_imports(history, host) -> None:
+    """Released writers check user_version before accepting more records."""
+    from ..maintenance.backup import SQLiteBackupService
     from ..maintenance.storage_migration import _connection
     from ..sqlite_storage import transaction
 
@@ -252,21 +348,5 @@ def freeze_imports(history, host) -> None:
             _connection(path, host.service.driver, writable=True) as original,
             transaction(original),
         ):
-            if original.execute("PRAGMA user_version").fetchone()[0] not in (1, 2):
-                raise MaintenanceError("history_source_changed")
-            if (
-                original.execute("PRAGMA application_id").fetchone()
-                != reference.execute("PRAGMA application_id").fetchone()
-            ):
-                raise MaintenanceError("history_source_changed")
-            for (table,) in reference.execute(
-                "SELECT name FROM sqlite_schema WHERE type='table'"
-            ):
-                if not table.replace("_", "").isalnum() or any(
-                    a != b
-                    for a, b in zip_longest(
-                        _records(original, table), _records(reference, table)
-                    )
-                ):
-                    raise MaintenanceError("history_source_changed")
+            _verify_original(original, reference, allow_frozen=True)
             original.execute("PRAGMA user_version=2")

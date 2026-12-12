@@ -80,6 +80,15 @@ checkpoint, the saved originals and the active or retired journal bytes. If a
 journal disappeared or changed during an interruption, restore its original
 bytes at the same path and resume.
 
+If the Workplace has only `hooks.sqlite3`, `accounting.sqlite3`, or both, PF
+records an empty set of file journals. Before the first SQLite backup, PF
+binds each database to its owner, the Host registry and the original file.
+Keep the original databases and the entire `maintenance/history-v1` directory
+in place while writers are stopped. After an interruption, `--resume` verifies
+the existing copy and compares it with the original before importing rows.
+If a database was moved, return that same file to its path. A replacement
+with identical bytes has a different file identity.
+
 An older importer could stop before recording which Host it was using. An
 earlier Host can have the same UUID and still lack sessions. If PF reports
 `host_backup_required` or `host_backup_invalid` in `error.reason`, restore the
