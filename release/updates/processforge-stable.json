@@ -4,10 +4,10 @@
     "id": "processforge",
     "name": "ProcessForge"
   },
-  "generated_at": "2026-11-26T06:18:03Z",
+  "generated_at": "2026-12-12T12:28:58Z",
   "channels": {
     "stable": {
-      "latest": "1.3.1"
+      "latest": "1.4.0"
     }
   },
   "subjects": [
@@ -17,21 +17,21 @@
       "name": "ProcessForge",
       "versions": [
         {
-          "version": "1.3.1",
+          "version": "1.4.0",
           "channels": [
             "stable"
           ],
           "stability": "stable",
           "prerelease": false,
-          "released_at": "2026-11-26",
+          "released_at": "2026-12-12",
           "yanked": false,
           "source": {
             "repository": "https://github.com/WebTolk/process-forge",
-            "tag": "v1.3.1",
-            "commit": "8de06f773909db7e320d1a43d64f549ce9f041ce"
+            "tag": "v1.4.0",
+            "commit": "eaa84da91316a922798672944b4c90e43b59db4a"
           },
           "release": {
-            "changelog_url": "https://github.com/WebTolk/process-forge/releases/tag/v1.3.1"
+            "changelog_url": "https://github.com/WebTolk/process-forge/releases/tag/v1.4.0"
           },
           "compatibility": {
             "min_project_schema": 1,
@@ -42,29 +42,33 @@
             {
               "type": "distribution",
               "format": "zip",
-              "url": "https://github.com/WebTolk/process-forge/releases/download/v1.3.1/processforge-1.3.1.zip",
-              "size": 3627766,
-              "sha256": "464329c6ad2da66ccc6a73bba2321f9df5fbea99215154732d2037015589f29a",
-              "provenance_url": "https://github.com/WebTolk/process-forge/releases/download/v1.3.1/processforge-1.3.1.manifest.json"
+              "url": "https://github.com/WebTolk/process-forge/releases/download/v1.4.0/processforge-1.4.0.zip",
+              "size": 3978838,
+              "sha256": "3c072d94152444be68426c2d62ae198accb902ce731961577a3565ff7f2e5596",
+              "provenance_url": "https://github.com/WebTolk/process-forge/releases/download/v1.4.0/processforge-1.4.0.manifest.json"
             }
           ],
           "changes": [
             {
               "area": "updates",
-              "summary": "Choose an available update and roll back a package even when its download source is unavailable."
+              "summary": "Core updates from a channel and a local ZIP use the same installer. Resume interrupted file replacement with the original archive. For 1.3.1 use the installer from the verified 1.4.0 ZIP."
             },
             {
-              "area": "workers",
-              "summary": "Resume the same task after cancelling an agent launch. Choose an available Codex model or use the agent's settings."
+              "area": "storage",
+              "summary": "Consolidate project journals in SQLite. Inspect existing project data and gather all Workplace databases before migrating history."
             },
             {
-              "area": "search",
-              "summary": "Search results and counts reflect the selected source."
+              "area": "work",
+              "summary": "CLI and MCP check the same Work admission rules when a process requires Director."
+            },
+            {
+              "area": "packages",
+              "summary": "Install official process packs through the updater and activate the selected version for your Workplace."
             }
           ],
           "migration": {
-            "required": false,
-            "guide": "https://raw.githubusercontent.com/WebTolk/process-forge/v1.3.1/docs/releases/1.3.1.md"
+            "required": true,
+            "guide": "https://raw.githubusercontent.com/WebTolk/process-forge/v1.4.0/docs/releases/1.4.0-migration.md"
           }
         }
       ]
