@@ -287,12 +287,11 @@ jobs:
           environment["PYTHONPATH"] = os.pathsep.join(str(root / p) for p in ("src", "tools", "tests"))
           for name in ("TMPDIR", "TEMP", "TMP"):
               environment[name] = str(scratch)
-          # Leave headroom for Windows file recovery on hosted runners.
-          timeout = 600 if sys.platform == "win32" else 360
+          # The full maintenance suite can exceed six minutes on either hosted OS.
           subprocess.run([
               sys.executable, "-B", "-m", "pytest", "-q", "-ra", "-p", "no:cacheprovider",
               "--basetemp=" + str(scratch / "pytest"), "tests/maintenance",
-           ], env=environment, check=True, timeout=timeout)
+          ], env=environment, check=True, timeout=600)
       - name: Qualify the same Core archive and real recovery on each OS
         shell: python
         env:

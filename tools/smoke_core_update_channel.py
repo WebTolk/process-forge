@@ -33,6 +33,25 @@ def canonical_result(stdout: str) -> dict[str, Any]:
     return json.loads("\n".join(lines[start:]))
 
 
+def retained_release(
+    workplace: Path, output: str, metadata: dict[str, Any]
+) -> tuple[Path, dict[str, str]]:
+    """Check the exact recovery kit left by a failed channel installation."""
+    (saved,) = workplace.glob("pf-core-release-*")
+    archive = saved / "release.zip"
+    lines = output.splitlines()
+    assert f"CORE_INSTALLER: {saved / 'installer'}" in lines
+    assert f"CORE_ARCHIVE: {archive}" in lines
+    expected = {
+        "release.zip": metadata["archive"]["sha256"],
+        **{f"installer/{row['path']}": row["sha256"] for row in metadata["files"]},
+    }
+    assert snapshot(saved) == expected
+    return archive, {
+        f"{saved.name}/{path}": digest for path, digest in expected.items()
+    }
+
+
 @contextmanager
 def prevent_replacement(target: Path) -> Iterator[None]:
     """Hold the version file open to exercise the replacement failure."""
@@ -526,10 +545,11 @@ def main() -> None:
         "--confirm",
     )
     with prevent_replacement(recovery_target):
-        rejected = canonical_result(
-            run("interrupted", client, *recovery_apply, expected=1)
-        )
+        interrupted = run("interrupted", client, *recovery_apply, expected=1)
+        rejected = canonical_result(interrupted)
         assert rejected["error"]["code"] == "file_operation_failed"
+    saved_archive, retained = retained_release(recovery_wp, interrupted, meta)
+    assert retained.keys().isdisjoint(before_update[recovery_wp])
     repaired = canonical_result(
         run(
             "resume",
@@ -538,7 +558,7 @@ def main() -> None:
             "repair",
             "--resume",
             "--archive",
-            recovery_staged,
+            saved_archive,
             "--core-root",
             recovery_target,
             "--workplace-root",
@@ -564,7 +584,10 @@ def main() -> None:
         ):
             if guard in after and guard not in before_update[selected]:
                 assert after.pop(guard) == sha256(b"")
-        assert after == before_update[selected], target.name
+        expected = before_update[selected]
+        if selected == recovery_wp:
+            expected = expected | retained
+        assert after == expected, target.name
         status = canonical_result(
             run(
                 "status-" + target.name,
@@ -624,6 +647,7 @@ def main() -> None:
         "workplace_migration": plan_a["workplace_migration"]["status"],
         "isolated_workplaces": len(before_update),
         "recovery_resumed": repaired["resumed"],
+        "verified_recovery_files": len(retained),
         "verified_installations": len(results),
     }
     (out / "result.json").write_text(
