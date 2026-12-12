@@ -36,15 +36,18 @@ class ProcessRouteDocumentReader:
     """Read current project routes with the existing soft YAML semantics."""
 
     def __init__(self) -> None:
+        """Initialize the shared process authoring document reader."""
         self.documents = YamlDocumentReader(_parse_simple_yaml)
 
     def path(self, project_root: Path) -> Path:
+        """Locate the installed authoring contract document."""
         return (
             ProjectMetadataReader(project_root, documents=self.documents).flow_root()
             / "process-routes.yaml"
         )
 
     def read(self, project_root: Path) -> dict[str, Any]:
+        """Read the installed process authoring contract."""
         data = self.documents.load(self.path(project_root))
         if yaml_error(data) or not data:
             return {"schema_version": 1, "routes": []}
@@ -57,6 +60,7 @@ class ProcessContractValidationService:
     """Validate process contracts using concrete Core policies and readers."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind validation to the distribution's supported process contracts."""
         self.distribution_root = distribution_root
         self._routes = ProcessRouteDocumentReader()
         self._evolution = ProcessEvolutionPolicy()
@@ -72,6 +76,7 @@ class ProcessContractValidationService:
         strict: bool = False,
         companion_root: Path | None = None,
     ) -> list[Check]:
+        """Validate the process definition against its installed contract."""
         process_id = str(process.get("id") or process_path.stem)
         meta = process_catalog_metadata(process)
         stable = process_is_public_stable(process)

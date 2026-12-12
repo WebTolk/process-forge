@@ -29,13 +29,18 @@ from .telemetry import TelemetryEventService
 
 
 class PendingDispatchError(JournalError):
+    """Report pending event dispatch failures by event ID and reason."""
+
     def __init__(self, failures: list[dict[str, str]]) -> None:
+        """Record the errors found while dispatching pending process events."""
         self.failures = failures
         first = failures[0]
         super().__init__(f"{first['event_id']}: {first['reason']}")
 
 
 class ProcessEventRecorder:
+    """Record lifecycle events in the selected project's journal."""
+
     def __init__(
         self,
         *,
@@ -47,6 +52,7 @@ class ProcessEventRecorder:
         dispatcher: RuntimeHookDispatcher | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind project event storage, local hook delivery, and telemetry services."""
         self.journal = (
             journal
             if journal is not None
@@ -71,6 +77,7 @@ class ProcessEventRecorder:
     def delivery_targets(
         self, project_root: Path, event: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """Select stable records for downstream local dispatch."""
         # Only fields consumed by local dispatch belong in the pending journal.
         fields = ("id", "type", "path", "outbox", "blocking")
         return [
@@ -87,6 +94,7 @@ class ProcessEventRecorder:
         *,
         admitted_targets: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
+        """Send the pending event to its authorized local targets."""
         event_id = self.hooks.event_id_value(event)
         # The admitting transaction already selected these routes. Its caller
         # can still verify and report the receipts if a host tick finishes first.
@@ -109,6 +117,7 @@ class ProcessEventRecorder:
         *,
         limit: int,
     ) -> None:
+        """Replay pending events and report failures for the selected journal."""
         failures = []
         for event_id in journal.next_dispatch_batch(path, limit=limit):
             try:
@@ -128,6 +137,7 @@ class ProcessEventRecorder:
         workplace_root: Path | None = None,
         actions: list[dict[str, Any]] | None = None,
     ) -> bool:
+        """Check event identity and project policy before persistence."""
         if not (event.get("event_id") or event.get("id")):
             raise JournalError("journal_event_id_required")
         active = _PUBLICATION.get()
@@ -170,8 +180,11 @@ class ProcessEventRecorder:
         self, project_root: Path, workplace_root: Path | None = None
     ) -> dict[str, Any] | None:
         """Read the latest event with the configured project storage identity."""
-        events_path, _outbox = self.inputs.event_runtime_paths(project_root)
-        if not events_path.is_file():
+        logical, _outbox = self.inputs.event_runtime_paths(project_root)
+        if (
+            not logical.is_file()
+            and not (logical.parents[2] / "data/execution-storage.json").is_file()
+        ):
             return None
         events_path, _config, journal = self._event_journal(
             project_root, workplace_root
@@ -247,6 +260,7 @@ class ProcessEventRecorder:
         dispatch: bool = True,
         workplace_root: Path | None = None,
     ) -> Path:
+        """Append an admitted event to its project journal."""
         events_path, _outbox = self.inputs.event_runtime_paths(project_root)
         self.admit_process_event(
             project_root, event, dispatch=dispatch, workplace_root=workplace_root
@@ -256,6 +270,7 @@ class ProcessEventRecorder:
     def emit_process_event(
         self, project_root: Path, event_type: str, **kwargs: Any
     ) -> dict[str, Any]:
+        """Build and append a structured project event using Core telemetry."""
         event = self.telemetry.processforge_event(project_root, event_type, **kwargs)
         active = _PUBLICATION.get()
         if (
@@ -288,6 +303,7 @@ class ProcessEventPublication:
         workplace_root: Path | None,
         event_time: str,
     ) -> None:
+        """Bind a prepared event writer to its project and recorder."""
         self.recorder, self.project_root = recorder, project_root
         self.workplace_root, self.event_time = workplace_root, event_time
         self.stack = ExitStack()
@@ -296,6 +312,7 @@ class ProcessEventPublication:
         self.pending: list[str] = []
 
     def __enter__(self) -> ProcessEventPublication:
+        """Open and bind one project event publication transaction."""
         if _PUBLICATION.get() is not None:
             raise JournalError("journal_publication_nested")
         try:
@@ -325,6 +342,7 @@ class ProcessEventPublication:
             raise
 
     def append(self, event: dict[str, Any], *, dispatch: bool) -> bool:
+        """Persist an admitted event through the active writer."""
         if self.connection is None:
             raise JournalError("journal_publication_inactive")
         targets = (
@@ -343,6 +361,7 @@ class ProcessEventPublication:
         return inserted
 
     def __exit__(self, kind: Any, error: Any, traceback: Any) -> None:
+        """Commit the publication on normal exit and roll it back if the caller raises."""
         try:
             if self.token is not None:
                 _PUBLICATION.reset(self.token)

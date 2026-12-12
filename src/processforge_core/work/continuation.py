@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,10 +36,17 @@ if TYPE_CHECKING:
 
 
 class ContinuationError(ValueError):
-    pass
+    """Report a continuation's rejected selection or invalid stored state."""
+
+    def __init__(self, reason: str, *, details: dict[str, Any] | None = None) -> None:
+        """Keep the portable continuation failure reason."""
+        super().__init__(reason)
+        self.details = details or {}
 
 
 class ContinuationService:
+    """Create and resume governed continuations for a selected Work."""
+
     def __init__(
         self,
         project_root: Path,
@@ -48,6 +56,7 @@ class ContinuationService:
         events: ProcessEventRecorder | None = None,
         summaries: WorkSummaryRenderer | None = None,
     ):
+        """Bind continuation operations to the resolved project and workplace."""
         self.project = project_root.resolve()
         self.workplace, self.core = workplace_root, core
         self.work = ProcessExecutionService(self.project, workplace_root, core)
@@ -56,12 +65,14 @@ class ContinuationService:
         self.flow = core.locate_flow_root(self.project)
 
     def request(self, operation: str, **args: Any) -> dict:
+        """Dispatch the continuation operation with its selected Work identity."""
         try:
             if operation not in {"create", "status", "resume", "cancel_work"}:
                 raise ContinuationError("invalid_operation")
             return getattr(self, operation)(**args)
         except (ContinuationError, WorkResourceError) as exc:
             return {
+                **(exc.details if isinstance(exc, ContinuationError) else {}),
                 "schema_version": 1,
                 "kind": "pf.work.cancel"
                 if operation == "cancel_work"
@@ -236,27 +247,29 @@ class ContinuationService:
         apply: bool = False,
         **unused: Any,
     ) -> dict:
-        if apply is True:
-            self._require_storage_write_ready()
-        return self._continuation_publisher().create(
-            continuation_id=continuation_id,
-            run_id=run_id,
-            assignment_id=assignment_id,
-            context_id=context_id,
-            expected_artifacts=expected_artifacts,
-            handoff_id=handoff_id,
-            instruction=instruction,
-            apply=apply,
-            **unused,
-        )
+        """Create a continuation for the resolved source Work when applied."""
+        with self._work_write_admission(apply=apply):
+            return self._continuation_publisher().create(
+                continuation_id=continuation_id,
+                run_id=run_id,
+                assignment_id=assignment_id,
+                context_id=context_id,
+                expected_artifacts=expected_artifacts,
+                handoff_id=handoff_id,
+                instruction=instruction,
+                apply=apply,
+                **unused,
+            )
 
     def status(self, *, continuation_id: str = "") -> dict:
+        """Read the status of an explicit or candidate continuation."""
         return self._status_reader().status(continuation_id=continuation_id)
 
     def _selection_path(self, session_id: str) -> Path:
         return self._record_reader().selection_path(session_id)
 
     def selected(self, session_id: str) -> dict | None:
+        """Resolve a continuation record using the supplied selectors."""
         try:
             return self._selected(session_id)
         except ContinuationError:
@@ -277,15 +290,25 @@ class ContinuationService:
         return self._status_reader().selected(session_id)
 
     def resume(self, *, continuation_id: str, session_id: str = "") -> dict:
-        self._require_storage_write_ready()
-        return self._continuation_publisher().resume(
-            continuation_id=continuation_id, session_id=session_id
-        )
+        """Resume the selected continuation within the project writer admission."""
+        with self._work_write_admission():
+            return self._continuation_publisher().resume(
+                continuation_id=continuation_id, session_id=session_id
+            )
 
-    def _require_storage_write_ready(self) -> None:
-        blocker = self.work._storage_write_blocker()
-        if blocker is not None:
-            raise ContinuationError(blocker["reason"])
+    @contextmanager
+    def _work_write_admission(
+        self, *, apply: bool = True, requires_storage: bool = True
+    ) -> Iterator[None]:
+        if apply is not True:
+            yield
+            return
+        with self.work._work_write_admission(
+            requires_storage=requires_storage
+        ) as blocker:
+            if blocker is not None:
+                raise ContinuationError(blocker["reason"], details=blocker)
+            yield
 
     def _writer_check(self, binding: dict) -> None:
         self._record_reader().writer_check(binding)
@@ -301,6 +324,7 @@ class ContinuationService:
         evidence: list[str] | None = None,
         apply: bool = False,
     ) -> dict:
+        """Cancel the Work identified by its exact run and assignment."""
         self._id(run_id)
         self._id(assignment_id)
         self._id(context_id)
@@ -334,6 +358,7 @@ class ContinuationService:
             self.project, run_id, assignment_id
         )
         with (
+            self._work_write_admission(apply=apply, requires_storage=False),
             self.work._start_lock(),
             worker_lock,
             self.work._run_lock(run_id),

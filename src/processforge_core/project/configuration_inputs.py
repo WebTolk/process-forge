@@ -50,6 +50,16 @@ def operation_configuration(
     )
 
 
+def project_operation_configuration(
+    project: Path,
+) -> tuple[Path | None, ConfigurationProvider | None]:
+    """Return the selected Workplace and pinned provider for this project."""
+    current = _OPERATION.get()
+    if current is None or current[0][0] != project:
+        return None, None
+    return current[0][1], current[1]
+
+
 def operation_device_path(
     project: Path | None, workplace: Path | None, fallback: Path | None = None
 ) -> Path | None:
@@ -286,6 +296,8 @@ def _configuration_scope(
 
 @dataclass(frozen=True)
 class ProjectConfigurationReader:
+    """Bind the device, Workplace and project configuration sources."""
+
     resolver: ConfigurationResolver = field(default_factory=ConfigurationResolver)
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
 

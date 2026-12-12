@@ -11,7 +11,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from tools.update_smoke_helpers import make_package_zip, sha256, write_json, write_yaml
+from tools.update_smoke_helpers import (
+    disable_distribution_updates,
+    make_package_zip,
+    require_ok,
+    run_pf,
+    sha256,
+    write_json,
+    write_yaml,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 SUBJECT_ID = "acme.software-processes"
@@ -33,6 +41,7 @@ def _make_workplace(
     installed_policy: Mapping[str, str | bool] | None = None,
     channel: str = "stable",
 ) -> None:
+    disable_distribution_updates(workplace)
     install_path = f"packages/{SUBJECT_ID}"
     policy = {
         "notify_operator": True,
@@ -133,6 +142,8 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 class UpdateCandidateDiscoveryTests(unittest.TestCase):
+    """Exercise discovery with the installed subject's release policy."""
+
     def _workplace(self) -> Path:
         directory = tempfile.TemporaryDirectory(prefix="pf-update-discovery-")
         self.addCleanup(directory.cleanup)
@@ -192,6 +203,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         return candidate
 
     def test_uses_highest_release_allowed_by_policy(self) -> None:
+        """Choose the highest release permitted by each source policy."""
         scenarios: tuple[
             tuple[
                 str, Mapping[str, str | bool], tuple[str, ...], str | None, str | None
@@ -239,7 +251,78 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
                     )
                     self.assertEqual(payload["conflicts"], expected_conflicts)
 
+    def test_strict_semver_on_mixed_channel_and_legacy_cache(self) -> None:
+        """Reject invalid SemVer in mixed feeds and legacy caches."""
+        workplace = self._workplace()
+        _make_workplace(workplace, source_policy={"allow_major": False})
+        _write_stable_manifest(
+            workplace, _release(workplace, "rolling-2026"), _release(workplace, "1.1.0")
+        )
+        self._candidate(self._dry_run(workplace), "1.1.0")
+        self._refresh(workplace, dry_run=False)
+        cache = _read_json(workplace / CANDIDATES)
+        candidate = cache["candidates"][0]
+        candidate["available_version"] = "rolling-2026"
+        write_json(workplace / CANDIDATES, cache)
+        staged = run_pf(
+            "update",
+            "stage",
+            "--candidate",
+            candidate["id"],
+            "--workplace",
+            str(workplace),
+        )
+        self.assertNotEqual(staged.returncode, 0)
+        self.assertIn("SemVer 2.0.0", staged.stdout)
+        self.assertFalse(
+            (workplace / "runtime/update/staged" / candidate["id"]).exists()
+        )
+
+    def test_previously_staged_invalid_release_cannot_verify_or_apply(self) -> None:
+        """Refuse verification and apply for an invalid staged version."""
+        workplace = self._workplace()
+        _make_workplace(workplace)
+        _write_stable_manifest(workplace, _release(workplace, "1.1.0"))
+        self._refresh(workplace, dry_run=False)
+        cache = _read_json(workplace / CANDIDATES)
+        candidate = cache["candidates"][0]
+        scope = ("--candidate", candidate["id"], "--workplace", str(workplace))
+        require_ok(run_pf("update", "stage", *scope))
+        candidate["available_version"] = "release-b"
+        write_json(workplace / CANDIDATES, cache)
+        registry = workplace / "registries/installed-subjects.yaml"
+        installed = registry.read_bytes()
+        for command in (("verify",), ("apply", "--confirm")):
+            result = run_pf("update", *command, *scope)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("SemVer 2.0.0", result.stdout)
+            self.assertEqual(registry.read_bytes(), installed)
+
+    def test_invalid_installed_version_and_pin_report_a_conflict(self) -> None:
+        """Report conflicts for invalid installed versions and pins."""
+        for bad_installed in (False, True):
+            with self.subTest(bad_installed=bad_installed):
+                workplace = self._workplace()
+                _make_workplace(
+                    workplace,
+                    source_policy={} if bad_installed else {"pin_version": "release-b"},
+                )
+                if bad_installed:
+                    registry = workplace / "registries/installed-subjects.yaml"
+                    registry.write_text(
+                        registry.read_text(encoding="utf-8").replace(
+                            "version: 1.0.0", "version: release-a"
+                        ),
+                        encoding="utf-8",
+                    )
+                _write_stable_manifest(workplace, _release(workplace, "1.1.0"))
+                report = self._dry_run(workplace)
+                self.assertEqual(report["candidates"], [])
+                expected = "installed version" if bad_installed else "pin_version"
+                self.assertIn(expected, report["conflicts"][0]["reason"])
+
     def test_installed_policy_overrides_source_policy(self) -> None:
+        """Prefer installed-subject update policy over source defaults."""
         workplace = self._workplace()
         _make_workplace(
             workplace,
@@ -253,6 +336,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertIs(candidate["update_policy"]["allow_major"], True)
 
     def test_source_channel_and_subject_filter_manifest_versions(self) -> None:
+        """Filter feed records by subject and the configured channel."""
         workplace = self._workplace()
         _make_workplace(workplace, channel="beta")
         other_id = "acme.other-package"
@@ -283,6 +367,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self._candidate(self._dry_run(workplace), "1.1.0", channel="beta")
 
     def test_missing_local_manifest_reports_site_conflict(self) -> None:
+        """Expose an absent local manifest as a site conflict."""
         workplace = self._workplace()
         _make_workplace(workplace)
         payload = self._dry_run(workplace)
@@ -294,6 +379,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertRegex(conflict["reason"], r"(?i)manifest|no such file|not found")
 
     def test_missing_required_hash_leaves_candidate_visible(self) -> None:
+        """Keep a release visible when its required hash is absent."""
         workplace = self._workplace()
         _make_workplace(workplace)
         release = _release(workplace, "1.1.0")
@@ -308,6 +394,7 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
         self.assertEqual(candidate["reason"], "sha256 required before stage/apply")
 
     def test_refresh_persists_derived_sites_cache_and_notifications(self) -> None:
+        """Persist derived sites, candidates and notifications after refresh."""
         workplace = self._workplace()
         _make_workplace(workplace)
         release = {
@@ -338,8 +425,8 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
 
         after = _file_hashes(workplace)
         derived_sites = _read_json(workplace / DERIVED_SITES)["sites"]
-        self.assertEqual(len(derived_sites), 1)
-        site = derived_sites[0]
+        self.assertEqual(len(derived_sites), 2)
+        (site,) = [entry for entry in derived_sites if entry["enabled"]]
         self.assertEqual(site["site_id"], SITE_ID)
         self.assertIs(site["enabled"], True)
         self.assertEqual(

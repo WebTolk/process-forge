@@ -17,17 +17,20 @@ tmp_path = isolated_path
 
 @pytest.fixture
 def database(tmp_path):
+    """Create the SQLite adapter used by transaction tests."""
     result = database_at(tmp_path)
     SchemaManager().initialize(result, (definition(),))
     return result
 
 
 def count(database):
+    """Count the fixture records through a read session."""
     with database.read() as session:
         return session.fetch_one(SqlStatement("SELECT count(*) AS n FROM sample"))["n"]
 
 
 def test_missing_ro_rw_noncreation(tmp_path):
+    """Keep read and write openings of a missing database from creating files."""
     database = database_at(tmp_path / "absent")
     for operation in (database.read, database.transaction):
         with pytest.raises(DatabaseError, match="database_missing"):
@@ -37,6 +40,7 @@ def test_missing_ro_rw_noncreation(tmp_path):
 
 
 def test_binding_commit_rollback_and_redaction(database):
+    """Verify bound values, transaction results, and error redaction."""
     value = "private ' quote ; DROP TABLE sample;"
     with database.transaction() as session:
         result = session.execute(
@@ -70,6 +74,7 @@ def test_binding_commit_rollback_and_redaction(database):
 
 
 def test_snapshot_with_concurrent_writer(database):
+    """Read a stable snapshot while another connection writes."""
     with database.read() as reader:
         assert reader.fetch_one(SqlStatement("SELECT count(*) FROM sample"))[0] == 0
         with database.transaction() as writer:
@@ -81,6 +86,7 @@ def test_snapshot_with_concurrent_writer(database):
 
 
 def test_readonly_and_admin_denial(database):
+    """Refuse writes through read-only and restricted administrative sessions."""
     with database.read() as session:
         with pytest.raises(DatabaseError):
             session.execute(SqlStatement("INSERT INTO sample(value) VALUES('x')"))
@@ -96,6 +102,7 @@ def test_readonly_and_admin_denial(database):
 
 
 def test_commit_failure_rolls_back_and_enforces_fk_full(database):
+    """Roll back failed commits and enforce full foreign key semantics."""
     SchemaManager().apply(
         database,
         (
@@ -124,6 +131,7 @@ def test_commit_failure_rolls_back_and_enforces_fk_full(database):
 
 
 def test_stream_bounds_and_early_close(database):
+    """Bound streamed reads and close an early-abandoned cursor."""
     with database.transaction() as session:
         assert (
             session.execute_many(
@@ -149,6 +157,7 @@ def test_stream_bounds_and_early_close(database):
 
 
 def test_many_limits(database):
+    """Enforce limits on multi-statement input."""
     with database.transaction() as session:
         for statement, rows in [
             (SqlStatement("SELECT ?", (1,)), [(1,)]),
@@ -160,6 +169,7 @@ def test_many_limits(database):
 
 
 def test_thread_bound_session(database):
+    """Keep the database session bound to its creating thread."""
     with database.read() as session:
         with ThreadPoolExecutor(max_workers=1) as pool:
             with pytest.raises(DatabaseError):
@@ -167,6 +177,7 @@ def test_thread_bound_session(database):
 
 
 def test_busy_and_deadline_bounded(database):
+    """Bound lock contention by the requested deadline."""
     with database.transaction():
         start = time.monotonic()
         with pytest.raises(DatabaseError) as caught:
@@ -193,6 +204,7 @@ def test_busy_and_deadline_bounded(database):
 
 
 def test_concurrent_writers(database):
+    """Exercise serialized writes through concurrent connections."""
     barrier = threading.Barrier(2)
 
     def write(value):
@@ -210,6 +222,7 @@ def test_concurrent_writers(database):
 
 
 def test_cursor_connection_cleanup_after_failure(database, monkeypatch):
+    """Release database cursors and connections after a failure."""
     real = sqlite3.connect
     connections = []
 
@@ -229,6 +242,7 @@ def test_cursor_connection_cleanup_after_failure(database, monkeypatch):
 
 
 def test_all_supported_values_and_row_names(database):
+    """Round-trip supported scalar values and preserve row column names."""
     values = (None, -(2**63), 2**63 - 1, 1.25, "quoted ' text", b"\x00\xff")
     with database.read() as session:
         row = session.fetch_one(
@@ -239,6 +253,7 @@ def test_all_supported_values_and_row_names(database):
 
 
 def test_duplicate_names_and_create_mode_denied(database):
+    """Reject duplicate row names and unauthorized database creation."""
     with database.read() as session:
         with pytest.raises(DatabaseError, match="database_constraint_failed"):
             session.fetch_one(SqlStatement("SELECT 1 AS x, 2 AS x"))
@@ -248,6 +263,7 @@ def test_duplicate_names_and_create_mode_denied(database):
 
 
 def test_stream_outliving_session_is_invalid_and_cleans_up(database):
+    """Close and invalidate a result stream after its session ends."""
     with database.read() as session:
         context = session.stream(SqlStatement("SELECT 1 UNION ALL SELECT 2"))
         rows = context.__enter__()

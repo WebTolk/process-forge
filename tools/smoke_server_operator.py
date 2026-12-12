@@ -1,35 +1,41 @@
 #!/usr/bin/env python3
 """Negotiated server stop and actual authenticated HTTP admission guards."""
+
 from __future__ import annotations
+
 import argparse
-from contextlib import redirect_stdout
-from http.server import ThreadingHTTPServer
-from http.client import HTTPException
 import io
 import json
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
 import time
+from contextlib import redirect_stdout
+from http.client import HTTPException
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import processforge as core
-from pf_runtime import service
 import smoke_server_console
+from pf_runtime import service
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def put(path, value):
+    """Create parent directories and write a fixture JSON record."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def wait_until(predicate, timeout=3):
+    """Poll the fixture predicate until success or timeout."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -39,6 +45,7 @@ def wait_until(predicate, timeout=3):
 
 
 def check_windows_launchers(root: Path) -> None:
+    """Check Windows launchers."""
     from processforge_core.project.runtime_launchers import (
         ProjectRuntimeLauncherBuilder,
     )
@@ -79,7 +86,8 @@ def check_windows_launchers(root: Path) -> None:
             for expected in (0, 7, 9009):
                 calls.write_text("", encoding="utf-8")
                 args = ["argument with spaces", str(expected)]
-                result = subprocess.run(
+                # The entry point and arguments belong to the isolated launcher fixture.
+                result = subprocess.run(  # nosec B603
                     [str(entry), *args],
                     cwd=fixture,
                     env=env,
@@ -93,9 +101,11 @@ def check_windows_launchers(root: Path) -> None:
 
 def check_disconnected_responses(workplace):
     """A lost response must not retry an accepted event or prevent shutdown."""
-    cases = [(error, write, "/event")
-             for error in (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)
-             for write in (1, 2)]
+    cases = [
+        (error, write, "/event")
+        for error in (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)
+        for write in (1, 2)
+    ]
     cases += [(ConnectionAbortedError, write, "/shutdown") for write in (1, 2)]
     for error, failed_write, path in cases:
         case_root = workplace / f"{error.__name__}-{failed_write}-{path[1:]}"
@@ -103,7 +113,7 @@ def check_disconnected_responses(workplace):
         service.acquire_singleton(case_root, core, runtime.instance_id)
         runtime.state.update(status="ready", health="ready")
         done, failures, statuses = threading.Event(), [], []
-        base = runtime.make_handler()
+        base: Any = runtime.make_handler()
 
         class DisconnectedHandler(base):
             def setup(self):
@@ -131,12 +141,19 @@ def check_disconnected_responses(workplace):
                     done.set()
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), DisconnectedHandler)
-        server.handle_error = lambda *args: failures.append(sys.exception())
-        thread = threading.Thread(target=lambda: server.serve_forever(poll_interval=0.01), daemon=True)
+        setattr(server, "handle_error", lambda *args: failures.append(sys.exception()))
+        thread = threading.Thread(
+            target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+        )
         thread.start()
         endpoint = f"http://127.0.0.1:{server.server_port}"
         try:
-            with patch.object(service.host, "ingest_event", return_value={"accepted": True}) as ingest, patch.object(service, "append_operator_log") as log:
+            with (
+                patch.object(
+                    service.host, "ingest_event", return_value={"accepted": True}
+                ) as ingest,
+                patch.object(service, "append_operator_log") as log,
+            ):
                 try:
                     service.http_json("POST", endpoint + path, runtime.token, {})
                 except (OSError, HTTPException):
@@ -144,11 +161,16 @@ def check_disconnected_responses(workplace):
                 assert done.wait(3), (error, failed_write, path)
                 assert failures == [], failures
                 assert statuses == [200], (path, error, failed_write, statuses)
-                assert not any(call.args[2] == "request.error" for call in log.call_args_list)
+                assert not any(
+                    call.args[2] == "request.error" for call in log.call_args_list
+                )
                 assert runtime.active_requests == 0
                 assert ingest.call_count == (1 if path == "/event" else 0)
                 assert runtime.stop_event.is_set() == (path == "/shutdown")
-                assert service.http_json("GET", endpoint + "/readyz", runtime.token)[0] == 200
+                assert (
+                    service.http_json("GET", endpoint + "/readyz", runtime.token)[0]
+                    == 200
+                )
         finally:
             server.shutdown()
             server.server_close()
@@ -157,6 +179,7 @@ def check_disconnected_responses(workplace):
 
 
 def main():
+    """Verify negotiated server stopping and authenticated HTTP admission."""
     with tempfile.TemporaryDirectory(prefix="pf-server spaces-") as temp:
         root = Path(temp)
         wp, project = root / "workplace", root / "project"
@@ -169,7 +192,8 @@ def main():
         runtime.state.update(status="ready", health="ready")
         check_disconnected_responses(wp / "disconnected-responses")
         handler_finished = threading.Event()
-        base_handler = runtime.make_handler()
+        base_handler: Any = runtime.make_handler()
+
         class ObservedHandler(base_handler):
             def do_POST(self):
                 try:
@@ -177,29 +201,42 @@ def main():
                 finally:
                     if self.path == "/event":
                         handler_finished.set()
+
         server = ThreadingHTTPServer(("127.0.0.1", 0), ObservedHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         endpoint = f"http://127.0.0.1:{server.server_port}"
         guarded = dict(require_idle=True, expected_instance_id=runtime.instance_id)
-        post = lambda path, payload, token=runtime.token: service.http_json("POST", endpoint + path, token, payload)
+
+        def post(path, payload, token=runtime.token):
+            return service.http_json("POST", endpoint + path, token, payload)
+
         try:
             assert post("/shutdown", guarded, "wrong")[0] == 401
-            assert post("/shutdown", {**guarded, "expected_instance_id": "old"})[0] == 409
+            assert (
+                post("/shutdown", {**guarded, "expected_instance_id": "old"})[0] == 409
+            )
             put(worker, {"status": "running"})
-            assert post("/shutdown", guarded)[0] == 409 and not runtime.stop_event.is_set()
+            assert (
+                post("/shutdown", guarded)[0] == 409 and not runtime.stop_event.is_set()
+            )
             put(worker, {"status": "completed"})
+            saved_selector = cache_path.read_bytes()
             cache_path.write_text("invalid")
             assert post("/shutdown", guarded)[0] == 409
-            put(cache_path, {"projects": [{"project_root": str(project)}], "sessions": {}})
+            cache_path.write_bytes(saved_selector)
             entered, release = threading.Event(), threading.Event()
+
             def slow_event(*args, **kwargs):
                 entered.set()
                 assert release.wait(5)
                 return {"ok": True}
+
             responses = []
             with patch.object(service.host, "ingest_event", slow_event):
-                request = threading.Thread(target=lambda: responses.append(post("/event", {})), daemon=True)
+                request = threading.Thread(
+                    target=lambda: responses.append(post("/event", {})), daemon=True
+                )
                 request.start()
                 assert entered.wait(3)
                 assert runtime.active_requests == 1
@@ -210,7 +247,11 @@ def main():
             # Receiving the response is earlier than the server's finally block.
             assert handler_finished.wait(3)
             assert responses[0][0] == 200 and runtime.active_requests == 0
-            with patch.object(service.host, "ingest_event", side_effect=ValueError("application failure")):
+            with patch.object(
+                service.host,
+                "ingest_event",
+                side_effect=ValueError("application failure"),
+            ):
                 code, body = post("/event", {})
                 assert code == 400 and body == {"error": "application failure"}
                 assert wait_until(lambda: runtime.active_requests == 0)
@@ -218,20 +259,27 @@ def main():
             assert post("/shutdown", guarded)[0] == 409
             runtime.scheduler_active = False
             observed, finish = threading.Event(), threading.Event()
+
             def held_guard(*args, **kwargs):
                 observed.set()
                 assert finish.wait(5)
                 return {"counts": {"running": 1}}
+
             with patch.object(service.metrics_core(), "observe", held_guard):
                 shutdown_response = []
-                shutdown_request = threading.Thread(target=lambda: shutdown_response.append(post("/shutdown", guarded)), daemon=True)
+                shutdown_request = threading.Thread(
+                    target=lambda: shutdown_response.append(post("/shutdown", guarded)),
+                    daemon=True,
+                )
                 shutdown_request.start()
                 assert observed.wait(3)
                 assert post("/event", {})[0] == 503
                 assert post("/shutdown", guarded)[0] == 409
                 finish.set()
                 shutdown_request.join(4)
-                assert shutdown_response[0][0] == 409 and wait_until(lambda: not runtime.shutdown_check)
+                assert shutdown_response[0][0] == 409 and wait_until(
+                    lambda: not runtime.shutdown_check
+                )
             assert post("/shutdown", guarded)[0] == 200 and runtime.stop_event.wait(3)
             assert post("/event", {})[0] == 503
             # Explicit legacy/force request retains compatibility, despite busy records.
@@ -244,9 +292,19 @@ def main():
             server.server_close()
             thread.join(3)
             service.release_singleton(wp, runtime.instance_id, core)
-        args = argparse.Namespace(command="server", workplace=str(wp), force=False, timeout=1)
-        inspection = {"kind": "ready", "state": {"pid": 1, "endpoint": endpoint, "instance_id": "owner"}, "pid": 1}
-        with patch.object(core, "resolve_workplace_root", return_value=wp), patch.object(service, "inspect_lifecycle", return_value=inspection), patch.object(service, "http_json") as call:
+        args = argparse.Namespace(
+            command="server", workplace=str(wp), force=False, timeout=1
+        )
+        inspection: dict[str, Any] = {
+            "kind": "ready",
+            "state": {"pid": 1, "endpoint": endpoint, "instance_id": "owner"},
+            "pid": 1,
+        }
+        with (
+            patch.object(core, "resolve_workplace_root", return_value=wp),
+            patch.object(service, "inspect_lifecycle", return_value=inspection),
+            patch.object(service, "http_json") as call,
+        ):
             try:
                 service.command_stop(args, core)
             except SystemExit as exc:
@@ -254,58 +312,143 @@ def main():
             else:
                 raise AssertionError("old service received unsafe fallback")
             call.assert_not_called()
-        from processforge_core.runtime.observation_inputs import WorkerObservationInputService
+        from processforge_core.runtime.observation_inputs import (
+            WorkerObservationInputService,
+        )
 
-        with patch.object(core, "resolve_workplace_root", return_value=wp), patch.object(service, "inspect_lifecycle", return_value=inspection), patch.object(service, "http_json", return_value=(200, {})) as call, patch.object(WorkerObservationInputService, "process_pid_running", return_value=False), patch.object(service, "cleanup_stale_runtime"):
+        with (
+            patch.object(core, "resolve_workplace_root", return_value=wp),
+            patch.object(service, "inspect_lifecycle", return_value=inspection),
+            patch.object(service, "http_json", return_value=(200, {})) as call,
+            patch.object(
+                WorkerObservationInputService, "process_pid_running", return_value=False
+            ),
+            patch.object(service, "cleanup_stale_runtime"),
+        ):
             inspection["state"]["capabilities"] = {"guarded_shutdown": 1}
             with redirect_stdout(io.StringIO()):
                 assert service.command_stop(args, core) == 0
-            assert call.call_args.kwargs["payload"] == {"require_idle": True, "expected_instance_id": "owner"}
+            assert call.call_args.kwargs["payload"] == {
+                "require_idle": True,
+                "expected_instance_id": "owner",
+            }
             args.force = True
             with redirect_stdout(io.StringIO()):
                 assert service.command_stop(args, core) == 0
             assert call.call_args.kwargs["payload"] == {}
         missing = root / "does not exist"
-        result = subprocess.run([sys.executable, "-B", str(ROOT / "bin/pf-server.py"), "status", "--workplace", str(missing), "--json"], capture_output=True, timeout=30)
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "bin/pf-server.py"),
+                "status",
+                "--workplace",
+                str(missing),
+                "--json",
+            ],
+            capture_output=True,
+            timeout=30,
+        )
         assert result.returncode == 0, result.stderr
-        assert json.loads(result.stdout)["runtime"]["lifecycle"] == "not_running" and not missing.exists()
+        assert (
+            json.loads(result.stdout)["runtime"]["lifecycle"] == "not_running"
+            and not missing.exists()
+        )
         # Both launcher and quoted arguments live in paths with spaces.
         fixture = root / "quoted launcher"
         (fixture / "bin").mkdir(parents=True)
         (fixture / "tools").mkdir()
         for name in ("pf.py", "pf-server.py"):
             shutil.copyfile(ROOT / "bin" / name, fixture / "bin" / name)
-        (fixture / "tools/processforge.py").write_text("import json,sys; print(json.dumps(sys.argv[1:]))")
-        result = subprocess.run([sys.executable, "-B", str(fixture / "bin/pf-server.py"), "status", "--workplace", str(missing), "--json"], capture_output=True, timeout=30)
-        assert json.loads(result.stdout) == ["server", "status", "--workplace", str(missing), "--json"]
+        (fixture / "tools/processforge.py").write_text(
+            "import json,sys; print(json.dumps(sys.argv[1:]))"
+        )
+        # The repository CLI receives a fixture-built argument vector.
+        result = subprocess.run(  # nosec B603
+            [
+                sys.executable,
+                "-B",
+                str(fixture / "bin/pf-server.py"),
+                "status",
+                "--workplace",
+                str(missing),
+                "--json",
+            ],
+            capture_output=True,
+            timeout=30,
+        )
+        assert json.loads(result.stdout) == [
+            "server",
+            "status",
+            "--workplace",
+            str(missing),
+            "--json",
+        ]
         if os.name == "nt":
             check_windows_launchers(root)
-        parsed = core.build_parser().parse_args(["server", "run", "--workplace", str(wp), "--console"])
+        parsed = core.build_parser().parse_args(
+            ["server", "run", "--workplace", str(wp), "--console"]
+        )
         assert parsed.func is core.command_runtime_serve and parsed.console
         broken = root / "invalid configuration"
         broken.mkdir()
-        (broken / "configuration.yaml").write_text("runtime: [PRIVATE_CANARY\n", encoding="utf-8")
-        result = subprocess.run([sys.executable, "-B", str(ROOT / "tools/processforge.py"), "server", "run", "--workplace", str(broken)], capture_output=True, text=True, timeout=15)
-        assert result.returncode == 1 and result.stdout == ""
-        assert result.stderr.strip() == "FAIL: configuration_yaml_invalid", result.stderr
+        (broken / "configuration.yaml").write_text(
+            "runtime: [PRIVATE_CANARY\n", encoding="utf-8"
+        )
+        # The repository CLI receives a fixture-built argument vector.
+        invalid_config = subprocess.run(  # nosec B603
+            [
+                sys.executable,
+                "-B",
+                str(ROOT / "tools/processforge.py"),
+                "server",
+                "run",
+                "--workplace",
+                str(broken),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert invalid_config.returncode == 1 and invalid_config.stdout == ""
+        assert invalid_config.stderr.strip() == "FAIL: configuration_yaml_invalid", (
+            invalid_config.stderr
+        )
         assert set(p.name for p in broken.iterdir()) == {"configuration.yaml"}
+
         class Console(io.StringIO):
             encoding = "ascii"
+
             def isatty(self):
                 return True
-        for enabled, stream in ((True, Console()), (False, Console()), (True, io.StringIO())):
+
+        for enabled, stream in (
+            (True, Console()),
+            (False, Console()),
+            (True, io.StringIO()),
+        ):
             parsed.console = enabled
-            with patch.object(service, "RuntimeProcess") as process, redirect_stdout(stream):
+            with (
+                patch.object(service, "RuntimeProcess") as process,
+                redirect_stdout(stream),
+            ):
                 process.return_value.serve.return_value = 0
                 assert service.command_serve(parsed, core) == 0
             text = stream.getvalue()
             assert bool(text) == stream.isatty()
             if text:
                 assert "ProcessForge" in text and "closing this window stops" in text
-                assert f"App Server Core {core.CORE_PROPERTIES.loaded.version} | PID" in text
+                assert (
+                    f"App Server Core {core.CORE_PROPERTIES.loaded.version} | PID"
+                    in text
+                )
                 assert all(ord(char) < 128 for char in text) and "\x1b" not in text
     assert smoke_server_console.main() == 0
-    print("PASS: actual HTTP busy/unknown/inflight/owner/auth guards, force, old capability refusal, launcher and readonly JSON")
+    print(
+        "PASS: actual HTTP busy/unknown/inflight/owner/auth guards, force, old capability refusal, launcher and readonly JSON"
+    )
     return 0
 
 

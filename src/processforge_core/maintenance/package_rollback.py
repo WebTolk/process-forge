@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..common.ids import safe_id
 from .documents import UpdateDocumentReader
+from .package_activation import PackageActivation, copy_payload
 from .update_metadata import SubjectMetadataBackup
 
 _FILE_SUBJECT_TYPES = ("tool_definition", "tool_package", "tool")
 
 
 def package_file_mode(subject: dict[str, Any], policy: dict[str, Any]) -> bool:
+    """Read the file mode expected by the installed package contract."""
     return (
         policy.get("mode") == "replace_file"
         or subject.get("type") in _FILE_SUBJECT_TYPES
@@ -101,6 +102,7 @@ class PackageRollback:
     metadata: SubjectMetadataBackup
     previous: Path | None = None
     file_mode: bool = False
+    preparation_only: bool = False
 
     @classmethod
     def load(
@@ -109,6 +111,7 @@ class PackageRollback:
         workplace: Path,
         candidate_id: str,
     ) -> PackageRollback:
+        """Load recorded rollback state for the selected candidate."""
         if not candidate_id or safe_id(candidate_id) != candidate_id:
             raise ValueError("package_rollback_candidate_id_invalid")
         logical_root = documents.runtime_root(workplace)
@@ -144,9 +147,19 @@ class PackageRollback:
             staged = read_stage(f"candidate not found: {candidate_id}")
             candidate = staged
 
+        metadata_path = _own_path(backup_dir / "installed-subject.yaml")
+        preparation_only = not backup_dir.exists() and record is None
+        if preparation_only:
+            metadata_path = _own_path(
+                history_root
+                / "preparing"
+                / candidate_id
+                / "backup"
+                / "installed-subject.yaml"
+            )
         metadata = SubjectMetadataBackup.load(
             documents.installed_registry(workplace),
-            _own_path(backup_dir / "installed-subject.yaml"),
+            metadata_path,
             candidate,
             recorded_destination,
         )
@@ -170,8 +183,17 @@ class PackageRollback:
             or history_root.is_relative_to(destination)
         ):
             raise ValueError("package_rollback_history_invalid")
-        if metadata.data["phase"] == "prepared":
-            raise ValueError("package_payload_backup_incomplete")
+        if preparation_only or metadata.data["phase"] == "prepared":
+            # Both protocols finish the preimage before changing the live path.
+            # An applied receipt or a changed registry contradicts that precondition.
+            if (
+                record is not None
+                or not metadata.original_is_installed()
+                or (preparation_only and metadata.data.get("package_publication") != 1)
+                or metadata.data["phase"] not in ("prepared", "backup_ready")
+            ):
+                raise ValueError("package_payload_backup_incomplete")
+            return cls(destination, metadata, preparation_only=True)
         if metadata.data["phase"] == "rolled_back":
             return cls(destination, metadata)
 
@@ -208,18 +230,16 @@ class PackageRollback:
             raise ValueError("package_rollback_destination_changed")
         return cls(destination, metadata, previous, file_mode)
 
-    def restore(self) -> None:
+    def restore(self, activation: PackageActivation) -> None:
+        """Restore the recorded package payload and associated metadata."""
         if self.metadata.data["phase"] == "rolled_back":
             return
-        target = self.destination
-        if self.file_mode:
-            if self.previous is not None:
-                shutil.copy2(self.previous, target)
-            else:
-                target.unlink(missing_ok=True)
-        else:
-            if target.exists():
-                shutil.rmtree(target)
-            if self.previous is not None:
-                shutil.copytree(self.previous, target)
+        if self.preparation_only:
+            self.metadata.path = activation.backup / "installed-subject.yaml"
+            self.metadata.phase("rolled_back")
+            return
+        scratch = activation.prepare(self.destination, rollback=True)
+        if self.previous is not None:
+            copy_payload(self.previous, scratch / "next", file_mode=self.file_mode)
+        activation.switch(self.destination, scratch, present=self.previous is not None)
         self.metadata.restore()

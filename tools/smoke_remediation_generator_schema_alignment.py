@@ -4,20 +4,21 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
 
 
 def run(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -29,21 +30,28 @@ def run(*args: str, expected: int = 0) -> subprocess.CompletedProcess[str]:
     if result.returncode != expected:
         raise AssertionError(
             f"command returned {result.returncode}, expected {expected}: {' '.join(args)}\n"
-            + "stdout:" + "\n" + result.stdout
-            + "stderr:" + "\n" + result.stderr
+            + "stdout:"
+            + "\n"
+            + result.stdout
+            + "stderr:"
+            + "\n"
+            + result.stderr
         )
     return result
 
 
 def sha256(path: Path) -> str:
+    """Calculate the SHA-256 digest of the supplied fixture data."""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def bytes_if_exists(path: Path) -> bytes | None:
+    """Read the file bytes when the fixture path is a file."""
     return path.read_bytes() if path.is_file() else None
 
 
 def main() -> int:
+    """Verify PF-AUD-005 generator/schema postconditions."""
     with tempfile.TemporaryDirectory(prefix="pf-remediation-generator-") as tmp:
         workplace = Path(tmp) / "workplace"
         run("workplace-init", "--workplace", str(workplace), "--apply")
@@ -168,7 +176,9 @@ def main() -> int:
             "audit",
         )
         assert not snapshot.exists(), "platform doctor must not write a stack snapshot"
-        assert sha256(registry_path) == before_registry, "platform doctor mutated registry"
+        assert sha256(registry_path) == before_registry, (
+            "platform doctor mutated registry"
+        )
         assert bytes_if_exists(workplace_events) == events_before
 
     print("PASS: generator/schema alignment regression smoke completed.")

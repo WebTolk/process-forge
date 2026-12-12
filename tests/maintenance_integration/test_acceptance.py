@@ -105,6 +105,7 @@ def _legacy_sources(scratch: Path) -> tuple[Path, Path, Path, Path, dict[str, An
 def test_cli_backups_include_committed_wal_and_restore_exclusively(
     tmp_path: Path,
 ) -> None:
+    """Preserve committed WAL data in CLI backup and restore exclusively."""
     source = tmp_path / "live.sqlite3"
     bundle = tmp_path / "согласованный backup"
     destination = tmp_path / "restored.sqlite3"
@@ -179,6 +180,7 @@ def test_cli_backups_include_committed_wal_and_restore_exclusively(
 def test_cli_refusal_quarantine_explicit_skip_replay_and_legacy_entrypoint(
     tmp_path: Path,
 ) -> None:
+    """Exercise refusal, quarantine, explicit skip, and legacy entry compatibility."""
     project, workplace, events, raw, event = _legacy_sources(tmp_path)
     originals = events.read_bytes(), raw.read_bytes()
     event_db = project / ".pf/runtime/events/events.sqlite3"
@@ -292,6 +294,7 @@ def test_cli_refusal_quarantine_explicit_skip_replay_and_legacy_entrypoint(
 def test_library_import_and_construction_do_not_load_main_or_start_services(
     tmp_path: Path,
 ) -> None:
+    """Keep library import and construction independent of process services."""
     script = """
 import importlib.abc
 import sys
@@ -332,8 +335,9 @@ def test_windows_junctions_are_refused_by_all_maintenance_operations(
     tmp_path: Path,
 ) -> None:
     """Exercise real Windows reparse points without requiring symlink privilege."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         pytest.skip("Windows junction behavior is specific to NTFS.")
+        return
     project, workplace, events, raw, _event = _legacy_sources(tmp_path)
     source = project / "live.sqlite3"
     with sqlite3.connect(source) as connection:

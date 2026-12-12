@@ -11,6 +11,8 @@ from .metadata import ProjectMetadataReader
 
 @dataclass(frozen=True)
 class CapabilityRegistryReader:
+    """Read project capabilities and values from their declared sources."""
+
     project_root: Path
     answers: AnswersDocumentReader = field(
         default_factory=AnswersDocumentReader,
@@ -21,6 +23,7 @@ class CapabilityRegistryReader:
 
     @staticmethod
     def values(entry: object) -> list[str]:
+        """Read the capability names declared in a registry entry."""
         values: list[str] = []
         if not isinstance(entry, dict):
             return values
@@ -29,14 +32,21 @@ class CapabilityRegistryReader:
             if isinstance(value, str):
                 values.append(value)
             elif isinstance(value, list):
-                values.extend(str(item) for item in value if isinstance(item, (str, int, float)))
+                values.extend(
+                    str(item) for item in value if isinstance(item, (str, int, float))
+                )
             elif isinstance(value, dict):
                 nested = value.get("capabilities")
                 if isinstance(nested, list):
-                    values.extend(str(item) for item in nested if isinstance(item, (str, int, float)))
+                    values.extend(
+                        str(item)
+                        for item in nested
+                        if isinstance(item, (str, int, float))
+                    )
         return values
 
     def read(self, workplace_manifest: Path | None = None) -> dict[str, str]:
+        """Build the provider map from workspace capability registrations."""
         providers: dict[str, str] = {}
 
         def collect(registry_root: Path, scope: str) -> None:
@@ -57,10 +67,15 @@ class CapabilityRegistryReader:
                 for entry in entries:
                     if not isinstance(entry, dict):
                         continue
-                    if str(entry.get("status") or "available") in {"disabled", "missing"}:
+                    if str(entry.get("status") or "available") in {
+                        "disabled",
+                        "missing",
+                    }:
                         continue
                     provider_id = str(entry.get("id", rel_path))
-                    provider_ref = provider_id if scope == "project" else f"{scope}:{provider_id}"
+                    provider_ref = (
+                        provider_id if scope == "project" else f"{scope}:{provider_id}"
+                    )
                     for capability in self.values(entry):
                         providers[capability] = provider_ref
 

@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from processforge_core.common.values import as_dict
+
 
 def _refresh_command(namespace: dict[str, Any]) -> Any:
     """Load only the real command, isolating unrelated legacy assembly effects."""
@@ -76,6 +78,7 @@ def _scenario(
         "argparse": argparse,
         "Path": Path,
         "Any": Any,
+        "as_dict": as_dict,
         "_run_task_inputs": SimpleNamespace(require_flow_root=no_effect),
         "build_project_context_snapshot": lambda *_a, **_k: snapshot,
         "project_context_check_result": lambda *_a, **_k: {
@@ -126,6 +129,7 @@ def _scenario(
     "search_status", ["missing", "stale", "building", "degraded", "fresh"]
 )
 def test_refresh_observes_without_indexing(tmp_path: Path, search_status: str) -> None:
+    """Refresh context using search status observation only."""
     result, counts, output = _scenario(tmp_path, search_status=search_status)
     assert result == 0
     assert counts == {"snapshot_write": 1, "observation": 1, "maintenance": 0}
@@ -134,6 +138,7 @@ def test_refresh_observes_without_indexing(tmp_path: Path, search_status: str) -
 
 
 def test_search_availability_does_not_weaken_required_resources(tmp_path: Path) -> None:
+    """Preserve required resource blockers even when search is fresh."""
     result, counts, _output = _scenario(
         tmp_path, search_status="fresh", required_status="blocked"
     )
@@ -142,6 +147,7 @@ def test_search_availability_does_not_weaken_required_resources(tmp_path: Path) 
 
 
 def test_repeated_refresh_never_requests_maintenance(tmp_path: Path) -> None:
+    """Keep repeated context refreshes from initiating index maintenance."""
     for _attempt in range(2):
         result, counts, _output = _scenario(tmp_path, search_status="stale")
         assert result == 0
@@ -149,6 +155,7 @@ def test_repeated_refresh_never_requests_maintenance(tmp_path: Path) -> None:
 
 
 def test_dry_run_does_not_touch_search_or_write_snapshot(tmp_path: Path) -> None:
+    """Keep dry-run context refresh free of search and snapshot writes."""
     result, counts, output = _scenario(tmp_path, search_status="missing", dry_run=True)
     assert result == 0
     assert counts == {"snapshot_write": 0, "observation": 0, "maintenance": 0}

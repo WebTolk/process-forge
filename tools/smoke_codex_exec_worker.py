@@ -8,7 +8,7 @@ import json
 import os
 import re
 import stat
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -29,6 +29,7 @@ WORKER = Path(__file__).with_name("codex_exec_worker.py")
 
 
 def write_catalog(bin_dir: Path, *, enabled: bool) -> None:
+    """Write the catalog fixture."""
     models = [(MODEL, ["high"])]
     if enabled:
         models.append((NEW_MODEL, [NEW_EFFORT]))
@@ -50,6 +51,7 @@ def write_catalog(bin_dir: Path, *, enabled: bool) -> None:
 
 
 def write_fake_codex(bin_dir: Path) -> None:
+    """Write the fake Codex fixture."""
     fake = bin_dir / "fake_codex.py"
     fake.write_text(
         """
@@ -117,6 +119,7 @@ output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 def optional_text(path: Path) -> str:
+    """Read a fixture output when present, or record that it was absent."""
     return (
         path.read_text(encoding="utf-8", errors="replace")
         if path.is_file()
@@ -125,6 +128,7 @@ def optional_text(path: Path) -> str:
 
 
 def main() -> int:
+    """Verify codex-exec driver launch with a fake Codex CLI."""
     with tempfile.TemporaryDirectory(prefix="pf-codex-exec-worker-") as temp:
         root = Path(temp)
         workplace = root / "workplace"
@@ -643,7 +647,8 @@ expected_report:
                 "PF_AGENT_EXIT_PATH": str(direct_exit),
             }
         )
-        direct = subprocess.run(
+        # The local worker gets the fixture prompt and CLI arguments.
+        direct = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(WORKER),

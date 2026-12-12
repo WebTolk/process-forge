@@ -32,6 +32,7 @@ class ContractDistribution:
 
     @property
     def environment(self) -> dict[str, str]:
+        """Build the isolated environment for the selected distribution profile."""
         env = {
             key: value
             for key, value in os.environ.items()
@@ -40,6 +41,31 @@ class ContractDistribution:
         env.update(PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
         return env
 
+    def event_database(self, project: Path, workplace: Path) -> Path:
+        """Locate the native event journal selected by this public distribution."""
+        flow = project / ".pf"
+        if self.profile in {"published-1.3.0", "post-119-120"}:
+            return flow / "runtime/events/events.sqlite3"
+        inspection = self.run(
+            "--project-root",
+            project,
+            "--workplace-root",
+            workplace,
+            "--project-database",
+            "--inspect",
+            "--json",
+            entry="tools/migrate-storage.py",
+        )
+        assert inspection.returncode == 0, (inspection.stdout, inspection.stderr)
+        report = json.loads(inspection.stdout)
+        assert (
+            report["operation"] == "project-database-inspect"
+            and report["state"] == "ready"
+        ), report
+        path = (flow / report["target_relative_path"]).resolve()
+        assert path.is_relative_to(flow.resolve()) and path.is_file(), report
+        return path
+
     def run(
         self,
         *args: str | Path,
@@ -47,6 +73,7 @@ class ContractDistribution:
         input_text: str | None = None,
         timeout: float = 120.0,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a native command through the selected distribution fixture."""
         return subprocess.run(
             [sys.executable, "-B", str(self.root / entry), *map(str, args)],
             cwd=self.root,
@@ -71,6 +98,7 @@ def _git(root: Path, environment: dict[str, str], *args: str) -> str:
 
 
 def git_checkout_identity(root: Path, environment: dict[str, str]) -> tuple[str, str]:
+    """Read checkout and revision identity from its owning Git directory."""
     checkout = Path(_git(root, environment, "rev-parse", "--show-toplevel"))
     if checkout.resolve() != root:
         raise pytest.UsageError(
@@ -83,6 +111,7 @@ def git_checkout_identity(root: Path, environment: dict[str, str]) -> tuple[str,
 
 
 def verify_published_archive(root: Path, archive: Path) -> None:
+    """Verify the published archive digest against its expected release metadata."""
     with archive.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     assert digest == PUBLISHED_ARCHIVE_SHA256, (archive, digest)
@@ -110,6 +139,7 @@ def verify_published_archive(root: Path, archive: Path) -> None:
 
 @pytest.fixture(scope="session")
 def contract_distribution() -> ContractDistribution:
+    """Select and verify the distribution under the requested contract profile."""
     profile = os.environ.get("PF_CONTRACT_PROFILE", "candidate")
     root_value = os.environ.get("PF_CONTRACT_ROOT")
     if profile != "candidate" and not root_value:

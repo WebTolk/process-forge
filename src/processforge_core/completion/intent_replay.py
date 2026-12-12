@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class CompletionIntentReplayService:
+    """Replay the file and event effects retained in a completion intent."""
+
     assignment_path: Callable[[str], Path] = field(repr=False, compare=False)
     run_path: Callable[[str], Path] = field(repr=False, compare=False)
     flow_root: Callable[[], Path] = field(repr=False, compare=False)
@@ -29,6 +31,7 @@ class CompletionIntentReplayService:
         session_id: str = "",
         remove_intent: bool = True,
     ) -> dict[str, Any]:
+        """Replay the writes and effects recorded by the completion intent."""
         run_id = str(intent["run_id"])
         assignment_id = str(intent["assignment_id"])
         final = intent["final"]

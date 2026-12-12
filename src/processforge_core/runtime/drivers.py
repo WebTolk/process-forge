@@ -54,6 +54,7 @@ class RuntimeDriverDefinitionPolicy:
     """Build and validate runtime driver documents without executing drivers."""
 
     def default_documents(self) -> dict[str, dict[str, Any]]:
+        """Build the bundled default runtime driver documents."""
         return {
             "manual": {
                 "schema_version": 1,
@@ -230,6 +231,7 @@ class RuntimeDriverDefinitionPolicy:
         }
 
     def default_registry(self) -> dict[str, Any]:
+        """Build the default registry for bundled runtime drivers."""
         return {
             "schema_version": 1,
             "runtime_drivers": [
@@ -250,6 +252,7 @@ class RuntimeDriverDefinitionPolicy:
         }
 
     def placeholder_errors(self, value: Any, label: str) -> list[str]:
+        """Report invalid or unsupported driver command placeholders."""
         errors: list[str] = []
         if isinstance(value, str):
             for match in re.findall(r"\{([a-zA-Z0-9_]+)\}", value):
@@ -264,6 +267,7 @@ class RuntimeDriverDefinitionPolicy:
         return errors
 
     def parse_limits(self, driver: dict[str, Any]) -> tuple[dict[str, int], list[str]]:
+        """Read and validate the runtime driver's configured limits."""
         raw_limits = driver.get("limits")
         raw_limits = raw_limits if isinstance(raw_limits, dict) else {}
         parsed: dict[str, int] = {}
@@ -290,6 +294,7 @@ class RuntimeDriverDefinitionPolicy:
     def start_readiness(
         self, driver: dict[str, Any], executable_override: str | None = None
     ) -> list[Check]:
+        """Report runtime driver start prerequisites."""
         checks: list[Check] = []
         kind = str(driver.get("kind") or "")
         if kind != "shell":
@@ -329,6 +334,7 @@ class RuntimeDriverDefinitionPolicy:
         executable_override: str | None = None,
         include_start_readiness: bool = False,
     ) -> list[Check]:
+        """Check a driver definition against the supported execution contract."""
         checks: list[Check] = []
         driver_id = str(driver.get("id") or "")
         kind = str(driver.get("kind") or "")

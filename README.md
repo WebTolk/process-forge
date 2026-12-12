@@ -15,18 +15,29 @@
 
 </div>
 
+**ProcessForge 1.4.0** · [Release notes](docs/releases/1.4.0.md) · [Install](docs/getting-started/installation.md) · [Upgrade from 1.3.1](docs/releases/1.4.0-migration.md)
+
+For an existing 1.3.1 installation, use the installer from the verified 1.4.0
+ZIP. Keep the original ZIP until you have checked Core, the Workplace and each
+linked project. New installations can start with the [quickstart](QUICKSTART.md).
+
 ProcessForge defines processes in versioned files. A project keeps its Work
 records, context capsules and artifacts in files, and uses local SQLite for
 event and hook journals and worker execution state. Domains, toolchains,
 knowledge packages, templates, runtime drivers and platform contracts can be
 attached through versioned definitions. [Runtime model](docs/concepts/runtime-model.md)
 
+- Resume the same Work from its saved stage and recover already collected
+  worker results. [Durable execution](docs/concepts/durable-execution.md)
+- Direct the agent during Work and record operator decisions at required gates.
+  [Human-in-the-loop (HITL)](docs/concepts/human-in-the-loop.md)
+
 To develop ProcessForge itself, start with [CONTRIBUTING.md](CONTRIBUTING.md).
 Coding agents must also follow [AGENTS.md](AGENTS.md). Contributors use working
 branches and GitHub PRs into `dev`; this repository's local `.pf/` is private
 and is created locally after cloning. Read the [two task workflows](docs/contributors/task-collaboration.md)
-and [new-device setup](docs/contributors/agent-setup.md): local PF is the default
-task source for 1.3.0; GitHub can mirror it or explicitly own the shared task.
+and [new-device setup](docs/contributors/agent-setup.md). Local PF is the default
+task source. GitHub can mirror a task or explicitly own it.
 
 For agents using ProcessForge in consumer projects, the command runbook is
 [docs/getting-started/agent-prompts.md](docs/getting-started/agent-prompts.md).

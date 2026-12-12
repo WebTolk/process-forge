@@ -23,6 +23,7 @@ from tests.worker_retry_state.test_retry import sql_cli_fixture as sql_cli_fixtu
 def test_canonical_alias_failure_replays_same_n(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, after: bool, slot: str
 ) -> None:
+    """Replay the same retry attempt after a canonical alias link fails."""
     root, args, paths = legacy
     original = capture(root, paths)
     link = os.link
@@ -52,6 +53,7 @@ def test_canonical_alias_failure_replays_same_n(
 def test_prototype_intent_is_preserved_and_rejected(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve and reject a retained intent from the earlier prototype."""
     root, args, paths = legacy
     publication = pending(legacy, monkeypatch)
     intent = dict(publication.intent)
@@ -72,6 +74,7 @@ def test_prototype_intent_is_preserved_and_rejected(
 def test_old_bytes_drift_during_capture_refuses_intent(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse a retry intent when its old status changes during capture."""
     root, args, paths = legacy
     link = os.link
     changed = paths["status"].read_bytes() + b" "
@@ -90,6 +93,7 @@ def test_old_bytes_drift_during_capture_refuses_intent(
 
 
 def test_poisoned_canonical_alias_is_preserved(legacy: Any) -> None:
+    """Preserve conflicting bytes at the canonical previous-status path."""
     root, args, paths = legacy
     alias = paths["root"] / "attempts/1/retry-previous-status.json"
     alias.write_bytes(b"partial prototype evidence")

@@ -10,11 +10,14 @@ import hashlib
 import io
 import json
 import os
+import socket
 import stat
+import sys
 import uuid
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import Any, NamedTuple, NoReturn
 
 from .contracts import MaintenanceError
 from .fresh_project import RECEIPT as PROJECT_INITIALIZATION_RECEIPT
@@ -22,11 +25,14 @@ from .journal_scan import _check_links
 from .project_event_owner import INERT_LEGACY_PROJECT_TEMPLATE
 from .release_sources import ReleaseSourcePolicy
 from .update import (
+    CORE_CLI_ENTRIES,
     CORE_MANIFEST_NAME,
     CoreUpdateError,
     _build_plan,
     apply_workplace_migration,
     manifest_file_map,
+    preflight_archive_version,
+    require_core_release_version,
 )
 
 _LEGACY_PROJECT_MANIFEST = ".pf/process-forge.yaml"
@@ -76,7 +82,9 @@ def _has_project_records(flow: Path) -> bool:
     if _marker_exists(runs):
         for child in runs.iterdir():
             _check_links(child, "storage_path_unsafe")
-            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(child / "run.yaml"):
+            if stat.S_ISDIR(child.lstat().st_mode) and _marker_exists(
+                child / "run.yaml"
+            ):
                 return True
     return False
 
@@ -178,6 +186,184 @@ class _Failure(Exception):
         super().__init__(message)
 
 
+def installer_writer_identity(root: Path, archive_sha256: str) -> dict[str, str]:
+    """Read the native identity of the current Core update writer."""
+    from pf_native_control import native_job_session
+
+    return {
+        "kind": "core-file-maintenance",
+        "root": str(root),
+        "archive_sha256": archive_sha256,
+        "host": socket.gethostname(),
+        "platform": sys.platform,
+        "session": native_job_session(),
+    }
+
+
+_WRITER_RECEIPT = "runtime/core-update/.file-maintenance.writer.json"
+_WRITER_UNKNOWN = "core_subprocess_exit_unconfirmed"
+
+
+def _writer_receipt(root: Path) -> dict[str, Any] | None:
+    from pf_native_control import HEX, _pairs, _read_regular
+
+    try:
+        raw = _read_regular(root, _WRITER_RECEIPT, 16 * 1024)
+        facts = json.loads(raw, object_pairs_hook=_pairs)
+        fields = {"schema_version", "pid", "birth_id", "job_name", "identity"}
+        if (
+            not isinstance(facts, dict)
+            or facts.keys() != fields
+            or type(facts["schema_version"]) is not int
+            or facts["schema_version"] != 1
+            or type(facts["pid"]) is not int
+            or not 1 <= facts["pid"] <= 0xFFFFFFFF
+        ):
+            raise ValueError
+        identity = facts["identity"]
+        digest = identity.get("archive_sha256") if isinstance(identity, dict) else None
+        if (
+            not isinstance(digest, str)
+            or not HEX.fullmatch(digest)
+            or identity != installer_writer_identity(root, digest)
+        ):
+            raise ValueError
+        return facts
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError) as error:
+        raise _Failure(
+            _WRITER_UNKNOWN, "cannot verify the Core installer writer receipt"
+        ) from error
+
+
+def _maintenance_lock_file(root: Path, name: str) -> Path:
+    from pf_native_control import _update_target
+
+    path = _update_target(root, f"runtime/core-update/{name}")
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return path
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise _Failure("plan_blocked", "file maintenance lock is not regular")
+    return path
+
+
+def _retire_writer_receipt(root: Path, receipt: Path) -> None:
+    from pf_native_control import reopen_job
+
+    facts = _writer_receipt(root)
+    if facts is None:
+        return
+    try:
+        owner = reopen_job(
+            facts,
+            pid=facts["pid"],
+            identity=facts["identity"],
+            allow_previous_linux_boot=True,
+        )
+        if owner is not None:
+            try:
+                active = owner.active()
+            finally:
+                owner.close()
+            if active != 0:
+                raise _Failure(
+                    "plan_blocked",
+                    "the previous Core installer still owns file maintenance",
+                )
+        receipt.unlink()
+    except OSError as error:
+        raise _Failure(
+            _WRITER_UNKNOWN, "cannot confirm Core installer tree cessation"
+        ) from error
+
+
+class _FileMaintenanceLease(NamedTuple):
+    """Report the receipt path and the native ownership verified for this writer."""
+
+    receipt: Path
+    delegated: bool
+
+
+@contextmanager
+def file_maintenance(
+    root: Path,
+    *,
+    installer_launch: bool = False,
+    archive_sha256: str = "",
+    require_managed_writer: bool = False,
+) -> Iterator[_FileMaintenanceLease]:
+    """Serialize file writers and preserve a launched installer's native lease."""
+    from pf_native_control import _update_target, is_current_native_owner
+
+    from ..runtime.execution_admission import (
+        _open_registry_guard,
+        _registry_lock_try_os_lock,
+        registry_file_lock,
+    )
+
+    try:
+        receipt = _update_target(root, _WRITER_RECEIPT)
+        lock = _update_target(root, "runtime/core-update/file-maintenance")
+        for name in (".file-maintenance.lock", ".file-maintenance.lock.guard"):
+            _maintenance_lock_file(root, name)
+        facts = _writer_receipt(root) if not installer_launch else None
+        try:
+            delegated = (
+                facts is not None
+                and facts["identity"] == installer_writer_identity(root, archive_sha256)
+                and is_current_native_owner(facts)
+            )
+        except OSError as error:
+            raise _Failure(
+                _WRITER_UNKNOWN, "cannot verify the Core installer writer"
+            ) from error
+        if require_managed_writer and not delegated:
+            raise _Failure(
+                "plan_blocked", "Core installer has no confirmed writer lease"
+            )
+        with ExitStack() as scope:
+            if not delegated:
+                # The controller retains this OS guard through native teardown.
+                # The pre-launch receipt remains authoritative after a crash.
+                admission = _maintenance_lock_file(root, ".file-maintenance.admission")
+                admission.parent.mkdir(parents=True, exist_ok=True)
+                fd = scope.enter_context(_open_registry_guard(admission))
+                if not _registry_lock_try_os_lock(fd):
+                    raise _Failure(
+                        "plan_blocked", "file maintenance exclusion is unavailable"
+                    )
+                _retire_writer_receipt(root, receipt)
+            if not installer_launch:
+                try:
+                    scope.enter_context(
+                        registry_file_lock(
+                            lock, timeout_seconds=30, stale_after_seconds=0
+                        )
+                    )
+                except SystemExit as error:
+                    if (
+                        getattr(error, "registry_lock_reason", None)
+                        != "contention_timeout"
+                    ):
+                        raise
+                    raise _Failure(
+                        "plan_blocked", "file maintenance exclusion is unavailable"
+                    ) from error
+            try:
+                yield _FileMaintenanceLease(receipt, delegated)
+            except CoreUpdateError as error:
+                raise _Failure(error.code, error.message) from error
+    except _Failure as error:
+        raise CoreUpdateError(error.code, error.message) from error
+    except OSError as error:
+        raise CoreUpdateError(
+            "plan_blocked", "file maintenance exclusion is unavailable"
+        ) from error
+
+
 def apply_file_update(
     core_root: Path,
     archive_path: Path,
@@ -185,6 +371,8 @@ def apply_file_update(
     workplace_root: Path | None,
     resume: bool = False,
     force_local_modifications: bool = False,
+    expected_installed_version: str | None = None,
+    require_managed_writer: bool = False,
 ) -> dict[str, Any]:
     """Apply a frozen release archive using the existing ownership contract."""
     from pf_native_control import (
@@ -208,7 +396,9 @@ def apply_file_update(
     root = require_update_target(core_root)
     offline_records: tuple[dict[str, Any], dict[str, Any], bool] | None = None
 
-    def atomic(path: Path, content: bytes) -> None:
+    def atomic(
+        path: Path, content: bytes, *, preserve_access_bits: bool = False
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         staging = path.with_name(f".{path.name}.{uuid.uuid4().hex}.pf-update-tmp")
         created = False
@@ -217,6 +407,13 @@ def apply_file_update(
                 created = True
                 stream.write(content)
                 stream.flush()
+                if sys.platform != "win32" and preserve_access_bits:
+                    mode = path.lstat().st_mode
+                    if stat.S_ISREG(mode):
+                        os.fchmod(stream.fileno(), mode & 0o777)
+                        # Ownership can change which mode bits apply to the updater.
+                        with _PHYSICAL_OPEN(staging, "rb"):
+                            pass
                 os.fsync(stream.fileno())
             os.replace(staging, path)
         finally:
@@ -275,21 +472,11 @@ def apply_file_update(
     try:
         with _PHYSICAL_OPEN(archive_path, "rb") as stream:
             archive_raw = stream.read()
-        lock = _update_target(root, "runtime/core-update/file-maintenance")
-        for name in (f".{lock.name}.lock", f".{lock.name}.lock.guard"):
-            path = _update_target(root, f"runtime/core-update/{name}")
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise CoreUpdateError(
-                    "plan_blocked", "file maintenance lock is not regular"
-                )
     except OSError as error:
         raise CoreUpdateError(
-            "plan_blocked", "file update inputs or control paths cannot be inspected"
+            "plan_blocked", "file update archive cannot be read"
         ) from error
+    archive_sha256 = hashlib.sha256(archive_raw).hexdigest()
 
     def read(relative: str, limit: int = MAX_FILE) -> bytes:
         return _read_regular(root, relative, limit)
@@ -424,7 +611,9 @@ def apply_file_update(
             "plan_blocked", "file recovery proof or target state differs"
         )
 
-    def resume_inputs() -> tuple[dict[str, Any], dict[str, Any], Any, dict[str, Any], bool]:
+    def resume_inputs() -> tuple[
+        dict[str, Any], dict[str, Any], Any, dict[str, Any], bool
+    ]:
         progress = json.loads(
             read("runtime/core-update/in-progress.json", MAX_MANIFEST)
         )
@@ -465,13 +654,15 @@ def apply_file_update(
         if progress["backup_dir"] != str(_update_target(root, prefix)):
             refuse()
         proof_raw = read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)
-        if progress.get("recovery_evidence") != {"version": 1, **pin(proof_raw)}:
-            refuse()
         proof = json.loads(proof_raw)
         if not isinstance(proof, dict):
             refuse()
+        proof_version = proof.get("version")
         if (
-            proof["version"] != 1
+            type(proof_version) is not int
+            or proof_version not in (1, 2)
+            or progress.get("recovery_evidence")
+            != {"version": proof_version, **pin(proof_raw)}
             or proof["binding"] != binding()
             or proof["update_id"] != update_id
             or proof["archive"] != pin(archive_raw)
@@ -497,6 +688,10 @@ def apply_file_update(
         frozen = _freeze_update_archive(archive_raw, {"new_manifest": new})
         if frozen.manifest != controls["new-manifest"]:
             refuse()
+        if CORE_CLI_ENTRIES.issubset(frozen.payload):
+            require_core_release_version(
+                frozen.payload.get("VERSION"), new.get("version")
+            )
         old_files, new_files = manifest_file_map(old), manifest_file_map(new)
         common = old_files.keys() & new_files.keys()
         changed, restored = set(plan["changed"]), set(plan["restored"])
@@ -587,12 +782,20 @@ def apply_file_update(
             if relative not in proof["initial"] and current(relative) != content:
                 refuse()
 
-    def run() -> dict[str, Any]:
+    def run(delegated_writer: bool) -> dict[str, Any]:
         require_update_target(root)
         require_offline()
         if resume:
             progress, plan, frozen, proof, release_owned = resume_inputs()
-            return execute(progress, plan, frozen, proof, release_owned, resuming=True)
+            return execute(
+                progress,
+                plan,
+                frozen,
+                proof,
+                release_owned,
+                resuming=True,
+                delegated_writer=delegated_writer,
+            )
         old_raw = read(CORE_MANIFEST_NAME, MAX_MANIFEST)
         old = json.loads(old_raw)
         checked_paths(old, installed_legacy=True)
@@ -614,6 +817,7 @@ def apply_file_update(
                 workplace_root=workplace_root,
                 read_installed=lambda: json.loads(old_raw),
                 sha256_owned=physical_digest,
+                expected_installed_version=expected_installed_version,
             )
         finally:
             if created:
@@ -679,7 +883,15 @@ def apply_file_update(
             {k: v for k, v in plan.items() if k != "new_manifest"},
         )
         write_json(journal, progress)
-        return execute(progress, plan, frozen, None, release_owned, resuming=False)
+        return execute(
+            progress,
+            plan,
+            frozen,
+            None,
+            release_owned,
+            resuming=False,
+            delegated_writer=delegated_writer,
+        )
 
     def execute(
         progress: dict[str, Any],
@@ -689,6 +901,7 @@ def apply_file_update(
         release_owned: bool,
         *,
         resuming: bool,
+        delegated_writer: bool,
     ) -> dict[str, Any]:
         prefix = "runtime/core-update/backups/" + progress["update_id"]
         backup = _update_target(root, prefix)
@@ -741,8 +954,9 @@ def apply_file_update(
                     if current(relative) is not None:
                         refuse()
                     initial[relative] = None
+                # Legacy recovery checks version 1 before writing any file.
                 proof = {
-                    "version": 1,
+                    "version": 2 if delegated_writer else 1,
                     "update_id": progress["update_id"],
                     "binding": binding(),
                     "archive": pin(archive_raw),
@@ -757,11 +971,12 @@ def apply_file_update(
                 )
                 write_json(proof_path, proof)
                 progress["recovery_evidence"] = {
-                    "version": 1,
+                    "version": proof["version"],
                     **pin(read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)),
                 }
                 write_json(journal, progress)
-            assert proof is not None
+            if proof is None:
+                refuse()
             check_legacy_removals(plan["removed"], release_owned, proof["initial"])
             validate_current(proof, plan, frozen)
             for relative in plan["removed"]:
@@ -802,7 +1017,11 @@ def apply_file_update(
                         relative
                     ]:
                         refuse()
-                    atomic(_update_target(root, relative), frozen.payload[relative])
+                    atomic(
+                        _update_target(root, relative),
+                        frozen.payload[relative],
+                        preserve_access_bits=raw is not None,
+                    )
                 complete("write", relative)
             # Verify every new payload before publishing the new manifest.
             for relative, content in frozen.payload.items():
@@ -889,7 +1108,16 @@ def apply_file_update(
             raise _Failure(str(failure["code"]), message) from error
 
     try:
-        with registry_file_lock(lock, timeout_seconds=30, stale_after_seconds=0):
+        # A fresh apply must reject an inconsistent release before creating
+        # even the maintenance lock in the target. Recovery verifies its proof first.
+        if not resume:
+            with io.BytesIO(archive_raw) as archive:
+                preflight_archive_version(archive)
+        with file_maintenance(
+            root,
+            archive_sha256=archive_sha256,
+            require_managed_writer=require_managed_writer,
+        ) as writer:
             with ExitStack() as lifecycle:
                 try:
                     if workplace_root is not None:
@@ -922,7 +1150,7 @@ def apply_file_update(
                                 stale_after_seconds=0,
                             )
                         )
-                    return run()
+                    return run(writer.delegated)
                 except CoreUpdateError as error:
                     raise _Failure(error.code, error.message) from error
     except _Failure as error:

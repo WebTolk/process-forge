@@ -31,6 +31,8 @@ def test_scope_validation_never_traverses_the_repository(
     right: str,
     conflict: bool,
 ) -> None:
+    """Validate scope patterns without inventorying repository files."""
+
     def forbidden(*_args: object, **_kwargs: object) -> None:
         pytest.fail("scope validation attempted a repository inventory")
 
@@ -42,6 +44,7 @@ def test_scope_validation_never_traverses_the_repository(
 
 
 def test_existing_file_witness_cannot_become_a_write_permission(tmp_path: Path) -> None:
+    """Keep a file overlap witness from granting write authority."""
     masks = [
         "**",
         "**/*.py",
@@ -80,6 +83,7 @@ def test_existing_file_witness_cannot_become_a_write_permission(tmp_path: Path) 
 def test_future_overlap_is_reported_without_claiming_an_existing_file(
     tmp_path: Path,
 ) -> None:
+    """Report overlap for future paths without claiming an existing file."""
     assert ScopeConflictService(tmp_path).overlap("src/**", "src/new/**") == (
         True,
         "possible_glob_overlap",

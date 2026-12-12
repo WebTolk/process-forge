@@ -15,7 +15,10 @@ META_PROJECT_TYPES = {"agent-workspace", "brownfield-workspace", "meta-workspace
 
 
 class ProjectInitializationInputs:
+    """Normalize the manifest fields used to initialize a project."""
+
     def types_from_manifest(self, manifest_data: dict[str, Any]) -> list[str]:
+        """Read project type declarations from an initialization manifest."""
         raw_project = manifest_data.get("project")
         project = raw_project if isinstance(raw_project, dict) else {}
         raw_type = (
@@ -28,6 +31,7 @@ class ProjectInitializationInputs:
         return []
 
     def allows_core(self, manifest_data: dict[str, Any]) -> bool:
+        """Check whether setup inputs allow a Core distribution project."""
         return bool(
             set(self.types_from_manifest(manifest_data)).intersection(
                 PROCESSFORGE_CORE_PROJECT_TYPES
@@ -35,6 +39,7 @@ class ProjectInitializationInputs:
         )
 
     def is_meta_workspace(self, manifest_data: dict[str, Any]) -> bool:
+        """Check whether the initialization request targets a meta workspace."""
         return bool(
             set(self.types_from_manifest(manifest_data)).intersection(
                 META_PROJECT_TYPES
@@ -42,6 +47,7 @@ class ProjectInitializationInputs:
         )
 
     def mode(self, project_root: Path, answers: dict[str, Any]) -> str:
+        """Read the project initialization mode from structured answers."""
         project_answers = (
             answers.get("project", {})
             if isinstance(answers.get("project"), dict)
@@ -62,6 +68,7 @@ class ProjectInitializationInputs:
     def defaults(
         self, project_root: Path, answers: dict[str, Any], detected: dict[str, Any]
     ) -> dict[str, Any]:
+        """Build the default project initialization values."""
         project_answers = (
             answers.get("project", {})
             if isinstance(answers.get("project"), dict)

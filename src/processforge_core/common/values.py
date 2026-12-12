@@ -1,13 +1,22 @@
+"""Normalize values from project documents and resource registries."""
+
 from __future__ import annotations
 
 from typing import Any
 
 
+def as_dict(value: object) -> dict[Any, Any]:
+    """Keep a dictionary or return an empty dictionary for other inputs."""
+    return value if isinstance(value, dict) else {}
+
+
 def as_list(value: Any) -> list[Any]:
+    """Return a supplied list or an empty list for other input types."""
     return value if isinstance(value, list) else []
 
 
 def string_list(value: Any) -> list[str]:
+    """Split comma-separated text or stringify nonblank list items."""
     if isinstance(value, list):
         return [str(item) for item in value if str(item).strip()]
     if isinstance(value, str) and value.strip():
@@ -16,6 +25,7 @@ def string_list(value: Any) -> list[str]:
 
 
 def list_value(value: Any) -> list[str]:
+    """Collect textual IDs and IDs from supported resource declarations."""
     if isinstance(value, str):
         return [value]
     if isinstance(value, list):
@@ -24,7 +34,12 @@ def list_value(value: Any) -> list[str]:
             if isinstance(item, str):
                 output.append(item)
             elif isinstance(item, dict):
-                item_id = item.get("id") or item.get("package") or item.get("template") or item.get("capability")
+                item_id = (
+                    item.get("id")
+                    or item.get("package")
+                    or item.get("template")
+                    or item.get("capability")
+                )
                 if item_id:
                     output.append(str(item_id))
         return output
@@ -32,11 +47,13 @@ def list_value(value: Any) -> list[str]:
 
 
 def parameter_payload(data: dict[str, Any]) -> dict[str, Any]:
+    """Return the document's parameter mapping when it declares one."""
     parameters = data.get("parameters") if isinstance(data, dict) else {}
     return parameters if isinstance(parameters, dict) else {}
 
 
 def registry_ids(data: dict[str, Any], collection_key: str) -> set[str]:
+    """Collect resource IDs from the named registry collection."""
     entries = data.get(collection_key) if isinstance(data, dict) else None
     ids: set[str] = set()
     if not isinstance(entries, list):
@@ -51,6 +68,7 @@ def registry_ids(data: dict[str, Any], collection_key: str) -> set[str]:
 
 
 def upsert_resource(resources: list[Any], resource: dict[str, Any]) -> str:
+    """Replace the matching resource by ID or append a new entry."""
     for index, item in enumerate(resources):
         if isinstance(item, dict) and str(item.get("id")) == str(resource["id"]):
             resources[index] = resource

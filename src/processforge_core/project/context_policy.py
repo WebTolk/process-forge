@@ -9,6 +9,7 @@ class ProjectContextPolicy:
     """Apply the existing context policy without I/O or retained document state."""
 
     def merge(self, base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+        """Merge a context policy override into its base policy."""
         result = dict(base)
         for key, value in override.items():
             if isinstance(value, dict) and isinstance(result.get(key), dict):
@@ -18,6 +19,7 @@ class ProjectContextPolicy:
         return result
 
     def build(self, manifest_data: dict[str, Any]) -> dict[str, Any]:
+        """Build the effective policy from project and workplace inputs."""
         raw_coordination = manifest_data.get("coordination")
         coordination = raw_coordination if isinstance(raw_coordination, dict) else {}
         organized = str(coordination.get("mode") or "inherit") == "organized"
@@ -54,6 +56,7 @@ class ProjectContextPolicy:
         return self.merge(policy, project_policy)
 
     def action(self, status: str, policy: dict[str, Any]) -> str:
+        """Resolve the permitted action for the selected session policy."""
         raw_session_policy = policy.get("on_session_start")
         session_policy = (
             raw_session_policy if isinstance(raw_session_policy, dict) else {}

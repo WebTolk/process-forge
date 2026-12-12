@@ -81,6 +81,7 @@ def publish(root: Path) -> Path:
 def test_source_entry_refuses_invalid_input_before_project_creation(
     tmp_path: Path, damage: str
 ) -> None:
+    """Refuse invalid source CLI input before creating a project."""
     cli = source_cli(tmp_path)
     source = cli.parents[1]
     target = source / "src/processforge_core/common/markdown.py"
@@ -136,6 +137,7 @@ def test_source_entry_refuses_invalid_input_before_project_creation(
 
 
 def test_source_mcp_entry_help_uses_verified_source(tmp_path):
+    """Verify source before serving help from the MCP entry point."""
     source = source_cli(tmp_path).parents[1]
     result = run(
         tmp_path,
@@ -159,6 +161,7 @@ def test_source_mcp_entry_help_uses_verified_source(tmp_path):
     ],
 )
 def test_source_runtime_adapters_capture_verified_entry(tmp_path, relative):
+    """Capture verified source through the Runtime adapter entry points."""
     source = source_cli(tmp_path).parents[1]
     code = """
 import contextlib, io, runpy, sys
@@ -190,6 +193,7 @@ assert native.supports_owned_execution()
 
 @pytest.mark.parametrize("distribution", ["source", "sealed"])
 def test_private_state_data_does_not_admit_unpublished_code(tmp_path, distribution):
+    """Exclude unpublished code even when private state data is available."""
     cli = source_cli(tmp_path) if distribution == "source" else publish(tmp_path)
     source = cli.parents[1]
     private = source / ".pf/tmp/private-data"
@@ -262,6 +266,7 @@ else:
 
 @pytest.mark.parametrize("distribution", ["source", "sealed"])
 def test_fresh_native_lazy_project_domains_keep_uuid(tmp_path, distribution):
+    """Keep the initialized UUID when opening fresh SQL project domains."""
     cli = source_cli(tmp_path) if distribution == "source" else publish(tmp_path)
     project = tmp_path / "standalone-project"
     code = """
@@ -315,9 +320,12 @@ search_inode = targets['search'].target.stat().st_ino if phase != 'create' else 
 local_search.rebuild_index(project, {}, storage_host=host)
 if search_inode is not None:
     assert targets['search'].target.stat().st_ino == search_inode
-for kind in ('events', 'raw', 'search'):
-    slot = _slot(project / '.pf', targets[kind])
-    assert slot['state'] == 'ready' and slot['store_id'] == expected[kind]
+for kind, journal in (('events', ProcessEventJournal), ('raw', RawHookJournal)):
+    assert not targets[kind].target.exists()
+    with journal.connection(targets[kind].target, storage_host=host) as db:
+        assert db.execute('SELECT store_id FROM project_journal_domains WHERE kind=?', (kind,)).fetchone()[0] == expected[kind]
+slot = _slot(project / '.pf', targets['search'])
+assert slot['state'] == 'ready' and slot['store_id'] == expected['search']
 assert (project / '.pf/data/execution-storage.json').read_bytes() == binding
 assert fresh._receipt(project) == receipt
 print(json.dumps({'domains': expected, 'binding': json.loads(binding)}, sort_keys=True))
@@ -332,6 +340,7 @@ print(json.dumps({'domains': expected, 'binding': json.loads(binding)}, sort_key
 
 @pytest.mark.parametrize("core_first", [True, False])
 def test_source_library_imports_leave_developer_files_available(core_first):
+    """Keep developer files accessible after importing source libraries."""
     code = """
 import sys
 from pathlib import Path
@@ -366,6 +375,7 @@ assert (root / "tests/release_consumer/test_gates.py").read_bytes()
 
 @pytest.mark.parametrize("native_first", [True, False])
 def test_source_test_collection_is_independent_of_import_order(native_first):
+    """Collect source tests successfully in either import order."""
     files = [
         "tests/work/test_start_reliability.py",
         "tests/execution_migration/test_fresh_native_sql.py",
@@ -431,6 +441,7 @@ def test_source_retains_verified_bytes_and_refuses_changed_new_entry(
     tmp_path: Path,
     crlf: bool,
 ) -> None:
+    """Retain verified bytes and refuse a changed subsequent source entry."""
     cli = source_cli(tmp_path)
     source = cli.parents[1]
     if crlf:
@@ -481,6 +492,7 @@ def test_source_retains_verified_bytes_and_refuses_changed_new_entry(
 
 @pytest.mark.parametrize("distribution", ["source", "sealed"])
 def test_fresh_sql_initialization_in_owned_parent(native_root: Path, distribution: str):
+    """Initialize fresh SQL storage under the actual owned parent."""
     cli = source_cli(native_root) if distribution == "source" else publish(native_root)
     workplace, project = native_root / "workplace", native_root / "project"
     successful(
@@ -550,6 +562,7 @@ def test_fresh_sql_worker_lifecycle_clears_resolved_unknown(
     native_root: Path,
     distribution: str,
 ) -> None:
+    """Clear stale unknown activity once the SQL worker lifecycle resolves."""
     cli = str(
         source_cli(native_root) if distribution == "source" else publish(native_root)
     )

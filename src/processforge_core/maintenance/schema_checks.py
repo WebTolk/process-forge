@@ -1,3 +1,5 @@
+"""Validate updater documents against the corresponding public schemas."""
+
 from __future__ import annotations
 
 import json
@@ -12,9 +14,11 @@ class UpdateSchemaChecks:
     """Check governed update documents against the existing schema subset."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind the schema checker to the current distribution."""
         self.distribution_root = distribution_root
 
     def type_matches(self, value: Any, expected: str) -> bool:
+        """Check a value against the selected supported schema type."""
         if expected == "object":
             return isinstance(value, dict)
         if expected == "array":
@@ -32,6 +36,7 @@ class UpdateSchemaChecks:
         return True
 
     def resolve_ref(self, schema: dict[str, Any], ref: str) -> dict[str, Any]:
+        """Resolve a local reference within the schema document."""
         if not ref.startswith("#/"):
             raise ValueError(f"unsupported external ref {ref}")
         node: Any = schema
@@ -44,6 +49,7 @@ class UpdateSchemaChecks:
     def validate(
         self, value: Any, node: dict[str, Any], root_schema: dict[str, Any], path: str
     ) -> list[str]:
+        """Validate an instance against the supported schema contract."""
         errors: list[str] = []
         if "$ref" in node:
             if node["$ref"] == "resource-indexing.schema.json":
@@ -235,6 +241,7 @@ class UpdateSchemaChecks:
     def append(
         self, checks: list[Check], data: Any, schema_name: str, label: str
     ) -> None:
+        """Append validation findings for a named shipped schema."""
         schema_path = self.distribution_root / "schemas" / schema_name
         try:
             schema = json.loads(schema_path.read_text(encoding="utf-8"))

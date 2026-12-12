@@ -7,14 +7,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.resources.local_search import build_index, search
 
+ROOT = Path(__file__).resolve().parents[1]
 
-def _resource(resource_id: str, root: Path, sources: list[dict[str, object]]) -> dict[str, object]:
+
+def _resource(
+    resource_id: str, root: Path, sources: list[dict[str, object]]
+) -> dict[str, object]:
     return {
         "id": resource_id,
         "package_id": "fixture",
@@ -24,13 +26,16 @@ def _resource(resource_id: str, root: Path, sources: list[dict[str, object]]) ->
     }
 
 
-def _assert_total(root: Path, snapshot: dict[str, object], query: str, expected: int) -> None:
+def _assert_total(
+    root: Path, snapshot: dict[str, object], query: str, expected: int
+) -> None:
     result = search(root, snapshot, query=query)
     if result.get("total") != expected:
         raise AssertionError({"query": query, "expected": expected, "result": result})
 
 
 def check(root: Path) -> int:
+    """Check the fixture result against the expected contract."""
     root = root.resolve()
     directory = root / "authorized-dir"
     directory.mkdir(parents=True, exist_ok=True)
@@ -54,17 +59,17 @@ def check(root: Path) -> int:
     except (OSError, NotImplementedError):
         symlink_supported = False
 
-    sources = [
+    sources: list[dict[str, object]] = [
         {"path": ".", "include": ["**/*.md"]},
         {"path": "../sibling/secret.md", "include": ["*.md"]},
         {"path": str(sibling), "include": ["*.md"]},
     ]
-    file_sources = [
+    file_sources: list[dict[str, object]] = [
         {"path": ".", "include": ["*.md"]},
         {"path": "../sibling/secret.md", "include": ["*.md"]},
         {"path": str(sibling), "include": ["*.md"]},
     ]
-    snapshot = {
+    snapshot: dict[str, object] = {
         "snapshot": {"id": "search-file-root-containment"},
         "local_search_resources": [
             _resource("authorized-directory", directory, sources),
@@ -81,11 +86,14 @@ def check(root: Path) -> int:
     if symlink_supported:
         _assert_total(root, snapshot, "SymlinkEscapeMarker", 0)
 
-    print("PASS: search source containment protects file roots, directory roots, escapes, and symlinks")
+    print(
+        "PASS: search source containment protects file roots, directory roots, escapes, and symlinks"
+    )
     return 0
 
 
 def main() -> int:
+    """Exercise search source containment at authorized file and directory roots."""
     with tempfile.TemporaryDirectory(prefix="pf-search-containment-") as raw:
         return check(Path(raw))
 

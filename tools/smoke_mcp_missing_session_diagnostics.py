@@ -7,19 +7,26 @@ import json
 import sys
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime import mcp_server
 from pf_runtime.session_read import SessionReadError
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def main() -> int:
-    payload = json.loads(mcp_server.safe_tool_error(SessionReadError("missing_session")))
-    error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-    remediation = error.get("remediation") if isinstance(error.get("remediation"), dict) else {}
-    if error.get("code") != "missing_session":
+    """Check remediation for an MCP request without Ledger session binding."""
+    payload = json.loads(
+        mcp_server.safe_tool_error(SessionReadError("missing_session"))
+    )
+    if not isinstance(payload, dict):
+        raise AssertionError(payload)
+    error = payload.get("error")
+    if not isinstance(error, dict) or error.get("code") != "missing_session":
+        raise AssertionError(payload)
+    remediation = error.get("remediation")
+    if not isinstance(remediation, dict):
         raise AssertionError(payload)
     if remediation.get("kind") != "ledger_session_required":
         raise AssertionError(payload)
@@ -27,8 +34,10 @@ def main() -> int:
         raise AssertionError(payload)
     if remediation.get("operator_action") != "verify_host_session_integration":
         raise AssertionError(payload)
-    checks = remediation.get("checks") if isinstance(remediation.get("checks"), list) else []
-    if not any("Garage mode" in str(item) for item in checks):
+    checks = remediation.get("checks")
+    if not isinstance(checks, list) or not any(
+        "Garage mode" in str(item) for item in checks
+    ):
         raise AssertionError(payload)
     if any("install_codex_hooks" in str(item) for item in checks):
         raise AssertionError(payload)

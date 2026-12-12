@@ -22,6 +22,7 @@ class MutationError(ValueError):
     """Stable internal refusal with an exact recovery selector when necessary."""
 
     def __init__(self, code: str, operation_id: str = "") -> None:
+        """Record the public error code for project object mutation."""
         self.code = code
         self.operation_id = operation_id
         super().__init__(code)
@@ -83,6 +84,7 @@ class Encoded(_Value):
     codec: Literal["cj1"] = "cj1"
 
     def __post_init__(self) -> None:
+        """Validate the encoded payload against its declared representation."""
         _Value.__post_init__(self)
         from .mutation_codec import validate_encoded
 
@@ -107,6 +109,7 @@ class EntityKey(_Value):
     entity_id: str
 
     def __post_init__(self) -> None:
+        """Require a nonempty identifier for the selected entity kind."""
         _Value.__post_init__(self)
         text(self.entity_id, required=True)
 
@@ -119,6 +122,7 @@ class ExpectedEntity(_Value):
     revision: int | None
 
     def __post_init__(self) -> None:
+        """Require a positive revision when the proof identifies an existing entity."""
         _Value.__post_init__(self)
         if self.revision is not None:
             integer(self.revision, 1)
@@ -161,6 +165,7 @@ class MemberChange(_Value):
     after: Encoded | None
 
     def __post_init__(self) -> None:
+        """Validate the run identity and its member ordinal."""
         _Value.__post_init__(self)
         text(self.run_id, required=True)
         integer(self.ordinal)
@@ -176,6 +181,7 @@ class EventDraft(_Value):
     envelope: Encoded
 
     def __post_init__(self) -> None:
+        """Validate the event identity and the ordinal used to associate it."""
         _Value.__post_init__(self)
         text(self.event_id, required=True)
         integer(self.ordinal)
@@ -194,6 +200,7 @@ class DeliveryDraft(_Value):
     due_at: str
 
     def __post_init__(self) -> None:
+        """Validate the step identity and the ordinal used to associate it."""
         _Value.__post_init__(self)
         text(self.step_id, required=True)
         integer(self.ordinal)
@@ -212,6 +219,7 @@ class PreparedObject(_Value):
     ref: ObjectRef
 
     def __init__(self) -> None:
+        """Reject direct creation outside the validated preparation entry point."""
         raise MutationError("mutation_prepare_required")
 
     @classmethod
@@ -222,6 +230,7 @@ class PreparedObject(_Value):
         ref: ObjectRef,
         chunks: Iterable[bytes],
     ) -> PreparedObject:
+        """Prepare a mutation bound to a verified project object store."""
         if type(store) is not ProjectObjectStore or type(binding) is not StoreBinding:
             raise MutationError("mutation_input_invalid")
         if type(ref) is not ObjectRef:
@@ -235,10 +244,12 @@ class PreparedObject(_Value):
 
     @property
     def relative_path(self) -> str:
+        """Return the reference's portable object storage path."""
         return object_relative_path(self.ref).as_posix()
 
     @property
     def object_id(self) -> str:
+        """Compute the stable identifier of the selected object."""
         from .mutation_codec import digest, encode
 
         return digest(encode((self.binding.project_id, self.relative_path)))
@@ -260,6 +271,7 @@ class EntityFileUse(_Value):
     evidence_status: str
 
     def __post_init__(self) -> None:
+        """Validate the revision, ordinal and immutable object descriptors."""
         _Value.__post_init__(self)
         integer(self.revision, 1)
         integer(self.ordinal)
@@ -283,6 +295,7 @@ class ImmutableLinkDraft(_Value):
     due_at: str
 
     def __post_init__(self) -> None:
+        """Validate the step and repository-relative file association."""
         _Value.__post_init__(self)
         integer(self.ordinal)
         text(self.step_id, required=True)
@@ -325,6 +338,7 @@ class MutationPlan(_Value):
     immutable_links: tuple[ImmutableLinkDraft, ...] = ()
 
     def __post_init__(self) -> None:
+        """Require an operation ID and a coherent set of entity edits."""
         _Value.__post_init__(self)
         text(self.operation_id, required=True)
         if not self.entities:

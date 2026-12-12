@@ -46,6 +46,7 @@ class ObservedDriver(SQLiteDriver):
     """Observe SQL and inject write/exit failures without a fake SQL engine."""
 
     def __init__(self):
+        """Initialize tracing and controllable fault injection for SQLite."""
         self.fail_at = None
         self.fail_commit = False
         self.fail_reads = False
@@ -81,6 +82,7 @@ class ObservedDriver(SQLiteDriver):
 
     @contextmanager
     def open(self, target, *, mode, timeout_ms, deadline=None):
+        """Open a traced session or inject a selected read failure."""
         if mode == "ro" and self.fail_reads:
             raise DatabaseError("database_io_failed")
         driver = self
@@ -117,6 +119,7 @@ class Harness:
     """Explicit disposable initialization, never a production auto initializer."""
 
     def __init__(self, root: Path):
+        """Create a test Work repository with a bound SQLite store."""
         self.driver = ObservedDriver()
         self.db = Database(
             self.driver,
@@ -140,20 +143,24 @@ class Harness:
         self.reset()
 
     def reset(self):
+        """Clear the driver's statement and write counters."""
         self.driver.statements.clear()
         self.driver.write_count = 0
         self.driver.steps = 0
 
     def read(self, query, params=()):
+        """Read a SQL statement from the fixture's database snapshot."""
         with self.db.read() as sql:
             with sql.stream(SqlStatement(query, params)) as stream:
                 return [dict(zip(r.columns, r.values)) for r in stream]
 
     def execute(self, query, params=()):
+        """Execute a statement within a fixture-owned transaction."""
         with self.db.transaction() as sql:
             sql.execute(SqlStatement(query, params))
 
     def dump(self):
+        """Capture the database's full reproducible dump for comparison."""
         with sqlite3.connect(self.db.target.path) as sql:
             return tuple(sql.iterdump())
 
@@ -168,6 +175,7 @@ class Harness:
         deliveries=(),
         read_keys=(),
     ):
+        """Build a mutation with exact proof for every read and edited entity."""
         keys = set(read_keys) | {EntityKey(kind, ident) for kind, ident, _ in edits}
         keys.update(
             EntityKey("run", row["run_id"])
@@ -224,6 +232,7 @@ class Harness:
         )
 
     def seed(self):
+        """Seed a run and assignment in the repository fixture."""
         plan = self.plan(
             [
                 ("run", "r", {"id": "r", "status": "open", "objective": "Run"}),
@@ -239,6 +248,7 @@ DELETE = object()
 
 @pytest.fixture
 def h(request):
+    """Create a Work repository under the current pytest scratch root."""
     base = request.config.getoption("basetemp")
     root = Path(base) / uuid4().hex
     root.mkdir(parents=True)
@@ -246,6 +256,7 @@ def h(request):
 
 
 def test_commit_atomic_rows_receipt_and_keyset(h):
+    """Verify atomic rows, mutation receipt and paged output."""
     event = EventDraft("event-1", 7, "updated", encode({"event": 1}))
     draft = DeliveryDraft(
         "step-1", 3, "event", "event-1", 1, encode({"dependencies": []}), "due"
@@ -294,6 +305,7 @@ def test_commit_atomic_rows_receipt_and_keyset(h):
 
 
 def test_replay_precedes_stale_proof_and_returns_original_ids(h):
+    """Replay the original result before evaluating stale mutation proof."""
     plan = h.plan([("run", "r", {"status": "open"})], key="Key")
     accepted = h.repo.apply(plan)
     h.repo.apply(h.plan([("run", "r", {"status": "completed"})]))
@@ -311,6 +323,7 @@ def test_replay_precedes_stale_proof_and_returns_original_ids(h):
 
 
 def test_request_bytes_compared_even_if_stored_hash_matches(h):
+    """Compare exact request bytes even when stored hashes match."""
     plan = h.plan([("run", "r", {})], key="key")
     h.repo.apply(plan)
     h.execute("UPDATE work_operations SET request_body='{}'")
@@ -319,6 +332,7 @@ def test_request_bytes_compared_even_if_stored_hash_matches(h):
 
 
 def test_no_key_empty_string_and_operation_identity(h):
+    """Keep absent and empty mutation keys distinct from operation identity."""
     plan = h.plan([("run", "r", {})], key=None)
     accepted = h.repo.apply(plan)
     assert h.repo.apply(plan).receipt == accepted.receipt
@@ -342,6 +356,7 @@ def test_no_key_empty_string_and_operation_identity(h):
 
 
 def test_frozen_inputs_and_invalid_exact_types(h):
+    """Freeze mutation input values and reject malformed exact types."""
     leaf = {"y": 2}
     source = {"x": [1, leaf]}
     encoded = encode(source)
@@ -377,6 +392,7 @@ def test_frozen_inputs_and_invalid_exact_types(h):
     ],
 )
 def test_state_fails_closed_without_implicit_import(h, field, value):
+    """Refuse invalid store state without performing an implicit import."""
     plan = h.plan([("run", "r", {})])
     h.execute(f"UPDATE work_state SET {field}=?", (value,))
     before = h.dump()
@@ -386,6 +402,7 @@ def test_state_fails_closed_without_implicit_import(h, field, value):
 
 
 def test_revision_catalog_schema_and_coverage_conflicts(h):
+    """Detect stale revision, catalog, schema and coverage proofs."""
     h.seed()
     stale = h.plan([("assignment", "a", {"id": "a", "status": "open"})])
     h.repo.apply(h.plan([("run", "other", {})]))
@@ -414,6 +431,7 @@ def test_revision_catalog_schema_and_coverage_conflicts(h):
 
 
 def test_cold_constructor_and_unsupported_capabilities(h):
+    """Construct the repository cold and refuse unsupported capabilities."""
     path = h.db.target.path.parent / "absent.sqlite3"
     db = Database(
         SQLiteDriver(), DatabaseTarget(path, DatabaseIdentity("a" * 32, "project", P))
@@ -438,6 +456,7 @@ def test_cold_constructor_and_unsupported_capabilities(h):
     "column,value", [("next_change_seq", 2**63 - 2), ("catalog_revision", 2**63 - 1)]
 )
 def test_int64_allocator_overflow_is_atomic(h, column, value):
+    """Reject integer allocator overflow without partially writing state."""
     h.execute(f"UPDATE work_state SET {column}=?", (value,))
     if column == "catalog_revision":
         h.execute("UPDATE work_selection_state SET catalog_revision=?", (value,))
@@ -449,6 +468,7 @@ def test_int64_allocator_overflow_is_atomic(h, column, value):
 
 
 def test_fault_rollback_at_every_write_statement(h):
+    """Roll back a mutation after failure at every write statement."""
     event = EventDraft("e", 0, "update", encode({}))
     draft = DeliveryDraft("d", 0, "event", "e", 1, encode({}), "")
     plan = h.plan(
@@ -478,6 +498,7 @@ def test_fault_rollback_at_every_write_statement(h):
 
 
 def test_postcommit_response_loss_recovers_exactly_and_unknown_preserves_id(h):
+    """Recover exact commit response or preserve its identity when unknown."""
     plan = h.plan([("run", "r", {})], key="stable")
     h.driver.fail_commit = True
     recovered = h.repo.apply(plan)
@@ -500,6 +521,7 @@ def invalid_call(constructor, *args):
 
 
 def test_native_commit_exception_after_real_commit_recovers(h):
+    """Recover after a native exception following a successful commit."""
     plan = h.plan([("run", "r", {})])
     h.driver.native_commit_failure = True
     result = h.repo.apply(plan)
@@ -509,6 +531,7 @@ def test_native_commit_exception_after_real_commit_recovers(h):
 
 
 def test_standalone_corruption_is_rejected_without_repair(h):
+    """Reject corrupted storage without attempting automatic repair."""
     h.repo.apply(
         h.plan(
             [
@@ -540,6 +563,7 @@ def test_standalone_corruption_is_rejected_without_repair(h):
     "scenario", ["replace_member", "delete_member", "assignment_fanout"]
 )
 def test_update_delete_rollback_at_each_write(h, scenario):
+    """Roll back update and delete operations at each failed write."""
     h.seed()
     if scenario == "assignment_fanout":
         plan = h.plan([("assignment", "a", {"id": "a", "status": "completed"})])
@@ -574,6 +598,7 @@ def test_update_delete_rollback_at_each_write(h, scenario):
 
 @pytest.mark.parametrize("collision", ["event", "outbox"])
 def test_stable_event_outbox_identity_collision_rolls_back(h, collision):
+    """Roll back stable identity conflicts in events or the delivery outbox."""
     event = EventDraft("stable-event", 0, "updated", encode({"v": 1}))
     draft = DeliveryDraft(
         "stable-step", 0, "event", "stable-event", 1, encode({"v": 1}), ""
@@ -596,6 +621,7 @@ def test_stable_event_outbox_identity_collision_rolls_back(h, collision):
 
 
 def test_key_and_catalog_races_use_real_connections(h):
+    """Exercise catalog and replay-key races through real connections."""
     first = h.plan([("run", "r1", {})], key="race")
     second = h.plan([("run", "r2", {})], key="race")
     with ThreadPoolExecutor(max_workers=2) as executor:
@@ -631,6 +657,7 @@ def test_key_and_catalog_races_use_real_connections(h):
     ],
 )
 def test_replay_and_lookup_require_current_store_binding(h, mismatch, action):
+    """Require the current database binding for replay and receipt lookup."""
     plan = h.plan([("run", "r", {"status": "open"})], key="stable")
     h.repo.apply(plan)
     repo = h.repo
@@ -666,6 +693,7 @@ def test_replay_and_lookup_require_current_store_binding(h, mismatch, action):
 
 
 def test_replay_preserves_bytes_and_current_delivery_after_later_revisions(h):
+    """Preserve replay bytes and live delivery after later revisions."""
     draft = DeliveryDraft("step", 0, "event", "event", 1, encode({}), "due")
     plan = h.plan([("run", "r", {"status": "open"})], key="stable", deliveries=(draft,))
     accepted = h.repo.apply(plan)
@@ -700,6 +728,7 @@ def test_replay_preserves_bytes_and_current_delivery_after_later_revisions(h):
 
 @pytest.mark.parametrize("key", [None, "stable"])
 def test_uncertain_commit_recovery_rejects_changed_generation(h, monkeypatch, key):
+    """Refuse to recover an uncertain commit after its generation changed."""
     plan = h.plan([("run", "r", {"status": "open"})], key=key)
     original = h.driver.open
 
@@ -732,6 +761,7 @@ def test_uncertain_commit_recovery_rejects_changed_generation(h, monkeypatch, ke
 
 @pytest.mark.parametrize("action", ["apply", "request", "operation"])
 def test_replay_checks_actual_database_identity_on_each_open(h, action):
+    """Verify the physical database identity for every replay open."""
     plan = h.plan([("run", "r", {})], key="key")
     h.repo.apply(plan)
     with sqlite3.connect(h.db.target.path) as connection:

@@ -8,6 +8,7 @@ from smoke_domain_neutral_core_helpers import load_processforge
 
 
 def main() -> None:
+    """Verify that familiar file names do not trigger built-in classification."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-no-file-guess-") as tmp:
         project = Path(tmp) / "project"
@@ -24,10 +25,19 @@ def main() -> None:
             path = project / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("fixture\n", encoding="utf-8")
-        from processforge_core.project.classifier_sources import ProjectClassifierSourceReader
-        from processforge_core.project.initialization_discovery import ProjectDiscoveryReader
-        detected = ProjectDiscoveryReader(ProjectClassifierSourceReader(pf.ROOT)).detect_project(project)
-        if detected["status"] != "unclassified" or detected["project_kind"] != ["unknown"]:
+        from processforge_core.project.classifier_sources import (
+            ProjectClassifierSourceReader,
+        )
+        from processforge_core.project.initialization_discovery import (
+            ProjectDiscoveryReader,
+        )
+
+        detected = ProjectDiscoveryReader(
+            ProjectClassifierSourceReader(pf.ROOT)
+        ).detect_project(project)
+        if detected["status"] != "unclassified" or detected["project_kind"] != [
+            "unknown"
+        ]:
             raise AssertionError(detected)
         if detected["languages"] or detected["frameworks"] or detected["platforms"]:
             raise AssertionError(detected)

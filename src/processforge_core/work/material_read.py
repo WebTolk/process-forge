@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Protocol
 
+from ..maintenance.package_publication import PackageUnavailable, package_read
+
 if TYPE_CHECKING:
     from .resource_context import WorkResourceErrorFactory
     from .resource_declarations import ResourceDeclarationPolicy
@@ -14,6 +16,8 @@ if TYPE_CHECKING:
 
 
 class WorkMaterialCapture(Protocol):
+    """Capture material for an authorized Work resource record."""
+
     def __call__(
         self,
         row: dict[str, Any],
@@ -22,11 +26,15 @@ class WorkMaterialCapture(Protocol):
         *,
         include_content: bool,
         budget: MaterialBudget,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Capture approved resource material under the Work budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkMaterialReadService:
+    """Read material through the selected Work resource declarations and grant limits."""
+
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     workplace_root: Callable[[], Path | None] = field(repr=False, compare=False)
     declarations: Callable[[], ResourceDeclarationPolicy] = field(
@@ -54,6 +62,7 @@ class WorkMaterialReadService:
         rows: dict[str, dict[str, Any]],
         identity: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Read the authorized resource material for the selected Work."""
         # Authorization and metadata checks for the whole requested set precede any material read.
         for binding in bindings:
             identifier = binding["id"]
@@ -73,6 +82,19 @@ class WorkMaterialReadService:
                 raise self.error()(
                     "resource_generation_changed", resource_id=identifier
                 )
+        try:
+            with package_read(self.workplace_root()):
+                return self._read_material(operation, bindings, rows, identity)
+        except PackageUnavailable as error:
+            raise self.error()(error.code) from error
+
+    def _read_material(
+        self,
+        operation: str,
+        bindings: list[dict[str, Any]],
+        rows: dict[str, dict[str, Any]],
+        identity: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
         documents: list[dict[str, Any]] = []
         provenances: list[dict[str, Any]] = []
         verified: list[dict[str, Any]] = []

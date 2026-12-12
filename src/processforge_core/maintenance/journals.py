@@ -11,6 +11,11 @@ import json
 import os
 import sqlite3
 import stat
+from collections import deque
+from collections.abc import Iterator
+from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass
+from itertools import zip_longest
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +25,7 @@ from uuid import uuid4
 
 from processforge_core.configuration import ConfigurationProvider
 from processforge_core.database import DatabaseFactory, SQLiteDriver
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance.contracts import (
     BackupPort,
     JournalRow,
@@ -31,7 +37,10 @@ from processforge_core.maintenance.contracts import (
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
 from processforge_core.sqlite_storage import (
+    LEGACY_ADMISSION_ORDER_CHECKED,
     JournalError,
+    legacy_import_manifest,
+    legacy_import_order_pending,
     metadata,
     set_metadata,
     transaction,
@@ -117,8 +126,400 @@ def _evidence(directory: Path | None, name: str, report: JsonObject) -> None:
     )
 
 
+@dataclass(frozen=True)
+class _PreviousImport:
+    result: Path
+    before: int
+    after: int
+    backup_kind: str | None
+    sources: list[object]
+    attempts: int
+
+
+@dataclass(frozen=True)
+class _ImportSnapshot:
+    path: Path
+    signature: tuple[int, int, int, int, int]
+    manifest: list[object] | None
+    sequence: int
+
+
+_ImportStep = tuple[_PreviousImport, _ImportSnapshot | None]
+_LEGACY_IMPORT_BATCH_SIZE = 500
+
+
+def _previous_import_receipts(
+    roots: set[Path], destinations: set[Path], history_count: int
+) -> list[_PreviousImport]:
+    receipts: list[_PreviousImport] = []
+    for root in sorted(roots):
+        _safe_path(root)
+        for path in root.glob("operation-*/result.json"):
+            _safe_path(path)
+            try:
+                result = json.loads(path.read_bytes())
+            except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if (
+                not isinstance(result, dict)
+                or result.get("applied") is not True
+                or result.get("status") != "ready"
+                or result.get("migration_state") != "ready"
+                or not isinstance(result.get("sources"), list)
+            ):
+                continue
+            backups = result.get("backups")
+            if not isinstance(backups, list):
+                continue
+            previous = next(
+                (
+                    backup
+                    for backup in backups
+                    if isinstance(backup, dict)
+                    and backup.get("kind") in {"events", "project_main"}
+                    and backup.get("status") in {"missing", "verified"}
+                    and isinstance(backup.get("database"), str)
+                    and Path(backup["database"]) in destinations
+                ),
+                None,
+            )
+            if previous is None:
+                continue
+            verification = result.get("verification")
+            before_counts = result.get("before_counts")
+            imported_counts = result.get("imported_counts")
+            if (
+                not isinstance(verification, dict)
+                or verification.get("source_hashes") != "verified"
+                or not isinstance(before_counts, dict)
+                or not isinstance(imported_counts, dict)
+            ):
+                continue
+            before = before_counts.get("events")
+            imported = imported_counts.get("events")
+            if (
+                type(before) is not int
+                or type(imported) is not int
+                or before < 0
+                or imported < 0
+                or before + imported > history_count
+                or (before > 0 and previous["status"] != "verified")
+            ):
+                continue
+            present_counts = result.get("already_present_counts")
+            present = (
+                present_counts.get("events")
+                if isinstance(present_counts, dict)
+                else None
+            )
+            attempted = result.get("events_rows")
+            attempts = (
+                attempted
+                if type(attempted) is int
+                and type(present) is int
+                and present >= 0
+                and attempted == imported + present
+                else 0
+            )
+            receipts.append(
+                _PreviousImport(
+                    path,
+                    before,
+                    before + imported,
+                    previous["kind"] if previous["status"] == "verified" else None,
+                    result["sources"],
+                    attempts,
+                )
+            )
+    return sorted(
+        receipts, key=lambda receipt: (-receipt.after, receipt.before, receipt.result)
+    )
+
+
+def _admission_sequence(connection: sqlite3.Connection) -> int:
+    row = connection.execute(
+        "SELECT seq FROM sqlite_sequence WHERE name='admissions'"
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
+@contextmanager
+def _read_import_snapshot(
+    path: Path, signature: tuple[int, int, int, int, int], driver: SQLiteDriver
+) -> Iterator[sqlite3.Connection]:
+    if _signature(path) != signature:
+        raise MaintenanceError("migration_source_changed")
+    with closing(driver._connect(path.as_uri() + "?mode=ro", uri=True)) as snapshot:
+        yield snapshot
+    if _signature(path) != signature:
+        raise MaintenanceError("migration_source_changed")
+
+
+class _DivergentHistory(MaintenanceError):
+    """The verified backup belongs to a different sequence of admissions."""
+
+
+def _verify_admission_prefix(
+    snapshot: sqlite3.Connection, current: sqlite3.Connection, sequence: int
+) -> None:
+    """A pre-import backup must describe the same append-only admissions."""
+    if sequence > _admission_sequence(current):
+        raise _DivergentHistory("migration_legacy_receipt_required")
+    query = (
+        "SELECT a.seq, a.event_id, a.payload_hash, e.event_id FROM admissions AS a "
+        "LEFT JOIN events AS e ON e.seq = a.seq WHERE a.seq <= ? ORDER BY a.seq"
+    )
+    saved = snapshot.execute(query, (sequence,))
+    active = current.execute(query, (sequence,))
+    for before, live in zip_longest(saved, active):
+        if before is None or live is None or before[:2] != live[:2]:
+            raise _DivergentHistory("migration_legacy_receipt_required")
+        if before[2] != live[2]:
+            raise MaintenanceError("journal_migration_record_mismatch")
+        if before[3] is not None and before[3] != live[3]:
+            raise _DivergentHistory("migration_legacy_receipt_required")
+
+
+def _snapshot_before_import(
+    receipt: _PreviousImport,
+    backup: BackupPort,
+    driver: SQLiteDriver,
+    current: sqlite3.Connection,
+) -> _ImportSnapshot | None:
+    if receipt.backup_kind is None:
+        return None
+    bundle = receipt.result.parent / "backups" / receipt.backup_kind
+    database = bundle / "database.sqlite3"
+    _safe_path(database)
+    if not database.is_file():
+        raise MaintenanceError("migration_legacy_receipt_required")
+    signature = _signature(database)
+    verified = backup.verify(bundle)
+    if (
+        verified.get("integrity_check") != "ok"
+        or verified.get("status") not in {"ok", "ready", "verified"}
+        or verified.get("verified") is False
+    ):
+        raise MaintenanceError("migration_backup_unverified")
+    with _read_import_snapshot(database, signature, driver) as snapshot:
+        state = metadata(snapshot, "migration_state", domain="events")
+        history = snapshot.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        if history != receipt.before or (
+            state != "ready" and (state != "importing" or receipt.before != 0)
+        ):
+            raise MaintenanceError("migration_legacy_receipt_required")
+        sequence = _admission_sequence(snapshot)
+        _verify_admission_prefix(snapshot, current, sequence)
+        imported = (
+            receipt.before > 0
+            and metadata(snapshot, "legacy_imported", domain="events") == "1"
+        )
+        sources = legacy_import_manifest(snapshot) if imported else None
+        if imported and sources is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
+    return _ImportSnapshot(database, signature, sources, sequence)
+
+
+def _live_tail_proven(
+    connection: sqlite3.Connection,
+    receipt: _PreviousImport,
+    before_sequence: int,
+    history_count: int,
+) -> bool:
+    if receipt.attempts == 0:
+        return False
+    # Returning to this manifest repeats every recorded admission attempt.
+    # Those duplicates consume sequence numbers after any intervening insert.
+    boundary = before_sequence + receipt.attempts
+    history, first = connection.execute(
+        "SELECT COUNT(*), MIN(seq) FROM events WHERE seq > ?", (boundary,)
+    ).fetchone()
+    if first is None or history != history_count - receipt.after:
+        return False
+    (admissions,) = connection.execute(
+        "SELECT COUNT(*) FROM admissions WHERE seq >= ?", (first,)
+    ).fetchone()
+    last = _admission_sequence(connection)
+    skipped = last - first + 1 - admissions
+    if skipped < 0:
+        return False
+    if skipped < receipt.attempts:
+        return True
+    # The 1.3.x CLI scanned the event file before any raw sources. Each event
+    # batch used one transaction, so fit whole batches in chronological gaps.
+    remaining = receipt.attempts
+    for (gap,) in connection.execute(
+        "SELECT gap FROM (SELECT seq, "
+        "COALESCE(LEAD(seq) OVER (ORDER BY seq) - seq - 1, ? - seq) AS gap "
+        "FROM admissions WHERE seq >= ?) WHERE gap > 0 ORDER BY seq",
+        (last, first),
+    ):
+        if gap >= remaining:
+            return False
+        remaining -= gap // _LEGACY_IMPORT_BATCH_SIZE * _LEGACY_IMPORT_BATCH_SIZE
+    return True
+
+
+def _previous_import_chain(
+    receipts: list[_PreviousImport],
+    manifest: list[object],
+    history_count: int,
+    backup: BackupPort,
+    driver: SQLiteDriver,
+    connection: sqlite3.Connection,
+) -> list[_ImportStep]:
+    by_manifest: dict[str, list[_PreviousImport]] = {}
+    current_manifest = json.dumps(manifest, sort_keys=True)
+    for receipt in receipts:
+        if receipt.after <= history_count:
+            key = json.dumps(receipt.sources, sort_keys=True)
+            by_manifest.setdefault(key, []).append(receipt)
+
+    # Each predecessor is checked against the exact admissions present at that
+    # boundary. Different receipts may end at the same manifest and row count.
+    queue: deque[tuple[Path | None, list[object], int, _ImportSnapshot | None]] = deque(
+        [(None, manifest, history_count, None)]
+    )
+    visited: set[Path] = set()
+    verified: dict[Path, _ImportStep | None] = {}
+    successors: dict[Path, list[Path | None]] = {}
+    first_imports: list[Path] = []
+    backup_error: MaintenanceError | None = None
+    divergent: set[Path] = set()
+
+    def verify_receipt(receipt: _PreviousImport) -> _ImportStep | None:
+        nonlocal backup_error
+        path = receipt.result
+        if path not in verified:
+            try:
+                verified[path] = (
+                    receipt,
+                    _snapshot_before_import(receipt, backup, driver, connection),
+                )
+            except _DivergentHistory:
+                divergent.add(path)
+                verified[path] = None
+            except MaintenanceError as error:
+                verified[path] = None
+                if (
+                    backup_error is None
+                    and error.code != "migration_legacy_receipt_required"
+                ):
+                    backup_error = error
+        return verified[path]
+
+    # A later import of a different manifest requires its successor receipt,
+    # unless the backup positively identifies a discarded database branch.
+    lowest_current = min(
+        (entry.after for entry in by_manifest.get(current_manifest, ())),
+        default=history_count,
+    )
+    latest_other_manifest = 0
+    for entry in sorted(receipts, key=lambda item: item.after, reverse=True):
+        if entry.after <= lowest_current:
+            break
+        if (
+            entry.after > history_count
+            or json.dumps(entry.sources, sort_keys=True) == current_manifest
+        ):
+            continue
+        verify_receipt(entry)
+        if entry.result not in divergent:
+            latest_other_manifest = entry.after
+            break
+    while queue:
+        child, sources, count, boundary = queue.popleft()
+        source = connection if boundary is None else None
+        candidates = by_manifest.get(json.dumps(sources, sort_keys=True), [])
+        with ExitStack() as opened:
+            for receipt in candidates:
+                path = receipt.result
+                if (
+                    receipt.after > count
+                    or (boundary is None and receipt.after < latest_other_manifest)
+                    or path == child
+                ):
+                    continue
+                step = verify_receipt(receipt)
+                if step is None:
+                    continue
+                _, snapshot = step
+                if receipt.after < count:
+                    if boundary is not None and source is None:
+                        source = opened.enter_context(
+                            _read_import_snapshot(
+                                boundary.path, boundary.signature, driver
+                            )
+                        )
+                    if source is None:
+                        raise MaintenanceError("migration_legacy_receipt_required")
+                    if not _live_tail_proven(
+                        source, receipt, snapshot.sequence if snapshot else 0, count
+                    ):
+                        continue
+                successors.setdefault(path, []).append(child)
+                if path in visited:
+                    continue
+                visited.add(path)
+                if snapshot is not None and snapshot.manifest is not None:
+                    queue.append((path, snapshot.manifest, receipt.before, snapshot))
+                else:
+                    first_imports.append(path)
+    if not first_imports:
+        if backup_error is not None:
+            raise backup_error
+        raise MaintenanceError("migration_legacy_receipt_required")
+
+    return _consistent_import_steps(first_imports, successors, verified, history_count)
+
+
+def _consistent_import_steps(
+    first_imports: list[Path],
+    successors: dict[Path, list[Path | None]],
+    verified: dict[Path, _ImportStep | None],
+    history_count: int,
+) -> list[_ImportStep]:
+    # Follow the successful paths back to the current journal. An admission
+    # cannot be archived on one complete path and live on another.
+    live: list[tuple[int, int]] = []
+    archived: list[tuple[int, int]] = []
+    steps: list[_ImportStep] = []
+    pending = deque(first_imports)
+    seen = set(first_imports)
+    for path in first_imports:
+        step = verified[path]
+        if step is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
+        live.append((0, step[0].before))
+    while pending:
+        path = pending.popleft()
+        step = verified[path]
+        if step is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
+        steps.append(step)
+        receipt = step[0]
+        if receipt.before < receipt.after:
+            archived.append((receipt.before, receipt.after))
+        for successor in successors[path]:
+            next_step = verified[successor] if successor is not None else None
+            boundary = next_step[0].before if next_step is not None else history_count
+            if receipt.after < boundary:
+                live.append((receipt.after, boundary))
+            if successor is not None and successor not in seen:
+                seen.add(successor)
+                pending.append(successor)
+    imported = iter(sorted(archived))
+    span = next(imported, None)
+    for start, end in sorted(live):
+        while span is not None and span[1] <= start:
+            span = next(imported, None)
+        if start < end and span is not None and span[0] < end:
+            raise MaintenanceError("migration_legacy_receipt_required")
+    return steps
+
+
 def _failure_code(error: BaseException) -> str:
-    if isinstance(error, MaintenanceError):
+    if isinstance(error, (MaintenanceError, DatabaseError)):
         return error.code
     if isinstance(error, JournalError):
         return str(error).split(":", 1)[0]
@@ -148,6 +549,9 @@ class JournalMaintenanceService:
         Args:
             backup: Verified SQLite backup owner; defaults to SQLiteBackupService.
             scan: Legacy scan/quarantine owner; defaults to JournalScanService.
+            configuration: Project configuration provider for journal storage.
+            driver: SQLite driver for opening the selected journal store.
+            storage_host: Admission and offline-safety service for a bound migration.
         """
         self.storage_host = storage_host
         self.configuration = configuration
@@ -270,7 +674,18 @@ class JournalMaintenanceService:
         _safe_path(flow)
         event_path = flow / "runtime/events/events.sqlite3"
         raw_path = flow / "runtime/agent-events/hooks.sqlite3"
-        for path in (event_path, raw_path):
+        from ..project_journals import journal_database, unified_layout
+
+        physical = {event_path: event_path, raw_path: raw_path}
+        if unified_layout(project):
+            if self.storage_host is None:
+                raise MaintenanceError("storage_host_required")
+            for kind, path in (("events", event_path), ("raw", raw_path)):
+                selected = journal_database(self.storage_host, path, kind)
+                if selected is None:
+                    raise MaintenanceError("storage_target_invalid")
+                physical[path] = selected[0].target.path
+        for path in physical.values():
             _database_identity(path)
         operation: Path | None = None
         if apply:
@@ -322,16 +737,19 @@ class JournalMaintenanceService:
                 _evidence(operation, "result", report)
                 return report
 
-            destinations = self._backups(event_path, raw_path, operation, report)
+            self._check_bound_destinations(events, raw, event_path, raw_path, physical)
+            destinations = self._backups(
+                physical[event_path], physical[raw_path], operation, report
+            )
             _evidence(operation, "backups", report)
             # Backup waits may have allowed a legacy writer to change a source.
             self._unchanged(project, workplace, flow, sources, report)
             self._same_destinations(destinations)
             for owner, path in ((events, event_path), (raw, raw_path)):
-                if _database_identity(path) != destinations[path]:
+                if _database_identity(physical[path]) != destinations[physical[path]]:
                     raise MaintenanceError("migration_destination_changed")
                 # Initialization may commit a barrier before context exit fails.
-                barriers.append((owner, path, destinations[path]))
+                barriers.append((owner, path, destinations[physical[path]]))
                 with owner.connection(
                     path,
                     writable=True,
@@ -339,10 +757,26 @@ class JournalMaintenanceService:
                     driver=owner.driver,
                     storage_host=owner.storage_host,
                 ) as connection:
-                    destinations[path] = _database_identity(path)
-                    barriers[-1] = (owner, path, destinations[path])
+                    destinations[physical[path]] = _database_identity(physical[path])
+                    barriers[-1] = (owner, path, destinations[physical[path]])
                     with transaction(connection):
-                        set_metadata(connection, "migration_state", "importing")
+                        if owner is events:
+                            if operation is None:
+                                raise MaintenanceError("migration_evidence_required")
+                            self._restore_previous_import_order(
+                                connection,
+                                flow,
+                                operation.parent,
+                                path,
+                                physical[path],
+                                driver,
+                            )
+                        set_metadata(
+                            connection,
+                            "migration_state",
+                            "importing",
+                            domain="events" if owner is events else "raw",
+                        )
             report["migration_state"] = "importing"
             before = self._statistics(events, raw, event_path, raw_path)
             report["before_counts"] = before
@@ -391,7 +825,7 @@ class JournalMaintenanceService:
                         if kind == "events":
                             self._verify_event(connection, record)
                         else:
-                            self._verify_raw(connection, record)
+                            self._verify_raw(connection, record, raw_path)
             self._same_scan(report, replay)
             self._same_destinations(destinations)
             after = self._statistics(events, raw, event_path, raw_path)
@@ -415,6 +849,7 @@ class JournalMaintenanceService:
                             connection,
                             "legacy_source_manifest",
                             json.dumps(report["sources"], sort_keys=True),
+                            domain="events" if owner is events else "raw",
                         )
             report["stored_counts"] = after
             report["verification"] = {
@@ -439,8 +874,18 @@ class JournalMaintenanceService:
                     path, driver=owner.driver, storage_host=owner.storage_host
                 ) as connection:
                     if (
-                        metadata(connection, "migration_state") != "ready"
-                        or metadata(connection, "legacy_imported") != "1"
+                        metadata(
+                            connection,
+                            "migration_state",
+                            domain="events" if owner is events else "raw",
+                        )
+                        != "ready"
+                        or metadata(
+                            connection,
+                            "legacy_imported",
+                            domain="events" if owner is events else "raw",
+                        )
+                        != "1"
                     ):
                         raise MaintenanceError("migration_state_mismatch")
             self._unchanged(project, workplace, flow, sources, report)
@@ -461,7 +906,7 @@ class JournalMaintenanceService:
             states: JsonObject = {}
             for owner, path, identity in barriers:
                 try:
-                    current = _database_identity(path)
+                    current = _database_identity(physical[path])
                     if current is None:
                         states[path.name] = "missing"
                         continue
@@ -475,9 +920,15 @@ class JournalMaintenanceService:
                         storage_host=owner.storage_host,
                     ) as connection:
                         with transaction(connection):
-                            set_metadata(connection, "migration_state", "importing")
+                            set_metadata(
+                                connection,
+                                "migration_state",
+                                "importing",
+                                domain="events" if owner is events else "raw",
+                            )
                     states[path.name] = "importing"
                 except (
+                    DatabaseError,
                     MaintenanceError,
                     JournalError,
                     OSError,
@@ -504,6 +955,98 @@ class JournalMaintenanceService:
             _evidence(operation, "failure", report)
             raise
 
+    def _check_bound_destinations(
+        self,
+        events: ProcessEventJournal,
+        raw: RawHookJournal,
+        event_path: Path,
+        raw_path: Path,
+        physical: dict[Path, Path],
+    ) -> None:
+        if self.storage_host is None:
+            return
+        from ..project_journals import creation_journal_id
+        from .storage_migration import _slot, storage_owner_root
+
+        context = self.storage_host.context
+        for owner, path in ((events, event_path), (raw, raw_path)):
+            targets = [target for target in context.targets if target.target == path]
+            if len(targets) != 1 or targets[0].scope != "project":
+                raise MaintenanceError("storage_target_invalid")
+            target = targets[0]
+            if physical[path] == path:
+                expected = creation_journal_id(context, target)
+                slot = _slot(storage_owner_root(context, target), target)
+                if expected is not None and slot is not None:
+                    if slot["store_id"] != expected:
+                        raise MaintenanceError("storage_identity_conflict")
+                    if slot["state"] == "pending":
+                        # The initializer checks this binding when resuming publication.
+                        continue
+                if slot is None and expected is None:
+                    continue
+            if physical[path].is_file():
+                with owner.connection(
+                    path,
+                    migrating=True,
+                    driver=owner.driver,
+                    storage_host=self.storage_host,
+                ):
+                    pass
+
+    def _restore_previous_import_order(
+        self,
+        connection: sqlite3.Connection,
+        flow: Path,
+        evidence_root: Path,
+        event_path: Path,
+        physical_path: Path,
+        driver: SQLiteDriver,
+    ) -> None:
+        if metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") == "1":
+            return
+        manifest = legacy_import_manifest(connection)
+        if (
+            manifest is None
+            and metadata(connection, "migration_state", domain="events") == "importing"
+            and connection.execute("SELECT 1 FROM events LIMIT 1").fetchone()
+            is not None
+        ):
+            # A 1.3.x batch may already be committed without an origin marker.
+            raise MaintenanceError("migration_legacy_receipt_required")
+        if manifest is not None and legacy_import_order_pending(connection, manifest):
+            if self._backup is None:
+                raise AssertionError("A journal import requires the backup service")
+            history_count = int(
+                metadata(connection, "history_count", domain="events") or 0
+            )
+            receipts = _previous_import_receipts(
+                {flow / "runtime/journal-maintenance", evidence_root},
+                {event_path, physical_path},
+                history_count,
+            )
+            chain = _previous_import_chain(
+                receipts, manifest, history_count, self._backup, driver, connection
+            )
+            spans = sorted(
+                {
+                    (receipt.before, receipt.after)
+                    for receipt, _snapshot in chain
+                    if receipt.before < receipt.after
+                }
+            )
+            ProcessEventJournal._restore_legacy_admission_times(connection, spans)
+            for _receipt, snapshot in chain:
+                if snapshot is None:
+                    continue
+                with _read_import_snapshot(
+                    snapshot.path, snapshot.signature, driver
+                ) as source:
+                    ProcessEventJournal._restore_unrecorded_verification(
+                        connection, source
+                    )
+        set_metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, "1", domain="events")
+
     def _backups(
         self,
         event_path: Path,
@@ -511,12 +1054,18 @@ class JournalMaintenanceService:
         operation: Path | None,
         report: JsonObject,
     ) -> dict[Path, tuple[int, int] | None]:
-        assert self._backup is not None
+        if self._backup is None:
+            raise AssertionError("A journal import requires the backup service")
         if operation is None:
             raise MaintenanceError("migration_evidence_required")
         (operation / "backups").mkdir()
         identities = {}
-        for kind, path in (("events", event_path), ("raw", raw_path)):
+        stores = (
+            (("project_main", event_path),)
+            if event_path == raw_path
+            else (("events", event_path), ("raw", raw_path))
+        )
+        for kind, path in stores:
             identities[path] = _database_identity(path)
             if identities[path] is None:
                 report["backups"].append(
@@ -561,7 +1110,8 @@ class JournalMaintenanceService:
         sources: list[JournalSource],
         report: JsonObject,
     ) -> None:
-        assert self._scan is not None
+        if self._scan is None:
+            raise AssertionError("A journal import requires the source scan service")
         actual_flow, actual_sources = self._scan.discover(project, workplace)
         if actual_flow != flow or actual_sources != sources:
             raise MaintenanceError("migration_source_changed")
@@ -693,7 +1243,9 @@ class JournalMaintenanceService:
             raise MaintenanceError("migration_record_mismatch")
 
     @staticmethod
-    def _verify_raw(connection: sqlite3.Connection, record: JsonObject) -> None:
+    def _verify_raw(
+        connection: sqlite3.Connection, record: JsonObject, path: Path
+    ) -> None:
         from pf_runtime.raw_ingress_kernel import raw_payload_hash
 
         row = connection.execute(
@@ -704,7 +1256,9 @@ class JournalMaintenanceService:
         ).fetchone()
         if row is None or row["raw_payload_hash"] != record["raw_payload_hash"]:
             raise MaintenanceError("migration_record_mismatch")
-        stored = json.loads(row["record"])
+        from ..project_journals import read_payload
+
+        stored = json.loads(read_payload(path, row["record"]))
         # Dedup is based on ID/payload, not received_at or other observation data.
         if (
             not isinstance(stored, dict)
@@ -751,10 +1305,11 @@ class JournalMaintenanceService:
                 count, unique = connection.execute(query).fetchone()
                 if (
                     count != unique
-                    or int(metadata(connection, "history_count") or 0) != count
+                    or int(metadata(connection, "history_count", domain=kind) or 0)
+                    != count
                 ):
                     raise MaintenanceError("migration_count_mismatch")
-                if metadata(connection, "migration_state") != "importing":
+                if metadata(connection, "migration_state", domain=kind) != "importing":
                     raise MaintenanceError("migration_state_mismatch")
                 counts[kind] = count
         return counts

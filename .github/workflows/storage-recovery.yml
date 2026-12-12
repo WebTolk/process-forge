@@ -12,7 +12,7 @@ jobs:
   storage:
     name: Storage recovery (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,6 +29,22 @@ jobs:
           python-version: '3.11'
       - name: Install runtime and pinned test dependencies
         run: python -m pip install -r requirements.txt pytest==9.1.1
+      - name: Upgrade a published project database
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          scratch = Path(".pf/tmp/released-project-database").resolve()
+          scratch.mkdir(parents=True)
+          archive = scratch / "processforge-1.3.1.zip"
+          subprocess.run(["gh", "release", "download", "v1.3.1", "--repo", "WebTolk/process-forge",
+                          "--pattern", archive.name, "--dir", str(scratch)], check=True, timeout=90)
+          subprocess.run([sys.executable, "-B", "tests/execution_migration/qualify_project_database.py",
+                          "--archive", str(archive), "--scratch", str(scratch / "qualification")], check=True)
       - name: Qualify supported storage paths and recovery
         shell: python
         run: |
@@ -55,6 +71,10 @@ jobs:
               'tests/execution_migration/test_physical_storage_paths.py',
               'tests/execution_migration/test_fresh_native_sql.py',
               'tests/execution_migration/test_fresh_project_domains.py',
+              'tests/execution_migration/test_project_database.py',
+              'tests/execution_migration/test_scoped_history.py',
+              'tests/execution_migration/test_workplace_sqlite_history.py',
+              'tests/executions/test_host_registry.py',
               'tests/execution_migration/test_fresh_bootstrap_preflight.py',
               'tests/project_initialization',
               'tests/execution_migration/test_required_write_readiness.py',
@@ -73,11 +93,13 @@ jobs:
                   '--deselect=tests/maintenance_integration/test_acceptance.py::test_windows_junctions_are_refused_by_all_maintenance_operations',
               ]
           report = root / 'storage-recovery-results.xml'
+          # Shared Windows runners can take over 15 minutes for this suite.
+          timeout = 1500 if os.name == 'nt' else 900
           result = subprocess.run([
               sys.executable, '-B', '-m', 'pytest', '-q', '-ra',
               '-p', 'no:cacheprovider', '--basetemp=' + str(scratch / 'pytest'),
               '--junitxml=' + str(report), *selection,
-          ], env=environment, check=False, timeout=900)
+          ], env=environment, check=False, timeout=timeout)
           if report.exists():
               skipped = [case.get('name') for case in ET.parse(report).iter('testcase')
                          if case.find('skipped') is not None]
@@ -111,6 +133,32 @@ jobs:
           python-version: '3.11'
       - name: Install runtime and pinned test dependencies
         run: python -m pip install -r requirements.txt pytest==9.1.1
+      - name: Prepare the published 1.3.1 repair CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import hashlib
+          import os
+          from pathlib import Path
+          import subprocess
+          import zipfile
+
+          saved = Path.cwd() / '.pf' / 'tmp' / 'storage-update' / 'saved-installer'
+          saved.mkdir(parents=True)
+          name = 'processforge-1.3.1.zip'
+          subprocess.run(['gh', 'release', 'download', 'v1.3.1', '--repo',
+                          'WebTolk/process-forge', '--pattern', name, '--dir', str(saved)],
+                         check=True, timeout=90)
+          archive = saved / name
+          with archive.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          assert digest == '464329c6ad2da66ccc6a73bba2321f9df5fbea99215154732d2037015589f29a'
+          with zipfile.ZipFile(archive) as release:
+              release.extractall(saved / 'core')
+          entry = (saved / 'core' / 'tools' / 'processforge.py').resolve(strict=True)
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
+              output.write(f'PF_TEST_SAVED_INSTALLER={entry}\n')
       - name: Qualify file update and recovery boundaries
         shell: python
         run: |
@@ -133,6 +181,13 @@ jobs:
           if os.name != 'nt':
               # These fault seams exercise the Windows tasklist branch only.
               selection += ['-k', 'not test_uncertain_or_active_windows_pid_refuses_before_apply']
+          else:
+              # These scenarios require POSIX modes or Linux process namespaces.
+              selection += [
+                  '--deselect=tests/maintenance/test_file_update.py::test_unreadable_staged_payload_preserves_preimage_and_can_resume',
+                  '--deselect=tests/maintenance/test_file_update.py::test_linux_channel_installer_preserves_filesystem_permissions',
+                  '--deselect=tests/maintenance/test_file_update.py::test_channel_apply_timeout_stops_writer_before_resume[previous-boot]',
+              ]
           report = root / 'storage-update-results.xml'
           result = subprocess.run([
               sys.executable, '-B', '-m', 'pytest', '-q', '-ra',

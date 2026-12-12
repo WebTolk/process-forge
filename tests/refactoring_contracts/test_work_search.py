@@ -11,7 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 PACKAGE = "fixture.search-versions"
 RESOURCE = f"{PACKAGE}:guide"
@@ -19,6 +19,7 @@ MCP_ENTRY = "tools/pf_runtime/mcp_server.py"
 
 
 def cli(distribution: Any, *args: str | Path) -> str:
+    """Run a fixture CLI command through its selected release distribution."""
     result = distribution.run(*args)
     assert result.returncode == 0, (result.stdout, result.stderr)
     return result.stdout
@@ -30,6 +31,7 @@ def calls(
     project: Path,
     *requests: tuple[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
+    """Send ordered requests to the fixture's stdio MCP interface."""
     frames = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}]
     for number, (tool, arguments) in enumerate(requests, 1):
         frames.append(
@@ -66,6 +68,7 @@ def calls(
 
 
 def declarative_process(distribution: Any) -> dict[str, Any]:
+    """Read the selected distribution's declarative process fixture."""
     # Reuse the selected target's smoke definition in its own isolated interpreter.
     result = subprocess.run(
         [
@@ -89,6 +92,7 @@ def declarative_process(distribution: Any) -> dict[str, Any]:
 
 
 def seed_versions(workplace: Path) -> list[Path]:
+    """Create distinct indexed package versions for the workspace fixture."""
     # Same discriminating corpus as smoke_workplace_search_index.
     package = workplace / "packages" / PACKAGE
     roots, resources = [], []
@@ -135,6 +139,7 @@ def seed_versions(workplace: Path) -> list[Path]:
 def onboard(
     distribution: Any, workplace: Path, project: Path, version: str, process: dict
 ) -> None:
+    """Initialize the project and its workplace against the selected distribution."""
     project.mkdir()
     cli(
         distribution,
@@ -178,6 +183,7 @@ def onboard(
 
 
 def start(distribution: Any, workplace: Path, project: Path) -> dict[str, str]:
+    """Start a fixture Work and return its exact selectors."""
     (started,) = calls(
         distribution,
         workplace,
@@ -193,8 +199,9 @@ def start(distribution: Any, workplace: Path, project: Path) -> dict[str, str]:
 
 
 def work_documents(
-    project: Path, selectors: dict[str, str]
+    project: Path, selectors: dict[str, str], journal: Path
 ) -> tuple[dict, dict, bytes, list[tuple[str, str]]]:
+    """Read the persisted run, assignment, and context for the selected Work."""
     flow = project / ".pf"
     assignment_id = selectors["assignment_id"]
     assignment = yaml.safe_load(
@@ -206,7 +213,7 @@ def work_documents(
     capsule = (
         flow / "contexts/assignment-capsules" / f"{assignment_id}.capsule.yaml"
     ).read_bytes()
-    uri = (flow / "runtime/events/events.sqlite3").resolve().as_uri()
+    uri = journal.as_uri()
     with closing(sqlite3.connect(uri + "?mode=ro", uri=True)) as database:
         events = database.execute(
             "SELECT event_type, event_id FROM events ORDER BY seq"
@@ -215,6 +222,7 @@ def work_documents(
 
 
 def assert_work_state(payload: dict, selectors: dict[str, str], stage: str) -> None:
+    """Check the returned Work identity and its current stage."""
     assert payload["run"]["id"] == selectors["run_id"], payload
     assert payload["assignment"]["id"] == selectors["assignment_id"], payload
     assert payload["context"]["id"] == selectors["context_id"], payload
@@ -224,6 +232,7 @@ def assert_work_state(payload: dict, selectors: dict[str, str], stage: str) -> N
 def transition_request(
     selectors: dict[str, str], artifact: str, gate: str
 ) -> dict[str, Any]:
+    """Build a transition request with the selected Work and evidence."""
     return {
         **selectors,
         "outcome": "completed",
@@ -242,8 +251,11 @@ def check_transition(
     sibling: Path,
     other: dict[str, str],
 ) -> None:
-    before = work_documents(project, selectors)
-    sibling_before = work_documents(sibling, other)
+    """Check that a transition published the expected event and state."""
+    journal = distribution.event_database(project, workplace)
+    sibling_journal = distribution.event_database(sibling, workplace)
+    before = work_documents(project, selectors, journal)
+    sibling_before = work_documents(sibling, other, sibling_journal)
     (state,) = calls(distribution, workplace, project, ("pf.work.state", selectors))
     assert_work_state(state, selectors, "prepare")
     transition = transition_request(selectors, "brief", "prepare-ready")
@@ -261,8 +273,8 @@ def check_transition(
         assert denial["reason"] == "work_context_mismatch", denial
     assert denied_search["status"] == "blocked", denied_search
     assert denied_search["reason"] == "work_context_mismatch", denied_search
-    assert work_documents(project, selectors) == before
-    assert work_documents(sibling, other) == sibling_before
+    assert work_documents(project, selectors, journal) == before
+    assert work_documents(sibling, other, sibling_journal) == sibling_before
 
     (advanced,) = calls(
         distribution, workplace, project, ("pf.work.transition", transition)
@@ -272,7 +284,7 @@ def check_transition(
     assert advanced["next_stage_id"] == "build", advanced
     assert_work_state(advanced, selectors, "build")
 
-    assignment, _, capsule, events = work_documents(project, selectors)
+    assignment, _, capsule, events = work_documents(project, selectors, journal)
     (history,) = assignment["stage_history"]
     assert history["stage_id"] == "prepare" and history["next_stage_id"] == "build"
     assert len(history["evidence"]) == 2
@@ -300,7 +312,7 @@ def check_transition(
     )
     assert finished["action"] == "run_completed", finished
     assert_work_state(finished, selectors, "verify")
-    terminal = work_documents(project, selectors)
+    terminal = work_documents(project, selectors, journal)
     assert terminal[1]["status"] == "completed"
     assert [item["stage_id"] for item in terminal[0]["stage_history"]] == [
         "prepare",
@@ -323,8 +335,8 @@ def check_transition(
     assert replay["action"] == "blocked", replay
     assert replay["reason"] == "work_is_terminal", replay
     assert_work_state(state, selectors, "verify")
-    assert work_documents(project, selectors) == terminal
-    assert work_documents(sibling, other) == sibling_before
+    assert work_documents(project, selectors, journal) == terminal
+    assert work_documents(sibling, other, sibling_journal) == sibling_before
     (sibling_state,) = calls(distribution, workplace, sibling, ("pf.work.state", other))
     assert_work_state(sibling_state, other, "prepare")
 
@@ -337,6 +349,7 @@ def check_search(
     selectors: dict[str, str],
     number: int,
 ) -> None:
+    """Check search visibility using a distinct marker for each project."""
     own_marker = f"uniquematch{number}"
     other_marker = f"uniquematch{3 - number}"
     requests = (

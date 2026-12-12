@@ -15,6 +15,7 @@ from ..maintenance.temporary_disposal import atomic_staging
 
 
 def delivery_key(event_id: str, target_id: str) -> str:
+    """Derive a stable delivery identity from the event and target."""
     pair = json.dumps([event_id, target_id], ensure_ascii=False, separators=(",", ":"))
     return "del_" + opaque_identity_digest(pair)
 
@@ -73,6 +74,7 @@ def _first_bytes(path: Path, raw: bytes) -> bytes:
 
 
 def write_receipt(path: Path, result: dict[str, Any], *, first: bool = False) -> Path:
+    """Persist a delivery receipt with its canonical contents."""
     raw = _encode(result)
     if first:
         if _first_bytes(path, raw) != raw:
@@ -379,6 +381,7 @@ def publish_outbox(
     delivery_id: str,
     payload: dict[str, Any],
 ) -> tuple[str, str, str]:
+    """Publish the selected event delivery to the local outbox."""
     path = directory / f"{delivery_id}.outbox.json"
     receipt_path = results / f"{delivery_id}.json"
     raw_receipt = _read(receipt_path)

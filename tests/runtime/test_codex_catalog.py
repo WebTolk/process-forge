@@ -46,6 +46,8 @@ for line in sys.stdin:
 
 
 def query(case: str, cwd: Path, *, timeout: float = 5) -> dict:
+    """Query a synthetic app server and return the resulting catalogue."""
+
     @contextmanager
     def launch(argv, process_cwd, environment):
         assert argv == [sys.executable, "app-server"]
@@ -77,10 +79,12 @@ def query(case: str, cwd: Path, *, timeout: float = 5) -> dict:
     ],
 )
 def test_catalog_protocol_failure_has_no_partial_result(tmp_path, case, reason):
+    """Discard partial catalogue results after a protocol failure."""
     assert query(case, tmp_path) == {"status": "unknown", "reason": reason}
 
 
 def test_catalog_deadline_terminates_waiting_agent(tmp_path):
+    """Terminate the waiting app server when the catalogue deadline expires."""
     assert query("timeout", tmp_path, timeout=0.4) == {
         "status": "unknown",
         "reason": "codex_catalog_timeout",
@@ -88,6 +92,7 @@ def test_catalog_deadline_terminates_waiting_agent(tmp_path):
 
 
 def test_effective_configuration_failure_keeps_confirmed_empty_catalog(tmp_path):
+    """Keep a confirmed empty catalogue after configuration lookup fails."""
     assert query("empty", tmp_path) == {
         "status": "ready",
         "models": [],
@@ -99,6 +104,7 @@ def test_effective_configuration_failure_keeps_confirmed_empty_catalog(tmp_path)
 
 
 def test_explicit_effort_uses_configured_model_and_preserves_case():
+    """Use the configured model and preserve the requested effort spelling."""
     catalog = {
         "status": "ready",
         "models": [
@@ -133,6 +139,7 @@ def test_explicit_effort_uses_configured_model_and_preserves_case():
 def test_missing_effort_metadata_and_confirmed_unavailable_are_distinct(
     options, reason
 ):
+    """Distinguish unknown effort metadata from a confirmed unsupported effort."""
     catalog = {
         "status": "ready",
         "models": [{"model": "fixture", "reasoning_efforts": options}],
@@ -144,12 +151,14 @@ def test_missing_effort_metadata_and_confirmed_unavailable_are_distinct(
 
 
 def test_implicit_agent_preferences_need_no_catalog():
+    """Accept implicit agent preferences when the catalogue is unknown."""
     verify_codex_preferences({"status": "unknown"}, "", "")
     with pytest.raises(CatalogError, match="codex_catalog_unknown"):
         verify_codex_preferences({"status": "unknown"}, "fixture", "")
 
 
 def test_describe_refuses_a_profile_that_depends_on_worker_preferences(tmp_path):
+    """Refuse a driver profile that delegates preferences to worker state."""
     driver = RuntimeDriverDefinitionPolicy().default_documents()["codex-exec"]
     driver["environment"]["variables"]["CODEX_HOME"] = (
         "{project_root}/profiles/{agent_reasoning_effort}"

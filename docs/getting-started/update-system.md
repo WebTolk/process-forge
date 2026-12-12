@@ -5,10 +5,20 @@ Python environment selected during [installation](installation.md). Workplaces
 and projects remain outside the replaceable Core directory. Ordinary project
 agents must not update Core or repair optional infrastructure as a task workaround.
 
+| Starting point | Next step |
+|---|---|
+| Installed 1.3.1 | [Use the verified target installer](../releases/1.4.0-migration.md) |
+| Channel candidate for Core | Discover, stage and verify below, then [review the plan](#update-the-installed-core) |
+| Verified ZIP supplied directly | Go to [Core installation](#update-the-installed-core) and use the explicit archive procedure |
+| Optional process pack | [Install and activate the pack](#install-an-optional-official-process-pack) |
+
 ## Discover and review an update
 
-The unified updater discovers servers and candidates, stages an artifact,
-verifies it, and applies supported file-based updates after explicit confirmation:
+On a fresh Workplace, candidate refresh uses the Update URL declared by the
+installed Core. To check a different installation, pass its directory to
+`update candidates refresh --core-root` and use that same directory for
+`update verify` and `update apply`. The commands below prepare the selected
+candidate. Choose the procedure for its type before confirming any change.
 
 ```bash
 python bin/pf.py update entity-sources rebuild --workplace <workplace>
@@ -18,25 +28,85 @@ python bin/pf.py update notifications list --workplace <workplace>
 python bin/pf.py update changelog show --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py update stage --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py update verify --workplace <workplace> --candidate <candidate-id>
-python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --confirm
-python bin/pf.py update rollback --workplace <workplace> --candidate <candidate-id>
 ```
 
 Use `file:///` manifest/artifact URLs for deterministic local testing. Real
 remote servers need HTTPS and trusted certificates, sha256 hashes, and review
 of the release source and migration notes. See [requirements](../requirements.md).
 
+## Install an optional official process pack
+
+Enable a trusted release source in the Workplace's `registries/update-sources.yaml`.
+Restrict the source to the exact package identity, for example
+`subjects: [{type: process_package, ids: [processforge.official.joomla-content-management]}]`.
+The external pack's `package.yaml` declares the same `type` and `id`. Select that
+ID explicitly for the first installation.
+
+```bash
+python bin/pf.py update candidates refresh --workplace <workplace> --install-pack processforge.official.joomla-content-management
+python bin/pf.py update candidates list --workplace <workplace>
+python bin/pf.py update stage --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update verify --workplace <workplace> --candidate <candidate-id>
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --confirm
+python bin/pf.py pack-activate --workplace <workplace> --id processforge.official.joomla-content-management --apply
+```
+
+PF verifies the archive and publishes it in the running Core's
+`packs/official/joomla-content-management/`. The installed-subject registry records
+the version and manifest path. Activation is scoped to the selected Workplace.
+Subsequent candidate refreshes use the installed pack's update source. Package
+rollback restores the previous installed subject and payload. Core updates
+preserve the separately installed files and refuse a collision with an incoming
+Core-owned path. Existing Work retains its pinned process definition.
+
+On a Workplace with an earlier copy under `packages/`, explicit selection can
+install the same release into the official catalog. Its rollback restores the
+legacy registration. Use the existing package ID for updates and the process ID
+for Work.
+
+For a supported package, `update rollback --workplace <workplace> --candidate <candidate-id>`
+restores the recorded previous state. Run it only when you intend to undo the
+package update. Keep its apply record and backup until then.
+
 ## Update the installed Core
 
-Do not unpack a release over a project's `.pf/`. Back up the installation and
-its mutable data. In Garage, the operator stops PF and other writers before
-replacement and restarts the intended version after validation. In Forge,
-the updater owns that lifecycle for the single PF executor. File-only Garage
-needs no service installation.
+For a staged `processforge_core` candidate, `update verify` checks the ZIP
+against the channel SHA-256 and checks that the version in its root
+`processforge-core.manifest.json` matches the candidate. To inspect the plan
+and then apply it to a specific installation, use the same staged archive
+for both commands.
 
+```bash
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm --dry-run
+python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --core-root <installed-core> --confirm
+```
+
+The channel command delegates file replacement to the same external Core
+installer used for an explicit archive. With
+`--core-root` omitted, it targets the current distribution. For a managed
+Runtime, add `--manage-runtime` on apply. Core recovery uses `core-update
+status` and `core-update repair` with the original archive. Package rollback
+applies to Workplace packages.
+
+When the installed client is 1.3.1, its channel verifier can reject the Core ZIP
+with `artifact subject id mismatch`. Check the target archive against the
+official release digest and use the explicit archive procedure below.
+
+The channel command checks the installed version against the candidate's
+baseline before starting the installer. Target installers that support
+`--expected-installed-version` recheck the baseline under the write lock.
+Keep other Core writers stopped until the update finishes.
+
+Do not unpack a release over a project's `.pf/`. Back up the installation and
+its mutable data. For file-only replacement, stop PF and other writers before
+apply and restart the intended version after validation. In Forge, add
+`--manage-runtime` to apply to request a guarded stop and restart of the
+workplace Runtime.
+
+For a ZIP supplied by the operator, the explicit archive procedure runs offline.
 Extract the verified target archive outside the installed Core. Run the
 following commands from that extracted distribution, retaining the original ZIP.
-Inspect conflicts and the declared Workplace migration before apply:
+Inspect conflicts and any planned Workplace file changes before apply.
 
 ```bash
 python bin/pf.py core-update plan --core-root <installed-processforge> --archive <release-archive.zip> --workplace-root <workplace>
@@ -45,13 +115,18 @@ python bin/pf.py core-update status --core-root <installed-processforge>
 python bin/pf.py doctor-workplace --root <workplace>
 ```
 
-The updater validates the archive's managed-file manifest, records backups and
-an operation journal, and applies a matching archive-declared workplace
-migration when one exists. The order is Core, then Workplace; do not run
-independent workplace migrations concurrently. Existing user configuration is
-not a reason to rerun `workplace-init`: that command is for initial setup.
-For an interrupted operation, inspect `core-update status` and use the supported
-`core-update repair` flow.
+The updater validates the archive's managed-file manifest and records backups
+and an operation journal. After publishing the Core manifest, it applies
+matching archive-declared Workplace file operations in the plan when
+`--workplace-root` is supplied. Run any other Workplace maintenance or project
+journal migration separately. Use `workplace-init` for initial setup.
+For an interrupted file replacement,
+inspect `core-update status` and use the supported `core-update repair` flow.
+[Workplace and project data](../concepts/core-update-manifest.md#workplace-and-project-data)
+
+After an interrupted channel update keep the reported `CORE_INSTALLER` and
+`CORE_ARCHIVE` together. Confirm the installer has stopped and inspect the
+operation before using [repair with the retained ZIP](../releases/1.4.0-migration.md#3-recover-an-interrupted-replacement-if-needed).
 
 The older public 1.0.2 distribution has no manifest-based Core updater. Its
 first managed transition uses the updater from an extracted target distribution,
@@ -73,6 +148,11 @@ This writes `.pf/artifacts/processforge-update-assessment.md` using the installe
 update index. It does not automatically migrate project configuration or prove
 that journal data has been migrated. Read the assessment and the target release's
 migration instructions before changing files.
+
+Start with [storage inspection](../releases/1.4.0-migration.md#4-check-existing-data).
+The following import commands apply only to the named legacy formats. Follow
+the specific diagnosis for project database consolidation or history migration.
+Check the Workplace history once and each project's history separately.
 
 Existing projects with legacy journals refuse ordinary writes with
 `storage_migration_required`. New projects create SQL journals immediately;

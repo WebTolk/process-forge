@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..common.yaml_io import _parse_simple_yaml
 from ..documents.reader import YamlDocumentReader
+from ..maintenance.package_publication import package_read
 from ..project.metadata import ProjectMetadataReader
 from ..work.context_documents import ContextContractInputs
 from . import service
@@ -109,6 +110,8 @@ class _CatalogWorkplaceReader:
 
 @dataclass(frozen=True)
 class ProcessCatalogReadService:
+    """Read the process catalog visible to the selected project."""
+
     project_root: Path
     distribution_root: Path = field(
         default_factory=lambda: Path(__file__).resolve().parents[3],
@@ -121,18 +124,23 @@ class ProcessCatalogReadService:
     )
 
     def context(self) -> ProcessCatalogContext:
+        """Build the process catalog context for the configured project."""
         root = self.project_root.expanduser().resolve()
         metadata = ProjectMetadataReader(root, self.documents)
         workplace = _CatalogWorkplaceReader(self.documents)
         manifest = self.workplace_manifest
         if manifest is None:
             manifest = workplace.manifest(metadata)
-        return ProcessCatalogContext(
-            project_root=root,
-            flow_root=metadata.flow_root(),
-            distribution_root=self.distribution_root.resolve(),
-            active_official_pack_ids=workplace.active_pack_ids(manifest),
-        )
+        workplace_root = manifest.parent if manifest is not None else None
+        with package_read(workplace_root) as generation:
+            return ProcessCatalogContext(
+                project_root=root,
+                flow_root=metadata.flow_root(),
+                distribution_root=self.distribution_root.resolve(),
+                active_official_pack_ids=workplace.active_pack_ids(manifest),
+                workplace_root=workplace_root,
+                package_generation=generation,
+            )
 
     def entries(
         self,
@@ -140,6 +148,7 @@ class ProcessCatalogReadService:
         strict: bool = False,
         include_available_official: bool = False,
     ) -> list[ProcessDefinitionRef]:
+        """List the process definition records admitted by this catalog."""
         return service.process_catalog_entries(
             self.context(),
             strict=strict,
@@ -152,6 +161,7 @@ class ProcessCatalogReadService:
         *,
         include_available_official: bool = False,
     ) -> ProcessDefinitionRef:
+        """Resolve a process definition from its identifier or path."""
         return service.resolve_process_definition(
             self.context(),
             process_or_path,

@@ -1,3 +1,5 @@
+"""Validate the declared outputs for Work assignments."""
+
 from __future__ import annotations
 
 import hashlib
@@ -20,6 +22,7 @@ class WorkOutputPolicy:
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
 
     def waivers(self, value: Any) -> dict[str, str]:
+        """Read the task waivers for declared output requirements."""
         waivers: dict[str, str] = {}
         for item in as_list(value):
             text = str(item or "").strip()
@@ -55,6 +58,7 @@ class WorkOutputPolicy:
         return target
 
     def task_path(self, project_root: Path, output: dict[str, Any]) -> Path | None:
+        """Resolve the project path of a declared task output."""
         raw_path = str(output.get("path") or "").strip()
         if not raw_path:
             return None
@@ -64,6 +68,7 @@ class WorkOutputPolicy:
             return None
 
     def expected_report(self, task: dict[str, Any]) -> str:
+        """Read the selected assignment's required report specification."""
         expected_value = task.get("expected_report")
         expected = expected_value if isinstance(expected_value, dict) else {}
         value = str(expected.get("artifact") or "")
@@ -73,6 +78,7 @@ class WorkOutputPolicy:
         return self.default_report(task_id)
 
     def default_report(self, worker_id: str) -> str:
+        """Build a default report path for the planned worker."""
         return f".pf/artifacts/{safe_id(worker_id, 'worker')}-report.md"
 
     def checks(
@@ -82,6 +88,7 @@ class WorkOutputPolicy:
         waivers: dict[str, str] | None = None,
         enforce_missing: bool = True,
     ) -> list[Check]:
+        """Check task output obligations against evidence and waivers."""
         waiver_map = waivers or {}
         checks: list[Check] = []
         for output in self.inputs.normalize_required_outputs(

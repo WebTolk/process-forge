@@ -1,3 +1,5 @@
+"""Render process authoring data for human inspection."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -11,7 +13,10 @@ from processforge_core.process_catalog.coordination import (
 
 
 class ProcessAuthoringRenderer:
+    """Render the review materials for a process authoring draft."""
+
     def questions(self, answers: dict[str, Any]) -> str:
+        """Render the questions derived from process authoring answers."""
         process_value = answers.get("process")
         process = process_value if isinstance(process_value, dict) else {}
         return (
@@ -48,6 +53,7 @@ class ProcessAuthoringRenderer:
         )
 
     def logic_review(self, process: dict[str, Any], checks: list[Check]) -> str:
+        """Render the process logic review with its decision context."""
         lines = [
             f"# Process Logic Review: {process.get('id', 'process')}",
             "",
@@ -70,6 +76,7 @@ class ProcessAuthoringRenderer:
         return "\n".join(lines)
 
     def agent_prompt(self, process: dict[str, Any]) -> str:
+        """Render the agent prompt for the selected process draft."""
         process_id = str(process.get("id", "process"))
         coordination = process_coordination_requirements(process)
         lines = [
@@ -100,6 +107,7 @@ class ProcessAuthoringRenderer:
         return "\n".join(lines) + "\n"
 
     def document(self, process: dict[str, Any]) -> str:
+        """Render the authored process definition document."""
         process_id = str(process.get("id", "process"))
         coordination = process_coordination_requirements(process)
         error_handling_value = process.get("error_handling")

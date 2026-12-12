@@ -2,7 +2,7 @@
 """Smoke test for the user-like Garage path without infrastructure instructions."""
 
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -14,8 +14,10 @@ MCP = ROOT / "tools" / "pf_runtime" / "mcp_server.py"
 
 
 def tools_list(workplace: Path) -> list[str]:
+    """Request the MCP tool surface for the fixture workplace."""
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(MCP), "--workplace", str(workplace)],
         cwd=ROOT,
         check=False,
@@ -37,6 +39,7 @@ def tools_list(workplace: Path) -> list[str]:
 
 
 def main() -> int:
+    """Verify the user-like Garage path without infrastructure instructions."""
     with tempfile.TemporaryDirectory(prefix="pf-user-like-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

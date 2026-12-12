@@ -200,6 +200,7 @@ class WorkerCommandBuilder:
     """Compose worker commands with the existing concrete Core policies."""
 
     def __init__(self, distribution_root: Path):
+        """Bind prepared runtime command construction to the distribution."""
         self.distribution_root = distribution_root
         self.paths = WorkPaths()
         self.inputs = ContextContractInputs()
@@ -208,6 +209,7 @@ class WorkerCommandBuilder:
         self.drivers = RuntimeDriverDefinitionPolicy()
 
     def sandbox(self, task: dict[str, Any]) -> str:
+        """Read the runtime sandbox settings for the selected execution mode."""
         execution_value = task.get("execution_mode")
         execution = execution_value if isinstance(execution_value, dict) else {}
         ownership_value = task.get("ownership")
@@ -228,6 +230,7 @@ class WorkerCommandBuilder:
         attempt: int = 1,
         prepared_input: dict[str, str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, Path]]:
+        """Build the prepared worker command from admitted task inputs."""
         task_id = safe_id(str(task.get("id") or "task"), "task")
         run_id = safe_id(str(task.get("run_id") or "run"), "run")
         paths = self.paths.worker_run(project_root, run_id, task_id)
@@ -277,7 +280,9 @@ class WorkerCommandBuilder:
                 task.get("agent_model") or task.get("model") or ""
             ),
             "agent_reasoning_effort": self.inputs.normalize_agent_reasoning_effort(
-                task.get("agent_reasoning_effort") or task.get("reasoning_effort") or "",
+                task.get("agent_reasoning_effort")
+                or task.get("reasoning_effort")
+                or "",
                 legacy=not is_codex_exec_driver(driver, self.distribution_root),
             ),
             "agent_sandbox": self.sandbox(task),

@@ -20,7 +20,10 @@ from processforge_core.project.file_templates import ProjectFileTemplateBuilder
 
 
 class MissingWorkplaceRepairTests(unittest.TestCase):
+    """Exercise project repair when the workplace reference is absent or invalid."""
+
     def setUp(self):
+        """Prepare isolated project, manifest, and repair callback fixtures."""
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -57,6 +60,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         )
 
     def request(self, **extra):
+        """Build a project repair request with the given overrides."""
         return {
             "project_root": str(self.project),
             "repair_action": "restore_deterministic_artifacts",
@@ -65,11 +69,13 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         }
 
     def repair(self, **extra):
+        """Invoke project repair with fixture dependencies and request overrides."""
         return initialization.repair_project(
             self.request(**extra), self.core, build_project_files=self.callback
         )
 
     def inventory(self):
+        """Capture the paths and bytes under the fixture project."""
         return {
             path.relative_to(self.root).as_posix(): (
                 hashlib.sha256(path.read_bytes()).hexdigest()
@@ -80,10 +86,12 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         }
 
     def assert_no_generation(self):
+        """Require that repair left the generation and writer callbacks idle."""
         self.callback.assert_not_called()
         self.core.execute_project_initialization.assert_not_called()
 
     def test_none_refuses_before_builder_or_writer_without_file_effects(self):
+        """Refuse a missing workplace input before building or publishing a snapshot."""
         self.assertIsNone(
             ProjectCoordinationStateService().resolve_workplace_manifest(self.local)
         )
@@ -106,6 +114,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.assertEqual(self.inventory(), before)
 
     def test_real_builder_preserves_file_directory_and_local_path_branches(self):
+        """Preserve the builder's existing workplace reference resolution."""
         answers = {
             "project": {"id": "repair-fixture", "type": "generic", "platforms": []},
             "coordination": {"mode": "inherit"},
@@ -151,6 +160,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
                 self.assertEqual(self.inventory(), before)
 
     def test_missing_workplace_file_remains_a_path_for_real_builder(self):
+        """Forward a missing workplace file to the builder as a path."""
         self.workplace.unlink()
         result = self.repair(workplace=str(self.workplace))
         self.assertTrue(result["applied"])
@@ -158,6 +168,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.core.execute_project_initialization.assert_called_once()
 
     def test_preview_returns_before_manifest_and_none_guard(self):
+        """Return a repair preview before reading the manifest."""
         self.local.unlink()
         self.manifest.unlink()
         result = self.repair(apply=False)
@@ -167,6 +178,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.core.load_yaml_document.assert_not_called()
 
     def test_entry_blocker_keeps_precedence_over_manifest_and_none_guard(self):
+        """Preserve a startup entry blocker before checking the workplace reference."""
         self.plan["blockers"] = ["entry_owned_region_modified"]
         self.local.unlink()
         self.manifest.unlink()
@@ -177,6 +189,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.core.load_yaml_document.assert_not_called()
 
     def test_status_failure_keeps_precedence_over_preflight(self):
+        """Preserve a status failure ahead of repair preflight checks."""
         self.status.side_effect = OSError("status failure")
         with self.assertRaisesRegex(OSError, "status failure"):
             self.repair()
@@ -184,6 +197,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.assert_no_generation()
 
     def test_missing_local_file_keeps_read_error_before_guard(self):
+        """Report a missing local file before the workplace input guard."""
         self.local.unlink()
         with self.assertRaises(FileNotFoundError):
             self.repair()
@@ -191,12 +205,14 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
         self.core.load_yaml_document.assert_called_once_with(self.manifest)
 
     def test_manifest_read_failure_keeps_precedence(self):
+        """Preserve a manifest read failure ahead of workplace preflight."""
         self.core.load_yaml_document.side_effect = OSError("manifest failure")
         with self.assertRaisesRegex(OSError, "manifest failure"):
             self.repair()
         self.assert_no_generation()
 
     def test_callback_and_writer_failures_are_not_hidden(self):
+        """Propagate failures from the repair callback and snapshot writer."""
         self.callback.side_effect = OSError("callback failure")
         with self.assertRaisesRegex(OSError, "callback failure"):
             self.repair(workplace=str(self.workplace))
@@ -209,6 +225,7 @@ class MissingWorkplaceRepairTests(unittest.TestCase):
             self.repair(workplace=str(self.workplace))
 
     def test_other_repair_actions_do_not_enter_none_guard(self):
+        """Preserve other repair operations that have no workplace input requirement."""
         self.local.unlink()
         self.core.execute_project_repair.return_value = {"status": "complete"}
         result = self.repair(repair_action="refresh_context")

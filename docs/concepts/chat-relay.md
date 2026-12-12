@@ -1,19 +1,10 @@
 # Chat Relay
 
-Chat relay records session conversation content in private runtime files and can
-prepare metadata-only outbox payloads for future managed consumers.
+Chat relay keeps the complete received message body after secret redaction in the project's selected SQLite database. The default is `.pf/data/pf.sqlite3`. The `history_records` table uses `kind='chat'`, the exact session ID in `stream` and a session-local `position`. Explicit exports can include the text. An event or outbox payload carries metadata by default.
 
-Canonical transcript path:
+Both historical transcript filenames are supported by the offline history migration. It preserves any truncation marker written by earlier releases. [Journal migration](hook-journal-sqlite.md)
 
-```text
-.pf/runtime/chat/transcripts/session-<identity-digest>.ndjson
-```
-
-New filenames use an opaque session identity digest; readers also accept legacy
-session-named files and verify each record's exact session. This NDJSON stream
-is independent of the [SQLite project journals](hook-journal-sqlite.md).
-
-Each line is one `schemas/chat-message.schema.json` object. Participants can be
+Each record is one `schemas/chat-message.schema.json` object. Participants can be
 human operators, orchestrator agents, regular agents, subagents, or tools.
 
 ## Recording
@@ -22,7 +13,7 @@ human operators, orchestrator agents, regular agents, subagents, or tools.
 python bin/pf.py chat-record --project-root <project-root> --session-id session-demo --participant operator --role user --content "Start"
 ```
 
-`chat-record` writes the transcript line and emits `chat.message.recorded`.
+`chat-record` commits the transcript record and emits `chat.message.recorded`.
 
 Automatic capture is deliberately narrower than the generic transcript model:
 the current Codex adapter records `UserPromptSubmit` user prompts and the
@@ -61,8 +52,9 @@ Default export mode is `metadata_only`. Full redacted content requires
 
 ## Privacy
 
-Chat relay redacts secret-like values, stores runtime transcripts under ignored
-`.pf/runtime/`, and keeps network delivery disabled in the MVP.
+Chat relay redacts secret-like values before storing private history in the
+selected project SQLite database. Include that database in project backups.
+Network delivery is disabled by default.
 
 Raw provider payloads are stored separately in the private project Raw Hook
 Journal. A project event/outbox payload must not contain a full raw body.

@@ -5,14 +5,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-PROCESS = ROOT / "packs" / "official" / "software-development" / "processes" / "software-feature-development.yaml"
+PROCESS = (
+    ROOT
+    / "packs"
+    / "official"
+    / "software-development"
+    / "processes"
+    / "software-feature-development.yaml"
+)
 
 
 def main() -> int:
+    """Validate the software-feature-development lifecycle contract."""
     data = yaml.safe_load(PROCESS.read_text(encoding="utf-8"))
     assert data["id"] == "software-feature-development"
     stages = [stage["id"] for stage in data["stages"]]

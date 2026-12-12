@@ -1,3 +1,5 @@
+"""Resolve the platform contracts applicable to a project."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,6 +15,7 @@ class PlatformContractResolver:
     """Resolve platform inheritance and its project resource requirements."""
 
     def __init__(self, distribution_root: Path):
+        """Bind platform resolution to the distribution's contract readers."""
         self.distribution_root = distribution_root
         self._platform_contract_reader = PlatformContractReader(distribution_root)
         self._platform_contract_policy = PlatformContractPolicy(
@@ -27,6 +30,7 @@ class PlatformContractResolver:
         owner: str,
         conflicts: list[dict[str, Any]],
     ) -> None:
+        """Merge platform identifiers while preserving the chosen order."""
         for value in values:
             if value not in target:
                 target[value] = owner
@@ -47,6 +51,7 @@ class PlatformContractResolver:
         project_root: Path | None = None,
         contract_overrides: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        """Resolve selected platform contracts and their dependencies."""
         contracts_by_id: dict[str, dict[str, Any]] = {}
         platform_stack: list[dict[str, Any]] = []
         required_capabilities: set[str] = set()

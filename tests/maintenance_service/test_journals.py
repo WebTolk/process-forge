@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from processforge_core.database.errors import DatabaseError
 from processforge_core.maintenance import journals
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import (
@@ -116,10 +118,25 @@ def _layout(tmp_path: Path, *, damage: bytes = b"", duplicates: bool = False) ->
     return _Files(project, workplace, events, raw)
 
 
+def test_read_verified_legacy_event_by_relative_path(tmp_path, monkeypatch):
+    """Read a verified legacy event using its relative source path."""
+    files = _layout(tmp_path)
+    result = JournalMaintenanceService().migrate(
+        files.project, files.workplace, apply=True
+    )
+    assert result["applied"]
+    journal = ProcessEventJournal()
+    expected = journal.get(files.event_db, "event-1")
+    assert expected is not None
+    monkeypatch.chdir(files.event_db.parent)
+    assert journal.get(Path(files.event_db.name), "event-1") == expected
+
+
 @pytest.mark.parametrize("first", ["caf\u00e9", "cafe\u0301"])
 def test_nfc_equivalent_raw_payloads_import_once_and_replay(
     tmp_path: Path, first: str
 ) -> None:
+    """Import NFC-equivalent raw payloads once and preserve replay behavior."""
     from pf_runtime.raw_ingress_kernel import raw_payload_hash
 
     files = _layout(tmp_path)
@@ -149,6 +166,7 @@ def test_nfc_equivalent_raw_payloads_import_once_and_replay(
 def test_preflight_conflict_keeps_incomplete_quarantine_and_truthful_failure(
     tmp_path: Path,
 ) -> None:
+    """Preserve partial quarantine and report a failed preflight accurately."""
     damage = b"{broken\x00\r\n"
     files = _layout(tmp_path)
     files.events.write_bytes(
@@ -206,6 +224,7 @@ def _database_counts(files: _Files) -> tuple[int, int]:
 
 
 def test_plan_has_no_database_backup_or_default_evidence_effect(tmp_path: Path) -> None:
+    """Plan journal migration without creating databases, backups or evidence."""
     files = _layout(tmp_path)
     before = {path: path.read_bytes() for path in (files.events, files.raw)}
     plan = JournalMaintenanceService().migrate(files.project, files.workplace)
@@ -228,6 +247,7 @@ def test_plan_has_no_database_backup_or_default_evidence_effect(tmp_path: Path) 
 def test_apply_refuses_and_quarantines_nul_before_any_database_mutation(
     tmp_path: Path,
 ) -> None:
+    """Quarantine NUL input before any database mutation."""
     damaged = b"\x00\x00broken\x00\r\n"
     files = _layout(tmp_path, damage=damaged)
     original = files.events.read_bytes()
@@ -252,6 +272,7 @@ def test_apply_refuses_and_quarantines_nul_before_any_database_mutation(
 def test_explicit_plan_evidence_preserves_corruption_without_creating_databases(
     tmp_path: Path,
 ) -> None:
+    """Write requested plan evidence without creating a database."""
     files = _layout(tmp_path, damage=b"\x00bad\n")
     evidence = tmp_path / "requested-evidence"
     plan = JournalMaintenanceService().migrate(
@@ -265,6 +286,7 @@ def test_explicit_plan_evidence_preserves_corruption_without_creating_databases(
 def test_explicit_skip_imports_unknown_fields_and_replay_counts_without_duplicates(
     tmp_path: Path,
 ) -> None:
+    """Preserve unknown fields and keep explicit-skip replay idempotent."""
     files = _layout(tmp_path, damage=b"\x00bad\n", duplicates=True)
     originals = files.events.read_bytes(), files.raw.read_bytes()
     service = JournalMaintenanceService()
@@ -311,6 +333,7 @@ def test_explicit_skip_imports_unknown_fields_and_replay_counts_without_duplicat
 def test_repeat_backups_are_verified_restorable_preimport_snapshots(
     tmp_path: Path,
 ) -> None:
+    """Verify each repeated backup restores the pre-import state."""
     files = _layout(tmp_path)
     service = JournalMaintenanceService()
     service.migrate(files.project, files.workplace, apply=True)
@@ -334,6 +357,7 @@ def test_repeat_backups_are_verified_restorable_preimport_snapshots(
 
 
 def test_both_backups_finish_before_either_migration_barrier(tmp_path: Path) -> None:
+    """Complete both journal backups before setting either migration barrier."""
     files = _layout(tmp_path)
     JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
     observed = []
@@ -366,6 +390,7 @@ def test_both_backups_finish_before_either_migration_barrier(tmp_path: Path) -> 
 def test_backup_refusal_prevents_database_mutation(
     tmp_path: Path, returned_failure: bool
 ) -> None:
+    """Stop before changing either database when backup is refused."""
     files = _layout(tmp_path)
     JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
     before = files.event_db.read_bytes(), files.raw_db.read_bytes()
@@ -389,6 +414,7 @@ def test_backup_refusal_prevents_database_mutation(
 def test_source_changed_during_backup_is_refused_before_barriers(
     tmp_path: Path,
 ) -> None:
+    """Refuse source changes detected during backup before setting barriers."""
     files = _layout(tmp_path)
     JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
 
@@ -404,7 +430,10 @@ def test_source_changed_during_backup_is_refused_before_barriers(
         JournalMaintenanceService(backup=Drift()).migrate(
             files.project, files.workplace, apply=True
         )
-    assert ProcessEventJournal().count(files.event_db) == 1
+    with pytest.raises(JournalMigrationRequired, match="journal_migration_required"):
+        ProcessEventJournal().count(files.event_db)
+    with ProcessEventJournal().connection(files.event_db, migrating=True) as db:
+        assert db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 1
     assert RawHookJournal().count(files.raw_db) == 1
     assert _failure(files)["migration_state"] == "not_started"
 
@@ -412,6 +441,7 @@ def test_source_changed_during_backup_is_refused_before_barriers(
 def test_interrupted_import_keeps_both_barriers_and_retry_does_not_duplicate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep both barriers after interruption and avoid duplicates on retry."""
     files = _layout(tmp_path)
     service = JournalMaintenanceService()
     original = files.events.read_bytes(), files.raw.read_bytes()
@@ -441,6 +471,7 @@ def test_interrupted_import_keeps_both_barriers_and_retry_does_not_duplicate(
 def test_batch_failure_rolls_back_only_current_batch_and_retry_preserves_prior_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Roll back only the failed batch and retain earlier committed rows."""
     files = _layout(tmp_path)
     files.events.write_bytes(
         b"".join(_line({"event_id": f"event-{number}"}) for number in range(501))
@@ -478,6 +509,7 @@ def test_batch_failure_rolls_back_only_current_batch_and_retry_preserves_prior_c
 def test_source_drift_after_import_scan_never_finishes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
+    """Refuse to finish when source data changes after the import scan."""
     files = _layout(tmp_path)
     signature = journals._signature(files.events)
     original_signature = journals._signature
@@ -536,6 +568,7 @@ def test_source_drift_after_import_scan_never_finishes(
 def test_completion_failure_reasserts_both_barriers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
+    """Reassert both barriers if completion evidence cannot be created."""
     files = _layout(tmp_path)
     original_evidence = journals._evidence
 
@@ -568,6 +601,7 @@ def test_completion_failure_reasserts_both_barriers(
 def test_conflicting_source_ids_refuse_before_mutation_even_with_skip(
     tmp_path: Path,
 ) -> None:
+    """Refuse conflicting source IDs even when malformed rows can be skipped."""
     files = _layout(tmp_path)
     with files.events.open("ab") as stream:
         stream.write(_line({"event_id": "event-1", "different": True}))
@@ -582,6 +616,7 @@ def test_conflicting_source_ids_refuse_before_mutation_even_with_skip(
 def test_existing_destination_id_conflict_keeps_backup_and_barriers(
     tmp_path: Path,
 ) -> None:
+    """Keep backups and barriers when an existing destination ID conflicts."""
     files = _layout(tmp_path)
     service = JournalMaintenanceService()
     service.migrate(files.project, files.workplace, apply=True)
@@ -598,6 +633,7 @@ def test_existing_destination_id_conflict_keeps_backup_and_barriers(
 def test_semantic_replay_detects_corrupted_record_even_when_counts_are_correct(
     tmp_path: Path, kind: str
 ) -> None:
+    """Detect semantic replay corruption even when stored counts match."""
     files = _layout(tmp_path)
 
     class Tamper(JournalScanService):
@@ -654,6 +690,7 @@ def test_semantic_replay_detects_corrupted_record_even_when_counts_are_correct(
 def test_missing_valid_id_is_not_hidden_by_unrelated_stored_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Detect a missing valid ID despite unrelated stored rows."""
     files = _layout(tmp_path)
     service = JournalMaintenanceService()
     service.migrate(files.project, files.workplace, apply=True)
@@ -668,6 +705,7 @@ def test_missing_valid_id_is_not_hidden_by_unrelated_stored_count(
 def test_raw_duplicate_observation_metadata_keeps_existing_dedup_semantics(
     tmp_path: Path,
 ) -> None:
+    """Preserve raw deduplication semantics across observation metadata."""
     files = _layout(tmp_path)
     with files.raw.open("ab") as stream:
         stream.write(
@@ -685,6 +723,7 @@ def test_raw_duplicate_observation_metadata_keeps_existing_dedup_semantics(
 def test_keyboard_interruption_is_reraised_with_recovery_barriers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Propagate a keyboard interrupt and leave the recovery barriers set."""
     files = _layout(tmp_path)
 
     def interrupt(*args: object, **kwargs: object) -> None:
@@ -700,6 +739,7 @@ def test_keyboard_interruption_is_reraised_with_recovery_barriers(
 def test_failure_recovery_never_recreates_a_disappeared_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Avoid recreating a database that disappears during recovery."""
     files = _layout(tmp_path)
 
     def disappear(*args: object, **kwargs: object) -> None:
@@ -719,6 +759,7 @@ def test_failure_recovery_never_recreates_a_disappeared_database(
 def test_database_replaced_after_backup_is_not_mutated_by_service(
     tmp_path: Path,
 ) -> None:
+    """Leave a database replacement untouched if it appears after backup."""
     files = _layout(tmp_path)
     JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
     displaced = files.event_db.with_name("original.sqlite3")
@@ -739,13 +780,17 @@ def test_database_replaced_after_backup_is_not_mutated_by_service(
         JournalMaintenanceService(backup=Replace()).migrate(
             files.project, files.workplace, apply=True
         )
-    assert ProcessEventJournal().count(files.event_db) == 0
+    with pytest.raises(JournalMigrationRequired, match="journal_migration_required"):
+        ProcessEventJournal().count(files.event_db)
+    with ProcessEventJournal().connection(files.event_db, migrating=True) as db:
+        assert db.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 0
     assert ProcessEventJournal().count(displaced) == 1
     assert RawHookJournal().count(files.raw_db) == 1
     assert _failure(files)["migration_state"] == "not_started"
 
 
 def test_history_metadata_count_mismatch_is_refused(tmp_path: Path) -> None:
+    """Refuse history metadata whose count does not match the stored data."""
     files = _layout(tmp_path)
     service = JournalMaintenanceService()
     service.migrate(files.project, files.workplace, apply=True)
@@ -761,6 +806,7 @@ def test_history_metadata_count_mismatch_is_refused(tmp_path: Path) -> None:
 def test_cold_default_composition_and_real_library_import_never_load_main_or_host(
     tmp_path: Path,
 ) -> None:
+    """Compose the library without loading the CLI or Host."""
     files = _layout(tmp_path)
     root = Path(__file__).resolve().parents[2]
     code = """
@@ -804,7 +850,44 @@ assert 'processforge' not in sys.modules and 'pf_runtime.host' not in sys.module
     assert result.returncode == 0, result.stderr
 
 
+def test_standalone_import_keeps_database_failure_code(tmp_path, monkeypatch, capsys):
+    """Preserve the database failure code for standalone imports."""
+    files = _layout(tmp_path)
+    JournalMaintenanceService().migrate(files.project, files.workplace, apply=True)
+
+    class MissingDatabase(SQLiteBackupService):
+        def create(self, source: Path, bundle: Path) -> JsonObject:
+            raise DatabaseError("database_missing")
+
+    service = JournalMaintenanceService(backup=MissingDatabase())
+    script = Path(__file__).resolve().parents[2] / "tools/migrate-hook-journals.py"
+    main = runpy.run_path(str(script))["main"]
+    monkeypatch.setitem(
+        main.__globals__,
+        "migrate",
+        lambda project, workplace, **_: service.migrate(project, workplace, apply=True),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(script),
+            "--project-root",
+            str(files.project),
+            "--workplace",
+            str(files.workplace),
+            "--apply",
+        ],
+    )
+    assert main() == 1
+    result = capsys.readouterr()
+    assert json.loads(result.out) == {"status": "failed", "error": "database_missing"}
+    assert not result.err
+    assert _failure(files)["error"] == "database_missing"
+
+
 def test_legacy_script_keeps_flags_json_and_exit_behavior(tmp_path: Path) -> None:
+    """Keep the legacy journal script's options, JSON and exit status."""
     files = _layout(tmp_path, damage=b"\x00bad\n")
     script = Path(__file__).resolve().parents[2] / "tools/migrate-hook-journals.py"
     args = [

@@ -5,14 +5,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-PROCESS = ROOT / "packs" / "official" / "software-development" / "processes" / "software-feature-development.yaml"
+PROCESS = (
+    ROOT
+    / "packs"
+    / "official"
+    / "software-development"
+    / "processes"
+    / "software-feature-development.yaml"
+)
 
 
 def main() -> int:
+    """Ensure software lifecycle description matches represented stages."""
     data = yaml.safe_load(PROCESS.read_text(encoding="utf-8"))
     description = data["description"].lower()
     stages = {stage["id"] for stage in data["stages"]}
@@ -22,7 +29,10 @@ def main() -> int:
     assert "release-delivery" in stages
     assert "evolve" in stages
     assert {"release-notes", "delivery-report", "evolution-report"} <= artifacts
-    assert "release and evolution" not in description or {"release-delivery", "evolve"} <= stages
+    assert (
+        "release and evolution" not in description
+        or {"release-delivery", "evolve"} <= stages
+    )
     print("PASS: software lifecycle description alignment smoke")
     return 0
 

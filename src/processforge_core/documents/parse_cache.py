@@ -29,6 +29,8 @@ class _PolicyEntry:
 
 
 class YamlParseCache:
+    """Cache bounded YAML parse results for the current process."""
+
     def __init__(
         self,
         *,
@@ -36,6 +38,7 @@ class YamlParseCache:
         max_entries: int = 4096,
         max_entry_bytes: int = 2 * 1024 * 1024,
     ) -> None:
+        """Initialize parse cache size limits and synchronization state."""
         self.max_bytes = max_bytes
         self.max_entries = max_entries
         self.max_entry_bytes = max_entry_bytes
@@ -48,6 +51,7 @@ class YamlParseCache:
 
     @staticmethod
     def policy(loader: type, parser: Callable[..., Any]) -> tuple[Any, ...] | None:
+        """Identify a parser configuration eligible for cached reuse."""
         # Extensions can supply stateful constructors. Keep their original calls
         # rather than assuming every safe tag is a deterministic cached function.
         try:
@@ -212,6 +216,7 @@ class YamlParseCache:
         policy: tuple[Any, ...] | None,
         fields: tuple[str, ...] | None = None,
     ) -> tuple[Any, bool]:
+        """Load the document through its parser policy and bounded cache."""
         key = None
         entry = None
         selected_from_full = False
@@ -228,8 +233,7 @@ class YamlParseCache:
                     candidate = (group.token, size, digest, None)
                     entry = self._entries.get(candidate)
                     selected_from_full = entry is not None
-                if entry is not None:
-                    assert candidate is not None
+                if entry is not None and candidate is not None:
                     self._entries.move_to_end(candidate)
             if entry is not None:
                 try:
@@ -261,6 +265,7 @@ class YamlParseCache:
         return value, False
 
     def info(self) -> dict[str, int]:
+        """Return current parse cache size and activity metrics."""
         with self._lock:
             return {
                 "entries": len(self._entries),
@@ -272,6 +277,7 @@ class YamlParseCache:
             }
 
     def clear(self) -> None:
+        """Clear cached parse results and reset their accounting."""
         with self._lock:
             self._entries.clear()
             self._policies.clear()

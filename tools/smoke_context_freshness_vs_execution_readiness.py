@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_cli(*args: str, cwd: Path = ROOT) -> str:
-    result = subprocess.run(
+    """Capture source CLI output and surface fixture command failures."""
+    # Use the current interpreter and the checked CLI for fixture commands.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(ROOT / "tools" / "processforge.py"), *args],
         cwd=cwd,
         text=True,
@@ -28,7 +30,9 @@ def run_cli(*args: str, cwd: Path = ROOT) -> str:
 
 
 def mcp_call(workplace: Path, session: str, requests: list[dict]) -> list[dict]:
-    result = subprocess.run(
+    """Send fixture requests and parse the MCP subprocess replies."""
+    # Send only synthetic requests to the source MCP server over stdin.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -50,6 +54,7 @@ def mcp_call(workplace: Path, session: str, requests: list[dict]) -> list[dict]:
 
 
 def main() -> int:
+    """Check context freshness and execution readiness through CLI and MCP."""
     with tempfile.TemporaryDirectory(prefix="pf-readiness-smoke-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

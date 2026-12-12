@@ -22,6 +22,7 @@ class PlatformContractValidationService:
     """Preserve the existing ordered platform semantic checks."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind contract validation to the installed distribution schema."""
         self.distribution_root = distribution_root
         self._platform_contract_reader = PlatformContractReader(distribution_root)
         self._platform_contract_policy = PlatformContractPolicy(
@@ -45,6 +46,7 @@ class PlatformContractValidationService:
         *,
         platform_resolution: dict[str, Any] | None = None,
     ) -> list[Check]:
+        """Check a platform contract and its referenced resources."""
         checks: list[Check] = []
         checks.append(
             check("PASS" if data.get("id") else "FAIL", "platform contract id present")

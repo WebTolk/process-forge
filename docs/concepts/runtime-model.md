@@ -39,11 +39,10 @@ The file layout is the runtime contract:
 
 ## Project raw ingress
 
-After validating the project route, agent-native payloads are first committed
-to its private Raw Hook Journal under `.pf/runtime/agent-events/`. SQLite
-stores receipts, optional payloads, quarantine and pending recovery input;
-replay checkpoints remain under this project directory. Agent Ledger and
-Runtime service state/logs remain workplace-scoped.
+The configured project database stores executions, normalized events, hook receipts,
+quarantine and pending recovery input. The effective project logging policy controls
+the separate private raw archive. Agent Ledger and Runtime service records belong to
+the workplace.
 
 Ingress performs indexed admission and current effects. It does not rebuild
 command history or stage projections. History export/rebuild is explicit;
@@ -65,6 +64,24 @@ Windows autostart.
 Runtime drivers and the process supervisor are optional runtime helpers. See
 [Runtime drivers](runtime-drivers.md) and
 [Process supervisor](process-supervisor.md).
+
+## Workplace Host registry
+
+`runtime/pf-runtime-host/registry.sqlite3` holds the workplace's project routes,
+session registrations and pending conversation deliveries. Admission, metrics and
+the monitor read routes and a transactional count. The explicit `runtime-host status`
+command can enumerate the full registration history. Agent Ledger supplies live
+session identity and each project database supplies its execution state.
+
+Fresh workplace initialization creates the registry before independent Ledger use.
+For an existing workplace, the first admitted Host write imports the legacy `state.json` and the selected
+pending-capture file. During a coordinated Core update, `runtime-host init
+--workplace <workplace>` can perform this step before the first worker. Stop users of the old Host binary during the update. Original bytes are retained beside the
+registry with a SHA-256 in each backup name. After verification, `state.json`
+contains a small, fixed SQLite selector. Its identity witness and database belong
+to the same workplace. Retry the same command after an interruption. If a source
+changed or an established registry is missing, restore the matching workplace files
+from backup before resuming activity.
 
 ## Distribution Root Versus Linked Project
 

@@ -7,7 +7,7 @@ import hashlib
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, cast
 
 import pytest
 
@@ -20,6 +20,7 @@ from processforge_core.sqlite_storage import JournalError, transaction
 def append(
     kind: str, path: Path, identifier: str, driver: SQLiteDriver | None = None
 ) -> bool:
+    """Append a fixture record through the selected public journal writer."""
     if kind == "events":
         return ProcessEventJournal(driver=driver).append(path, {"event_id": identifier})
     result = RawHookJournal(driver=driver).accept(
@@ -37,6 +38,7 @@ def append(
 
 
 def schema_facts(path: Path) -> tuple[Any, ...]:
+    """Read SQLite schema definitions and registration metadata for comparison."""
     with closing(
         sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     ) as connection:
@@ -50,6 +52,7 @@ def schema_facts(path: Path) -> tuple[Any, ...]:
 
 
 def identifiers(kind: str, path: Path) -> set[str]:
+    """Read the recorded native identifiers from the selected journal table."""
     table, column = (
         ("admissions", "event_id") if kind == "events" else ("receipts", "raw_event_id")
     )
@@ -67,6 +70,7 @@ def identifiers(kind: str, path: Path) -> set[str]:
 def test_foreign_schema_objects_are_preserved(
     tmp_path: Path, kind: str, trigger: bool, writable: bool
 ) -> None:
+    """Preserve foreign SQLite schema objects during journal refusal."""
     path = tmp_path / "foreign.sqlite3"
     with closing(sqlite3.connect(path, isolation_level=None)) as seed:
         seed.execute("CREATE VIEW unrelated AS SELECT 1 AS value")
@@ -96,6 +100,7 @@ def test_foreign_schema_objects_are_preserved(
 @pytest.mark.parametrize("kind", ["events", "raw"])
 @pytest.mark.parametrize("initial", ["missing", "empty-file", "wal-empty"])
 def test_empty_store_still_initializes(tmp_path: Path, kind: str, initial: str) -> None:
+    """Initialize the expected schema in an empty database."""
     path = tmp_path / "empty.sqlite3"
     if initial != "missing":
         with closing(sqlite3.connect(path, isolation_level=None)) as seed:
@@ -109,7 +114,10 @@ def test_empty_store_still_initializes(tmp_path: Path, kind: str, initial: str) 
 
 
 class FaultConnection(sqlite3.Connection):
+    """Inject transaction-boundary faults in a native SQLite connection."""
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Initialize the native connection and its fault-tracking state."""
         super().__init__(*args, **kwargs)
         self.failure_stage = "none"
         self.primary: BaseException = RuntimeError("unused primary")
@@ -120,6 +128,7 @@ class FaultConnection(sqlite3.Connection):
         self.native_commit_error: sqlite3.Error | None = None
 
     def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        """Inject the requested rollback or commit fault during SQL execution."""
         if sql == "ROLLBACK":
             self.rollback_calls += 1
             self.rollback_states.append(self.in_transaction)
@@ -145,6 +154,7 @@ class FaultConnection(sqlite3.Connection):
 
 
 def primary_error(stage: str) -> BaseException:
+    """Build the primary error associated with a fixture failure phase."""
     if stage == "cancelled":
         return asyncio.CancelledError("fixture primary cancellation")
     if stage == "commit":
@@ -158,9 +168,27 @@ def fault_driver(
     timing: str | None,
     opened: list[FaultConnection],
 ) -> SQLiteDriver:
+    """Create a driver that opens fault-injecting native connections."""
+
     class Driver(SQLiteDriver):
-        def _connect(self, target: str, **kwargs: Any) -> sqlite3.Connection:
-            connection = sqlite3.connect(target, factory=FaultConnection, **kwargs)
+        def _connect(
+            self,
+            database: str | Path,
+            *,
+            timeout: float = 5.0,
+            isolation_level: str | None = "",
+            uri: bool = False,
+        ) -> sqlite3.Connection:
+            level = cast(
+                Literal["DEFERRED", "EXCLUSIVE", "IMMEDIATE"] | None, isolation_level
+            )
+            connection = sqlite3.connect(
+                database,
+                timeout=timeout,
+                isolation_level=level,
+                uri=uri,
+                factory=FaultConnection,
+            )
             assert isinstance(connection, FaultConnection)
             connection.failure_stage = stage
             connection.primary = primary
@@ -172,6 +200,7 @@ def fault_driver(
 
 
 def assert_rollback_diagnostic(primary: BaseException) -> None:
+    """Check that a rollback failure is recorded as secondary diagnostics."""
     notes = getattr(primary, "__notes__", [])
     assert any(
         "journal_rollback_failed" in note and "transaction_outcome_unknown" in note
@@ -181,6 +210,7 @@ def assert_rollback_diagnostic(primary: BaseException) -> None:
 
 
 def journal_failure(tmp_path: Path, kind: str, stage: str, timing: str | None) -> None:
+    """Exercise a native journal failure with the selected fault timing."""
     path = tmp_path / "journal.sqlite3"
     assert append(kind, path, "accepted")
     primary = primary_error(stage)
@@ -212,6 +242,7 @@ def journal_failure(tmp_path: Path, kind: str, stage: str, timing: str | None) -
 def test_journal_rollback_failure_preserves_primary(
     tmp_path: Path, kind: str, stage: str, timing: str
 ) -> None:
+    """Preserve the journal's primary failure when rollback also fails."""
     journal_failure(tmp_path, kind, stage, timing)
 
 
@@ -220,10 +251,12 @@ def test_journal_rollback_failure_preserves_primary(
 def test_successful_rollback_preserves_existing_error_contract(
     tmp_path: Path, kind: str, stage: str
 ) -> None:
+    """Keep the journal error contract when rollback succeeds."""
     journal_failure(tmp_path, kind, stage, None)
 
 
 def direct_connection(path: Path) -> FaultConnection:
+    """Open a native fixture connection with transaction fault injection."""
     connection = sqlite3.connect(path, factory=FaultConnection, isolation_level=None)
     assert isinstance(connection, FaultConnection)
     connection.execute("CREATE TABLE accepted(value TEXT PRIMARY KEY)")
@@ -236,6 +269,7 @@ def direct_connection(path: Path) -> FaultConnection:
 def test_transaction_rollback_failure_keeps_original_exception(
     tmp_path: Path, stage: str, timing: str
 ) -> None:
+    """Retain the original transaction exception after rollback fails."""
     with closing(direct_connection(tmp_path / "direct.sqlite3")) as connection:
         primary = primary_error(stage)
         connection.primary = primary
@@ -256,6 +290,7 @@ def test_transaction_rollback_failure_keeps_original_exception(
 def test_actual_asyncio_cancellation_survives_rollback_failure(
     tmp_path: Path, timing: str
 ) -> None:
+    """Preserve native asyncio cancellation through rollback failure."""
     with closing(direct_connection(tmp_path / "cancel.sqlite3")) as connection:
         connection.rollback_timing = timing
         original: list[BaseException] = []
@@ -299,6 +334,7 @@ def test_actual_asyncio_cancellation_survives_rollback_failure(
 def test_native_deferred_constraint_commit_error_survives_rollback_failure(
     tmp_path: Path,
 ) -> None:
+    """Keep the deferred constraint commit error when rollback fails."""
     with closing(direct_connection(tmp_path / "constraint.sqlite3")) as connection:
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("CREATE TABLE parent(id INTEGER PRIMARY KEY)")
@@ -321,6 +357,8 @@ def test_native_deferred_constraint_commit_error_survives_rollback_failure(
 def test_note_attachment_cannot_replace_the_primary(
     tmp_path: Path, reject_attribute: bool
 ) -> None:
+    """Keep diagnostic note attachment from replacing the primary error."""
+
     class UserError(RuntimeError):
         def add_note(self, note: str) -> None:
             raise AssertionError("user override must not be called")

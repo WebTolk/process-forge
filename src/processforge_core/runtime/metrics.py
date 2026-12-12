@@ -16,6 +16,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from ..common.ids import safe_id
 from ..common.request_scope import safe_load
 
 # Preserve the existing required parser dependency at this module's boundary.
@@ -40,6 +41,7 @@ MAX_AGE = 45
 
 
 def epoch(value: Any) -> float:
+    """Parse a supported timestamp as seconds since the Unix epoch."""
     if not isinstance(value, str):
         raise ValueError("invalid timestamp")
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -49,6 +51,7 @@ def epoch(value: Any) -> float:
 
 
 def linked(path: Path) -> bool:
+    """Check whether the path refers to a link or reparse point."""
     st = path.lstat()
     return stat.S_ISLNK(st.st_mode) or bool(
         getattr(st, "st_file_attributes", 0) & 0x400
@@ -56,6 +59,7 @@ def linked(path: Path) -> bool:
 
 
 def contained(path: Path, root: Path) -> None:
+    """Check whether an observation path is under its allowed root."""
     path.relative_to(root)
     for item in (path, *path.parents):
         if item.exists() or item.is_symlink():
@@ -67,12 +71,16 @@ def contained(path: Path, root: Path) -> None:
 
 
 class Budget:
+    """Bound the volume and duration of a metrics scan."""
+
     def __init__(self, *, entries=512, files=128, bytes_=4 * 1024 * 1024, seconds=1.0):
+        """Initialize limits for the files and bytes a metrics reader may inspect."""
         self.entries, self.files, self.bytes = entries, files, bytes_
         self.deadline = time.monotonic() + seconds
         self.issues: set[str] = set()
 
     def check(self):
+        """Check whether the observation budget still permits more work."""
         if (
             min(self.entries, self.files, self.bytes) < 0
             or time.monotonic() > self.deadline
@@ -119,6 +127,7 @@ class Budget:
             self.issues.add("unreadable")
 
     def read(self, path: Path, base: Path, maximum=131072):
+        """Read a metrics source within the configured observation budget."""
         self.files -= 1
         self.check()
         contained(path, base)
@@ -146,6 +155,7 @@ class Budget:
 
 
 def group(name, observed, issues=()):
+    """Build one metrics group and its deduplicated diagnostics."""
     issues = sorted(set(issues))
     return {
         "source": SOURCES[name],
@@ -157,6 +167,7 @@ def group(name, observed, issues=()):
 
 
 def registrations(cache):
+    """Read the workplace's recorded project registrations."""
     valid = (
         isinstance(cache, dict)
         and isinstance(cache.get("projects"), list)
@@ -166,13 +177,16 @@ def registrations(cache):
         "registrations",
         {
             "projects": len(cache["projects"]) if valid else 0,
-            "sessions": len(cache["sessions"]) if valid else 0,
+            "sessions": cache.get("session_count", len(cache["sessions"]))
+            if valid
+            else 0,
         },
         () if valid else ("coverage",),
     )
 
 
 def observe(name, workplace, roots, core, *, now, coverage=True, budget=None):
+    """Collect a selected kind of Runtime metrics observation."""
     budget = budget or Budget()
     counts = dict.fromkeys(FIELDS[name], 0)
     if not coverage and name in {"workers", "work"}:
@@ -394,6 +408,7 @@ def collect(
     now=None,
     interval_seconds=None,
 ):
+    """Build a metrics snapshot for the selected time and workplace."""
     now = time.time() if now is None else now
     groups = {
         name: observe(name, workplace, roots, core, now=now, coverage=coverage)
@@ -471,12 +486,12 @@ def project(snapshot, instance_id, *, now):
 
 
 def registered_projects(workplace, *, budget=None):
-    """Bounded cache routing for observation; no project execution/context build."""
+    """Read routing coverage without inspecting historical sessions or deliveries."""
+    from .host_registry import HostRegistry
+
     budget = budget or Budget()
     try:
-        cache = budget.read(
-            workplace / "runtime/pf-runtime-host/state.json", workplace, maximum=4194304
-        )
+        cache = HostRegistry(workplace).snapshot(budget=budget)
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
     return registration_routes(cache, budget=budget)
@@ -486,9 +501,19 @@ def registration_routes(cache, *, budget):
     """Validate the same bounded routing coverage before and after publication."""
     try:
         projects = cache.get("projects")
-        if not isinstance(projects, list) or len(projects) > 128:
+        if (
+            not isinstance(projects, list)
+            or len(projects) > 128
+            or not isinstance(cache.get("sessions"), dict)
+        ):
             raise ValueError
         roots = []
+        project_ids: dict[str, Path] = {}
+        root_ids: dict[Path, str] = {}
+        # Route validation has its own file/byte allowance within the same
+        # deadline, so 128 routes can still be followed by worker observations.
+        manifests = Budget(files=len(projects))
+        manifests.deadline = budget.deadline
         complete = True
         for item in projects:
             budget.check()
@@ -498,17 +523,35 @@ def registration_routes(cache, *, budget):
                 ):
                     raise ValueError
                 root = Path(item["project_root"])
+                if not root.is_absolute():
+                    raise ValueError
+                project = manifests.read(root / ".pf/process-forge.yaml", root).get(
+                    "project"
+                )
+                declared = project.get("id") if isinstance(project, dict) else None
+                if declared is None:
+                    declared = safe_id(root.name, "project")  # Legacy manifests.
                 if (
-                    not root.is_absolute()
-                    or not (root / ".pf/process-forge.yaml").is_file()
+                    not isinstance(declared, str)
+                    or not declared.strip()
+                    or item.get("project_id", declared) != declared
+                    or project_ids.get(declared, root) != root
+                    or root_ids.get(root, declared) != declared
                 ):
                     raise ValueError
-                contained(root / ".pf/process-forge.yaml", root)
+                project_ids[declared] = root
+                root_ids[root] = declared
                 if root not in roots:
                     roots.append(root)
-            except (ValueError, OSError):
+            except (ValueError, OSError, yaml.YAMLError, RecursionError):
                 complete = False
-        return roots, registrations(cache), complete
+        budget.check()
+        registration = registrations(cache)
+        if not complete:
+            registration = group(
+                "registrations", registration["observed"], {"coverage"}
+            )
+        return roots, registration, complete
     except (OSError, ValueError, TypeError, TimeoutError):
         return [], registrations({}), False
 

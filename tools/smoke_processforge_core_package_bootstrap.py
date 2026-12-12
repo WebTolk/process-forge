@@ -7,7 +7,7 @@ import importlib
 import importlib.util
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_module(module_name: str, path: Path) -> Any:
+    """Load the module used by the scenario."""
     module = sys.modules.get(module_name)
     if module is not None:
         return module
@@ -28,11 +29,15 @@ def load_module(module_name: str, path: Path) -> Any:
     return module
 
 
-def run_python(*args: str, input_text: str | None = None, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+def run_python(
+    *args: str, input_text: str | None = None, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Invoke the selected Python interpreter with fixture arguments."""
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
-    return subprocess.run(
+    # Python receives arguments assembled by the bootstrap fixture.
+    return subprocess.run(  # nosec B603
         [sys.executable, *args],
         cwd=str(REPO_ROOT),
         input=input_text,
@@ -44,6 +49,7 @@ def run_python(*args: str, input_text: str | None = None, extra_env: dict[str, s
 
 
 def main() -> int:
+    """Exercise the packaged bootstrap seam for direct-script runtime adapters."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
     bootstrap = importlib.import_module("processforge_core")
     assert "processforge" not in sys.modules
@@ -57,17 +63,27 @@ def main() -> int:
     assert runtime.service.__name__ == "pf_runtime.service"
     assert runtime.service.host is runtime.host
 
-    adapter_runtime = bootstrap.bootstrap_runtime(REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py")
+    adapter_runtime = bootstrap.bootstrap_runtime(
+        REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py"
+    )
     assert adapter_runtime.core is runtime.core
 
-    mcp_server = load_module("processforge_core_smoke_mcp_server", REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py")
-    codex_hooks = load_module("processforge_core_smoke_codex_hooks", REPO_ROOT / "tools" / "pf_runtime" / "codex_hooks.py")
+    mcp_server = load_module(
+        "processforge_core_smoke_mcp_server",
+        REPO_ROOT / "tools" / "pf_runtime" / "mcp_server.py",
+    )
+    codex_hooks = load_module(
+        "processforge_core_smoke_codex_hooks",
+        REPO_ROOT / "tools" / "pf_runtime" / "codex_hooks.py",
+    )
     assert mcp_server.runtime_bootstrap().core is runtime.core
     assert mcp_server.runtime_bootstrap().host is runtime.host
     assert codex_hooks.runtime_bootstrap().core is runtime.core
     assert codex_hooks.runtime_bootstrap().service is runtime.service
 
-    mcp_help = run_python("tools/pf_runtime/mcp_server.py", "--workplace", str(REPO_ROOT), "--help")
+    mcp_help = run_python(
+        "tools/pf_runtime/mcp_server.py", "--workplace", str(REPO_ROOT), "--help"
+    )
     assert mcp_help.returncode == 0, mcp_help.stderr
 
     hook_payload = json.dumps(
@@ -88,8 +104,12 @@ def main() -> int:
     )
     assert hook_debug.returncode == 0, hook_debug.stderr
     assert not hook_debug.stdout
-    diagnostic_rows = [json.loads(line) for line in hook_debug.stderr.splitlines() if line.strip()]
-    result = next(row["context"] for row in diagnostic_rows if row.get("code") == "hook.result")
+    diagnostic_rows = [
+        json.loads(line) for line in hook_debug.stderr.splitlines() if line.strip()
+    ]
+    result = next(
+        row["context"] for row in diagnostic_rows if row.get("code") == "hook.result"
+    )
     assert result["status"] == "ignored"
     assert result["reason"] == "not_processforge_project"
 

@@ -3,20 +3,21 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -28,28 +29,37 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def require_success(*args: str) -> None:
+    """Require success."""
     result = run(*args)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def require_failure(*args: str) -> None:
+    """Require failure."""
     result = run(*args)
     assert result.returncode != 0, (
         f"doctor accepted invalid state: {' '.join(args)}\n"
-        + "stdout:" + "\n" + result.stdout
-        + "stderr:" + "\n" + result.stderr
+        + "stdout:"
+        + "\n"
+        + result.stdout
+        + "stderr:"
+        + "\n"
+        + result.stderr
     )
 
 
 def write_yaml(path: Path, data: dict) -> None:
+    """Write the YAML fixture."""
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
 def bytes_if_exists(path: Path) -> bytes | None:
+    """Read the file bytes when the fixture path is a file."""
     return path.read_bytes() if path.is_file() else None
 
 
 def main() -> int:
+    """Verify authoritative, observational PF-AUD-006 doctors."""
     with tempfile.TemporaryDirectory(prefix="pf-remediation-doctors-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"
@@ -182,7 +192,9 @@ def main() -> int:
             "audit",
         )
         assert bytes_if_exists(workplace_events) == events_before
-        specialization_manifest = workplace / "specializations" / "specialization.audit.yaml"
+        specialization_manifest = (
+            workplace / "specializations" / "specialization.audit.yaml"
+        )
         specialization = yaml.safe_load(
             specialization_manifest.read_text(encoding="utf-8")
         )
@@ -207,7 +219,9 @@ def main() -> int:
             "Audit Process",
             "--apply",
         )
-        project_events = project / ".pf" / "runtime" / "events" / "events.sqlite3"
+        from smoke_hook_sqlite_support import event_path
+
+        project_events = event_path(project)
         events_before = bytes_if_exists(project_events)
         require_success(
             "process-doctor",

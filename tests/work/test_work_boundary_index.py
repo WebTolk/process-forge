@@ -31,6 +31,7 @@ from tests.work.test_work_storage_schema import (  # noqa: F401
 
 @pytest.fixture
 def ready(database):  # noqa: F811 - imported pytest fixture
+    """Initialize the boundary index against a scoped Work database."""
     SchemaManager().apply(database, (boundary_schema(),))
     with database.transaction() as sql:
         sql.execute(
@@ -47,6 +48,7 @@ def ready(database):  # noqa: F811 - imported pytest fixture
 def candidate(
     sql, run="r", encounter=0, timestamp="", eligible=1, raw="missing-first-handoff.md"
 ):
+    """Insert a fixture candidate with its run and encounter order."""
     if run != "r":
         _insert(sql, "work_entities", entity_id=run, status_raw="completed")
         _insert(sql, "work_history", seq=encounter + 1, entity_id=run)
@@ -71,11 +73,13 @@ def candidate(
 
 
 def newest(db):
+    """Read the newest boundary candidate from a scoped SQL session."""
     with db.read() as sql:
         return BoundaryIndex(_P, 0, 0).newest(sql)
 
 
 def test_cold_and_coexists(ready):
+    """Keep the boundary schema cold and register it beside existing tables."""
     assert boundary_schema() == boundary_schema()
     assert SchemaManager().apply(ready, (boundary_schema(),)).state == "ready"
     assert newest(ready) is None
@@ -84,6 +88,7 @@ def test_cold_and_coexists(ready):
 
 
 def test_exact_descriptor_checksum():
+    """Verify the boundary schema's exact descriptor digest."""
     descriptor = boundary_schema()
     raw = json.dumps(
         {
@@ -128,6 +133,7 @@ _RAW_REFERENCES = (
 
 @pytest.mark.parametrize("raw", _RAW_REFERENCES)
 def test_sql_raw_suffix_matches_entire_python_string(ready, raw):
+    """Apply the full Python suffix rule to persisted legacy raw facts."""
     expected = isinstance(raw, str) and raw.endswith("-handoff.md")
     # Every raw legacy fact remains representable without an eligible object.
     with ready.transaction() as sql:
@@ -158,6 +164,7 @@ def test_sql_raw_suffix_matches_entire_python_string(ready, raw):
 
 @pytest.mark.parametrize("raw", ["x-handoff.md\x00trailing", "x-handoff.md\x00"])
 def test_reader_rejects_corrupt_suffix_without_backward_fallback(ready, raw):
+    """Reject a corrupt suffix without selecting an older candidate."""
     with ready.transaction() as sql:
         candidate(sql, timestamp="old")
         candidate(sql, "newest", 1, "zzz")
@@ -174,6 +181,7 @@ def test_reader_rejects_corrupt_suffix_without_backward_fallback(ready, raw):
 
 @pytest.mark.parametrize("raw", _RAW_REFERENCES[1:])
 def test_real_legacy_raw_suffix_selection(ready, raw):
+    """Match the legacy reader on unmodified raw handoff suffixes."""
     root = ready.target.path.parent / "legacy-raw"
     run_path = root / ".pf/runs/r/run.yaml"
     run_path.parent.mkdir(parents=True)
@@ -211,6 +219,7 @@ def test_real_legacy_raw_suffix_selection(ready, raw):
 
 
 def test_encounter_tie_reverse_lexical_and_no_route_fallback(ready):
+    """Break discovery ties by encounter order and honor route scope."""
     with ready.transaction() as sql:
         candidate(sql, "z-first", 1, "same")
         candidate(sql, "a-later", 2, "same")
@@ -233,6 +242,7 @@ def test_encounter_tie_reverse_lexical_and_no_route_fallback(ready):
     ],
 )
 def test_import_timestamp_contract(ready, updated, created, expected):
+    """Preserve the exact timestamp expression used by legacy import."""
     # Explicit importer obligation, exercising the actual legacy expression.
     with ready.transaction() as sql:
         candidate(sql, timestamp=str(updated or created or ""))
@@ -240,6 +250,7 @@ def test_import_timestamp_contract(ready, updated, created, expected):
 
 
 def test_unusable_first_reference_never_uses_later_handoff(ready):
+    """Keep the first handoff reference authoritative even when unusable."""
     with ready.transaction() as sql:
         candidate(sql, timestamp="old")
         candidate(sql, "new-unusable", 1, "zzz", 0)
@@ -269,6 +280,7 @@ def test_unusable_first_reference_never_uses_later_handoff(ready):
     ],
 )
 def test_invariant_fail_closed(ready, mutation):
+    """Reject violated boundary index invariants."""
     with ready.transaction() as sql:
         sql.execute(SqlStatement(mutation))
     with pytest.raises(BoundaryIndexError):
@@ -276,6 +288,7 @@ def test_invariant_fail_closed(ready, mutation):
 
 
 def test_descriptor_mismatch(ready):
+    """Reject a mismatched persisted boundary descriptor."""
     # Administrative corruption fixture: ordinary SqlSession forbids metadata DML.
     with sqlite3.connect(ready.target.path) as connection:
         connection.execute(
@@ -297,6 +310,7 @@ def test_descriptor_mismatch(ready):
     ],
 )
 def test_selected_integrity_failure_does_not_search_backward(ready, mutation):
+    """Keep a selected corrupt record from causing backward search."""
     with ready.transaction() as sql:
         candidate(sql, timestamp="old")
         candidate(sql, "z", 1, "zzz")
@@ -320,6 +334,7 @@ def test_selected_integrity_failure_does_not_search_backward(ready, mutation):
     ],
 )
 def test_constraints_and_rollback(ready, field, value):
+    """Roll back boundary index writes when a constraint is violated."""
     with ready.transaction() as sql:
         candidate(sql)
     with pytest.raises(DatabaseError):
@@ -331,6 +346,7 @@ def test_constraints_and_rollback(ready, field, value):
 
 
 def test_exact_revision_fk_and_unique_encounter(ready):
+    """Enforce foreign revision links and unique encounter order."""
     with ready.transaction() as sql:
         candidate(sql)
     for statement in (
@@ -348,6 +364,7 @@ def test_exact_revision_fk_and_unique_encounter(ready):
 
 @pytest.mark.parametrize("scenario", ["tie", "no-route", "first-missing"])
 def test_real_legacy_fixture_boundary(ready, monkeypatch, scenario):
+    """Match boundary selection to the real legacy fixture."""
     root = ready.target.path.parent / "legacy"
     paths = []
     for name in ("z", "a"):
@@ -398,6 +415,7 @@ def test_real_legacy_fixture_boundary(ready, monkeypatch, scenario):
 
 
 def test_scale_counterexample(ready):
+    """Measure whether boundary selection remains bounded as history grows."""
     receipts = []
     with ready.transaction() as sql:
         candidate(sql, timestamp="000-oldest")

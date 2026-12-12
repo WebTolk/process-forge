@@ -10,6 +10,7 @@ from processforge_core.common.yaml_io import load_yaml_document
 
 
 def test_multiline_task_objective_loads_without_scanner_error(tmp_path: Path) -> None:
+    """Load a multiline task objective without a YAML scanner error."""
     assignment = {
         "id": "multiline-objective",
         "objective": (
@@ -52,6 +53,7 @@ def test_multiline_task_objective_loads_without_scanner_error(tmp_path: Path) ->
     ],
 )
 def test_objective_and_list_scalar_round_trip(text: str) -> None:
+    """Round-trip an objective and its scalar list values."""
     document = {"objective": text, "values": [text]}
 
     assert safe_load(dump_yaml(document)) == document
@@ -74,5 +76,6 @@ def test_objective_and_list_scalar_round_trip(text: str) -> None:
     ],
 )
 def test_existing_safe_string_formats_are_preserved(value: str, expected: str) -> None:
+    """Preserve supported scalar string representations."""
     assert format_scalar(value) == expected
     assert safe_load(dump_yaml({"value": value})) == {"value": value}

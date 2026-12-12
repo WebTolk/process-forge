@@ -1,34 +1,42 @@
 #!/usr/bin/env python3
+"""Check the scope assigned to public requests and their artifacts."""
+
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
 import contextlib
-from dataclasses import dataclass
-from datetime import datetime, timezone
 import io
 import os
-from pathlib import Path
 import sys
 import tempfile
 import time
 import unittest
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import yaml
 import processforge as core
+import yaml
+
 from processforge_core.common import request_scope as scope
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRATCH_ROOT = Path(os.environ.get("PF_TEST_SCRATCH_ROOT") or ROOT / ".pf/tmp")
 
 
 class RequestScopeTests(unittest.TestCase):
+    """Exercise parse reuse and mutation isolation in request scope."""
+
     def setUp(self):
+        """Clear the parse cache before exercising request scope."""
         scope._PARSE_CACHE.clear()
 
     def test_reuse_and_mutation_isolation(self):
+        """Verify reuse and mutation isolation."""
         text = "a: &value [1, 2]\nb: *value\n"
         with scope.request_scope() as current:
             first = scope.safe_load(text)
@@ -44,6 +52,7 @@ class RequestScopeTests(unittest.TestCase):
             self.assertEqual((other.parses, other.hits), (0, 1))
 
     def test_unchanged_metadata_does_not_hide_changes_or_deletion(self):
+        """Verify unchanged metadata does not hide changes or deletion."""
         with tempfile.TemporaryDirectory(dir=SCRATCH_ROOT) as directory:
             path = Path(directory) / "document.yaml"
             path.write_text("value: old\n", encoding="utf-8")
@@ -62,6 +71,7 @@ class RequestScopeTests(unittest.TestCase):
                 self.assertEqual(core.load_yaml_document(path), {"value": "end"})
 
     def test_invalid_and_unsafe_yaml_are_not_cached(self):
+        """Verify invalid and unsafe YAML are not cached."""
         for text in ("a: [", "!!python/object/apply:os.system ['exit']"):
             with scope.request_scope() as current:
                 for _ in range(2):
@@ -71,6 +81,7 @@ class RequestScopeTests(unittest.TestCase):
                 self.assertFalse(current.documents)
 
     def test_safe_python_fallback_and_loader_identity(self):
+        """Verify safe python fallback and loader identity."""
         with scope.request_scope() as current:
             scope.safe_load("value: yes\n")
             original = getattr(yaml, "CSafeLoader", None)
@@ -81,9 +92,11 @@ class RequestScopeTests(unittest.TestCase):
                 self.assertEqual(current.parses, 2 if original is not None else 1)
             finally:
                 if original is not None:
-                    yaml.CSafeLoader = original
+                    setattr(yaml, "CSafeLoader", original)
 
     def test_nested_scopes_cleanup_and_decorator(self):
+        """Verify nested scopes cleanup and decorator."""
+
         @scope.scoped_request
         def broken():
             with scope.request_scope() as inner:
@@ -100,6 +113,7 @@ class RequestScopeTests(unittest.TestCase):
                 self.assertIs(outer, inner)
 
     def test_independent_threads(self):
+        """Verify independent threads."""
         with scope.request_scope() as outer:
             scope.safe_load("value: 1\n")
 
@@ -110,10 +124,14 @@ class RequestScopeTests(unittest.TestCase):
                     return current.parses, current.hits, current is outer
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                self.assertEqual(list(pool.map(lambda _: worker(), range(4))), [(0, 1, False)] * 4)
+                self.assertEqual(
+                    list(pool.map(lambda _: worker(), range(4))), [(0, 1, False)] * 4
+                )
             self.assertEqual((outer.parses, outer.hits), (1, 0))
 
     def test_frozen_exception_identity_survives_context_and_trace(self):
+        """Verify frozen exception identity survives context and trace."""
+
         @dataclass(frozen=True)
         class FrozenError(Exception):
             code: str
@@ -125,15 +143,26 @@ class RequestScopeTests(unittest.TestCase):
             with scope.request_scope():
                 raise error
 
-        records = []
-        config = scope.diagnostics.resolve_config(("invocation", {
-            "profile": "trace", "expires_at": datetime.fromtimestamp(time.time() + 600, timezone.utc).isoformat(),
-        }))
+        records: list[dict] = []
+        config = scope.diagnostics.resolve_config(
+            (
+                "invocation",
+                {
+                    "profile": "trace",
+                    "expires_at": datetime.fromtimestamp(
+                        time.time() + 600, timezone.utc
+                    ).isoformat(),
+                },
+            )
+        )
         logger = scope.diagnostics.Logger(config, sinks=[records.append])
         identity = scope.diagnostics._IDENTITY.set({})
         stdout = io.StringIO()
         try:
-            with patch.object(scope.diagnostics, "current", return_value=logger), contextlib.redirect_stdout(stdout):
+            with (
+                patch.object(scope.diagnostics, "current", return_value=logger),
+                contextlib.redirect_stdout(stdout),
+            ):
                 with self.assertRaises(FrozenError) as caught:
                     denied()
         finally:
@@ -141,26 +170,44 @@ class RequestScopeTests(unittest.TestCase):
         self.assertIs(caught.exception, error)
         self.assertIsNone(scope._CURRENT.get())
         self.assertEqual(stdout.getvalue(), "")
-        self.assertEqual([record["code"] for record in records], [
-            "work.request.span_start", "work.request.span_end", "work.request.yaml",
-        ])
+        self.assertEqual(
+            [record["code"] for record in records],
+            [
+                "work.request.span_start",
+                "work.request.span_end",
+                "work.request.yaml",
+            ],
+        )
         self.assertEqual(records[-1]["context"]["operation"], "denied")
 
     def test_cache_limits_and_large_document(self):
-        with patch.object(scope, "MAX_CACHE_ENTRIES", 1), scope.request_scope() as current:
+        """Verify cache limits and large document."""
+        with (
+            patch.object(scope, "MAX_CACHE_ENTRIES", 1),
+            scope.request_scope() as current,
+        ):
             scope.safe_load("a: 1\n")
             scope.safe_load("a: 2\n")
             scope.safe_load("a: 2\n")
-            self.assertEqual((len(current.documents), current.parses, current.hits), (1, 2, 1))
-        with patch.object(scope, "MAX_CACHE_BYTES", 4), scope.request_scope() as current:
+            self.assertEqual(
+                (len(current.documents), current.parses, current.hits), (1, 2, 1)
+            )
+        with (
+            patch.object(scope, "MAX_CACHE_BYTES", 4),
+            scope.request_scope() as current,
+        ):
             scope.safe_load("a: 1\n")
             self.assertFalse(current.documents)
-        with patch.object(scope, "MAX_DOCUMENT_BYTES", 4), scope.request_scope() as current:
+        with (
+            patch.object(scope, "MAX_DOCUMENT_BYTES", 4),
+            scope.request_scope() as current,
+        ):
             self.assertEqual(scope.safe_load("a: 1\n"), {"a": 1})
             self.assertFalse(current.documents)
 
 
 def compare_corpus() -> None:
+    """Compare behavior across the available record corpus."""
     count = 0
     paths = sorted((ROOT / ".pf" / "assignments").glob("*.yaml"))
     paths += sorted((ROOT / ".pf" / "runs").glob("*/run.yaml"))
@@ -182,7 +229,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--corpus", action="store_true")
     arguments = parser.parse_args()
-    result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(RequestScopeTests))
+    result = unittest.TextTestRunner(verbosity=2).run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(RequestScopeTests)
+    )
     if not result.wasSuccessful():
         raise SystemExit(1)
     if arguments.corpus:

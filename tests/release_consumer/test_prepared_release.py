@@ -61,7 +61,10 @@ report.write_text('# Prepared release qualified\n\n' + json.dumps({
 
 
 class PreparedConsumerRelease(unittest.TestCase):
+    """Qualify prepared owned targets with source and sealed distributions."""
+
     def call(self, base, cli, label, *args, required=True):
+        """Invoke the fixture CLI with the selected distribution environment."""
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         for key, name in (
             ("LOCALAPPDATA", "appdata"),
@@ -102,11 +105,13 @@ class PreparedConsumerRelease(unittest.TestCase):
         return result
 
     def test_source_and_sealed_release_in_prepared_owned_target(self):
+        """Check both distributions in a prepared owned target."""
         for kind in ("source", "sealed"):
             with self.subTest(distribution=kind):
                 self.exercise(kind)
 
     def exercise(self, kind):
+        """Create the prepared project and run its consumer checks."""
         base = Path(tempfile.mkdtemp(prefix="pf-prepared-release-")).resolve()
         project = base / "project"
         project.mkdir()

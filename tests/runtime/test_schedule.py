@@ -13,11 +13,13 @@ import yaml
 from pf_runtime import host, service
 
 from processforge_core.documents.parse_cache import YamlParseCache
+from processforge_core.runtime.inspector import InspectorObservations
 from processforge_core.runtime.schedule import RuntimeSchedule
 from processforge_core.work.consistency import RunTaskInputReader
 
 
 def test_schedule_is_per_scope_and_starts_period_after_completion() -> None:
+    """Track each schedule separately and count its period from completion."""
     now = [100.0]
     schedule = RuntimeSchedule(clock=lambda: now[0])
     assert all(type(period) is int for period in schedule.periods().values())
@@ -39,11 +41,13 @@ def test_schedule_is_per_scope_and_starts_period_after_completion() -> None:
 
 @pytest.mark.parametrize("period", [0, -1, float("inf"), float("nan")])
 def test_schedule_refuses_unbounded_cadence(period: float) -> None:
+    """Reject an unbounded scheduler cadence."""
     with pytest.raises(ValueError):
         RuntimeSchedule(periods={"job": period})
 
 
 def test_cache_shares_policy_within_the_existing_memory_limit() -> None:
+    """Share the scheduler policy cache within its established memory limit."""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     cache = YamlParseCache(max_bytes=50000, max_entry_bytes=50000)
     policy = cache.policy(loader, yaml.load)
@@ -72,6 +76,7 @@ def test_cache_shares_policy_within_the_existing_memory_limit() -> None:
 def test_active_tasks_match_legacy_and_skip_full_terminal_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Match legacy active-task selection while skipping terminal bodies."""
     assignments = tmp_path / ".pf/assignments"
     assignments.mkdir(parents=True)
     cases: list[dict[str, Any]] = [
@@ -119,6 +124,7 @@ def test_active_tasks_match_legacy_and_skip_full_terminal_documents(
 def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Follow Core schedule periods and retain faults until that job recovers."""
     now = [0.0]
     roots = [tmp_path / "first", tmp_path / "second"]
     runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
@@ -129,6 +135,7 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
     )
     runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
     runtime._scheduler_errors = {}
+    runtime._inspector_observations = InspectorObservations()
     runtime._project_errors = {}
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
@@ -166,6 +173,15 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
         assert sum(row["inspector"] for row in rows) == 6
         assert sum(row["projection"] for row in rows) == 2
         assert not any(row["presence"] for row in rows)
+        observed = [row["inspector_observations"] for row in rows if row["inspector"]]
+        assert observed and all(
+            value is runtime._inspector_observations for value in observed
+        )
+        assert all(
+            row["inspector_observations"] is None
+            for row in rows
+            if not row["inspector"]
+        )
     assert presence == [0, 6, 12, 18, 24, 30]
     roots.append(tmp_path / "new")
     now[0] = 32
@@ -177,6 +193,7 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
 def test_host_skips_optional_jobs_without_skipping_routing_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep routing admission active when the host disables optional jobs."""
     # The existing admission regressions exercise the default path; this checks
     # that cadence flags only skip observational work, not publication guards.
     import pf_native_control
@@ -195,7 +212,7 @@ def test_host_skips_optional_jobs_without_skipping_routing_admission(
         return {"project_id": "test", "effective_mode": "simple"}
 
     monkeypatch.setattr(host, "route_project", route)
-    monkeypatch.setattr(host, "load_state", lambda *_: {})
+    monkeypatch.setattr(host, "load_state", lambda workplace, *, prepare=False: {})
     monkeypatch.setattr(host, "remember_project", lambda *_: None)
     monkeypatch.setattr(host, "save_state", lambda *_: None)
     monkeypatch.setattr(

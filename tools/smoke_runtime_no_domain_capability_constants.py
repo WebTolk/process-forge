@@ -6,7 +6,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 FILES = [
@@ -42,10 +41,17 @@ FORBIDDEN_CAPABILITY_WORDS = [
 
 
 def capability_declaration(line: str) -> bool:
-    return bool(re.search(r"\b(capability|capabilities|provides_capabilities|required_capabilities)\b\s*[:=]", line))
+    """Identify lines that declare ProcessForge capabilities."""
+    return bool(
+        re.search(
+            r"\b(capability|capabilities|provides_capabilities|required_capabilities)\b\s*[:=]",
+            line,
+        )
+    )
 
 
 def main() -> None:
+    """Check Runtime for hardcoded user capability providers."""
     failures: list[str] = []
     for path in FILES:
         if not path.is_file():
@@ -59,8 +65,12 @@ def main() -> None:
                 continue
             lower = line.lower()
             for word in FORBIDDEN_CAPABILITY_WORDS:
-                if re.search(rf"(?<![a-z0-9_.-]){re.escape(word)}(?![a-z0-9_.-])", lower):
-                    failures.append(f"{path.relative_to(ROOT)}:{lineno} hardcodes domain capability word {word}")
+                if re.search(
+                    rf"(?<![a-z0-9_.-]){re.escape(word)}(?![a-z0-9_.-])", lower
+                ):
+                    failures.append(
+                        f"{path.relative_to(ROOT)}:{lineno} hardcodes domain capability word {word}"
+                    )
     if failures:
         raise AssertionError("\n".join(failures))
     print("PASS: smoke_runtime_no_domain_capability_constants")

@@ -11,6 +11,7 @@ from update_smoke_helpers import require_ok, run_pf, write_yaml
 
 
 def main() -> int:
+    """Verify that project .pf updates stay in assessment flow, not candidates."""
     with tempfile.TemporaryDirectory(prefix="pf-project-boundary-") as raw:
         project = Path(raw) / "project"
         write_yaml(
@@ -31,7 +32,17 @@ policies:
   execution_context_is_immutable: true
 """,
         )
-        require_ok(run_pf("project-upgrade-check", "--project-root", str(project), "--current-version", "0.1.0", "--channel", "stable"))
+        require_ok(
+            run_pf(
+                "project-upgrade-check",
+                "--project-root",
+                str(project),
+                "--current-version",
+                "0.1.0",
+                "--channel",
+                "stable",
+            )
+        )
         assessment = project / ".pf" / "artifacts" / "processforge-update-assessment.md"
         assert assessment.is_file()
         workplace = Path(raw) / "workplace"
@@ -48,8 +59,14 @@ update_sites:
     changelog_url: file:///tmp/project-pf-changelog.md
 """,
         )
-        require_ok(run_pf("update", "candidates", "refresh", "--workplace", str(workplace)))
-        data = json.loads((workplace / "runtime" / "update" / "candidates.json").read_text(encoding="utf-8"))
+        require_ok(
+            run_pf("update", "candidates", "refresh", "--workplace", str(workplace))
+        )
+        data = json.loads(
+            (workplace / "runtime" / "update" / "candidates.json").read_text(
+                encoding="utf-8"
+            )
+        )
         assert data["candidates"] == []
     print("PASS: project .pf upgrade assessment boundary smoke")
     return 0

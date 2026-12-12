@@ -1,4 +1,4 @@
-"""Reproduce independent-review failures through actual SQLite and event paths."""
+"""Reproduce context index review failures through actual SQLite and event paths."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from pf_cli.commands.search_index import (
     SearchIndexStatusCommand,
 )
 
+from processforge_core.history.store import History
 from processforge_core.resources import access, index_maintenance, local_search
 from processforge_core.resources.access import ResourceSearchService
 from processforge_core.resources.index_maintenance import (
@@ -66,20 +67,25 @@ class Reads:
     """Inject already-validated context identity, retaining real query filtering."""
 
     def __init__(self, snapshot):
+        """Retain the selected project snapshot for the read-only fixture."""
         self.snapshot = snapshot
 
     def read_snapshot(self, _snapshots):
+        """Return the current fixture snapshot for index resolution."""
         return self.snapshot
 
     def context_checker(self):
+        """Provide a successful context check for the fixture project."""
         return lambda *_args, **_kwargs: {"status": "fresh"}
 
     def search_roots_resolver(self):
+        """Return the selected snapshot as the fixture's search root input."""
         return lambda snapshot: snapshot
 
 
 @pytest.fixture
 def corpus(tmp_path, monkeypatch):
+    """Create several indexed resources with independent document bodies."""
     resources = []
     files = []
     for number in range(3):
@@ -107,6 +113,7 @@ def corpus(tmp_path, monkeypatch):
 
 
 def selected(snapshot, count):
+    """Copy the snapshot with the selected resource IDs."""
     return {
         **snapshot,
         "search_index_scope": "project",
@@ -115,6 +122,7 @@ def selected(snapshot, count):
 
 
 def resource_changed(workplace):
+    """Record a resource event against the Workplace search index."""
     journal = WorkplaceResourceEventJournal(Mock(), Mock())
     journal.mark_search_index_dirty_after_resource_event(
         workplace, {"event_type": "resource.changed", "result": {"status": "complete"}}
@@ -122,6 +130,7 @@ def resource_changed(workplace):
 
 
 def test_targeted_pass_reads_only_selection_and_retains_other_rows(corpus, monkeypatch):
+    """Refresh selected document bodies while preserving other index rows."""
     root, snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -160,6 +169,7 @@ def test_targeted_pass_reads_only_selection_and_retains_other_rows(corpus, monke
 
 
 def test_targeted_pass_cannot_acknowledge_pending_global_invalidation(corpus):
+    """Keep global invalidation pending after a scoped refresh."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -176,6 +186,7 @@ def test_targeted_pass_cannot_acknowledge_pending_global_invalidation(corpus):
 def test_targeted_invalid_selection_never_opens_document(
     corpus, monkeypatch, selection
 ):
+    """Reject an invalid resource selection before opening any document."""
     root, _snapshot, files = corpus
     original = Path.read_text
 
@@ -191,6 +202,7 @@ def test_targeted_invalid_selection_never_opens_document(
 
 
 def test_targeted_pass_uses_canonical_bounded_writer_lock(corpus):
+    """Use the bounded Workplace writer lock for targeted indexing."""
     root, _snapshot, _files = corpus
     with index_maintenance._writer_lock(root):
         with pytest.raises(index_maintenance.IndexMaintenanceError) as caught:
@@ -202,6 +214,7 @@ def test_targeted_pass_uses_canonical_bounded_writer_lock(corpus):
 def test_targeted_pass_does_not_claim_success_after_raced_invalidation(
     corpus, monkeypatch
 ):
+    """Refuse a success receipt when invalidation races a targeted pass."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     original = local_search._documents
@@ -222,6 +235,7 @@ def test_targeted_pass_does_not_claim_success_after_raced_invalidation(
 def test_targeted_external_reference_indexes_metadata_without_document_walk(
     corpus, monkeypatch, legacy
 ):
+    """Index an external reference's metadata without walking local files."""
     root, snapshot, _files = corpus
     snapshot["local_search_resources"].append(
         {
@@ -255,6 +269,7 @@ def test_targeted_external_reference_indexes_metadata_without_document_walk(
 
 
 def test_targeted_missing_local_root_is_not_successfully_indexed(corpus):
+    """Fail a targeted pass when its declared local resource disappears."""
     root, _snapshot, files = corpus
     files[0].unlink()
     files[0].parent.rmdir()
@@ -264,6 +279,7 @@ def test_targeted_missing_local_root_is_not_successfully_indexed(corpus):
 
 
 def test_targeted_disabled_resource_retires_only_its_cached_rows(corpus):
+    """Retire only the cached rows for the selected disabled resource."""
     root, snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -276,6 +292,7 @@ def test_targeted_disabled_resource_retires_only_its_cached_rows(corpus):
 
 
 def test_actual_main_batch_adapter_qualifies_only_success_ids_once(tmp_path, capsys):
+    """Index successful batch IDs once through the real CLI adapter."""
     import argparse
 
     from processforge_core.common.yaml_dump import dump_yaml
@@ -346,6 +363,7 @@ def batch_resource_changed(root, resource_id="0"):
 def test_established_index_cannot_drop_a_refused_or_missing_declared_root(
     corpus, monkeypatch, failure
 ):
+    """Preserve an established index when a declared root is unavailable."""
     root, snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["document_count"] == 3
@@ -383,6 +401,7 @@ def test_established_index_cannot_drop_a_refused_or_missing_declared_root(
 def test_strict_collection_retains_intentional_containment_exclusion(
     tmp_path, monkeypatch
 ):
+    """Keep containment checks active in strict document collection."""
     root = tmp_path / "project"
     root.mkdir()
     documents = root / "documents"
@@ -420,6 +439,7 @@ def test_strict_collection_retains_intentional_containment_exclusion(
 def test_established_source_failure_preserves_last_database(
     corpus, monkeypatch, operation
 ):
+    """Preserve the previous index bytes when a source read fails."""
     import hashlib
 
     root, snapshot, files = corpus
@@ -453,6 +473,7 @@ def test_established_source_failure_preserves_last_database(
 def test_resolved_root_disappearing_during_collection_retains_database(
     corpus, monkeypatch, operation
 ):
+    """Retain the index when a resource root vanishes during collection."""
     root, snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["document_count"] == 3
@@ -495,6 +516,7 @@ def test_resolved_root_disappearing_during_collection_retains_database(
 def test_explicit_empty_workplace_is_queryable_after_reconciliation(
     corpus, established
 ):
+    """Allow queries after reconciling an explicitly empty Workplace."""
     root, snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     if established:
@@ -525,6 +547,7 @@ def test_explicit_empty_workplace_is_queryable_after_reconciliation(
 def test_unscoped_empty_status_requires_consistent_fresh_workplace_state(
     corpus, status, resources, documents, allowed
 ):
+    """Require fresh Workplace state before reporting an empty corpus."""
     root, snapshot, _files = corpus
     snapshot["local_search_resources"] = []
     assert WorkplaceIndexMaintenanceService(root).run()["results"][0]["status"] == "ok"
@@ -538,6 +561,7 @@ def test_unscoped_empty_status_requires_consistent_fresh_workplace_state(
 
 
 def test_schema_only_empty_database_is_not_a_maintained_corpus(tmp_path):
+    """Require maintenance proof for an empty database with only its schema."""
     database = local_search.index_path(tmp_path, tmp_path)
     database.parent.mkdir(parents=True)
     with closing(sqlite3.connect(database)) as db:
@@ -552,7 +576,9 @@ def test_schema_only_empty_database_is_not_a_maintained_corpus(tmp_path):
 def test_actual_audit_replay_retries_required_notification_until_delivered(
     corpus, monkeypatch
 ):
+    """Retry a required index notification when replaying the audit entry."""
     from processforge_core.common.ids import safe_id
+    from processforge_core.common.values import as_dict, as_list
 
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
@@ -564,6 +590,8 @@ def test_actual_audit_replay_retries_required_notification_until_delivered(
     replay, replay_environment = main_function("run_post_commit_effect_records")
     environment.update(
         AuthoringPlan=Any,
+        as_dict=as_dict,
+        as_list=as_list,
         safe_id=safe_id,
         _workplace_resource_events=journal,
         write_resource_proposal=lambda *args, **kwargs: (
@@ -625,10 +653,7 @@ def test_actual_audit_replay_retries_required_notification_until_delivered(
     with redirect_stdout(io.StringIO()):
         replay(receipt, root / "authoring.json", None)
     assert receipt["state"] == "committed_audit_complete"
-    event_file = root / "runtime/events/events.ndjson"
-    rows = [
-        json.loads(line) for line in event_file.read_text(encoding="utf-8").splitlines()
-    ]
+    rows = list(History(root, "workplace").entries("resource"))
     assert len(rows) == len({row["event_id"] for row in rows}) == 3
     assert len(pending_invalidation_notifications(root)) == 3
     assert IndexObservationService(root).observe()["status"] != "fresh"
@@ -640,6 +665,7 @@ def test_actual_audit_replay_retries_required_notification_until_delivered(
 def test_partial_pass_keeps_unselected_actual_root_changes_stale(
     corpus, monkeypatch, change
 ):
+    """Keep changes to unselected roots stale after a scoped pass."""
     root, snapshot, files = corpus
     snapshot["local_search_resources"][1]["path_ref"] = {
         "registry": "fixture",
@@ -681,6 +707,7 @@ def test_partial_pass_keeps_unselected_actual_root_changes_stale(
 def test_main_lifecycle_projection_discards_generation_raced_during_coverage(
     corpus, monkeypatch
 ):
+    """Discard lifecycle output if its index generation changes during coverage."""
     root, snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -723,6 +750,7 @@ def test_main_lifecycle_projection_discards_generation_raced_during_coverage(
 def test_known_batch_notification_restores_search_without_reading_other_bodies(
     corpus, monkeypatch
 ):
+    """Restore search for known resources without reading other bodies."""
     root, snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -766,6 +794,7 @@ def test_known_batch_notification_restores_search_without_reading_other_bodies(
 def test_known_selection_cannot_clear_unknown_or_unselected_notifications(
     corpus, other
 ):
+    """Preserve unknown and unselected notifications after a scoped pass."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -777,6 +806,7 @@ def test_known_selection_cannot_clear_unknown_or_unselected_notifications(
 
 
 def test_notification_is_visible_when_its_token_publication_fails(corpus, monkeypatch):
+    """Keep an invalidation visible when publishing its token fails."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -802,6 +832,7 @@ def test_notification_is_visible_when_its_token_publication_fails(corpus, monkey
 def test_notification_retirement_failure_requires_explicit_recovery(
     corpus, monkeypatch
 ):
+    """Require explicit reconciliation if notification retirement fails."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -828,6 +859,7 @@ def test_notification_retirement_failure_requires_explicit_recovery(
 
 
 def test_selected_metadata_publication_does_not_hide_unselected_metadata_change(corpus):
+    """Keep unselected metadata changes visible after scoped publication."""
     root, snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -842,6 +874,7 @@ def test_selected_metadata_publication_does_not_hide_unselected_metadata_change(
 def test_known_notification_during_capture_survives_selected_completion(
     corpus, monkeypatch
 ):
+    """Preserve a concurrent notification through completion of a scoped pass."""
     root, _snapshot, _files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     assert service.run()["results"][0]["status"] == "ok"
@@ -860,6 +893,7 @@ def test_known_notification_during_capture_survives_selected_completion(
 
 
 def test_explicit_fulltext_external_policy_is_not_silently_changed(corpus):
+    """Refuse an external full-text policy without silently downgrading it."""
     root, snapshot, _files = corpus
     snapshot["local_search_resources"].append(
         {
@@ -875,6 +909,7 @@ def test_explicit_fulltext_external_policy_is_not_silently_changed(corpus):
 def test_actual_document_read_failure_is_incomplete_until_recovered(
     corpus, monkeypatch
 ):
+    """Keep the index incomplete until a document read can be recovered."""
     root, _snapshot, files = corpus
     service = WorkplaceIndexMaintenanceService(root)
     original = Path.read_text
@@ -904,6 +939,7 @@ def test_actual_document_read_failure_is_incomplete_until_recovered(
 
 
 def test_real_directory_scan_failure_is_incomplete(corpus, monkeypatch):
+    """Keep indexing incomplete after a directory scan fails."""
     root, _snapshot, files = corpus
     original = os.scandir
 
@@ -923,6 +959,7 @@ def test_real_directory_scan_failure_is_incomplete(corpus, monkeypatch):
 
 @pytest.mark.parametrize("count", [0, 1])
 def test_project_counts_exclude_unselected_corpus(corpus, count):
+    """Count only the project-authorized portion of the indexed corpus."""
     root, snapshot, _files = corpus
     assert WorkplaceIndexMaintenanceService(root).run()["results"][0]["status"] == "ok"
     service = ResourceSearchService(root, root, Reads(selected(snapshot, count)))
@@ -934,6 +971,7 @@ def test_project_counts_exclude_unselected_corpus(corpus, count):
 
 
 def test_query_discards_generation_with_unpublished_terminal_state(corpus, monkeypatch):
+    """Discard query results when the index generation lacks final state."""
     root, snapshot, files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -970,6 +1008,7 @@ def test_query_discards_generation_with_unpublished_terminal_state(corpus, monke
 def test_resource_event_during_document_capture_survives_terminal_write(
     corpus, monkeypatch
 ):
+    """Keep resource events recorded during capture through final publication."""
     root, snapshot, files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1002,6 +1041,7 @@ def test_resource_event_during_document_capture_survives_terminal_write(
 def test_resource_event_does_not_write_sqlite_outside_canonical_lock(
     corpus, monkeypatch
 ):
+    """Record events without updating SQLite outside the writer lock."""
     root, _snapshot, _files = corpus
     assert WorkplaceIndexMaintenanceService(root).run()["results"][0]["status"] == "ok"
     connect = Mock(side_effect=AssertionError("invalidation must not write SQLite"))
@@ -1014,6 +1054,7 @@ def test_resource_event_does_not_write_sqlite_outside_canonical_lock(
 
 
 def test_project_pass_cannot_acknowledge_global_pending_invalidation(corpus):
+    """Keep a global invalidation pending after a project-only pass."""
     root, snapshot, files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1030,6 +1071,7 @@ def test_project_pass_cannot_acknowledge_global_pending_invalidation(corpus):
 
 
 def test_late_notification_survives_terminal_publication(corpus, monkeypatch):
+    """Keep late invalidation visible when publishing terminal state."""
     root, snapshot, files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1063,6 +1105,7 @@ def test_late_notification_survives_terminal_publication(corpus, monkeypatch):
 
 
 def test_notification_publication_failure_preserves_previous_token(corpus, monkeypatch):
+    """Preserve the previous token if invalidation publication fails."""
     root, _snapshot, _files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     writer.mark_dirty()
@@ -1087,6 +1130,7 @@ def test_notification_publication_failure_preserves_previous_token(corpus, monke
 def test_completed_concurrent_generation_is_discarded_until_next_query(
     corpus, monkeypatch
 ):
+    """Discard a query racing a completed index generation."""
     root, snapshot, files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1108,6 +1152,7 @@ def test_completed_concurrent_generation_is_discarded_until_next_query(
 
 
 def test_opaque_marker_bytes_require_explicit_reconciliation(corpus):
+    """Require explicit reconciliation for opaque invalidation marker bytes."""
     root, _snapshot, _files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1119,6 +1164,7 @@ def test_opaque_marker_bytes_require_explicit_reconciliation(corpus):
 
 
 def test_project_lifecycle_observation_hides_workplace_counts(corpus, monkeypatch):
+    """Limit project lifecycle output to project-level counts."""
     root, snapshot, _files = corpus
     assert WorkplaceIndexMaintenanceService(root).run()["results"][0]["status"] == "ok"
     observe, _environment = main_function("observe_search_index_for_project")
@@ -1141,28 +1187,28 @@ def test_project_lifecycle_observation_hides_workplace_counts(corpus, monkeypatc
     )
 
 
-def test_main_maps_required_notification_failure_to_safe_nonzero(capsys):
-    main, environment = main_function("main")
-    application = Mock()
-    application.run.side_effect = index_maintenance.IndexMaintenanceError(
-        "search_maintenance_state_write_failed"
+def test_main_maps_required_notification_failure_to_safe_nonzero(capsys, monkeypatch):
+    """Return safe CLI failure when a required notification fails."""
+    import processforge as cli
+
+    monkeypatch.setattr(
+        cli.CliApplication,
+        "run",
+        Mock(
+            side_effect=index_maintenance.IndexMaintenanceError(
+                "search_maintenance_state_write_failed"
+            )
+        ),
     )
-    environment.update(
-        {
-            "CliApplication": Mock(return_value=application),
-            "build_parser": Mock(),
-            "project_id": Mock(),
-        }
-    )
-    output = io.StringIO()
-    with redirect_stdout(output):
-        assert main([]) == 1
-    assert output.getvalue() == "FAIL: search_maintenance_state_write_failed\n"
-    assert capsys.readouterr().err == ""
+    assert cli.main([]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "FAIL: search_maintenance_state_write_failed\n"
+    assert captured.err == ""
 
 
 @pytest.mark.parametrize("operation", ["status", "doctor"])
 def test_read_only_cli_observes_pending_invalidation(corpus, operation):
+    """Expose pending invalidation in read-only CLI output."""
     import argparse
 
     root, snapshot, _files = corpus
@@ -1176,14 +1222,22 @@ def test_read_only_cli_observes_pending_invalidation(corpus, operation):
         captured.append(status)
         return 0
 
-    arguments = {
-        "index_factory": local_search.ResourceSearchIndex,
-        "snapshot_reader": lambda *_args: ({"status": "fresh"}, project),
-    }
+    def snapshot_reader(
+        _project_root: Path, _workplace_root: Path
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {"status": "fresh"}, project
+
     command = (
-        SearchIndexStatusCommand(**arguments)
+        SearchIndexStatusCommand(
+            index_factory=local_search.ResourceSearchIndex,
+            snapshot_reader=snapshot_reader,
+        )
         if operation == "status"
-        else SearchIndexDoctorCommand(**arguments, doctor_formatter=doctor)
+        else SearchIndexDoctorCommand(
+            index_factory=local_search.ResourceSearchIndex,
+            snapshot_reader=snapshot_reader,
+            doctor_formatter=doctor,
+        )
     )
     initial = io.StringIO()
     with redirect_stdout(initial):
@@ -1208,6 +1262,7 @@ def test_read_only_cli_observes_pending_invalidation(corpus, operation):
 
 
 def test_pending_invalidation_allows_explicit_schema_recovery(corpus):
+    """Allow explicit schema recovery while invalidation is pending."""
     root, _snapshot, _files = corpus
     writer = WorkplaceIndexMaintenanceService(root)
     assert writer.run()["results"][0]["status"] == "ok"
@@ -1227,6 +1282,7 @@ def test_pending_invalidation_allows_explicit_schema_recovery(corpus):
 def test_schema_recovery_preserves_unrelated_data_and_rolls_back(
     corpus, monkeypatch, failure
 ):
+    """Roll back schema recovery atomically and preserve unrelated data."""
     root, snapshot, files = corpus
     local_search.build_index(root, snapshot, workplace_root=root)
     database = local_search.index_path(root, root)
@@ -1289,6 +1345,7 @@ def test_schema_recovery_preserves_unrelated_data_and_rolls_back(
 def test_query_handles_busy_between_status_and_sql_without_wait(
     corpus, monkeypatch, layer
 ):
+    """Report busy state promptly if encountered between status and query."""
     root, snapshot, _files = corpus
     assert WorkplaceIndexMaintenanceService(root).run()["results"][0]["status"] == "ok"
     database = root / "runtime/search/local-resource-search.sqlite"

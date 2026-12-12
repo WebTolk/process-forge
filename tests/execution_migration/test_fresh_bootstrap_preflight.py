@@ -24,6 +24,7 @@ from processforge_core.project.metadata import ProjectMetadataReader
 
 @pytest.fixture
 def cli(monkeypatch):
+    """Locate the source CLI for the disposable bootstrap project."""
     source = Path(__file__).resolve().parents[2]
     name = "bootstrap_preflight_cli_fixture"
     spec = importlib.util.spec_from_file_location(
@@ -47,7 +48,9 @@ def cli(monkeypatch):
 
     def first_event(project, event, **kwargs):
         assert event == "project.onboarding.started"
-        assert fresh._receipt(project)["state"] == "ready"
+        receipt = fresh._receipt(project)
+        assert receipt is not None
+        assert receipt["state"] == "ready"
         manifest = ProjectMetadataReader(project).workplace_manifest()
         workplace = manifest.parent if manifest else None
         assert select_execution_storage(
@@ -62,10 +65,12 @@ def cli(monkeypatch):
 
 
 def provider():
+    """Provide a pinned default configuration for the preflight probe."""
     return ConfigurationProvider.pinned(PFConfig())
 
 
 def files_for(root, workplace=None):
+    """List the files governed by the fixture bootstrap."""
     return {
         root / ".pf/process-forge.yaml": "project:\n  id: fresh-owner\n",
         root / ".pf/process-forge.local.yaml": json.dumps(
@@ -78,6 +83,7 @@ def files_for(root, workplace=None):
 
 
 def request_for(cli, root, **kwargs):
+    """Construct the bootstrap request for the selected binding."""
     return {
         "project_root": root,
         "force": True,
@@ -87,6 +93,7 @@ def request_for(cli, root, **kwargs):
 
 
 def bytes_before(root):
+    """Record each fixture file's bytes before invoking bootstrap."""
     return {
         path.relative_to(root): path.read_bytes()
         for path in root.rglob("*")
@@ -95,6 +102,7 @@ def bytes_before(root):
 
 
 def make_project(root, *, state="ready", workplace=None):
+    """Build a disposable project with the selected bootstrap inputs."""
     root.mkdir()
     (root / "AGENTS.md").write_bytes(b"# Existing user instructions\r\n")
     assert fresh.create_project_storage_root(root)
@@ -136,6 +144,7 @@ def make_project(root, *, state="ready", workplace=None):
     ],
 )
 def test_force_conflict_refuses_before_any_authoring(tmp_path, cli, fault):
+    """Refuse a force conflict before writing project authoring files."""
     root = tmp_path / "project"
     make_project(root)
     files = files_for(root)
@@ -184,6 +193,7 @@ def test_force_conflict_refuses_before_any_authoring(tmp_path, cli, fault):
 @pytest.mark.parametrize("state", ["new", "unbound", "authored", "pending", "ready"])
 @pytest.mark.parametrize("enrolled", [False, True])
 def test_legitimate_initialization_and_recovery(tmp_path, cli, state, enrolled):
+    """Initialize a valid project and recover an interrupted bootstrap."""
     root = tmp_path / "project"
     workplace = tmp_path / "workplace" if enrolled else None
     if workplace:
@@ -204,6 +214,7 @@ def test_legitimate_initialization_and_recovery(tmp_path, cli, state, enrolled):
             files_for(root, workplace),
         )
     after = fresh._receipt(root)
+    assert after is not None
     assert after["state"] == "ready"
     assert after["project_id"] == "fresh-owner"
     if receipt:
@@ -216,6 +227,7 @@ def test_legitimate_initialization_and_recovery(tmp_path, cli, state, enrolled):
 
 
 def test_unbound_receipt_with_conflicting_route_is_not_recovery(tmp_path, cli):
+    """Refuse to recover an unbound receipt for a conflicting route."""
     root = tmp_path / "project"
     make_project(root, state="unbound")
     receipt_path = root / ".pf" / fresh.RECEIPT
@@ -231,6 +243,7 @@ def test_unbound_receipt_with_conflicting_route_is_not_recovery(tmp_path, cli):
 def test_unknown_existing_root_requires_migration_before_authoring(
     tmp_path, cli, monkeypatch
 ):
+    """Require migration before authoring an existing unidentified root."""
     root = tmp_path / "project"
     (root / ".pf").mkdir(parents=True)
     (root / "AGENTS.md").write_bytes(b"preserve")
@@ -246,6 +259,7 @@ def test_unknown_existing_root_requires_migration_before_authoring(
 
 
 def test_force_cannot_remove_existing_enrollment(tmp_path, cli):
+    """Keep forced onboarding from removing existing enrollment."""
     workplace = tmp_path / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text("workplace:\n  id: workplace-owner\n")
@@ -261,6 +275,7 @@ def test_force_cannot_remove_existing_enrollment(tmp_path, cli):
 
 
 def test_nonforce_candidate_does_not_change_effective_owner(tmp_path, cli):
+    """Preserve the effective owner when a non-forced candidate is supplied."""
     root = tmp_path / "project"
     make_project(root)
     files = files_for(root)
@@ -270,7 +285,9 @@ def test_nonforce_candidate_does_not_change_effective_owner(tmp_path, cli):
     with pytest.raises(RuntimeError, match="ready before first event"):
         cli.execute_project_initialization(request_for(cli, root, force=False), files)
     assert manifest.read_bytes() == original
-    assert fresh._receipt(root)["project_id"] == "fresh-owner"
+    receipt = fresh._receipt(root)
+    assert receipt is not None
+    assert receipt["project_id"] == "fresh-owner"
     assert manifest.with_suffix(".yaml.candidate").read_text() == files[manifest]
 
 
@@ -278,6 +295,7 @@ def test_nonforce_candidate_does_not_change_effective_owner(tmp_path, cli):
     "state,fault", [("ready", "missing"), ("ready", "binding"), ("pending", "binding")]
 )
 def test_main_storage_conflict_refuses_before_authoring(tmp_path, cli, state, fault):
+    """Refuse a main storage conflict before writing authoring state."""
     from processforge_core.executions.model import ExecutionError
 
     root = tmp_path / "project"
@@ -298,6 +316,7 @@ def test_main_storage_conflict_refuses_before_authoring(tmp_path, cli, state, fa
 
 @pytest.fixture(params=[False, True], ids=["default-profile", "custom-profile"])
 def main_configuration(request, monkeypatch):
+    """Provide the main database configuration for the selected profile."""
     from processforge_core.configuration.database import DatabaseConfig, DatabaseProfile
 
     config = PFConfig()
@@ -360,6 +379,7 @@ def interrupt_main(root, boundary):
 
 
 def changed_nonidentity_files(root):
+    """List fixture files changed outside storage identity."""
     files = files_for(root)
     files[root / ".pf/process-forge.yaml"] += "  description: replacement metadata\n"
     return files
@@ -370,6 +390,7 @@ def changed_nonidentity_files(root):
 def test_no_marker_stray_storage_preserves_all_bytes(
     tmp_path, cli, main_configuration, state, stray
 ):
+    """Preserve existing bytes when storage has no authoritative marker."""
     root = tmp_path / "project"
     if state == "unbound":
         make_project(root, state="authored")
@@ -417,6 +438,7 @@ def test_no_marker_stray_storage_preserves_all_bytes(
 def test_main_publication_boundary_recovers_exact_plan(
     tmp_path, cli, main_configuration, boundary
 ):
+    """Recover the exact plan after crossing the main publication boundary."""
     root = tmp_path / "project"
     interrupt_main(root, boundary)
     receipt = fresh._receipt(root)
@@ -467,6 +489,7 @@ def test_main_publication_boundary_recovers_exact_plan(
 def test_marker_conflicts_preserve_nonidentity_and_entry_bytes(
     tmp_path, cli, main_configuration, fault
 ):
+    """Preserve existing entry and nonidentity bytes on a marker conflict."""
     root = tmp_path / "project"
     interrupt_main(root, "before_binding")
     marker_path = root / ".pf/maintenance/execution-initialization.json"
@@ -504,10 +527,14 @@ def test_marker_conflicts_preserve_nonidentity_and_entry_bytes(
 def test_pending_binding_types_refuse_before_authoring(
     tmp_path, cli, main_configuration, boundary, version
 ):
+    """Reject an invalid pending binding version before publishing any files."""
     root = tmp_path / "project"
     interrupt_main(root, boundary)
     marker = execution._fresh_initialization(root / ".pf")
-    binding = {**marker["binding"], "schema_version": version}
+    assert marker is not None
+    original_binding = marker["binding"]
+    assert isinstance(original_binding, dict)
+    binding = {**original_binding, "schema_version": version}
     (root / ".pf/data/execution-storage.json").write_text(json.dumps(binding))
     before = bytes_before(root)
     with pytest.raises((MaintenanceError, ExecutionError)):
@@ -524,6 +551,7 @@ def test_pending_binding_types_refuse_before_authoring(
 def test_pending_target_conflict_refuses_before_authoring(
     tmp_path, cli, main_configuration, boundary, damage
 ):
+    """Refuse a conflicting pending target before project authoring."""
     from processforge_core.database import (
         DatabaseError,
         DatabaseFactory,
@@ -536,7 +564,10 @@ def test_pending_target_conflict_refuses_before_authoring(
 
     root = tmp_path / "project"
     interrupt_main(root, boundary)
-    binding = execution._fresh_initialization(root / ".pf")["binding"]
+    marker = execution._fresh_initialization(root / ".pf")
+    assert marker is not None
+    binding = marker["binding"]
+    assert isinstance(binding, dict)
     target = root / ".pf" / binding["target_relative_path"]
     if damage in {"corrupt", "empty"}:
         target.write_bytes(b"not SQLite" if damage == "corrupt" else b"")

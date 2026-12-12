@@ -11,6 +11,8 @@ second, and project onboarding third. Use guided workplace setup by default for
 human-led machine setup. Use the fully automatic path only when the operator
 provides explicit paths and choices.
 
+**1.4.0** · [Install a new Core](getting-started/installation.md) · [Upgrade an existing Workplace](releases/1.4.0-migration.md) · [Release notes](releases/1.4.0.md)
+
 ## For Humans
 
 - [Top-level README](../README.md)
@@ -84,6 +86,8 @@ provides explicit paths and choices.
 - [Hooks and events](concepts/processforge-events.md)
 - [Hooks and events overview](concepts/hooks-events.md)
 - [Runtime model](concepts/runtime-model.md)
+- [Durable execution](concepts/durable-execution.md)
+- [Human-in-the-loop (HITL)](concepts/human-in-the-loop.md)
 - [Garage Core](concepts/garage-core.md)
 - [Declarative process execution](concepts/declarative-process-execution.md)
 - [PF Runtime MCP facade](concepts/runtime-mcp.md)
@@ -130,8 +134,15 @@ Process definitions remain platform-agnostic process mechanics.
 
 ## Release And Validation
 
-- [What changes in 1.2.0](releases/1.2.0.md)
-- [Upgrade and migration steps](releases/1.2.0-migration.md)
+- [Check the local version or the remote channel](concepts/processforge-self-update.md)
+- [Apply Core and package updates](getting-started/update-system.md)
+- [Repair an interrupted Core update](concepts/core-update-manifest.md#recovery)
+- [Back up and migrate existing journals](concepts/sqlite-journal-maintenance.md)
+
+- [ProcessForge 1.4.0 release notes](releases/1.4.0.md)
+- [Upgrade from 1.3.1, recover Core and check SQLite](releases/1.4.0-migration.md)
+- [Known limitations](known-limitations.md)
+- Earlier releases · [1.3.1](releases/1.3.1.md) · [1.3.0](../release/1.3.0/notes.md) · [1.2.0](releases/1.2.0.md) · [1.2.0 migration](releases/1.2.0-migration.md)
 - [Release checklist](release-checklist.md)
 - [Release publishing](maintainers/release-publishing.md)
 - [Initial release notes](releases/initial-release.md)

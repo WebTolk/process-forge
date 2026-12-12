@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "src/processforge_core/maintenance/project_event_publication.py",
+      "sha256": "sha256:d2a06cecd697a9e702e218e418cf672b187c70357af9683c72491b31221a74b3",
+      "reason": "The POSIX paths return before the Win32 calls. The published v2 descriptor pins these bytes.",
+      "findings": [
+        {
+          "line": 34,
+          "attribute": "WinDLL"
+        },
+        {
+          "line": 55,
+          "attribute": "WinError"
+        },
+        {
+          "line": 55,
+          "attribute": "get_last_error"
+        },
+        {
+          "line": 57,
+          "attribute": "open_osfhandle"
+        },
+        {
+          "line": 57,
+          "attribute": "O_BINARY"
+        },
+        {
+          "line": 83,
+          "attribute": "WinDLL"
+        },
+        {
+          "line": 89,
+          "attribute": "WinError"
+        },
+        {
+          "line": 89,
+          "attribute": "get_last_error"
+        }
+      ]
+    },
+    {
+      "path": "src/processforge_core/runtime/process_identity.py",
+      "sha256": "sha256:99fc64bf2fe56d15475540d3ed2fd97dcdae8b3428096affdf7f9dbd6f150898",
+      "reason": "The caller reaches the process identity helper only on Windows. The published v2 descriptor pins these bytes.",
+      "findings": [
+        {
+          "line": 50,
+          "attribute": "WinDLL"
+        },
+        {
+          "line": 66,
+          "attribute": "get_last_error"
+        }
+      ]
+    }
+  ]
+}

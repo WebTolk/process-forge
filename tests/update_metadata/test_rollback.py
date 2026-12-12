@@ -24,7 +24,10 @@ from processforge_core.maintenance import update_metadata  # noqa: E402
 
 
 class RollbackMetadata(unittest.TestCase):
+    """Exercise exact registry restoration during update rollback."""
+
     def setUp(self):
+        """Prepare isolated workplaces and update sources for rollback scenarios."""
         self.temporary = tempfile.TemporaryDirectory(prefix="pf-metadata-rollback-")
         self.addCleanup(self.temporary.cleanup)
         self.base = Path(self.temporary.name).resolve()
@@ -47,6 +50,7 @@ class RollbackMetadata(unittest.TestCase):
             self.env[key] = str(target)
 
     def run_pf(self, workplace: Path, *args: str, ok: bool = True):
+        """Run a package update operation with the requested success expectation."""
         result = subprocess.run(
             [
                 sys.executable,
@@ -69,6 +73,7 @@ class RollbackMetadata(unittest.TestCase):
         return result
 
     def fixture(self, name: str, tool: bool = False):
+        """Build a fixture package or tool update with existing registry state."""
         workplace = self.base / name
         spec = make_update_fixture(workplace, tool=tool)
         registry = workplace / "registries/installed-subjects.yaml"
@@ -94,12 +99,15 @@ class RollbackMetadata(unittest.TestCase):
         return workplace, registry, candidate, payload, copy.deepcopy(data)
 
     def apply(self, workplace, candidate):
+        """Apply a verified update candidate to the fixture workplace."""
         return self.run_pf(workplace, "apply", "--candidate", candidate, "--confirm")
 
     def rollback(self, workplace, candidate, ok=True):
+        """Roll back the selected update and check the expected outcome."""
         return self.run_pf(workplace, "rollback", "--candidate", candidate, ok=ok)
 
     def test_file_and_tree_restore_exact_selected_record_and_reoffer(self):
+        """Restore the selected record with its payload and permit reoffering it."""
         for tool in (False, True):
             with self.subTest(tool=tool):
                 workplace, registry, candidate, payload, before = self.fixture(
@@ -132,6 +140,7 @@ class RollbackMetadata(unittest.TestCase):
                 )
 
     def test_prior_absent_record_is_removed_without_other_changes(self):
+        """Remove a newly added registry record while preserving neighboring entries."""
         for tool in (False, True):
             with self.subTest(tool=tool):
                 workplace, registry, candidate, _, before = self.fixture(
@@ -146,6 +155,7 @@ class RollbackMetadata(unittest.TestCase):
                 self.assertEqual(after["opaque"], before["opaque"])
 
     def test_drift_refuses_before_payload_restore_and_repeat_apply_keeps_backup(self):
+        """Refuse drift before restoring files and keep backups on apply retry."""
         workplace, registry, candidate, payload, _ = self.fixture("drift")
         self.apply(workplace, candidate)
         backup = (
@@ -164,6 +174,7 @@ class RollbackMetadata(unittest.TestCase):
         self.assertEqual(yaml.safe_load(registry.read_text()), data)
 
     def test_duplicate_selected_subject_refuses_before_apply(self):
+        """Reject duplicate registry entries for the selected subject before apply."""
         workplace, registry, candidate, payload, before = self.fixture("duplicate")
         before["subjects"].append(copy.deepcopy(before["subjects"][0]))
         registry.write_text(yaml.safe_dump(before), encoding="utf8")
@@ -177,6 +188,7 @@ class RollbackMetadata(unittest.TestCase):
         self.assertFalse((workplace / "runtime/update/backups" / candidate).exists())
 
     def test_missing_payload_backup_does_not_revert_registry_then_retry(self):
+        """Keep registry state when the payload backup is missing and allow retry."""
         workplace, registry, candidate, payload, before = self.fixture(
             "missing-backup", True
         )
@@ -194,6 +206,7 @@ class RollbackMetadata(unittest.TestCase):
         )
 
     def test_failed_metadata_apply_keeps_preimage_for_rollback(self):
+        """Keep the saved registry preimage after an apply failure."""
         workplace, registry, candidate, payload, before = self.fixture("failed-apply")
         old_payload = payload.read_bytes()
         original_write = update_metadata._write
@@ -220,6 +233,7 @@ class RollbackMetadata(unittest.TestCase):
         )
 
     def test_failed_metadata_restore_can_be_retried(self):
+        """Retry rollback after a registry restoration failure."""
         workplace, registry, candidate, payload, before = self.fixture("failed-restore")
         old_payload = payload.read_bytes()
         self.apply(workplace, candidate)
@@ -246,6 +260,7 @@ class RollbackMetadata(unittest.TestCase):
         )
 
     def test_missing_or_mismatched_metadata_preimage_refuses(self):
+        """Reject registry restoration when its preimage is missing or mismatched."""
         workplace, registry, candidate, payload, _ = self.fixture("preimage")
         self.apply(workplace, candidate)
         metadata = (
@@ -269,6 +284,7 @@ class RollbackMetadata(unittest.TestCase):
         self.rollback(workplace, candidate)
 
     def test_applied_phase_write_failure_keeps_recoverable_metadata(self):
+        """Keep the metadata recoverable if writing the applied phase fails."""
         workplace, registry, candidate, payload, before = self.fixture("phase")
         old_payload = payload.read_bytes()
         original_write = update_metadata._write
@@ -300,6 +316,7 @@ class RollbackMetadata(unittest.TestCase):
         )
 
     def test_prior_absent_payload_and_record_return_to_absence(self):
+        """Restore absence when neither payload nor record existed before apply."""
         for tool in (False, True):
             with self.subTest(tool=tool):
                 workplace, registry, candidate, payload, before = self.fixture(
@@ -324,6 +341,7 @@ class RollbackMetadata(unittest.TestCase):
                 self.assertFalse(install_path.exists())
 
     def test_payload_restore_failure_preserves_metadata_until_retry(self):
+        """Preserve registry metadata until payload restoration succeeds."""
         workplace, registry, candidate, payload, before = self.fixture(
             "copy-failure", True
         )

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 @dataclass
 class ReleaseCommand:
+    """Describe a release check's command, timeout and gate policy."""
+
     label: str
     command: list[str]
     timeout: int

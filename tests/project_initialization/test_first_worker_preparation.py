@@ -29,9 +29,10 @@ configuration = build_configuration_provider(project_root=project, workplace_roo
 route = select_execution_storage(project, workplace, configuration=configuration)
 assert route.repository is not None
 assert route.repository.readiness().ready
-database = project / '.pf/runtime/agent-events/hooks.sqlite3'
+database = route.repository.database.target.path
 with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as connection:
     assert connection.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    assert connection.execute('SELECT COUNT(*) FROM receipts').fetchone() == (1,)
 print(json.dumps({'execution_sql_selected': True, 'raw_integrity': 'ok'}))
 """
 
@@ -81,6 +82,7 @@ def run(root: Path, label: str, *arguments: str) -> subprocess.CompletedProcess[
 
 
 def successful(root: Path, label: str, *arguments: str) -> str:
+    """Run the source CLI fixture and return successful command output."""
     result = run(root, label, *arguments)
     assert result.returncode == 0, result.stdout + result.stderr
     return result.stdout
@@ -94,6 +96,7 @@ def test_initialized_project_first_raw_and_worker_preparation(
     distribution: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Prepare the first raw event and worker after project initialization."""
     from execution_migration.test_fresh_native_sql import publish, source_cli
 
     cli = source_cli(tmp_path) if distribution == "source" else publish(tmp_path)
@@ -190,7 +193,8 @@ def test_initialized_project_first_raw_and_worker_preparation(
     assert receipt["raw_event_id"]
     assert receipt["routing_status"] == "denied"
     assert receipt["diagnostics"]["adapter"]["reason"] == "adapter_untrusted"
-    assert database.is_file()
+    assert not database.exists()
+    assert (project / ".pf/data/pf.sqlite3").is_file()
     storage = successful(
         tmp_path,
         "raw-storage",
@@ -282,6 +286,7 @@ def test_source_init_creates_ready_sql_without_publishing_in_place(
     tmp_path: Path,
     colocated: bool,
 ) -> None:
+    """Initialize ready SQL state while keeping the source distribution intact."""
     import sqlite3
 
     from execution_migration.test_fresh_native_sql import source_cli

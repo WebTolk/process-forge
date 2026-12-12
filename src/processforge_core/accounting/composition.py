@@ -9,7 +9,7 @@ import stat
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
@@ -112,12 +112,18 @@ class WorkplaceAccounting:
     @property
     def database(self) -> Path:
         """Return the one normalized store shared by clients and projects."""
+        return self.workplace / "runtime/pf-runtime-host/registry.sqlite3"
+
+    @property
+    def legacy_database(self) -> Path:
+        """Locate the original accounting store used before registry migration."""
         return self.directory / "accounting.sqlite3"
 
     def _safe_paths(self) -> None:
         for path in (
             self.workplace / "data",
             self.directory,
+            self.legacy_database,
             self.database,
             self.directory / "identity.json",
             self.directory / "projects",
@@ -158,7 +164,16 @@ class WorkplaceAccounting:
                 origin_id = origin["origin_id"]
                 identifier(origin_id, "origin_id")
             else:
-                if self.database.exists():
+                from ..history.store import History
+
+                with History(self.workplace, "workplace").connection() as con:
+                    existing = (
+                        con is not None
+                        and con.execute(
+                            "SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'"
+                        ).fetchone()
+                    )
+                if self.legacy_database.exists() or existing:
                     raise AccountingStorageError(
                         "accounting_origin_missing_for_existing_store"
                     )
@@ -223,14 +238,47 @@ class WorkplaceAccounting:
         pinned = ConfigurationProvider.pinned(snapshot.config, errors=snapshot.errors)
         driver = DatabaseFactory.resolve_driver(snapshot.config.database)
         self._safe_paths()
+        from ..history.store import History
+        from ..history.workplace import accounting_owner
+        from .workplace_repository import WorkplaceRepository
+
+        owner = History(self.workplace, "workplace", driver=driver)
         if create:
-            self.ensure_identity()
+            origin = self.ensure_identity()
+        else:
+            origin_path = self.directory / "identity.json"
+            if not origin_path.is_file():
+                if self.legacy_database.is_file():
+                    raise AccountingStorageError(
+                        "accounting_origin_missing_for_existing_store"
+                    )
+                with owner.connection() as con:
+                    if (
+                        con is not None
+                        and con.execute(
+                            "SELECT 1 FROM workplace_journal_domains WHERE kind='accounting'"
+                        ).fetchone()
+                    ):
+                        raise AccountingStorageError(
+                            "accounting_origin_missing_for_existing_store"
+                        )
+                return None
+            origin = cast(str, read_json(origin_path).get("origin_id"))
+            identifier(origin, "origin_id")
+        with owner.connection(write=create) as con:
+            ready = con is not None and accounting_owner(con, origin, create=create)
+        if ready:
+            return AccountingService(
+                WorkplaceRepository(owner, origin, writable=create)
+            )
+        if not self.legacy_database.is_file():
+            return None
         from processforge_core.project.configuration_inputs import (
             operation_device_path,
             operation_storage_host,
         )
 
-        host = self.storage_host or operation_storage_host(self.database)
+        host = self.storage_host or operation_storage_host(self.legacy_database)
         host = host or build_storage_migration_host(
             project_root=self.project_root,
             workplace_root=self.workplace,
@@ -239,17 +287,9 @@ class WorkplaceAccounting:
             ),
             configuration=pinned,
         )
-        if create:
-            repository = SQLiteAccountingRepository(
-                self.database, driver=driver, storage_host=host
-            )
-        elif self.database.is_file():
-            repository = _ReadOnlyRepository(
-                self.database, driver=driver, storage_host=host
-            )
-        else:
-            return None
-        return AccountingService(repository)
+        return AccountingService(
+            _ReadOnlyRepository(self.legacy_database, driver=driver, storage_host=host)
+        )
 
 
 def _atomic_json(path: Path, data: dict[str, Any]) -> None:

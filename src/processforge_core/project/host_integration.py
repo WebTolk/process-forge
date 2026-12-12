@@ -1,12 +1,19 @@
 """Optional host-integration status adapters for generic project services."""
+
 from __future__ import annotations
 
 import re
 from pathlib import Path
 from typing import Any
 
-
-_STATUS_VALUES = {"installed", "missing", "stale", "invalid", "unavailable", "unsupported"}
+_STATUS_VALUES = {
+    "installed",
+    "missing",
+    "stale",
+    "invalid",
+    "unavailable",
+    "unsupported",
+}
 _TOKEN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$")
 _EVENT_TOKEN = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,63}$")
 
@@ -45,17 +52,34 @@ def optional_host_integration_status(project_root: Path, core: Any) -> dict[str,
     if target == ".codex/hooks.json":
         result["target"] = target
     adapter = raw.get("adapter")
-    if (isinstance(adapter, str) and adapter and len(adapter) <= 256
-            and not Path(adapter).is_absolute() and ".." not in Path(adapter).parts
-            and not re.match(r"^[A-Za-z]:", adapter)):
+    if (
+        isinstance(adapter, str)
+        and adapter
+        and len(adapter) <= 256
+        and not Path(adapter).is_absolute()
+        and ".." not in Path(adapter).parts
+        and not re.match(r"^[A-Za-z]:", adapter)
+    ):
         result["adapter"] = adapter.replace("\\", "/")
     for key in ("event_types", "registered_events", "missing_events"):
         values = raw.get(key)
-        if isinstance(values, list) and len(values) <= 64 and all(isinstance(item, str) and _EVENT_TOKEN.fullmatch(item) for item in values):
+        if (
+            isinstance(values, list)
+            and len(values) <= 64
+            and all(
+                isinstance(item, str) and _EVENT_TOKEN.fullmatch(item)
+                for item in values
+            )
+        ):
             result[key] = sorted(set(values))
     global_hooks = raw.get("global_hooks")
-    if isinstance(global_hooks, dict) and all(type(global_hooks.get(key)) is bool for key in ("exists", "managed")):
-        result["global_hooks"] = {"exists": global_hooks["exists"], "managed": global_hooks["managed"]}
+    if isinstance(global_hooks, dict) and all(
+        type(global_hooks.get(key)) is bool for key in ("exists", "managed")
+    ):
+        result["global_hooks"] = {
+            "exists": global_hooks["exists"],
+            "managed": global_hooks["managed"],
+        }
     if type(raw.get("restart_required")) is bool:
         result["restart_required"] = raw["restart_required"]
     if raw.get("scope") == "project-local":

@@ -42,6 +42,11 @@ Process Execution Inspector - проверяющий выполнение. Со�
 exit proof, required outputs и expected reports, затем помечает tasks как done
 или failed.
 
+На автоматических проходах Runtime инспектор может переиспользовать ограниченные
+наблюдения о неизменившихся завершённых Run и проверенных записях захвата
+результата воркера. Явные команды инспектора читают текущие файлы.
+[Чтение свидетельств инспектором](prepared-input.md)
+
 Worker Agent выполняет одну назначенную capsule task и пишет ожидаемые outputs
 и runtime proof, которые требует driver.
 

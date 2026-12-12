@@ -1,3 +1,5 @@
+"""Exercise advisory artifact review across text, links and evidence records."""
+
 from __future__ import annotations
 
 import copy
@@ -17,6 +19,7 @@ from processforge_core.evidence.validation import EvidenceValidationService
 
 
 def validator(root: Path) -> EvidenceValidationService:
+    """Build an evidence validator scoped to the fixture root."""
     return EvidenceValidationService(
         root,
         lambda: "fixture-time",
@@ -26,6 +29,7 @@ def validator(root: Path) -> EvidenceValidationService:
 
 
 def submit(root: Path, content: bytes, **options: Any) -> tuple[dict[str, Any], Path]:
+    """Write a report fixture and submit it for authoring review."""
     path = root / "report.md"
     path.write_bytes(content)
     records, blockers = validator(root).normalize(
@@ -43,6 +47,7 @@ def submit(root: Path, content: bytes, **options: Any) -> tuple[dict[str, Any], 
 
 
 def codes(record: dict[str, Any]) -> set[str]:
+    """Collect the diagnostic codes in the submitted report."""
     return {item["code"] for item in record["authoring_review"]["findings"]}
 
 
@@ -62,6 +67,7 @@ def codes(record: dict[str, Any]) -> set[str]:
     ],
 )
 def test_valid_languages_and_code_are_not_flagged(text: str, tmp_path: Path) -> None:
+    """Accept valid prose and code without false diagnostics."""
     record, _ = submit(tmp_path, text.encode("utf-8"))
     assert not codes(record)
     assert record["authoring_review"]["status"] == "reviewed"
@@ -73,6 +79,7 @@ def test_valid_languages_and_code_are_not_flagged(text: str, tmp_path: Path) -> 
 def test_invalid_utf8_is_advisory_and_does_not_change_readiness(
     tmp_path: Path, data: bytes
 ) -> None:
+    """Treat invalid UTF-8 as advisory while preserving readiness."""
     record, _ = submit(tmp_path, data)
     review = record["authoring_review"]
     assert codes(record) == {"invalid_utf8"}
@@ -90,6 +97,7 @@ def test_invalid_utf8_is_advisory_and_does_not_change_readiness(
 def test_declared_sections_and_markers_are_detected_without_language_guessing(
     tmp_path: Path,
 ) -> None:
+    """Recognize declared sections and markers across prose languages."""
     record, _ = submit(
         tmp_path,
         b"## Summary\n<summary>\n## Example\n```\n<custom>\n```\n",
@@ -133,6 +141,7 @@ def test_declared_sections_and_markers_are_detected_without_language_guessing(
 def test_invalid_authoring_declaration_warns_without_rejecting(
     declaration: Any, tmp_path: Path
 ) -> None:
+    """Record a warning for an invalid authoring declaration."""
     record, _ = submit(tmp_path, b"Useful report\n", authoring=declaration)
     assert "authoring_declaration_invalid" in codes(record)
 
@@ -150,6 +159,7 @@ def test_invalid_authoring_declaration_warns_without_rejecting(
 def test_not_applicable_keeps_acceptance_but_explains_generic_reason(
     reason: str, expected: str | None, tmp_path: Path
 ) -> None:
+    """Preserve acceptance and explain a generic inapplicability reason."""
     records, blockers = validator(tmp_path).normalize(
         {
             "kind": "gate",
@@ -172,6 +182,7 @@ def test_not_applicable_keeps_acceptance_but_explains_generic_reason(
 def test_local_links_are_bounded_and_cannot_probe_outside_project(
     tmp_path: Path,
 ) -> None:
+    """Confine local link probes to the project root."""
     (tmp_path / "exists.md").write_text("target", encoding="utf-8")
     record, _ = submit(
         tmp_path,
@@ -192,6 +203,7 @@ def test_local_links_are_bounded_and_cannot_probe_outside_project(
 def test_resolver_returning_external_target_is_not_probed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Refuse to probe an external target supplied by the resolver."""
     record, path = submit(tmp_path, b"[target](anything.md)\n")
     outside = tmp_path.parent / "external.md"
     monkeypatch.setattr(
@@ -205,13 +217,14 @@ def test_resolver_returning_external_target_is_not_probed(
 
 
 def test_remote_links_and_code_do_not_resolve_or_fetch_targets(tmp_path: Path) -> None:
+    """Keep remote links and code spans outside local reference validation."""
     record, path = submit(
         tmp_path,
         b"[web](https://example.invalid)\n`[literal](missing.md)`\n[anchor](#part)\n",
     )
 
     def forbidden(relative: str) -> Path | None:
-        pytest.fail("remote or code link was resolved")
+        raise AssertionError("remote or code link was resolved")
 
     report = ArtifactAuthoringService(tmp_path, forbidden).review(record, path)
     assert report is not None and not report["findings"]
@@ -220,6 +233,7 @@ def test_remote_links_and_code_do_not_resolve_or_fetch_targets(tmp_path: Path) -
 def test_unsupported_large_and_changed_files_are_not_claimed_clean(
     tmp_path: Path,
 ) -> None:
+    """Leave unsupported, oversized, and changing inputs unverified."""
     material = validator(tmp_path)
     binary = tmp_path / "binary.bin"
     binary.write_bytes(b"\xff\0")
@@ -239,6 +253,7 @@ def test_unsupported_large_and_changed_files_are_not_claimed_clean(
 
 
 def test_findings_and_reference_probes_have_limits(tmp_path: Path) -> None:
+    """Bound the number of findings and reference probes."""
     record, path = submit(tmp_path, ("<summary>\n" * 100).encode())
     assert len(record["authoring_review"]["findings"]) <= 32
     assert "findings" in record["authoring_review"]["limits_reached"]
@@ -258,6 +273,7 @@ def test_findings_and_reference_probes_have_limits(tmp_path: Path) -> None:
 def test_file_read_limit_is_enforced_at_the_stream(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Enforce the report byte limit while reading the stream."""
     record, path = submit(tmp_path, b"x" * (MAX_BYTES * 2))
     original_open = Path.open
     requests: list[int] = []
@@ -284,6 +300,7 @@ def test_file_read_limit_is_enforced_at_the_stream(
 
 
 def test_empty_angled_link_and_unfilled_support_are_explained(tmp_path: Path) -> None:
+    """Explain empty angle links and missing supporting material."""
     record, _ = submit(tmp_path, b"[empty](<>)\n")
     assert codes(record) == {"local_link_empty"}
     records, blockers = validator(tmp_path).normalize(
@@ -312,6 +329,7 @@ def test_empty_angled_link_and_unfilled_support_are_explained(tmp_path: Path) ->
 def test_bare_exception_document_and_concrete_explanation(
     text: str, expected: set[str], tmp_path: Path
 ) -> None:
+    """Require concrete reasoning for an exception declaration."""
     record, _ = submit(tmp_path, text.encode("utf-8"))
     assert codes(record) == expected
 
@@ -319,6 +337,7 @@ def test_bare_exception_document_and_concrete_explanation(
 def test_repeated_headings_and_long_whitespace_do_not_require_nested_scans(
     tmp_path: Path,
 ) -> None:
+    """Handle repeated headings and long whitespace within the scan budget."""
     text = "## Summary ##\n" * 20000 + "# " + " " * 100000 + "\n"
     record, _ = submit(
         tmp_path, text.encode(), authoring={"required_sections": ["Summary"]}
@@ -333,6 +352,7 @@ def test_repeated_headings_and_long_whitespace_do_not_require_nested_scans(
 def test_long_inline_delimiters_are_masked_without_regex_backtracking(
     tmp_path: Path,
 ) -> None:
+    """Mask long code delimiters within the parser's time budget."""
     delimiter = "`" * 2000
     text = "Example: " + delimiter + "<summary> [x](missing.md)" + delimiter + ".\n"
     record, _ = submit(tmp_path, text.encode())
@@ -342,6 +362,7 @@ def test_long_inline_delimiters_are_masked_without_regex_backtracking(
 def test_caller_cannot_supply_clean_review_and_legacy_state_is_never_rescanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve submitted review provenance and stored legacy state."""
     claimed = {
         "producer": "pf.artifact-authoring",
         "status": "reviewed",

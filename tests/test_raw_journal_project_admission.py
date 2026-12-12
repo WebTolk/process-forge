@@ -10,12 +10,14 @@ from processforge_core.sqlite_storage import JournalMigrationRequired
 
 
 def event(project: Path) -> NativeAgentEvent:
+    """Build a native event for an isolated project."""
     return NativeAgentEvent(
         "generic", "test", "reply", {"text": "first"}, source_project_ref=str(project)
     )
 
 
 def legacy(root: Path, content: str) -> Path:
+    """Write the legacy raw journal content used by admission checks."""
     path = root / "runtime/agent-events/raw/v1/history.ndjson"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
@@ -23,6 +25,7 @@ def legacy(root: Path, content: str) -> Path:
 
 
 def test_foreign_history_allows_first_sql_receipt(tmp_path: Path) -> None:
+    """Allow the first SQL receipt when legacy history belongs elsewhere."""
     workplace, project = tmp_path / "workplace", tmp_path / "fresh"
     old = legacy(
         workplace, json.dumps({"source_project_ref": str(tmp_path / "foreign")}) + "\n"
@@ -55,6 +58,7 @@ def test_foreign_history_allows_first_sql_receipt(tmp_path: Path) -> None:
 def test_relevant_or_uncertain_history_requires_migration(
     tmp_path: Path, kind: str
 ) -> None:
+    """Require migration when legacy history is relevant or uncertain."""
     workplace, project = tmp_path / "workplace", tmp_path / "fresh"
     own = json.dumps({"source_project_ref": str(project)})
     foreign = json.dumps({"source_project_ref": str(tmp_path / "foreign")})

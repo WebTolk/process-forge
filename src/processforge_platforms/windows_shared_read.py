@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
 def _open_shared(path: str, flags: int) -> int:
+    if sys.platform != "win32":
+        raise OSError("file_security_platform_unsupported")
     import _winapi
     import msvcrt
 
@@ -22,5 +25,6 @@ def _open_shared(path: str, flags: int) -> int:
 
 
 def read_published_file(path: Path) -> bytes:
+    """Read the current file while allowing an atomic replacement."""
     with open(path, "rb", opener=_open_shared) as stream:
         return stream.read()

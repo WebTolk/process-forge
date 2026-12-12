@@ -26,6 +26,7 @@ class UsageCommand:
         *,
         discover: Callable[..., WorkplaceAccounting] = WorkplaceAccounting.discover,
     ) -> None:
+        """Bind usage reporting to its collection and discovery handlers."""
         self._discover = discover
 
     def execute(self, args: argparse.Namespace) -> int:
@@ -58,7 +59,8 @@ class UsageCommand:
                 # Validate before creating a store. Imported origin ids remain
                 # explicit so foreign receipts can replay without identity loss.
                 service = composition.service(create=True)
-                assert service is not None
+                if service is None:
+                    raise AssertionError("Usage collection requires a writable store")
                 result = ProviderCollector().collect(Path(args.file), binding, service)
                 data = result.to_dict()
                 if args.timing:

@@ -7,6 +7,10 @@ must retain the actual version, source commit and archive SHA-256 when relevant;
 never substitute a placeholder for recorded provenance. Check
 [requirements](../requirements.md) before setup or resource planning.
 
+For recovery after an interruption, see
+[durable execution](../concepts/durable-execution.md). For operator steering
+and decisions at gates, see [human-in-the-loop](../concepts/human-in-the-loop.md).
+
 ## Operating Rules
 
 - Use the installed distribution. Identify the distribution, workplace, agent

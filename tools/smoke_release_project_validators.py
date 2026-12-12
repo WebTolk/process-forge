@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
@@ -206,13 +206,19 @@ def prepare_consumer(base: Path, env: dict[str, str]) -> Path:
         "--content",
         "Release consumer validation",
     )
-    transcripts = list((project / ".pf/runtime/chat/transcripts").glob("*.ndjson"))
-    if len(transcripts) != 1 or not transcripts[0].read_bytes().strip():
+    from smoke_hook_sqlite_support import event_path, history_records
+
+    records = history_records(event_path(project), "chat", "release-gate")
+    if (
+        len(records) != 1
+        or records[0]["message"]["content"] != "Release consumer validation"
+    ):
         raise RuntimeError("consumer chat/event fixture was not populated")
     return project
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run project release gates on a fresh consumer, never on the distribution."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check", required=True, choices=["events-validate", "doctor-project"]

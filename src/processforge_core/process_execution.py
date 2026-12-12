@@ -1,3 +1,5 @@
+"""Resolve process selection, stage obligations and execution fingerprints."""
+
 from __future__ import annotations
 
 import contextlib
@@ -196,6 +198,7 @@ def project_specialization_selection(
 
 
 def canonical_fingerprint(value: Any) -> str:
+    """Compute the canonical fingerprint of a structured JSON value."""
     encoded = json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
@@ -203,6 +206,7 @@ def canonical_fingerprint(value: Any) -> str:
 
 
 def executable_stages(process: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the process stages eligible for execution."""
     raw_stages = process.get("stages")
     stages = raw_stages if isinstance(raw_stages, list) else []
     return [
@@ -215,6 +219,7 @@ def executable_stages(process: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def initial_stage_id(process: dict[str, Any]) -> str:
+    """Select the initial executable stage of a process."""
     stages = executable_stages(process)
     stage_ids = [str(item["id"]) for item in stages]
     declared = str(process.get("initial_stage") or "").strip()
@@ -226,6 +231,7 @@ def initial_stage_id(process: dict[str, Any]) -> str:
 
 
 def normalized_outcomes(process: dict[str, Any], stage_id: str) -> list[dict[str, Any]]:
+    """Normalize outcomes and their destinations for the selected stage."""
     stages = executable_stages(process)
     index = next(
         (
@@ -276,6 +282,8 @@ def normalized_outcomes(process: dict[str, Any], stage_id: str) -> list[dict[str
 
 @dataclass(frozen=True)
 class ProcessExecutionService:
+    """Execute Work transitions using governed project state and admission."""
+
     project_root: Path
     workplace_root: Path | None
     core: Any
@@ -336,18 +344,19 @@ class ProcessExecutionService:
         security: dict | None = None,
         scope_intent: dict | None = None,
     ) -> dict[str, Any]:
-        storage_blocker = self._storage_write_blocker()
-        if storage_blocker is not None:
-            return storage_blocker
-        with self._start_lock():
-            return self._start_locked(
-                objective=objective,
-                process_id=process_id,
-                session_id=session_id,
-                stage_override=stage_override,
-                security=security,
-                scope_intent=scope_intent,
-            )
+        """Start a Work under the project's write admission."""
+        with self._work_write_admission() as blocker:
+            if blocker is not None:
+                return blocker
+            with self._start_lock():
+                return self._start_locked(
+                    objective=objective,
+                    process_id=process_id,
+                    session_id=session_id,
+                    stage_override=stage_override,
+                    security=security,
+                    scope_intent=scope_intent,
+                )
 
     def _start_locked(
         self,
@@ -752,6 +761,7 @@ class ProcessExecutionService:
         session_id: str = "",
         context_id: str = "",
     ) -> dict[str, Any]:
+        """Read the state of the selected Work."""
         from . import diagnostics
 
         logger = self.observer if self.observer is not None else diagnostics.current()
@@ -920,6 +930,7 @@ class ProcessExecutionService:
     def allowed_transitions(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
+        """Report transitions allowed by the selected Work state."""
         state = self.state(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )
@@ -946,9 +957,33 @@ class ProcessExecutionService:
         context_id: str = "",
         _completion_only: bool = False,
     ) -> dict[str, Any]:
-        storage_blocker = self._storage_write_blocker()
-        if storage_blocker is not None:
-            return storage_blocker
+        """Apply an outcome to the selected Work under write admission."""
+        with self._work_write_admission() as blocker:
+            if blocker is not None:
+                return blocker
+            return self._transition_admitted(
+                outcome=outcome,
+                evidence=evidence,
+                notes=notes,
+                run_id=run_id,
+                assignment_id=assignment_id,
+                session_id=session_id,
+                context_id=context_id,
+                _completion_only=_completion_only,
+            )
+
+    def _transition_admitted(
+        self,
+        *,
+        outcome: str,
+        evidence: Any,
+        notes: str,
+        run_id: str,
+        assignment_id: str,
+        session_id: str,
+        context_id: str,
+        _completion_only: bool,
+    ) -> dict[str, Any]:
         try:
             selected = self._select_work(
                 run_id=run_id, assignment_id=assignment_id, session_id=session_id
@@ -1234,6 +1269,7 @@ class ProcessExecutionService:
     def can_complete(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
+        """Read readiness for completing the selected Work."""
         return self._completion_request_service().can_complete(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )
@@ -1248,6 +1284,7 @@ class ProcessExecutionService:
         assignment_id: str = "",
         session_id: str = "",
     ) -> dict[str, Any]:
+        """Submit the completion request for the selected Work."""
         return self._completion_request_service().complete(
             outcome=outcome,
             evidence=evidence,
@@ -1973,23 +2010,88 @@ class ProcessExecutionService:
             else []
         )
 
-    def _storage_write_blocker(self) -> dict[str, Any] | None:
+    @contextlib.contextmanager
+    def _work_write_admission(
+        self, *, requires_storage: bool = True
+    ) -> Iterator[dict[str, Any] | None]:
+        from .executions.model import ExecutionError
+        from .project.coordination_state import ProjectCoordinationStateService
+
+        coordination = ProjectCoordinationStateService()
+        owner, refusal = coordination.work_write_route(
+            self.project_root, self.workplace_root, None
+        )
+        blocker = self._admission_refusal(refusal) if refusal else None
+        if blocker is None and requires_storage:
+            blocker = self._storage_write_blocker(check_only_legacy=True)
+        if blocker is not None:
+            yield blocker
+            return
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(
+                    coordination.mutation_admission(
+                        self.project_root, self.workplace_root
+                    )
+                )
+            except ExecutionError as error:
+                yield self._admission_refusal(error.code)
+                return
+            _, refusal = coordination.work_write_route(
+                self.project_root, self.workplace_root, owner
+            )
+            blocker = self._admission_refusal(refusal) if refusal else None
+            if blocker is None and requires_storage:
+                blocker = self._storage_write_blocker()
+            yield blocker
+
+    def _storage_write_blocker(
+        self, *, check_only_legacy: bool = False
+    ) -> dict[str, Any] | None:
         from .configuration import ConfigurationError
         from .database import DatabaseError
         from .executions.model import ExecutionError
         from .maintenance.contracts import MaintenanceError
-        from .maintenance.first_write import ensure_execution_storage_ready
+        from .maintenance.first_write import (
+            ensure_execution_storage_ready,
+            preflight_existing_execution_storage,
+        )
+        from .maintenance.remediation import storage_remediation
 
         try:
-            ensure_execution_storage_ready(self.project_root, self.workplace_root)
+            if check_only_legacy:
+                preflight_existing_execution_storage(
+                    self.project_root, self.workplace_root
+                )
+            else:
+                ensure_execution_storage_ready(self.project_root, self.workplace_root)
         except (
             ConfigurationError,
             DatabaseError,
             ExecutionError,
             MaintenanceError,
         ) as error:
-            return self._blocked(error.code)
+            kind = (
+                "executions"
+                if error.code == "storage_migration_required"
+                else "unknown"
+            )
+            return self._admission_refusal(
+                error.code,
+                **storage_remediation(
+                    error.code,
+                    scope="project",
+                    kind=kind,
+                    optional_bindings=("workplace_root",),
+                ),
+            )
         return None
+
+    def _admission_refusal(self, reason: str, **details: Any) -> dict[str, Any]:
+        from .diagnostics import refuse_project_write
+
+        refuse_project_write()
+        return self._blocked(reason, project_write_allowed=False, **details)
 
     def _blocked(
         self, reason: str, *, action: str = "blocked", **extra: Any

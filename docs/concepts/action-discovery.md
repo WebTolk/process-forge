@@ -87,8 +87,11 @@ Native implementations retain locks, prepared-input verification and collection
 authority. A successful detached launch or provider exit is not parent Work
 acceptance; read the report and integrate evidence before transitioning.
 
-`pf.worker.status` is intentionally not annotated read-only. `pf.worker.start`
-can execute a configured external driver and is annotated as open-world.
+`pf.worker.status` can reconcile runtime records and collect completed output.
+On the SQLite route, observation by `pf.worker.status` or `pf.worker.collect`
+can signal the owned worker tree when a stop is pending or a timeout has
+expired. `pf.worker.start` can execute a configured external driver and is
+annotated as open-world.
 Heartbeat/chat require an existing Ledger-bound session and project match;
 the tool cannot manufacture a missing session. Conversation channels managed
 through other existing native CLI operations are not implicitly exposed by this

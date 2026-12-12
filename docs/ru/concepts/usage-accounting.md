@@ -1,7 +1,7 @@
 # Учёт usage
 
 PF хранит счётчики токенов и наблюдаемые интервалы исполнения в одной локальной
-базе workplace: `data/accounting/accounting.sqlite3`. Рабочее окружение находится
+базе workplace: `runtime/pf-runtime-host/registry.sqlite3`. Рабочее окружение находится
 через существующую локальную ссылку проекта на его manifest. Подстановка checkout,
 каталога установки или cache не применяется. Нужен явный `project.id` из PF
 manifest. Общий `AccountingService` обслуживает все проекты и будущие клиенты;

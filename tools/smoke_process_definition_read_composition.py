@@ -8,7 +8,7 @@ import copy
 import importlib.util
 import inspect
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
@@ -44,7 +44,10 @@ SCRATCH = None
 
 
 class Core:
+    """Supply the legacy catalog dependency for definition fixtures."""
+
     def __init__(self):
+        """Initialize a definition with a preserved extension field."""
         self.document: dict[str, object] = {
             "id": "p",
             "version": "1",
@@ -54,6 +57,7 @@ class Core:
         self.calls = []
 
     def resolve_process_definition(self, root, identifier):
+        """Record catalog definition resolution and return the fixture payload."""
         self.calls.append((root, identifier))
         return SimpleNamespace(process=self.document)
 
@@ -66,6 +70,7 @@ class CatalogFixture(ProcessCatalogReadService):
         document: dict[str, object] | None = None,
         error: BaseException | None = None,
     ) -> None:
+        """Configure the returned document, optional error and request trace."""
         self.document = Core().document if document is None else document
         self.error = error
         self.calls: list[str] = []
@@ -73,6 +78,7 @@ class CatalogFixture(ProcessCatalogReadService):
     def resolve_definition(
         self, identifier: str, *, include_available_official: bool = False
     ) -> ProcessDefinitionRef:
+        """Record a definition request and raise any configured read error."""
         self.calls.append(identifier)
         if self.error is not None:
             raise self.error
@@ -89,6 +95,7 @@ class CatalogFixture(ProcessCatalogReadService):
 
 @contextmanager
 def workspace():
+    """Create a contained scratch project for definition checks."""
     base = (
         SCRATCH or Path(tempfile.gettempdir()) / "pf-process-definition-smoke"
     ).resolve()
@@ -105,6 +112,7 @@ def workspace():
 
 
 def project_definition(root, values):
+    """Write the fixture process definition with live document content."""
     path = root / ".pf/processes/p.process.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -115,6 +123,7 @@ def project_definition(root, values):
 
 
 def pinned(definition):
+    """Build a run record containing a valid process definition pin."""
     return {
         "process": "p",
         "process_execution": {
@@ -125,22 +134,31 @@ def pinned(definition):
 
 
 class MemoryDefinitions:
+    """Supply a falsey definition port with a recorded read trace."""
+
     def __init__(self):
+        """Start recording reads of the pinned in-memory process."""
         self.calls = []
 
     def __bool__(self):
+        """Exercise an injected process definition reader whose truth value is false."""
         return False
 
     def effective_process(self, run):
+        """Record definition reads and return the fixture's pinned process."""
         self.calls.append(run)
         return {"id": "p", "version": "1", "stages": [{"id": "read"}]}, "pinned"
 
 
 class MemoryContext:
+    """Provide a valid read-only context for Work state composition."""
+
     def validation(self, assignment):
+        """Return a valid context for the in-memory Work state fixture."""
         return {"status": "valid"}
 
     def normalized_assignment(self, assignment):
+        """Return a read-scoped assignment for the in-memory state fixture."""
         return {
             "scope": {"allowed_actions": ["read"], "allowed_read_files": ["src/**"]},
             "assignment": {"execution_mode": {"kind": "read_only"}},
@@ -148,6 +166,8 @@ class MemoryContext:
 
 
 class MemoryState(ProcessExecutionService):
+    """Select a fixed run and assignment entirely in memory."""
+
     def _select_work(self, **selectors):
         return (
             {"id": "r", "process": "p", "status": "open"},
@@ -156,7 +176,10 @@ class MemoryState(ProcessExecutionService):
 
 
 class DefinitionTests(unittest.TestCase):
+    """Check standalone process definition reads and Work compatibility."""
+
     def test_pinned_and_corrupt_do_not_resolve(self):
+        """Handle valid and corrupt pins without resolving from the catalog."""
         catalog = CatalogFixture(error=AssertionError("Pin must not consult catalog"))
         reader = ProcessDefinitionReadService(Path("p"), catalog=catalog)
         source = Core().document
@@ -178,12 +201,14 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(catalog.calls, [])
 
     def test_empty_definition_can_be_pinned(self):
+        """Allow a legitimate empty definition to remain pinned."""
         reader = ProcessDefinitionReadService(
             Path("p"), catalog=CatalogFixture(error=AssertionError("No catalog read"))
         )
         self.assertEqual(reader.effective_process(pinned({})), ({}, "pinned"))
 
     def test_exact_exception_boundaries(self):
+        """Preserve the expected exception boundary for definition loading."""
         for error in [OSError("io"), SystemExit("exit"), ValueError("value")]:
             with self.subTest(error=type(error).__name__):
                 reader = ProcessDefinitionReadService(
@@ -213,6 +238,8 @@ class DefinitionTests(unittest.TestCase):
         self.assertIs(fingerprint_error.exception, error)
 
     def test_deepcopy_failure_keeps_original_boundary(self):
+        """Preserve error behavior when copying a returned definition fails."""
+
         class BadCopy:
             def __deepcopy__(self, memo):
                 raise ValueError("copy failed")
@@ -243,6 +270,7 @@ class DefinitionTests(unittest.TestCase):
                 )
 
     def test_live_catalog_resolution_and_independent_results(self):
+        """Read live catalog changes and return independent copies."""
         with workspace() as root:
             project_definition(root, [1])
             reader = build_process_definition_read_service(root)
@@ -254,6 +282,8 @@ class DefinitionTests(unittest.TestCase):
             self.assertEqual(second["future"]["values"], [9])
 
     def test_default_uses_live_catalog_without_core(self):
+        """Use native catalog resolution without a legacy Core facade."""
+
         class NoCore:
             def __getattr__(self, name):
                 raise AssertionError("No monolith callback: " + name)
@@ -271,6 +301,8 @@ class DefinitionTests(unittest.TestCase):
             self.assertEqual(service._effective_process(pinned({})), ({}, "pinned"))
 
     def test_injection_factory_bootstrap_no_io_and_falsey_port(self):
+        """Construct explicit readers without I/O and preserve a falsey port."""
+
         class NoCore(ModuleType):
             def __getattr__(self, name):
                 raise AssertionError("No core access: " + name)
@@ -295,6 +327,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(len(definitions.calls), 1)
 
     def test_old_constructor_repr_equality_and_match_args(self):
+        """Preserve legacy constructor, equality and positional match fields."""
         core = Core()
         old = ProcessExecutionService(Path("p"), None, core)
         new = ProcessExecutionService(
@@ -315,6 +348,7 @@ class DefinitionTests(unittest.TestCase):
         )
 
     def test_memory_state_guard_and_port_integration(self):
+        """Apply the Work context guard before reading the injected definition."""
         definitions = MemoryDefinitions()
         service = MemoryState(
             Path("p"),
@@ -337,6 +371,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(len(definitions.calls), 3)
 
     def test_threads_do_not_share_mutable_results(self):
+        """Return definition copies that are independent across threads."""
         reader = ProcessDefinitionReadService(Path("p"), catalog=CatalogFixture())
 
         def read(index):
@@ -350,13 +385,15 @@ class DefinitionTests(unittest.TestCase):
             )
 
     def test_imports_without_cli_or_eager_legacy(self):
+        """Import the definition reader without CLI or eager legacy modules."""
         code = (
             "import sys; from processforge_core.process_catalog.definition_read import ProcessDefinitionReadService; "
             "from processforge_core.composition import build_process_execution_service; "
             "assert 'processforge' not in sys.modules; "
             "assert 'processforge_core._legacy_processforge' not in sys.modules"
         )
-        result = subprocess.run(
+        # Run the fixed import assertions against the verified source.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -370,6 +407,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_isolated_package_without_cli(self):
+        """Read a pinned definition from an isolated Core package."""
         with workspace() as target:
             shutil.copytree(
                 ROOT / "src/processforge_core",
@@ -383,7 +421,8 @@ class DefinitionTests(unittest.TestCase):
                 "assert service._effective_process({'process_execution': {'definition': {}, "
                 "'process_fingerprint': canonical_fingerprint({})}}) == ({}, 'pinned')"
             )
-            result = subprocess.run(
+            # Run the isolated Python probe against the copied Core package.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", code],
                 cwd=target,
                 capture_output=True,
@@ -392,6 +431,7 @@ class DefinitionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_original_helper_differential(self):
+        """Compare the current reader to the selected historical helper."""
         if BASELINE is None:
             self.skipTest("No retained baseline supplied")
         definitions: list[object] = [
@@ -434,6 +474,7 @@ class DefinitionTests(unittest.TestCase):
 
 
 def main():
+    """Run the definition checks with optional retained-source comparison."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)

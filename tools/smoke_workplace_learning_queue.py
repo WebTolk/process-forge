@@ -10,13 +10,29 @@ from evolve_smoke_helpers import init_project, load_yaml, run_pf, write_candidat
 
 
 def main() -> int:
+    """Check durable workplace learning queue layout."""
     with tempfile.TemporaryDirectory(prefix="pf-learning-queue-") as raw:
         base = Path(raw)
         project = base / "project"
         workplace = base / "workplace"
         init_project(project, workplace)
-        candidate = write_candidate(project / ".pf" / "artifacts" / "evolve" / "knowledge-candidates" / "kc-docs-example-rule.yaml")
-        run_pf("evolve-candidate-create", "--project-root", str(project), "--workplace", str(workplace), "--from-file", str(candidate))
+        candidate = write_candidate(
+            project
+            / ".pf"
+            / "artifacts"
+            / "evolve"
+            / "knowledge-candidates"
+            / "kc-docs-example-rule.yaml"
+        )
+        run_pf(
+            "evolve-candidate-create",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--from-file",
+            str(candidate),
+        )
         listing = run_pf("evolve-candidate-list", "--workplace", str(workplace)).stdout
         if "kc-docs-example-rule" not in listing:
             raise AssertionError("queued candidate not listed")

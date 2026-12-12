@@ -6,13 +6,13 @@ import argparse
 import json
 import math
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 
 from pf_runtime.loopback_http import (
     LoopbackHttpClient,
@@ -43,6 +43,7 @@ def _read_mapping(path: Path, *, yaml_document: bool = False) -> dict[str, Any]:
 
 
 def forge_workplace(workplace: str) -> bool:
+    """Read the configured Forge workplace for the selected MCP session."""
     try:
         manifest = _read_mapping(Path(workplace) / "workplace.yaml", yaml_document=True)
     except FileNotFoundError:
@@ -216,7 +217,8 @@ def _garage_exchange(
     line: str, workplace: str, session_id: str, timeout_seconds: float
 ) -> bytes:
     entry = Path(__file__).absolute().with_name("mcp_server.py")
-    completed = subprocess.run(
+    # Send the request to the checked sibling server through the interpreter.
+    completed = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",

@@ -4,21 +4,35 @@
 from __future__ import annotations
 
 import argparse
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 
 
 def main() -> int:
+    """Validate the production stable update manifest with the shipped CLI/schema."""
     root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(root))
     parser.add_argument("--manifest")
     args = parser.parse_args()
     root = Path(args.root).resolve()
-    manifest = Path(args.manifest).resolve() if args.manifest else root / "release" / "updates" / "processforge-stable.json"
-    result = subprocess.run(
-        [sys.executable, str(root / "tools" / "processforge.py"), "update", "manifest", "validate", "--file", str(manifest)],
+    manifest = (
+        Path(args.manifest).resolve()
+        if args.manifest
+        else root / "release" / "updates" / "processforge-stable.json"
+    )
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
+        [
+            sys.executable,
+            str(root / "tools" / "processforge.py"),
+            "update",
+            "manifest",
+            "validate",
+            "--file",
+            str(manifest),
+        ],
         cwd=root,
         text=True,
         encoding="utf-8",

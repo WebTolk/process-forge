@@ -1,0 +1,26 @@
+{
+  "migration_id": "r02-project-events-v2",
+  "descriptor_version": 3,
+  "min_reader_capability": "storage-identity-v1",
+  "min_writer_capability": "storage-identity-v1",
+  "legacy_descriptor_checksum": "sha256:8987ee7466dc29d2811178afb87cecafe47cfa2882128b68baea43e4ffbc6769",
+  "transform_files": [
+    {
+      "relative_path": "src/processforge_core/runtime/__init__.py",
+      "sha256": "sha256:811d8e67f541135c1648f671cd52e4c98cc29c597185dbb4ece7dda7d2a1e346"
+    },
+    {
+      "relative_path": "src/processforge_core/runtime/execution_admission.py",
+      "sha256": "sha256:0ceb7fcc9ef35870fd3789c23f5cb8f21cf1703310d9a19aaeaf765ee8053df7"
+    },
+    {
+      "relative_path": "src/processforge_core/runtime/windows_admission.py",
+      "sha256": "sha256:cbe4e84ba1d4efaadcc55a2c7cce74774209476d4cfc80400408f8c47d567662"
+    },
+    {
+      "relative_path": "src/processforge_core/common/windows_system.py",
+      "sha256": "sha256:b5abb1e5acc4535d993dbe5a9566aa531e0822e6f995f9e5b0496b78ff06e123"
+    }
+  ],
+  "transform_checksum": "sha256:69815b1c35fe7e035b76b0cd4768169ae779edb0bde0f4a502610d58ecebf3d7"
+}

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check the configured actions for current and stale project context."""
+
 from __future__ import annotations
 
 import tempfile
@@ -8,11 +10,17 @@ from context_lock_smoke_helpers import check_json, make_project, refresh, write_
 
 
 def main() -> int:
+    """Check the configured actions for current and stale project context."""
     with tempfile.TemporaryDirectory(prefix="pf-context-policy-") as raw:
         simple = make_project(Path(raw) / "simple")
         refresh(simple)
-        snapshot_markdown = (simple / ".pf" / "contexts" / "project-context.snapshot.md").read_text(encoding="utf-8")
-        assert all(not line.rstrip("\r\n").endswith((" ", "\t")) for line in snapshot_markdown.splitlines(keepends=True))
+        snapshot_markdown = (
+            simple / ".pf" / "contexts" / "project-context.snapshot.md"
+        ).read_text(encoding="utf-8")
+        assert all(
+            not line.rstrip("\r\n").endswith((" ", "\t"))
+            for line in snapshot_markdown.splitlines(keepends=True)
+        )
         write_package(simple, core_versions=["5.4.5"], articles_generation="B")
         simple_result = check_json(simple)
         assert simple_result["status"] == "stale"

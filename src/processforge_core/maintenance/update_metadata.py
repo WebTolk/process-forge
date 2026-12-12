@@ -90,7 +90,7 @@ def _postimage(
     ):
         raise ValueError("installed_subject_identity_required")
     if before is None:
-        return {
+        after = {
             "type": subject["type"],
             "id": subject["id"],
             "scope": subject.get("scope") or "global",
@@ -98,11 +98,17 @@ def _postimage(
             "installed_at": now_utc(),
             "install_path": install_path,
         }
-    after = copy.deepcopy(before)
-    after["version"] = candidate.get("available_version")
-    after["updated_at"] = now_utc()
-    if install_path is not None:
-        after["install_path"] = install_path
+    else:
+        after = copy.deepcopy(before)
+        after["version"] = candidate.get("available_version")
+        after["updated_at"] = now_utc()
+        if install_path is not None:
+            after["install_path"] = install_path
+    if candidate.get("managed_official_pack") is True and install_path:
+        after["manifest"] = (Path(install_path) / "package.yaml").as_posix()
+        after["official_pack_sha256"] = str(
+            candidate.get("sha256") or candidate.get("artifact_sha256")
+        ).lower()
     return after
 
 
@@ -133,7 +139,9 @@ class SubjectMetadataBackup:
         installed_path_value: str,
         *,
         payload_kind: Literal["file", "tree"] | None = None,
+        package_publication: bool = False,
     ) -> SubjectMetadataBackup:
+        """Capture the installed record and payload inputs for update rollback."""
         subject = candidate.get("subject", {})
         before = copy.deepcopy(_selected(_read(registry), subject))
         after = _postimage(before, candidate, installed_path_value)
@@ -149,6 +157,8 @@ class SubjectMetadataBackup:
         }
         if payload_kind is not None:
             data["payload_kind"] = payload_kind
+        if package_publication:
+            data["package_publication"] = 1
         _write(path, data)
         return cls(registry, path, data)
 
@@ -160,6 +170,7 @@ class SubjectMetadataBackup:
         candidate: dict[str, Any],
         install_path: Path | None,
     ) -> SubjectMetadataBackup:
+        """Load the recorded update metadata preimage."""
         if not path.is_file():
             raise ValueError("package_metadata_preimage_missing")
         data = _read(path)
@@ -204,18 +215,28 @@ class SubjectMetadataBackup:
 
     @property
     def install_path(self) -> Path:
+        """Return the installation path recorded by the update transaction."""
         return Path(self.data["install_path"])
 
     @property
     def previous_version(self) -> object:
+        """Read the version saved in the selected original registry record."""
         before = self.data["before"]
         return before.get("version") if before is not None else None
 
     def phase(self, value: str) -> None:
+        """Persist the metadata phase of the current update transaction."""
         self.data["phase"] = value
         _write(self.path, self.data)
 
+    def original_is_installed(self) -> bool:
+        """Check whether the original installed registry state is still present."""
+        return (
+            _selected(_read(self.registry), self.data["subject"]) == self.data["before"]
+        )
+
     def publish(self) -> None:
+        """Publish the selected update metadata under registry admission."""
         _replace(
             self.registry,
             self.data["subject"],
@@ -225,6 +246,7 @@ class SubjectMetadataBackup:
         self.phase("applied")
 
     def restore(self) -> None:
+        """Restore the original metadata recorded before the update."""
         _replace(
             self.registry,
             self.data["subject"],

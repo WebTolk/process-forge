@@ -31,6 +31,7 @@ MCP_ID = "agent-configured-mcp"
 def test_mcp_metadata_does_not_bypass_prepared_identity(
     tmp_path: Path, field: str
 ) -> None:
+    """Require exact prepared Work identity despite metadata declarations."""
     identity = {
         "kind": "work",
         "run_id": "run",
@@ -72,10 +73,12 @@ def test_mcp_metadata_does_not_bypass_prepared_identity(
 
 
 def fail(reason: str) -> NoReturn:
+    """Raise the configured resolution error."""
     raise ValueError(reason)
 
 
 def snapshot(status: str = "available") -> dict[str, Any]:
+    """Build a project snapshot with the selected resource availability."""
     return {
         "resolved": {
             "mcp": [
@@ -116,6 +119,7 @@ def snapshot(status: str = "available") -> dict[str, Any]:
 def test_mcp_never_enters_resource_or_connection_resolution(
     tmp_path: Path, current: dict[str, Any], requested: list[str]
 ) -> None:
+    """Keep MCP declarations out of resource and connection resolution."""
     callbacks = {
         name: Mock(side_effect=AssertionError("MCP resolution callback: " + name))
         for name in (
@@ -136,6 +140,7 @@ def test_mcp_never_enters_resource_or_connection_resolution(
 
 
 def test_declared_mcp_without_resolved_snapshot_entry(tmp_path: Path) -> None:
+    """Keep declared MCP metadata without requiring a resolved snapshot entry."""
     reader = PreparedRegistryResourceReader(
         selection=lambda: PreparedResourceSelectionPolicy(
             matcher=lambda: (
@@ -166,6 +171,7 @@ def test_declared_mcp_without_resolved_snapshot_entry(tmp_path: Path) -> None:
 def test_real_registry_resources_still_require_live_grants(
     tmp_path: Path, group: str, current_rows: list[dict[str, Any]], reason: str
 ) -> None:
+    """Require live grants before resolving real registry resources."""
     resolver = Mock(
         side_effect=AssertionError("Rejected resource reached path resolver")
     )
@@ -238,6 +244,7 @@ def start_work(
     project: Path,
     access: dict[str, list[str]],
 ) -> dict[str, Any]:
+    """Start a governed Work fixture with a pinned source document."""
     source = project / "source.txt"
     source.write_text("Pinned source body\n", encoding="utf-8")
     scope = root / "scope.json"
@@ -287,6 +294,7 @@ def start_work(
 def prepare(
     root: Path, cli: str, project: Path, work: dict[str, Any]
 ) -> tuple[Path, dict[str, Any]]:
+    """Prepare the selected Work through the public CLI entry point."""
     successful(
         root,
         "prepare",
@@ -315,6 +323,7 @@ def test_public_cli_mcp_metadata_in_fresh_sealed_sql(
     sealed_project: tuple[str, Path],
     declared: list[str],
 ) -> None:
+    """Preserve MCP metadata through a fresh sealed SQL CLI setup."""
     cli, project = sealed_project
     current = read_yaml_file(project / ".pf/contexts/project-context.snapshot.yaml")
     assert "mcp" not in current["resolved"]
@@ -364,6 +373,7 @@ def test_public_cli_mcp_metadata_in_fresh_sealed_sql(
 def test_public_prepare_still_rejects_missing_real_resource(
     native_root: Path, sealed_project: tuple[str, Path], group: str
 ) -> None:
+    """Refuse public preparation when a granted resource is unavailable."""
     cli, project = sealed_project
     work = start_work(native_root, cli, project, {group: ["absent-resource"]})
     result = run(
@@ -397,6 +407,7 @@ def test_public_prepare_still_rejects_missing_real_resource(
 def test_advisory_mcp_does_not_relax_immutable_input(
     native_root: Path, sealed_project: tuple[str, Path], change: str, reason: str
 ) -> None:
+    """Keep immutable input validation after declaring advisory MCP metadata."""
     cli, project = sealed_project
     work = start_work(native_root, cli, project, {"mcp": []})
     runtime, document = prepare(native_root, cli, project, work)
@@ -438,6 +449,7 @@ def test_advisory_mcp_does_not_relax_immutable_input(
 def test_advisory_mcp_does_not_grant_work_file_scope(
     native_root: Path, sealed_project: tuple[str, Path]
 ) -> None:
+    """Enforce Work file scope with advisory MCP metadata present."""
     cli, project = sealed_project
     scope = native_root / "scope-without-read.json"
     scope.write_text(

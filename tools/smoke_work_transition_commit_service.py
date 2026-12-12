@@ -6,7 +6,7 @@ import copy
 import inspect
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import unittest
@@ -43,17 +43,23 @@ TERMINAL_OPERATIONS = [
 
 
 class RecordedHistoryEntry(TypedDict, total=False):
+    """Stage history record captured by the transition fixture."""
+
     stage_id: str
     opaque: bool
     evidence: list[dict[str, str | bool]]
 
 
 class RecordedStageExecution(TypedDict):
+    """Current stage execution record captured by the transition fixture."""
+
     started_at: str
     evidence: list[dict[str, str | bool]]
 
 
 class RecordedAssignment(TypedDict):
+    """Assignment state captured by the recording transition fixture."""
+
     id: str
     stage: str
     status: str
@@ -64,7 +70,10 @@ class RecordedAssignment(TypedDict):
 
 
 class RecordingOperations:
+    """Record transition effects and inject the selected fixture failure."""
+
     def __init__(self, failure_at: str = ""):
+        """Initialize the operation trace and select an optional failure point."""
         self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
         self.documents: dict[str, str | dict[str, object]] = {}
         self.failure_at = failure_at
@@ -90,17 +99,20 @@ class RecordingOperations:
         self.process = {"id": "process", "opaque": True}
 
     def call(self, name, args, kwargs, effect):
+        """Record or invoke the requested fixture operation."""
         self.calls.append((name, args, kwargs))
         if name == self.failure_at:
             raise self.failure
         return effect()
 
     def callback(self, name, effect):
+        """Wrap the fixture operation so that its calls can be recorded."""
         return lambda *args, **kwargs: self.call(
             name, args, kwargs, lambda: effect(*args, **kwargs)
         )
 
     def atomic_yaml(self, path, document):
+        """Record a simulated atomic write of a run or assignment."""
         name = "assignment-write" if path.name == "assignment.yaml" else "run-write"
         return self.call(
             name,
@@ -110,9 +122,11 @@ class RecordingOperations:
         )
 
     def emit(self, event_type, *args, **kwargs):
+        """Record emission of a fixture process event."""
         return self.call(event_type, args, kwargs, lambda: None)
 
     def dependencies(self):
+        """Supply recording callbacks to the transition service."""
         return {
             "now_utc": self.callback("clock", lambda: "now"),
             "set_run_task_status": self.callback(
@@ -168,6 +182,7 @@ class RecordingOperations:
         }
 
     def inputs(self, *, terminal=False):
+        """Return the document inputs for the fixture transition."""
         return {
             "run": self.run,
             "assignment": self.assignment,
@@ -181,7 +196,10 @@ class RecordingOperations:
 
 
 class WorkTransitionCommitTests(unittest.TestCase):
+    """Exercise transition publication, history, and recovery contracts."""
+
     def test_stage_publication_and_event_order_preserve_records(self):
+        """Verify stage publication and event order preserve records."""
         ops = RecordingOperations()
         history = ops.assignment["stage_history"]
         evidence = ops.assignment["stage_execution"]["evidence"]
@@ -227,6 +245,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
         self.assertEqual(ops.calls[-1][2], {"session_id": "session"})
 
     def test_terminal_intent_precedes_replay_and_fresh_state(self):
+        """Verify terminal intent precedes replay and fresh state."""
         ops = RecordingOperations()
         result = build_work_transition_commit_service(**ops.dependencies()).commit(
             **ops.inputs(terminal=True)
@@ -249,6 +268,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
         self.assertEqual(result["next_stage_id"], "")
 
     def test_stage_required_failures_stop_at_exact_prefix(self):
+        """Verify stage required failures stop at exact prefix."""
         for name in ["build-intent", "intent-path", "intent-write", "replay-intent"]:
             with self.subTest(operation=name):
                 ops = RecordingOperations(failure_at=name)
@@ -264,6 +284,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
                     self.assertIn("intent.yaml", ops.documents)
 
     def test_replay_failure_keeps_published_intent_and_stops(self):
+        """Verify replay failure keeps published intent and stops."""
         ops = RecordingOperations(failure_at="replay-intent")
         with self.assertRaises(OSError) as caught:
             build_work_transition_commit_service(**ops.dependencies()).commit(
@@ -276,6 +297,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
         )
 
     def test_construction_is_frozen_keyword_only_and_performs_no_operations(self):
+        """Verify construction is frozen keyword only and performs no operations."""
         ops = RecordingOperations()
         service = build_work_transition_commit_service(**ops.dependencies())
         self.assertFalse(ops.calls)
@@ -290,6 +312,7 @@ class WorkTransitionCommitTests(unittest.TestCase):
             setattr(service, "state", lambda **kwargs: {})
 
     def test_facade_constructor_and_late_callback_override(self):
+        """Verify facade constructor and late callback override."""
         self.assertEqual(
             ProcessExecutionService.__match_args__,
             ("project_root", "workplace_root", "core"),
@@ -335,8 +358,10 @@ class WorkTransitionCommitTests(unittest.TestCase):
         self.assertTrue(service.commit(**ops.inputs(terminal=True))["replacement"])
 
     def test_leaf_import_has_no_transport_or_legacy_load(self):
+        """Verify leaf import has no transport or legacy load."""
         code = "import sys; import processforge_core.work.transition_commit; assert not ({'processforge_legacy', 'tools.processforge', 'processforge_core.host', 'pf_runtime.service'} & set(sys.modules))"
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", code],
             cwd=ROOT,
             env={
@@ -351,6 +376,8 @@ class WorkTransitionCommitTests(unittest.TestCase):
 
 
 class FixtureRun(TypedDict):
+    """Run document used by the transition fixture."""
+
     id: str
     status: str
     process: str
@@ -370,6 +397,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
     """
 
     def setUp(self):
+        """Initialize isolated fixture state for work transition commit service tests."""
         import sqlite3
 
         import processforge as core
@@ -450,14 +478,18 @@ class LifecycleRecoveryTests(unittest.TestCase):
             self.connection.execute(statement)
 
     def fresh(self):
+        """Reconstruct the Work service over the same fixture storage."""
         owner = ProcessExecutionService(self.project, None, self.core)
-        object.__setattr__(owner, "_storage_write_blocker", lambda: None)
+        object.__setattr__(
+            owner, "_storage_write_blocker", lambda *, check_only_legacy=False: None
+        )
         object.__setattr__(
             owner, "_process_events", SimpleNamespace(emit_process_event=self.record)
         )
         return owner
 
     def record(self, project_root, event_type, **kwargs):
+        """Append the process event to the fixture journal."""
         from processforge_core.process_event_journal import ProcessEventJournal
         from processforge_core.sqlite_storage import transaction
 
@@ -470,6 +502,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         return event
 
     def advance(self, service=None, **kwargs):
+        """Transition the fixture Work through the normal service entry point."""
         return (service or self.service).transition(
             run_id="run",
             assignment_id="assignment",
@@ -479,6 +512,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         )
 
     def capture_failure(self, target, when, terminal=False):
+        """Interrupt the fixture transition at the selected publication point."""
         from unittest.mock import patch
 
         original_text = ProcessExecutionService._atomic_text
@@ -544,6 +578,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         return captured.get("intent")
 
     def verify_recovery(self, intent, result, terminal=False):
+        """Verify recovery."""
         self.assertEqual(
             result["action"], "run_completed" if terminal else "stage_transitioned"
         )
@@ -597,6 +632,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         self.assertFalse(self.service._completion_intent_path("run").exists())
 
     def test_caller_fault_matrix(self):
+        """Verify caller fault matrix."""
         targets = [
             "intent",
             "assignment",
@@ -651,6 +687,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
                     )
 
     def test_pending_replay_does_not_admit_new_request(self):
+        """Verify pending replay does not admit new request."""
         intent = self.capture_failure("process.stage.transitioned", "after")
         result = self.advance(
             self.fresh(), outcome="invalid", evidence="invalid", notes="ignored"
@@ -658,6 +695,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         self.verify_recovery(intent, result)
 
     def test_invalid_intents_fail_closed_without_writes(self):
+        """Verify invalid intents fail closed without writes."""
         intent = self.capture_failure("projection", "before")
         intent_path = self.service._completion_intent_path("run")
         files = [
@@ -706,6 +744,7 @@ class LifecycleRecoveryTests(unittest.TestCase):
         self.verify_recovery(intent, self.advance(self.fresh()))
 
     def test_terminal_protocol_still_recovers(self):
+        """Verify terminal protocol still recovers."""
         self.process["stages"] = [{"id": "first"}]
         from processforge_core.process_execution import canonical_fingerprint
 

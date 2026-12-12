@@ -97,7 +97,7 @@ def _transaction_temporaries(root: Path):
                 try:
                     if primary is not None:
                         primary.add_note(code)
-                except Exception:
+                except Exception:  # nosec B110
                     pass
                 try:
                     from .. import diagnostics
@@ -115,11 +115,12 @@ def _transaction_temporaries(root: Path):
                         },
                         component="agent_entry",
                     )
-                except Exception:
+                except Exception:  # nosec B110
                     pass
 
 
 def root_path(value: Path | None) -> Path:
+    """Resolve and validate the project root for entry migration."""
     if value is None:
         raise AttributeError(
             "'NoneType' object has no attribute 'expanduser'",
@@ -137,6 +138,7 @@ def root_path(value: Path | None) -> Path:
 
 
 def safe_path(root: Path, relative: str, *, writable: bool = False) -> Path:
+    """Resolve a migration path using containment and ownership checks."""
     if (
         not isinstance(relative, str)
         or not relative
@@ -209,6 +211,7 @@ def security(path: Path) -> str:
 def read_file(
     root: Path, name: str, *, maximum: int = MAX_FILE, writable: bool = False
 ):
+    """Read migration content from a validated project path."""
     path = safe_path(root, name, writable=writable)
     if not path.exists():
         return None, {"sha256": None}
@@ -263,11 +266,13 @@ def read_file(
 
 
 def project_identity(root: Path) -> str:
+    """Fingerprint the native project directory identity."""
     info = root.stat()
     return digest(encoded([os.path.normcase(str(root)), info.st_dev, info.st_ino]))
 
 
 def manifest(contract: Contract) -> dict:
+    """Build the entry migration manifest and pinned input records."""
     return {
         "schema_version": 1,
         "kind": "pf.agent-entry",
@@ -278,6 +283,7 @@ def manifest(contract: Contract) -> dict:
 
 
 def policy_input(value) -> list:
+    """Normalize optional policy input for the entry profile."""
     if value is None:
         return []
     if not isinstance(value, list) or len(value) > 32:
@@ -326,6 +332,7 @@ def policy_input(value) -> list:
 
 
 def measure(raw: bytes, unit: str) -> int:
+    """Measure content using the policy's configured budget unit."""
     if unit == "utf8_bytes":
         return len(raw)
     text = raw.decode("utf-8")
@@ -335,6 +342,7 @@ def measure(raw: bytes, unit: str) -> int:
 
 
 def budgets(root: Path, proposed: dict[str, bytes], policies: list, contract: Contract):
+    """Evaluate the proposed files against applicable policy limits."""
     cache, inputs, results, blockers = dict(proposed), {}, [], []
     for policy in policies:
         counts, cumulative, found_k = [], 0, False
@@ -359,7 +367,8 @@ def budgets(root: Path, proposed: dict[str, bytes], policies: list, contract: Co
             offset = cumulative if policy["scope"] == "chain" else 0
             full = None
             if known:
-                assert size is not None
+                if size is None:
+                    raise AssertionError("A known budget requires a file size")
                 full = offset + size <= policy["limit"] or policy["overflow"] == "warn"
             end = (
                 measure(raw[: span[1]], policy["unit"])
@@ -368,7 +377,8 @@ def budgets(root: Path, proposed: dict[str, bytes], policies: list, contract: Co
             )
             delivered = None
             if known and span:
-                assert end is not None
+                if end is None:
+                    raise AssertionError("A known budget requires a block end offset")
                 delivered = (
                     offset + end <= policy["limit"] or policy["overflow"] == "warn"
                 )
@@ -508,6 +518,7 @@ def _read_journal(root: Path, transaction: str) -> dict:
 
 
 def pending(root: Path) -> list[str]:
+    """Read incomplete entry migration records for the project."""
     folder = safe_path(root, JOURNALS)
     if not folder.exists():
         return []
@@ -540,7 +551,8 @@ def _plan(root: Path, contract: Contract, policies: list):
             raise EntryError("output_too_large", name)
         proposed[name] = after
         span = block_span(after, contract)
-        assert span is not None  # project_content places a verified contract block.
+        if span is None:
+            raise AssertionError("The projected content must have a contract block")
         rows.append(
             {
                 "path": name,
@@ -617,6 +629,7 @@ def _plan(root: Path, contract: Contract, policies: list):
 def plan_entry(
     project: Path | None, *, source: Path | None = None, budget_policy=None
 ) -> dict:
+    """Plan changes required to apply the selected agent entry contract."""
     contract = load_contract(source) if source is not None else load_contract()
     return _plan(root_path(project), contract, policy_input(budget_policy))[0]
 
@@ -659,12 +672,14 @@ def _start_plan(root: Path):
 
 
 def plan_start_prompt(project: Path) -> dict:
+    """Plan updating the project's agent start prompt."""
     return _start_plan(root_path(project))[0]
 
 
 def apply_start_prompt(
     project: Path, supplied: dict, *, apply: bool = False, _fault=None
 ) -> dict:
+    """Apply the planned start prompt transaction."""
     from .start_prompt import load_start_source
 
     return _apply_placement(
@@ -679,6 +694,7 @@ def apply_start_prompt(
 
 
 def check_entry(project: Path | None, **kwargs) -> dict:
+    """Report the project's conformance to the selected entry contract."""
     plan = plan_entry(project, **kwargs)
     return {
         "schema_version": 1,
@@ -717,6 +733,7 @@ def _directory(root: Path, name: str, *, private: bool = False):
 
 @contextmanager
 def entry_lock(root: Path):
+    """Hold the project entry lock across the migration operation."""
     for name in (".pf", ".pf/runtime"):
         _directory(root, name)
     _directory(root, JOURNALS, private=True)
@@ -894,6 +911,8 @@ def apply_entry(
     source: Path | None = None,
     _fault=None,
 ) -> dict:
+    """Apply the selected entry migration through its transaction journal."""
+
     def contract():
         return load_contract(source) if source is not None else load_contract()
 
@@ -920,10 +939,10 @@ def _apply_placement(
     source_guard,
     _fault=None,
 ) -> dict:
-    with _transaction_temporaries(root_path(project)) as outcome:
-        assert project is not None
+    root = root_path(project)
+    with _transaction_temporaries(root) as outcome:
         result = _apply_placement_owned(
-            project,
+            root,
             supplied,
             apply=apply,
             targets=targets,
@@ -1089,9 +1108,10 @@ def _apply_placement_owned(
 def rollback_entry(
     project: Path | None, transaction: str, *, apply: bool = False, _fault=None
 ) -> dict:
-    with _transaction_temporaries(root_path(project)) as outcome:
-        assert project is not None
-        result = _rollback_entry_owned(project, transaction, apply=apply, _fault=_fault)
+    """Restore recorded project files from an entry migration."""
+    root = root_path(project)
+    with _transaction_temporaries(root) as outcome:
+        result = _rollback_entry_owned(root, transaction, apply=apply, _fault=_fault)
         outcome.update(result)
         return result
 

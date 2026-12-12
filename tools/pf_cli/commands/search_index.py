@@ -54,10 +54,12 @@ class SearchIndexStatusCommand:
         index_factory: Callable[[Path, dict[str, Any], Path], ResourceSearchIndex],
         snapshot_reader: Callable[[Path, Path], tuple[dict[str, Any], dict[str, Any]]],
     ) -> None:
+        """Bind the context reader and read-only index status service."""
         self._index_factory = index_factory
         self._snapshot_reader = snapshot_reader
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Report index status for the selected project and workplace."""
         project_root = Path(args.project_root).expanduser().resolve()
         workplace_root = Path(args.workplace).expanduser().resolve()
         _context, snapshot = self._snapshot_reader(project_root, workplace_root)
@@ -79,10 +81,12 @@ class SearchIndexRefreshCommand:
         index_factory: Callable[[Path, dict[str, Any], Path], ResourceSearchIndex],
         snapshot_reader: Callable[[Path, Path], tuple[dict[str, Any], dict[str, Any]]],
     ) -> None:
+        """Bind the context reader and incremental index refresh service."""
         self._index_factory = index_factory
         self._snapshot_reader = snapshot_reader
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Refresh the index using a current project context."""
         project_root = Path(args.project_root).expanduser().resolve()
         workplace_root = Path(args.workplace).expanduser().resolve()
         context, snapshot = self._snapshot_reader(project_root, workplace_root)
@@ -111,10 +115,12 @@ class SearchIndexRebuildCommand:
         index_factory: Callable[[Path, dict[str, Any], Path], ResourceSearchIndex],
         snapshot_reader: Callable[[Path, Path], tuple[dict[str, Any], dict[str, Any]]],
     ) -> None:
+        """Bind the context reader and index rebuild service."""
         self._index_factory = index_factory
         self._snapshot_reader = snapshot_reader
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Rebuild the index using a current project context."""
         project_root = Path(args.project_root).expanduser().resolve()
         workplace_root = Path(args.workplace).expanduser().resolve()
         context, snapshot = self._snapshot_reader(project_root, workplace_root)
@@ -144,11 +150,13 @@ class SearchIndexDoctorCommand:
         snapshot_reader: Callable[[Path, Path], tuple[dict[str, Any], dict[str, Any]]],
         doctor_formatter: Callable[[dict[str, Any], dict[str, Any]], int],
     ) -> None:
+        """Bind the read-only index observations and diagnostic formatter."""
         self._index_factory = index_factory
         self._snapshot_reader = snapshot_reader
         self._doctor_formatter = doctor_formatter
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Report search index diagnostics without refreshing its contents."""
         project_root = Path(args.project_root).expanduser().resolve()
         workplace_root = Path(args.workplace).expanduser().resolve()
         context, snapshot = self._snapshot_reader(project_root, workplace_root)
@@ -167,10 +175,12 @@ class SearchIndexTickCommand:
         index_factory: Callable[[Path, dict[str, Any], Path], ResourceSearchIndex],
         snapshot_reader: Callable[[Path, Path], tuple[dict[str, Any], dict[str, Any]]],
     ) -> None:
+        """Bind the context reader and index maintenance service."""
         self._index_factory = index_factory
         self._snapshot_reader = snapshot_reader
 
     def execute(self, args: argparse.Namespace) -> int:
+        """Process pending index maintenance using a current project context."""
         project_root = Path(args.project_root).expanduser().resolve()
         workplace_root = Path(args.workplace).expanduser().resolve()
         context, snapshot = self._snapshot_reader(project_root, workplace_root)

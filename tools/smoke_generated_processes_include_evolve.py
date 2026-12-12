@@ -7,6 +7,7 @@ from evolve_smoke_helpers import ROOT, load_yaml
 
 
 def main() -> int:
+    """Check generated process-authoring fixtures include evolve."""
     missing: list[str] = []
     for path in sorted((ROOT / "examples" / "process-authoring").rglob("answers.yaml")):
         if "evolve" not in load_yaml(path):

@@ -13,6 +13,7 @@ class WorkerEnvironmentPolicy:
     """Keep persisted worker values separate from inherited launch environment."""
 
     def minimal(self) -> dict[str, str]:
+        """Build the baseline runtime environment for the current host."""
         if os.name != "nt":
             return {}
         names = ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"]
@@ -21,6 +22,7 @@ class WorkerEnvironmentPolicy:
     def build(
         self, driver: dict[str, Any], variables: dict[str, str]
     ) -> tuple[dict[str, str], bool]:
+        """Resolve environment settings declared by the runtime driver."""
         env_spec_value = driver.get("environment")
         env_spec = env_spec_value if isinstance(env_spec_value, dict) else {}
         inherit = bool(env_spec.get("inherit", True))
@@ -62,6 +64,7 @@ class WorkerEnvironmentPolicy:
         return env, inherit
 
     def materialize(self, command_spec: dict[str, Any]) -> dict[str, str]:
+        """Materialize the environment for a prepared command."""
         inherit = bool(command_spec.get("environment_inherit", False))
         env = os.environ.copy() if inherit else self.minimal()
         persisted_value = command_spec.get("environment")
@@ -70,6 +73,7 @@ class WorkerEnvironmentPolicy:
         return env
 
     def expand(self, value: Any, variables: dict[str, str]) -> Any:
+        """Expand runtime placeholders in the configured environment values."""
         if isinstance(value, str):
 
             def replace(match: re.Match[str]) -> str:

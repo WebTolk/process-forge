@@ -3,20 +3,21 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "pf.py"
 
 
 def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -29,12 +30,14 @@ def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
+    """Require a successful command and return its diagnostic text."""
     if result.returncode != 0:
         raise AssertionError(result.stdout + result.stderr)
     return result.stdout + result.stderr
 
 
 def main() -> None:
+    """Verify that project doctor distinguishes registry gaps from runtime-access waivers."""
     with tempfile.TemporaryDirectory(prefix="pf-cap-waiver-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"
@@ -45,7 +48,11 @@ def main() -> None:
             yaml.safe_dump(
                 {
                     "schema_version": 1,
-                    "project": {"id": "capability-waiver-fixture", "name": "Capability Waiver Fixture", "type": "generic"},
+                    "project": {
+                        "id": "capability-waiver-fixture",
+                        "name": "Capability Waiver Fixture",
+                        "type": "generic",
+                    },
                     "required_capabilities": ["filesystem.read", "filesystem.write"],
                     "optional_capabilities": [],
                 },
@@ -54,11 +61,34 @@ def main() -> None:
             encoding="utf-8",
         )
 
-        require_ok(run_pf("workplace-init", "--profile", "generic", "--workplace", str(workplace), "--apply"))
-        init = run_pf("project-init", "--project-root", str(project), "--workplace", str(workplace), "--answers", str(answers), "--apply")
-        if not (project / ".pf" / "artifacts" / "global-resource-matching-report.md").is_file():
+        require_ok(
+            run_pf(
+                "workplace-init",
+                "--profile",
+                "generic",
+                "--workplace",
+                str(workplace),
+                "--apply",
+            )
+        )
+        init = run_pf(
+            "project-init",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--answers",
+            str(answers),
+            "--apply",
+        )
+        if not (
+            project / ".pf" / "artifacts" / "global-resource-matching-report.md"
+        ).is_file():
             raise AssertionError(init.stdout + init.stderr)
-        if "status: blocked" not in init.stdout or "doctor:\n  status: fail" not in init.stdout:
+        if (
+            "status: blocked" not in init.stdout
+            or "doctor:\n  status: fail" not in init.stdout
+        ):
             raise AssertionError(init.stdout + init.stderr)
 
         before = run_pf("doctor-project", "--project-root", str(project))

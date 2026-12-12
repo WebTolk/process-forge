@@ -16,32 +16,53 @@ for path in (SRC, TOOLS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-import processforge
-from processforge_core.resources.local_search import index_path, index_status, maintenance_tick, search
+# Load the source distribution before importing the search adapters.
+import processforge  # noqa: E402, F401
+
+from processforge_core.resources.local_search import (  # noqa: E402
+    index_path,
+    index_status,
+    maintenance_tick,
+    search,
+)
 
 
 def snapshot(knowledge: Path, template: Path) -> dict:
+    """Capture the fixture state for comparison across operations."""
     return {
         "snapshot": {"id": "operational-smoke", "checksum": "operational-smoke-v1"},
         "local_search_resources": [
-            {"id": "knowledge-a", "package_id": "pkg.a", "kind": "knowledge", "content_roots": [str(knowledge)]},
-            {"id": "template-a", "package_id": "tpl.a", "kind": "template", "content_roots": [str(template)]},
+            {
+                "id": "knowledge-a",
+                "package_id": "pkg.a",
+                "kind": "knowledge",
+                "content_roots": [str(knowledge)],
+            },
+            {
+                "id": "template-a",
+                "package_id": "tpl.a",
+                "kind": "template",
+                "content_roots": [str(template)],
+            },
         ],
     }
 
 
 def assert_found(project: Path, workplace: Path, snap: dict, marker: str) -> None:
+    """Assert found."""
     payload = search(project, snap, query=marker, workplace_root=workplace)
     assert payload["results"], marker
     assert payload["search_status"] in {"fresh", "missing", "stale"}
 
 
 def assert_not_found(project: Path, workplace: Path, snap: dict, marker: str) -> None:
+    """Assert not found."""
     payload = search(project, snap, query=marker, workplace_root=workplace)
     assert payload["results"] == [], marker
 
 
 def main() -> int:
+    """Verify search-index maintenance and dirty recovery."""
     with tempfile.TemporaryDirectory(prefix="pf-search-operational-") as raw:
         root = Path(raw)
         workplace = root / "workplace"
@@ -61,8 +82,13 @@ def main() -> int:
         assert_found(project, workplace, snap, "templatemarker")
 
         (knowledge / "guide.md").write_text("markertwo", encoding="utf-8")
-        changed = index_status(project, snap, workplace_root=workplace, verify_files=True)
-        assert changed["status"] == "stale" and changed["error"] == "document_fingerprint_changed"
+        changed = index_status(
+            project, snap, workplace_root=workplace, verify_files=True
+        )
+        assert (
+            changed["status"] == "stale"
+            and changed["error"] == "document_fingerprint_changed"
+        )
         changed_tick = maintenance_tick(project, snap, workplace_root=workplace)
         assert changed_tick["action"] == "refresh"
         assert_found(project, workplace, snap, "markertwo")
@@ -81,11 +107,17 @@ def main() -> int:
         from processforge_core.agents.telemetry import TelemetryEventService
         from processforge_core.common.yaml_io import _parse_simple_yaml
         from processforge_core.documents.reader import YamlDocumentReader
-        from processforge_core.resources.workplace_events import WorkplaceResourceEventJournal
+        from processforge_core.resources.workplace_events import (
+            WorkplaceResourceEventJournal,
+        )
 
-        WorkplaceResourceEventJournal(YamlDocumentReader(_parse_simple_yaml), TelemetryEventService()).append_workplace_resource_event(
+        WorkplaceResourceEventJournal(
+            YamlDocumentReader(_parse_simple_yaml), TelemetryEventService()
+        ).append_workplace_resource_event(
             workplace,
-            WorkplaceResourceEventJournal(YamlDocumentReader(_parse_simple_yaml), TelemetryEventService()).resource_management_event(
+            WorkplaceResourceEventJournal(
+                YamlDocumentReader(_parse_simple_yaml), TelemetryEventService()
+            ).resource_management_event(
                 scope="workplace",
                 command="smoke",
                 event_type="resource.updated",
@@ -97,7 +129,10 @@ def main() -> int:
         dirty = index_status(project, snap, workplace_root=workplace)
         assert dirty["status"] == "stale" and dirty["error"] == "resource.updated"
         dirty_tick = maintenance_tick(project, snap, workplace_root=workplace)
-        assert dirty_tick["action"] == "refresh" and dirty_tick["after"]["status"] == "fresh"
+        assert (
+            dirty_tick["action"] == "refresh"
+            and dirty_tick["after"]["status"] == "fresh"
+        )
 
         db_path = index_path(project, workplace)
         db = sqlite3.connect(db_path)
@@ -107,9 +142,14 @@ def main() -> int:
         finally:
             db.close()
         degraded = index_status(project, snap, workplace_root=workplace)
-        assert degraded["status"] == "degraded" and degraded["error"] == "index_schema_mismatch"
+        assert (
+            degraded["status"] == "degraded"
+            and degraded["error"] == "index_schema_mismatch"
+        )
         recovered = maintenance_tick(project, snap, workplace_root=workplace)
-        assert recovered["action"] == "rebuild" and recovered["after"]["status"] == "fresh"
+        assert (
+            recovered["action"] == "rebuild" and recovered["after"]["status"] == "fresh"
+        )
 
         errors: list[BaseException] = []
 
@@ -122,7 +162,9 @@ def main() -> int:
 
         thread = threading.Thread(target=reader)
         thread.start()
-        (knowledge / "added.md").write_text("markeradded markerconcurrency", encoding="utf-8")
+        (knowledge / "added.md").write_text(
+            "markeradded markerconcurrency", encoding="utf-8"
+        )
         maintenance_tick(project, snap, workplace_root=workplace)
         thread.join()
         assert not errors, errors

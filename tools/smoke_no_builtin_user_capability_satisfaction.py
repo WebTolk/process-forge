@@ -7,10 +7,17 @@ import json
 import tempfile
 from pathlib import Path
 
-from specialization_smoke_helpers import run_pf, write_process_with_capability, write_project, write_specialization, write_workspace
+from specialization_smoke_helpers import (
+    run_pf,
+    write_process_with_capability,
+    write_project,
+    write_specialization,
+    write_workspace,
+)
 
 
 def main() -> None:
+    """Verify that Core leaves missing user capabilities unsatisfied."""
     with tempfile.TemporaryDirectory(prefix="pf-no-builtin-cap-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)
@@ -38,7 +45,10 @@ def main() -> None:
         unsatisfied = resolved["capability_resolution"]["unsatisfied"]
         if resolved.get("status") != "needs_resources":
             raise AssertionError(result.stdout)
-        if not unsatisfied or unsatisfied[0].get("capability") != "fixture.capability.missing":
+        if (
+            not unsatisfied
+            or unsatisfied[0].get("capability") != "fixture.capability.missing"
+        ):
             raise AssertionError(result.stdout)
         for item in resolved["capability_resolution"]["satisfied"]:
             provider = item.get("satisfied_by") if isinstance(item, dict) else {}

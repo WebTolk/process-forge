@@ -107,10 +107,13 @@ class _WindowsProcess:
     """Retain the actual process object; never terminate by a numeric PID."""
 
     def __init__(self, pid: int) -> None:
-        from ctypes import wintypes as w
-
         self.pid = pid
         self.handle: int | None = None
+        if sys.platform != "win32":
+            raise OSError("Windows process control unavailable")
+
+        from ctypes import wintypes as w
+
         self.kernel: Any = ctypes.WinDLL("kernel32", use_last_error=True)
         self.native: Any = ctypes.WinDLL("ntdll", use_last_error=True)
         self.shell: Any = ctypes.WinDLL("shell32", use_last_error=True)

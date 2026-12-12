@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from contextlib import closing
@@ -30,15 +30,25 @@ from processforge_core.resources.local_search import ResourceSearchIndex, search
 
 
 def snapshot(resource_id: str, content_root: Path) -> dict:
+    """Capture the fixture state for comparison across operations."""
     return {
-        "snapshot": {"id": f"project-{resource_id}", "checksum": f"project-{resource_id}"},
-        "local_search_resources": [{"id": resource_id, "content_roots": [str(content_root)]}],
+        "snapshot": {
+            "id": f"project-{resource_id}",
+            "checksum": f"project-{resource_id}",
+        },
+        "local_search_resources": [
+            {"id": resource_id, "content_roots": [str(content_root)]}
+        ],
     }
 
 
 def call_search_tools(
-    workplace: Path, calls: list[tuple[str, Path, dict[str, Any]]]
+    workplace: Path,
+    calls: list[tuple[str, Path, dict[str, Any]]],
+    *,
+    expected_error: str | None = None,
 ) -> list[dict[str, Any]]:
+    """Invoke the fixture search tools interface."""
     requests = [{"jsonrpc": "2.0", "id": 0, "method": "initialize"}]
     for call_id, (name, project, arguments) in enumerate(calls, start=1):
         requests.append(
@@ -52,7 +62,8 @@ def call_search_tools(
                 },
             }
         )
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "tools/pf_runtime/mcp_server.py"),
@@ -74,17 +85,20 @@ def call_search_tools(
     payloads = []
     for call_id in range(1, len(requests)):
         response = replies[call_id]["result"]
-        assert not response.get("isError"), response
-        payloads.append(
-            response.get("structuredContent")
-            or json.loads(response["content"][0]["text"])
+        assert bool(response.get("isError")) == (expected_error is not None), response
+        payload = response.get("structuredContent") or json.loads(
+            response["content"][0]["text"]
         )
+        if expected_error is not None:
+            assert payload["error"]["code"] == expected_error, payload
+        payloads.append(payload)
     return payloads
 
 
 def select_version(
     project: Path, workplace: Path, package_id: str, resource_id: str, version: str
 ) -> None:
+    """Create a project with the requested platform version selection."""
     project.mkdir()
     run_cli(
         "project-onboard",
@@ -120,6 +134,7 @@ def select_version(
 
 
 def maintain_workplace(workplace: Path) -> None:
+    """Refresh the workplace search index and read the maintenance report."""
     result = run_cli(
         "search-index-maintain", "--workplace", str(workplace), "--apply", "--json"
     )
@@ -132,6 +147,7 @@ def maintain_workplace(workplace: Path) -> None:
 def check_version_search(
     workplace: Path, projects: list[tuple[Path, Path]], resource_id: str
 ) -> None:
+    """Check version search."""
     calls: list[tuple[str, Path, dict[str, Any]]] = []
     for number, (project, _) in enumerate(projects, start=1):
         calls.extend(
@@ -177,9 +193,63 @@ def check_version_search(
             ), match
 
 
+def check_context_search_precedence(
+    workplace: Path, project: Path, *, ready_status: str
+) -> None:
+    """Compare the native CLI check with the stdio search guard."""
+    malformed = [("pf.search", project, {"query": " "})]
+
+    def assert_context(status: str, exit_code: int) -> None:
+        # The repository CLI receives a fixture-built argument vector.
+        checked = subprocess.run(  # nosec B603
+            [
+                sys.executable,
+                str(ROOT / "tools/processforge.py"),
+                "project-context-check",
+                "--project-root",
+                str(project),
+                "--workplace",
+                str(workplace),
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+        )
+        assert checked.returncode == exit_code, (checked.stdout, checked.stderr)
+        payload = json.loads(checked.stdout)
+        assert payload["status"] == status, payload
+        assert isinstance(payload["temporary_files"], dict), payload
+
+    assert_context(ready_status, 0)
+    call_search_tools(workplace, malformed, expected_error="invalid_query")
+    marker_path = core.project_context_stale_marker_path(project)
+    snapshot_path = project / ".pf/contexts/project-context.snapshot.yaml"
+    original = snapshot_path.read_bytes()
+    try:
+        marker_path.parent.mkdir(parents=True, exist_ok=True)
+        marker_path.write_text(
+            json.dumps({"reason": "search-fixture"}), encoding="utf-8"
+        )
+        assert_context("stale", 0)
+        call_search_tools(workplace, malformed, expected_error="snapshot_not_fresh")
+
+        marker_path.unlink()
+        snapshot_path.unlink()
+        assert_context("broken", 1)
+        call_search_tools(workplace, malformed, expected_error="snapshot_not_fresh")
+    finally:
+        marker_path.unlink(missing_ok=True)
+        snapshot_path.write_bytes(original)
+    assert_context(ready_status, 0)
+
+
 def check_project_search_grants(
     workplace: Path, project: Path, selected_root: Path, resource_id: str
 ) -> None:
+    """Check project search grants."""
     calls: list[tuple[str, Path, dict[str, Any]]] = [
         ("pf.search", project, {"query": "sharedmatch"}),
     ]
@@ -219,6 +289,7 @@ def check_project_search_grants(
 
 
 def check_rank_isolation(workplace: Path, project: Path, other_document: Path) -> None:
+    """Check rank isolation."""
     calls: list[tuple[str, Path, dict[str, Any]]] = [
         ("pf.search", project, {"query": "sharedmatch", "limit": 1, "offset": offset})
         for offset in (0, 1)
@@ -241,6 +312,7 @@ def check_rank_isolation(workplace: Path, project: Path, other_document: Path) -
 
 
 def smoke_selected_versions(scratch_root: Path) -> None:
+    """Exercise selected versions."""
     with tempfile.TemporaryDirectory(
         prefix="pf-search-versions-", dir=scratch_root
     ) as raw:
@@ -297,6 +369,9 @@ def smoke_selected_versions(scratch_root: Path) -> None:
         maintain_workplace(workplace)
         check_version_search(workplace, projects, resource_id)
         project = projects[0][0]
+        check_context_search_precedence(
+            workplace, project, ready_status="fresh_with_updates"
+        )
         check_project_search_grants(workplace, project, projects[0][1], resource_id)
         check_rank_isolation(workplace, project, other_document)
         run_cli(
@@ -358,6 +433,7 @@ def smoke_selected_versions(scratch_root: Path) -> None:
 
 
 def main() -> int:
+    """Verify the workplace-wide local resource search index."""
     scratch_root = Path(
         os.environ.get("PF_TEST_SCRATCH_ROOT") or tempfile.gettempdir()
     ).resolve(strict=True)
@@ -369,15 +445,39 @@ def main() -> int:
         packages = workplace / "packages" / "docs.a"
         project_a = root / "project-a"
         project_b = root / "project-b"
-        for path in (packages / "guide", packages / "tree", project_a / ".pf" / "contexts", project_b / ".pf" / "contexts"):
+        for path in (
+            packages / "guide",
+            packages / "tree",
+            project_a / ".pf" / "contexts",
+            project_b / ".pf" / "contexts",
+        ):
             path.mkdir(parents=True, exist_ok=True)
-        (packages / "guide" / "guide.md").write_text("workplace-fulltext-marker", encoding="utf-8")
-        (packages / "tree" / "large.txt").write_text("workplace-metadata-marker", encoding="utf-8")
-        (packages / "ignored.md").write_text("workplace-forbidden-marker", encoding="utf-8")
+        (packages / "guide" / "guide.md").write_text(
+            "workplace-fulltext-marker", encoding="utf-8"
+        )
+        (packages / "tree" / "large.txt").write_text(
+            "workplace-metadata-marker", encoding="utf-8"
+        )
+        (packages / "ignored.md").write_text(
+            "workplace-forbidden-marker", encoding="utf-8"
+        )
         (workplace / "registries").mkdir(parents=True)
-        (workplace / "workplace.yaml").write_text(yaml.safe_dump({"schema_version": 1, "id": "smoke-workplace"}, sort_keys=False), encoding="utf-8")
+        (workplace / "workplace.yaml").write_text(
+            yaml.safe_dump(
+                {"schema_version": 1, "id": "smoke-workplace"}, sort_keys=False
+            ),
+            encoding="utf-8",
+        )
         (workplace / "registries" / "package-roots.yaml").write_text(
-            yaml.safe_dump({"schema_version": 1, "package_roots": [{"id": "local", "path": "packages", "status": "available"}]}, sort_keys=False),
+            yaml.safe_dump(
+                {
+                    "schema_version": 1,
+                    "package_roots": [
+                        {"id": "local", "path": "packages", "status": "available"}
+                    ],
+                },
+                sort_keys=False,
+            ),
             encoding="utf-8",
         )
         (packages / "package.yaml").write_text(
@@ -386,9 +486,33 @@ def main() -> int:
                     "schema_version": 1,
                     "id": "docs.a",
                     "resources": [
-                        {"id": "guide", "kind": "documentation", "path": "guide", "indexing": {"mode": "fulltext", "sources": [{"path": ".", "mode": "fulltext", "include": ["**/*.md"]}]}},
-                        {"id": "tree", "kind": "source_tree", "path": "tree", "indexing": {"mode": "metadata"}},
-                        {"id": "ignored", "kind": "documentation", "path": "ignored.md", "indexing": {"mode": "none"}},
+                        {
+                            "id": "guide",
+                            "kind": "documentation",
+                            "path": "guide",
+                            "indexing": {
+                                "mode": "fulltext",
+                                "sources": [
+                                    {
+                                        "path": ".",
+                                        "mode": "fulltext",
+                                        "include": ["**/*.md"],
+                                    }
+                                ],
+                            },
+                        },
+                        {
+                            "id": "tree",
+                            "kind": "source_tree",
+                            "path": "tree",
+                            "indexing": {"mode": "metadata"},
+                        },
+                        {
+                            "id": "ignored",
+                            "kind": "documentation",
+                            "path": "ignored.md",
+                            "indexing": {"mode": "none"},
+                        },
                     ],
                 },
                 sort_keys=False,
@@ -399,7 +523,9 @@ def main() -> int:
         # Core Workplace maintenance needs no project context, Runtime, Ledger,
         # or session to create the one physical index.
         catalog = WorkplaceSearchCatalogReader(workplace)
-        assert catalog.runtime_snapshot() == core.workplace_search_runtime_snapshot(workplace)
+        assert catalog.runtime_snapshot() == core.workplace_search_runtime_snapshot(
+            workplace
+        )
         index = ResourceSearchIndex(workplace, catalog.runtime_snapshot(), workplace)
         rebuilt = index.rebuild()
         assert rebuilt["status"] == "fresh" and rebuilt["resources"] == 2, rebuilt
@@ -411,23 +537,74 @@ def main() -> int:
         db = sqlite3.connect(database)
         try:
             assert db.execute("SELECT count(*) FROM resources").fetchone()[0] == 2
-            assert db.execute("SELECT count(*) FROM resources WHERE resource_id=?", (guide_id,)).fetchone()[0] == 1
+            assert (
+                db.execute(
+                    "SELECT count(*) FROM resources WHERE resource_id=?", (guide_id,)
+                ).fetchone()[0]
+                == 1
+            )
         finally:
             db.close()
         # Both projects query the same DB but receive only their snapshot grant.
-        result_a = search(project_a, snapshot(guide_id, packages / "guide"), query="workplace-fulltext-marker", workplace_root=workplace)
-        result_b = search(project_b, snapshot(tree_id, packages / "tree"), query="workplace-fulltext-marker", workplace_root=workplace)
-        assert result_a["results"] and result_a["results"][0]["resource_id"] == guide_id, result_a
+        result_a = search(
+            project_a,
+            snapshot(guide_id, packages / "guide"),
+            query="workplace-fulltext-marker",
+            workplace_root=workplace,
+        )
+        result_b = search(
+            project_b,
+            snapshot(tree_id, packages / "tree"),
+            query="workplace-fulltext-marker",
+            workplace_root=workplace,
+        )
+        assert (
+            result_a["results"] and result_a["results"][0]["resource_id"] == guide_id
+        ), result_a
         assert result_b["results"] == [], result_b
-        metadata = search(project_b, snapshot(tree_id, packages / "tree"), query="tree", workplace_root=workplace)
-        assert metadata["results"] and metadata["results"][0]["resource_id"] == tree_id, metadata
-        assert search(project_a, snapshot(guide_id, packages / "guide"), query="workplace-forbidden-marker", workplace_root=workplace)["results"] == []
+        metadata = search(
+            project_b,
+            snapshot(tree_id, packages / "tree"),
+            query="tree",
+            workplace_root=workplace,
+        )
+        assert (
+            metadata["results"] and metadata["results"][0]["resource_id"] == tree_id
+        ), metadata
+        assert (
+            search(
+                project_a,
+                snapshot(guide_id, packages / "guide"),
+                query="workplace-forbidden-marker",
+                workplace_root=workplace,
+            )["results"]
+            == []
+        )
         # pf.resolve receives the canonical package root for an authorized
         # resource and remains a project-snapshot authorization operation.
-        project_snapshot = {"local_search_resources": [{"id": guide_id, "package_id": "docs.a", "kind": "documentation", "path_ref": {"registry": "package_roots", "id": "local", "relative_path": "docs.a/guide"}}]}
-        (project_a / ".pf" / "contexts" / "project-context.snapshot.yaml").write_text(yaml.safe_dump(project_snapshot, sort_keys=False), encoding="utf-8")
-        resolved = build_resource_resolve_service(project_a, workplace).resolve(resource_id=guide_id)
-        assert Path(resolved["resource"]["local_root"]) == (packages / "guide").resolve(), resolved
+        project_snapshot = {
+            "local_search_resources": [
+                {
+                    "id": guide_id,
+                    "package_id": "docs.a",
+                    "kind": "documentation",
+                    "path_ref": {
+                        "registry": "package_roots",
+                        "id": "local",
+                        "relative_path": "docs.a/guide",
+                    },
+                }
+            ]
+        }
+        (project_a / ".pf" / "contexts" / "project-context.snapshot.yaml").write_text(
+            yaml.safe_dump(project_snapshot, sort_keys=False), encoding="utf-8"
+        )
+        resolved = build_resource_resolve_service(project_a, workplace).resolve(
+            resource_id=guide_id
+        )
+        assert (
+            Path(resolved["resource"]["local_root"]) == (packages / "guide").resolve()
+        ), resolved
     smoke_selected_versions(scratch_root)
     print(
         "PASS: Workplace FTS legacy grants, versioned MCP pages and ranking, "

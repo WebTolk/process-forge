@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "pf.py"
@@ -20,7 +19,9 @@ CLASSIFIER_ID = "processforge.official.software-web.classifier"
 
 
 def run_pf(*args: str) -> str:
-    result = subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -35,7 +36,9 @@ def run_pf(*args: str) -> str:
 
 
 def run_pf_process(*args: str) -> subprocess.Popen[str]:
-    return subprocess.Popen(
+    """Start the ProcessForge CLI and return its child handle."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.Popen(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -47,12 +50,14 @@ def run_pf_process(*args: str) -> subprocess.Popen[str]:
 
 
 def classification(project: Path) -> dict:
+    """Read the classifier result through the fixture CLI."""
     snapshot_path = project / ".pf" / "contexts" / "project-context.snapshot.yaml"
     snapshot = yaml.safe_load(snapshot_path.read_text(encoding="utf-8"))
     return snapshot.get("project_classification", {})
 
 
 def main() -> None:
+    """Prove the official classifier affects a project only after pack activation."""
     with tempfile.TemporaryDirectory(prefix="pf-official-classifier-") as tmp:
         root = Path(tmp)
         workplace = root / "workplace"
@@ -60,9 +65,29 @@ def main() -> None:
         project.mkdir()
         (project / "composer.json").write_text("{}\n", encoding="utf-8")
 
-        run_pf("workplace-init", "--profile", "generic", "--workplace", str(workplace), "--apply")
-        run_pf("project-init", "--project-root", str(project), "--workplace", str(workplace), "--apply")
-        run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace))
+        run_pf(
+            "workplace-init",
+            "--profile",
+            "generic",
+            "--workplace",
+            str(workplace),
+            "--apply",
+        )
+        run_pf(
+            "project-init",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--apply",
+        )
+        run_pf(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+        )
         before = classification(project)
         assert before.get("status") == "unclassified", before
         assert before.get("project_types") in ([], ["unknown"]), before
@@ -71,17 +96,31 @@ def main() -> None:
         assert any(PACK_ID in hint for hint in hints), before
 
         processes = [
-            run_pf_process("pack-activate", "--id", pack, "--workplace", str(workplace), "--apply")
+            run_pf_process(
+                "pack-activate", "--id", pack, "--workplace", str(workplace), "--apply"
+            )
             for pack in [PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID]
         ]
         for process in processes:
             output, _stderr = process.communicate(timeout=120)
             assert process.returncode == 0, output
-        registry = yaml.safe_load((workplace / "registries" / "process-packs.yaml").read_text(encoding="utf-8"))
+        registry = yaml.safe_load(
+            (workplace / "registries" / "process-packs.yaml").read_text(
+                encoding="utf-8"
+            )
+        )
         active_ids = {item.get("id") for item in registry.get("process_packs", [])}
-        assert {PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID}.issubset(active_ids), registry
+        assert {PACK_ID, CONTENT_PACK_ID, VERIFICATION_PACK_ID}.issubset(active_ids), (
+            registry
+        )
 
-        run_pf("project-context-refresh", "--project-root", str(project), "--workplace", str(workplace))
+        run_pf(
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+        )
         after = classification(project)
         assert after.get("status") == "classified", after
         assert "software.php-composer" in after.get("project_types", []), after

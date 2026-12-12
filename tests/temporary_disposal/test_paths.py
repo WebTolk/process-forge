@@ -12,6 +12,7 @@ from processforge_core.maintenance import temporary_disposal as disposal
 
 @pytest.fixture
 def owned_root():
+    """Create an isolated root for owned-file boundary checks."""
     base = Path(os.environ["PF_TEST_SCRATCH_ROOT"])
     assert base.is_absolute()
     root = base / uuid4().hex
@@ -24,6 +25,7 @@ def owned_root():
 
 
 def test_exact_owned_file_and_absence(owned_root):
+    """Dispose only the owned file and report subsequent absence."""
     resource = disposal.create_owned_file(owned_root / "result")
     resource.path.write_bytes(b"payload")
     assert disposal.dispose_owned(resource).result == "needed"
@@ -43,6 +45,7 @@ def test_exact_owned_file_and_absence(owned_root):
 
 
 def test_foreign_identity_and_boundary_refused(owned_root):
+    """Refuse a forged creation identity or path outside the owned root."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     forged = replace(resource, _creation=object())
     assert disposal.dispose_owned(forged).result == "ownership_unknown"
@@ -58,6 +61,7 @@ def test_foreign_identity_and_boundary_refused(owned_root):
 
 
 def test_replaced_object_is_never_deleted(owned_root):
+    """Leave the replacement file untouched after an identity change."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     saved = owned_root / "original"
     resource.path.replace(saved)
@@ -68,6 +72,7 @@ def test_replaced_object_is_never_deleted(owned_root):
 
 
 def test_reparse_is_refused_without_following(owned_root, monkeypatch):
+    """Refuse linked paths without following their targets."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     monkeypatch.setattr(disposal, "_linked", lambda info: True)
     assert disposal.dispose_owned(resource).result == "unsafe_path"
@@ -75,6 +80,7 @@ def test_reparse_is_refused_without_following(owned_root, monkeypatch):
 
 
 def test_known_consumers_and_unpublished_evidence_preserved(owned_root):
+    """Keep files required by current consumers or unpublished evidence."""
     resource = disposal.create_owned_file(owned_root / "result")
     for use in (
         disposal.TemporaryUse(True, 1, True),
@@ -85,6 +91,7 @@ def test_known_consumers_and_unpublished_evidence_preserved(owned_root):
 
 
 def test_denied_delete_has_exact_receipt(owned_root, monkeypatch):
+    """Report exactly what remains when deletion is denied."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
 
     def denied(*args, **kwargs):

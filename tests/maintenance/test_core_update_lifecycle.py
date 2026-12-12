@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def lifecycle(monkeypatch, tmp_path):
+    """Prepare the controlled update lifecycle and event recorder."""
     monkeypatch.syspath_prepend(str(ROOT / "src"))
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
     module = importlib.import_module("pf_cli.core_update_lifecycle")
@@ -31,7 +34,10 @@ def lifecycle(monkeypatch, tmp_path):
     monkeypatch.setattr(files, "file_update_candidate", lambda _: True)
     monkeypatch.setattr(files, "require_update_target", lambda path: path)
 
-    def plan(*_):
+    def plan(*_, **kwargs):
+        assert kwargs["expected_installed_version"] == getattr(
+            args, "expected_installed_version", None
+        )
         events.append("plan")
         return {"status": "planned"}
 
@@ -42,21 +48,27 @@ def lifecycle(monkeypatch, tmp_path):
 
     def apply(*_, **kwargs):
         assert kwargs["confirm"] is True
+        assert kwargs["expected_installed_version"] == getattr(
+            args, "expected_installed_version", None
+        )
         events.append("apply")
         return {"status": "applied"}
 
     def start(command, **kwargs):
         events.append("start")
-        assert command[2] == str(Path(args.core_root) / "bin/pf.py")
+        assert command[:2] == [
+            "-B",
+            str(Path(args.core_root) / "tools/processforge.py"),
+        ]
         assert kwargs["cwd"] == Path(args.core_root)
-        return SimpleNamespace(
-            returncode=0, stdout='{"status":"started","pid":321}', stderr=""
-        )
+        assert kwargs["timeout"] == args.runtime_timeout + module._RUNTIME_LAUNCH_GRACE
+        os.write(kwargs["stdout"], b'{"status":"started","pid":321}')
+        return 0
 
     monkeypatch.setattr(module, "build_plan", plan)
     monkeypatch.setattr(service, "command_stop", stop)
     monkeypatch.setattr(module, "apply_update", apply)
-    monkeypatch.setattr(module.subprocess, "run", start)
+    monkeypatch.setattr(module, "run_update_python", start)
     monkeypatch.setattr(
         module,
         "DistributionMetadataReader",
@@ -85,10 +97,12 @@ def lifecycle(monkeypatch, tmp_path):
         ("confirm", False, "confirm_required"),
         ("workplace_root", None, "workplace_required"),
         ("archive", None, "archive_required"),
+        ("require_managed_writer", True, "plan_blocked"),
         ("runtime_timeout", float("nan"), "invalid_timeout"),
     ],
 )
 def test_missing_preconditions_never_stop_runtime(lifecycle, field, value, code):
+    """Preserve the running Runtime when an update precondition fails."""
     module, _, args, events = lifecycle
     setattr(args, field, value)
     with pytest.raises(module.CoreUpdateError) as caught:
@@ -98,8 +112,9 @@ def test_missing_preconditions_never_stop_runtime(lifecycle, field, value, code)
 
 
 def test_blocked_plan_never_stops_runtime(lifecycle, monkeypatch):
+    """Keep Runtime running when the planned update is blocked."""
     module, _, args, events = lifecycle
-    monkeypatch.setattr(module, "build_plan", lambda *_: {"status": "blocked"})
+    monkeypatch.setattr(module, "build_plan", lambda *_, **__: {"status": "blocked"})
     with pytest.raises(module.CoreUpdateError) as caught:
         module.managed_core_update(args, object())
     assert caught.value.code == "plan_blocked"
@@ -107,6 +122,7 @@ def test_blocked_plan_never_stops_runtime(lifecycle, monkeypatch):
 
 
 def test_busy_stop_never_updates_files(lifecycle, monkeypatch):
+    """Preserve installed files when Runtime cannot stop."""
     module, service, args, events = lifecycle
 
     def busy(*_):
@@ -121,6 +137,7 @@ def test_busy_stop_never_updates_files(lifecycle, monkeypatch):
 
 
 def test_failed_apply_never_starts_partial_core(lifecycle, monkeypatch):
+    """Keep a partially applied Core from starting."""
     module, _, args, events = lifecycle
 
     def fail(*_, **__):
@@ -136,7 +153,9 @@ def test_failed_apply_never_starts_partial_core(lifecycle, monkeypatch):
 
 
 def test_success_starts_verified_target_after_apply(lifecycle):
+    """Start the verified target Runtime after applying the update."""
     module, _, args, events = lifecycle
+    args.expected_installed_version = "1.3.1"
     result, code = module.managed_core_update(args, object())
     assert code == 0
     assert result["status"] == "applied"
@@ -145,6 +164,7 @@ def test_success_starts_verified_target_after_apply(lifecycle):
 
 
 def test_wrong_running_core_is_not_accepted(lifecycle, monkeypatch):
+    """Reject a Runtime that reports the wrong installed Core."""
     module, service, args, events = lifecycle
     monkeypatch.setattr(
         service,
@@ -164,21 +184,57 @@ def test_wrong_running_core_is_not_accepted(lifecycle, monkeypatch):
 
 
 def test_start_failure_preserves_successful_update_result(lifecycle, monkeypatch):
+    """Preserve a successful file update when Runtime startup fails."""
     module, _, args, events = lifecycle
-    monkeypatch.setattr(
-        module.subprocess,
-        "run",
-        lambda *_, **__: SimpleNamespace(
-            returncode=1, stdout="", stderr="fixture startup failure"
-        ),
-    )
+
+    def fail(*_, **kwargs):
+        os.write(kwargs["stderr"], b"fixture startup failure")
+        return 1
+
+    monkeypatch.setattr(module, "run_update_python", fail)
     result, code = module.managed_core_update(args, object())
     assert code == 2 and result["status"] == "applied"
     assert result["runtime_lifecycle"]["exit_code"] == 1
     assert events == ["plan", "stop", "apply"]
 
 
+def test_unconfirmed_launcher_exit_preserves_applied_result(lifecycle, monkeypatch):
+    """Keep the applied result when launcher exit is unconfirmed."""
+    module, _, args, _ = lifecycle
+
+    def fail(*_, **__):
+        raise module.CoreUpdateError("core_subprocess_exit_unconfirmed", "fixture")
+
+    monkeypatch.setattr(module, "run_update_python", fail)
+    result, code = module.managed_core_update(args, object())
+    assert code == 2 and result["status"] == "applied"
+    assert result["runtime_lifecycle"] == {
+        "stop": "stopped",
+        "start": "failed",
+        "diagnostic": "core_subprocess_exit_unconfirmed",
+        "required_action": "inspect_runtime_status_and_start",
+    }
+
+
+def test_runtime_start_timeout_preserves_applied_result(lifecycle, monkeypatch):
+    """Preserve the applied file update after a Runtime start timeout."""
+    module, _, args, _ = lifecycle
+
+    def fail(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+
+    monkeypatch.setattr(module, "run_update_python", fail)
+    result, code = module.managed_core_update(args, object())
+    assert code == 2 and result["status"] == "applied"
+    assert result["runtime_lifecycle"] == {
+        "stop": "stopped",
+        "start": "timed_out",
+        "required_action": "inspect_runtime_status_and_start",
+    }
+
+
 def test_resume_uses_original_archive_and_recovery_path(lifecycle, monkeypatch):
+    """Resume with the original archive and recovery evidence path."""
     module, _, args, events = lifecycle
     manifest = {"fixture": "original"}
     monkeypatch.setattr(module, "read_archive_manifest", lambda _: manifest)

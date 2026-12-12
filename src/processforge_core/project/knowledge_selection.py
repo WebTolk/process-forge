@@ -28,6 +28,7 @@ class KnowledgeResourceSelector:
     )
 
     def requirements(self, manifest_data: dict[str, Any]) -> dict[str, Any]:
+        """Read required capabilities used to select knowledge resources."""
         raw_requirements = manifest_data.get("context_requirements")
         requirements = raw_requirements if isinstance(raw_requirements, dict) else {}
         return {
@@ -55,6 +56,7 @@ class KnowledgeResourceSelector:
         }
 
     def satisfies(self, version: str, constraint: str) -> bool:
+        """Check a version against the supported selection constraints."""
         text = (constraint or "").strip()
         if not text or text in {"*", "latest"}:
             return True
@@ -62,7 +64,8 @@ class KnowledgeResourceSelector:
         if version_key[0] != 0:
             return version == text
         version_tuple = version_key[1]
-        assert isinstance(version_tuple, tuple)
+        if not isinstance(version_tuple, tuple):
+            raise AssertionError("A numeric version key must have numeric parts")
         for part in text.split():
             if part.startswith(">="):
                 other = self.versions.key(part[2:])[1]
@@ -93,6 +96,7 @@ class KnowledgeResourceSelector:
         return True
 
     def prefix(self, version: str) -> str:
+        """Build the stable prefix for a version-specific package reference."""
         key = self.versions.key(version)
         if key[0] != 0 or not isinstance(key[1], tuple) or len(key[1]) < 2:
             return ""
@@ -101,6 +105,7 @@ class KnowledgeResourceSelector:
     def platform_versions(
         self, package_ids: list[str], selection: dict[str, Any]
     ) -> list[str]:
+        """Read configured package versions for the selected platforms."""
         raw_configured = selection.get("platform_versions")
         configured = raw_configured if isinstance(raw_configured, dict) else {}
         versions = [
@@ -170,6 +175,7 @@ class KnowledgeResourceSelector:
         *,
         direct_package_ids: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """Resolve eligible package versions and resources for the project."""
         resource_requirements = [
             item
             for item in requirements.get("knowledge_resources", [])

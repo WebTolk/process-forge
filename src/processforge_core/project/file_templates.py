@@ -35,6 +35,7 @@ class ProjectFileTemplateBuilder:
         platform_resolver: PlatformContractResolver | None = None,
         runtime_launchers: ProjectRuntimeLauncherBuilder | None = None,
     ) -> None:
+        """Bind project file templates to the selected distribution."""
         self.distribution_root = distribution_root
         self.discovery = (
             discovery
@@ -75,6 +76,7 @@ class ProjectFileTemplateBuilder:
     def build_project_files(
         self, project_root: Path, workplace_manifest: Path, answers: dict[str, Any]
     ) -> dict[Path, str]:
+        """Build the initial project files using the selected templates."""
         flow_root = project_root / PROJECT_FLOW_ROOT
         detected = self.discovery.detect_project(project_root, workplace_manifest)
         defaults = self.initialization_inputs.defaults(project_root, answers, detected)
@@ -505,7 +507,7 @@ None inferred from file names. Tool selection comes from loaded registries, plat
                         "type": "webhook",
                         "enabled": False,
                         "url_ref": "wtaicc.webhook.url",
-                        "secret_ref": "wtaicc.webhook.secret",
+                        "secret_ref": "wtaicc.webhook.secret",  # nosec B105
                         "event_types": [
                             "assignment.completed",
                             "artifact.created",

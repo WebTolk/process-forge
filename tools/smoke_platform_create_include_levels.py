@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+"""Check the supported include levels when creating platform contracts."""
+
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -11,6 +13,7 @@ from processforge import load_yaml_document
 
 
 def main() -> int:
+    """Check the supported include levels when creating platform contracts."""
     with tempfile.TemporaryDirectory(prefix="pf-platform-create-levels-") as raw:
         workplace = Path(raw) / "workplace"
         write_workplace(workplace)
@@ -54,11 +57,24 @@ resources: []
             "playwright-mcp",
             "--apply",
         ]
-        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        # The command vector is assembled from the selected CLI and fixture inputs.
+        result = subprocess.run(  # nosec B603
+            command, cwd=ROOT, text=True, capture_output=True, timeout=60
+        )
         assert result.returncode == 0, result.stdout + result.stderr
-        contract = load_yaml_document(workplace / "platform-contracts" / "platform.example-child" / "platform-contract.yaml")
-        assert contract["requires"]["knowledge_packages"] == ["docs.example-base", "docs.example-child"], contract
-        assert contract["recommends"]["templates"] == ["example.project-context"], contract
+        contract = load_yaml_document(
+            workplace
+            / "platform-contracts"
+            / "platform.example-child"
+            / "platform-contract.yaml"
+        )
+        assert contract["requires"]["knowledge_packages"] == [
+            "docs.example-base",
+            "docs.example-child",
+        ], contract
+        assert contract["recommends"]["templates"] == ["example.project-context"], (
+            contract
+        )
         assert contract["optional"]["tools"] == ["playwright-mcp"], contract
     print("PASS: platform-create include levels")
     return 0

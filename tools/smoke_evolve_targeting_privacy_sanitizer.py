@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Check the evolve sanitizer scans new targeting fields."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from evolve_smoke_helpers import candidate_data, init_project, run_pf, write_yam
 
 
 def main() -> int:
+    """Check the evolve sanitizer scans new targeting fields."""
     with tempfile.TemporaryDirectory(prefix="pf-evolve-targeting-sanitize-") as raw:
         base = Path(raw)
         project = base / "project"
@@ -20,7 +21,9 @@ def main() -> int:
         secret_assignment = "password" + "=" + "supersecretvalue"
 
         candidate = candidate_data("kc-targeting-private-fields")
-        candidate["source_context"]["package_context"]["package_id"] = local_path + "\\" + "package"
+        candidate["source_context"]["package_context"]["package_id"] = (
+            local_path + "\\" + "package"
+        )
         candidate["target"]["target_path"] = local_path + "\\" + "target.md"
         candidate["applicability"]["conditions"] = ["Observed in " + local_path]
         candidate["statement"]["details"] = "token=supersecretvalue"
@@ -29,10 +32,27 @@ def main() -> int:
         path = project / "private.yaml"
         write_yaml(path, candidate)
 
-        run_pf("evolve-candidate-create", "--project-root", str(project), "--workplace", str(workplace), "--from-file", str(path), expect=1)
+        run_pf(
+            "evolve-candidate-create",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--from-file",
+            str(path),
+            expect=1,
+        )
         run_pf("evolve-candidate-sanitize", "--file", str(path))
         sanitized = path.with_name("private.sanitized.yaml")
-        run_pf("evolve-candidate-create", "--project-root", str(project), "--workplace", str(workplace), "--from-file", str(sanitized))
+        run_pf(
+            "evolve-candidate-create",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--from-file",
+            str(sanitized),
+        )
 
     print("PASS: evolve targeting privacy sanitizer smoke")
     return 0

@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Verify that process authoring writes generated processes to processes/user."""
     from project_storage_smoke_helpers import (
         create_fixture_flow,
         initialize_fixture_storage,
@@ -22,7 +23,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="pf-authoring-user-root-") as raw:
         project = Path(raw)
         flow = create_fixture_flow(project)
-        (flow / "process-forge.yaml").write_text("schema_version: 1\nproject:\n  id: smoke\n", encoding="utf-8")
+        (flow / "process-forge.yaml").write_text(
+            "schema_version: 1\nproject:\n  id: smoke\n", encoding="utf-8"
+        )
         initialize_fixture_storage(project)
         command = [
             sys.executable,
@@ -34,11 +37,16 @@ def main() -> int:
             str(ROOT / "templates" / "process-authoring-answers.yaml"),
             "--apply",
         ]
-        result = subprocess.run(command, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        # The command vector is assembled from the selected CLI and fixture inputs.
+        result = subprocess.run(  # nosec B603
+            command, cwd=ROOT, text=True, capture_output=True, timeout=60
+        )
         assert result.returncode == 0, result.stdout + result.stderr
         generated = project / "processes" / "user" / "quality-audit.yaml"
         assert generated.is_file(), result.stdout
-        assert not (project / "processes" / "core" / "quality-audit.yaml").exists(), "normal authoring wrote to core"
+        assert not (project / "processes" / "core" / "quality-audit.yaml").exists(), (
+            "normal authoring wrote to core"
+        )
         definition = yaml.safe_load(generated.read_text(encoding="utf-8"))
         transitions = definition.get("process_transitions")
         assert isinstance(transitions, list), transitions

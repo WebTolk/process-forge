@@ -29,6 +29,19 @@ a workplace Runtime, a host-owned MCP connection and coordinated workers.
   remain files; project event/raw-hook journals use SQLite.
 - Authoring parity is semantic and file-first. Resource parity records SKIP when a resource kind or id cannot yet be discovered through the current project model.
 
+## Upgrades and existing storage
+
+- The published 1.3.1 channel verifier can reject the Core archive with
+  `artifact subject id mismatch`. Use the [verified target installer](releases/1.4.0-migration.md).
+- Gather all existing Workplace SQLite sources before importing history.
+  Adding a second legacy database after completing an import is outside the
+  verified upgrade path. Preserve the originals and backups. If another source
+  turns up later, pause writes and inspect the [history owner](concepts/hook-journal-sqlite.md)
+  before deciding how to reconcile the records.
+- An interrupted file-only Core update can resume only when the journal,
+  target and original archive agree. A `manual_repair_required` result
+  requires operator review. See [Core recovery](concepts/core-update-manifest.md#recovery).
+
 ## Runtime Model
 
 - The CLI runs one command. The workplace app-server (PF Runtime) and the

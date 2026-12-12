@@ -24,6 +24,7 @@ STAGED: dict[Path, Any] = {}
 
 
 def staged_bytes(path: Path) -> bytes:
+    """Read bytes from the active staging stream or its retained path."""
     stream = STAGED.get(path)
     if stream is not None and not stream.closed:
         position = stream.tell()
@@ -58,12 +59,15 @@ class Cancel(BaseException):
 
 @dataclass
 class Writer:
+    """Describe a fixture publication with its expected destination and bytes."""
+
     destination: Path
     raw: bytes
     run: Callable[[], object]
 
 
 def writer(kind: str, root: Path) -> Writer:
+    """Create the fixture writer for a capsule, prepared input or object."""
     root.mkdir(parents=True, exist_ok=True)
     if kind == "capsule":
         dest = root / "accepted"
@@ -92,6 +96,7 @@ def writer(kind: str, root: Path) -> Writer:
 
 
 def snapshot(root: Path) -> list[dict[str, Any]]:
+    """Capture the writer's file identities and bytes for comparison."""
     return [
         dict(
             path=p.relative_to(root).as_posix(),
@@ -103,12 +108,66 @@ def snapshot(root: Path) -> list[dict[str, Any]]:
     ]
 
 
-def record(name: str, data: object) -> None:
-    directory = Path(os.environ["W52_TMP"]) / "observations" / os.environ["W52_LABEL"]
+def record(tmp_path: Path, name: str, data: object) -> None:
+    """Write a test observation under the configured scratch boundary."""
+    scratch = Path(os.environ.get("W52_TMP") or tmp_path).resolve()
+    observations = scratch / "observations"
+    directory = (observations / os.environ.get("W52_LABEL", "")).resolve()
+    if not directory.is_relative_to(observations):
+        raise ValueError("W52_LABEL must select a directory inside observations")
     directory.mkdir(parents=True, exist_ok=True)
     (directory / (name + ".json")).write_text(
         json.dumps(data, indent=2), encoding="utf-8"
     )
+
+
+def test_record_uses_pytest_root_when_w52_tmp_is_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use pytest scratch when the configured observation root is empty."""
+    working = tmp_path / "working"
+    working.mkdir()
+    monkeypatch.chdir(working)
+    monkeypatch.setenv("W52_TMP", "")
+    monkeypatch.delenv("W52_LABEL", raising=False)
+
+    record(tmp_path, "receipt", {"ready": True})
+
+    output = tmp_path / "observations/receipt.json"
+    assert json.loads(output.read_text(encoding="utf-8")) == {"ready": True}
+    assert not (working / "observations").exists()
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_record_refuses_a_label_outside_observations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, absolute: bool
+) -> None:
+    """Reject observation labels that escape the evidence directory."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    receipt = outside / "receipt.json"
+    receipt.write_text("original", encoding="utf-8")
+    monkeypatch.setenv("W52_TMP", str(tmp_path))
+    monkeypatch.setenv("W52_LABEL", str(outside) if absolute else "../outside")
+
+    with pytest.raises(ValueError, match="W52_LABEL"):
+        record(tmp_path, "receipt", {"ready": True})
+
+    assert receipt.read_text(encoding="utf-8") == "original"
+
+
+def test_record_preserves_ci_observation_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep evidence under the scratch root selected by CI."""
+    scratch = tmp_path / "ci"
+    monkeypatch.setenv("W52_TMP", str(scratch))
+    monkeypatch.setenv("W52_LABEL", "runtime-recovery")
+
+    record(tmp_path, "receipt", {"ready": True})
+
+    output = scratch / "observations/runtime-recovery/receipt.json"
+    assert json.loads(output.read_text(encoding="utf-8")) == {"ready": True}
 
 
 def inject(
@@ -119,6 +178,7 @@ def inject(
     cleanup: BaseException | None = None,
     close_error: BaseException | None = None,
 ) -> tuple[list[Path], list[str]]:
+    """Inject staged-write and cleanup faults into the selected writer."""
     original = capsule.tempfile.NamedTemporaryFile
     unlink = Path.unlink
     lstat = Path.lstat
@@ -218,6 +278,7 @@ def inject(
 def test_fault_never_publishes(
     kind: str, fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave the destination unpublished after an injected staging failure."""
     case = writer(kind, tmp_path)
     primary = Cancel("cancel") if fault == "cancel" else OSError("primary-" + fault)
     with monkeypatch.context() as patch:
@@ -225,6 +286,7 @@ def test_fault_never_publishes(
         with pytest.raises(BaseException) as caught:
             case.run()
     record(
+        tmp_path,
         kind + "-" + fault,
         dict(
             error=type(caught.value).__name__,
@@ -249,6 +311,7 @@ def test_fault_never_publishes(
 def test_primary_and_cleanup_failure(
     kind: str, cancel: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the primary staging error when cleanup also fails."""
     case = writer(kind, tmp_path)
     primary = Cancel("primary-cancel") if cancel else OSError("primary-write")
     cleanup = PermissionError("cleanup-denied")
@@ -258,6 +321,7 @@ def test_primary_and_cleanup_failure(
             case.run()
     notes = getattr(caught.value, "__notes__", [])
     record(
+        tmp_path,
         kind + "-double-" + str(cancel),
         dict(
             error=type(caught.value).__name__,
@@ -286,6 +350,7 @@ def test_primary_and_cleanup_failure(
 def test_cleanup_failure_after_link(
     kind: str, cancel: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Record cleanup failure after an already published link."""
     case = writer(kind, tmp_path)
     cleanup = Cancel("cleanup-cancel") if cancel else PermissionError("cleanup-denied")
     with monkeypatch.context() as patch:
@@ -315,6 +380,7 @@ def test_cleanup_failure_after_link(
     # POSIX denied unlink retains the old name; Windows owner close removes it.
     # Foreign/live ownership assertions remain in the repeat and nested tests.
     record(
+        tmp_path,
         kind + "-post-link-" + str(cancel),
         dict(
             files=snapshot(tmp_path),
@@ -328,6 +394,7 @@ def test_cleanup_failure_after_link(
 def test_100_fixed_size_attempts(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep fixed-size staging bounded across one hundred attempts."""
     case = writer(kind, tmp_path)
     case.run()
     accepted = case.destination.stat().st_ino
@@ -386,7 +453,7 @@ def test_100_fixed_size_attempts(
                 destination_inode_unchanged=True,
             )
         )
-    record("repeat-" + kind, rows)
+    record(tmp_path, "repeat-" + kind, rows)
     assert all(
         row["all_staging_count"] == 1
         and row["all_staging_bytes"] == len(b"foreign-live-staging")
@@ -398,6 +465,7 @@ def test_100_fixed_size_attempts(
 def test_nested_concurrent_writer_keeps_live_staging(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve the staging file owned by a nested concurrent writer."""
     case = writer(kind, tmp_path)
     original = os.link
     factory = capsule.tempfile.NamedTemporaryFile
@@ -433,6 +501,7 @@ def test_nested_concurrent_writer_keeps_live_staging(
 def test_cleanup_identity_mismatch_retains_replacement(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep a replacement staging object when identity no longer matches."""
     case = writer(kind, tmp_path)
     primary = OSError("link-failed")
     renamed: list[Path] = []
@@ -477,6 +546,7 @@ def test_cleanup_identity_mismatch_retains_replacement(
 
 
 def test_prepared_legacy_bytes_and_digest(tmp_path: Path) -> None:
+    """Keep exact prepared legacy bytes and their expected digest."""
     document = {"z": "русский\u0000", "a": [1, False, None]}
     expected = (
         json.dumps(
@@ -496,6 +566,7 @@ def test_prepared_legacy_bytes_and_digest(tmp_path: Path) -> None:
 def test_stream_close_keeps_body_primary(
     kind: str, cancel: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve the body error when closing the staging stream also fails."""
     case = writer(kind, tmp_path)
     primary = Cancel("body-cancel") if cancel else OSError("body-write")
     close_error = PermissionError("close-denied")
@@ -504,6 +575,7 @@ def test_stream_close_keeps_body_primary(
         with pytest.raises(BaseException) as caught:
             case.run()
     record(
+        tmp_path,
         kind + "-close-" + str(cancel),
         dict(primary_identity=caught.value is primary, files=snapshot(tmp_path)),
     )
@@ -519,6 +591,7 @@ def test_stream_close_keeps_body_primary(
 def test_stream_close_then_unlink_keeps_first_primary(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the first error if close and cleanup fail after interruption."""
     case = writer(kind, tmp_path)
     primary = Cancel("body-cancel")
     close_error = PermissionError("close-denied")
@@ -544,6 +617,7 @@ def test_stream_close_then_unlink_keeps_first_primary(
 def test_stream_close_failure_before_link(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave the destination unpublished when close fails first."""
     case = writer(kind, tmp_path)
     close_error = Cancel("close-cancel")
     with monkeypatch.context() as patch:
@@ -562,6 +636,7 @@ def test_stream_close_failure_before_link(
 
 @pytest.mark.parametrize("double", [False, True])
 def test_object_directory_sync_cleanup_failure(tmp_path: Path, double: bool) -> None:
+    """Report object publication and cleanup failures at directory sync."""
     ref = ObjectRef(
         "sha256",
         hashlib.sha256(RAW).hexdigest(),
@@ -600,6 +675,7 @@ def test_object_directory_sync_cleanup_failure(tmp_path: Path, double: bool) -> 
 def test_existing_object_cleanup_reports_verified_reuse(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Report verified object reuse even when staged cleanup fails."""
     case = writer("object", tmp_path)
     case.run()
     inode = case.destination.stat().st_ino

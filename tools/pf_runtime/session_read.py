@@ -120,6 +120,7 @@ def _session_activity_rows(
 def session_context_payload(
     workplace_root: Path, core: Any, *, session_id: str, project_root_ref: Any = None
 ) -> dict[str, Any]:
+    """Read context for the project authorized by the session binding."""
     project_root, presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )
@@ -288,6 +289,7 @@ def session_chat_payload(
     cursor: Any = None,
     roles: Any = None,
 ) -> dict[str, Any]:
+    """Read chat for the project authorized by the session binding."""
     project_root, _presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )
@@ -310,25 +312,12 @@ def session_chat_payload(
             raise SessionReadError("invalid_roles")
     from processforge_core.chat.transcripts import ChatTranscriptReader
 
-    messages = ChatTranscriptReader(project_root).messages(session_id)
-    if role_filter:
-        messages = [
-            item
-            for item in messages
-            if str((item.get("message") or {}).get("role") or "") in role_filter
-        ]
-    end = len(messages)
-    if boundary:
-        matching = [
-            index
-            for index, item in enumerate(messages)
-            if str(item.get("message_id") or "") == boundary
-        ]
-        if not matching:
-            raise SessionReadError("invalid_cursor")
-        end = matching[0]
-    start = max(0, end - page_limit)
-    page = messages[start:end]
+    try:
+        page, next_before = ChatTranscriptReader(
+            project_root, workplace=workplace_root
+        ).page(session_id, role_filter, boundary, page_limit)
+    except KeyError as error:
+        raise SessionReadError("invalid_cursor") from error
     from processforge_core.chat.export import ChatExportService
 
     return {
@@ -341,9 +330,7 @@ def session_chat_payload(
         "page": {
             "limit": page_limit,
             "before": boundary or None,
-            "next_before": str(messages[start].get("message_id") or "")
-            if start > 0 and page
-            else None,
+            "next_before": next_before,
         },
     }
 
@@ -356,6 +343,7 @@ def session_activity_payload(
     project_root_ref: Any = None,
     limit: Any = None,
 ) -> dict[str, Any]:
+    """Read activity for the project authorized by the session binding."""
     project_root, _presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )

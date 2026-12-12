@@ -27,7 +27,7 @@ The session lives under `.pf/authoring/processes/<process-id>/`:
 - `draft.process.yaml`
 - `questions.md`
 - `logic-review.md`
-- `authoring-log.md`
+- The private project history stores the ordered authoring log under the process ID.
 - `apply-report.md`
 
 Apply writes public files:

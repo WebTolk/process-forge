@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import signal
-import subprocess
+import subprocess  # nosec B404
 import sys
 import uuid
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from pathlib import Path
 
 @dataclass
 class CommandResult:
+    """Capture a supervised command's outcome and output streams."""
+
     args: list[str]
     cwd: str | None
     returncode: int | None
@@ -26,12 +29,14 @@ class CommandResult:
 
 
 def tail_text(text: str, max_chars: int = 4000) -> str:
+    """Keep the final characters within the diagnostic limit."""
     if len(text) <= max_chars:
         return text
     return text[-max_chars:]
 
 
 def format_command(args: list[str]) -> str:
+    """Render the argument vector for display."""
     return " ".join(str(item) for item in args)
 
 
@@ -44,11 +49,29 @@ def _decode_output(value: str | bytes | None) -> str:
 
 
 def _taskkill_tree(pid: int) -> None:
-    taskkill = "taskkill.exe"
+    if sys.platform != "win32":
+        return
+
+    from ctypes import wintypes
+
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        killer = subprocess.Popen(
-            [taskkill, "/PID", str(pid), "/T", "/F"],
+        # Standalone QA scripts can import this helper before Core is available.
+        query = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemDirectoryW
+        query.argtypes = [wintypes.LPWSTR, wintypes.UINT]
+        query.restype = wintypes.UINT
+        buffer = ctypes.create_unicode_buffer(260)
+        length = query(buffer, len(buffer))
+        if length >= len(buffer):
+            buffer = ctypes.create_unicode_buffer(length)
+            length = query(buffer, len(buffer))
+        directory = Path(buffer.value)
+        if not length or length >= len(buffer) or not directory.is_absolute():
+            return
+        taskkill = directory / "taskkill.exe"
+        # Pass only the supervised PID to the system executable.
+        killer = subprocess.Popen(  # nosec B603
+            [str(taskkill), "/PID", str(pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=flags,
@@ -117,6 +140,7 @@ def run_command(
     check: bool = False,
     verbose: bool = False,
 ) -> CommandResult:
+    """Run an argument vector and collect the result with timeout cleanup."""
     cwd_text = str(Path(cwd).resolve()) if cwd is not None else None
     command = [str(item) for item in args]
     child_env = dict(env) if env is not None else os.environ.copy()
@@ -135,7 +159,7 @@ def run_command(
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
-        shell=False,
+        shell=False,  # nosec B603
         start_new_session=(os.name != "nt"),
         creationflags=creationflags,
     )
@@ -202,6 +226,7 @@ def retain_command_output(
 
 
 def diagnostic_text(result: CommandResult, max_chars: int = 4000) -> str:
+    """Format the command outcome and bounded output for diagnostics."""
     lines = [
         "Command:",
         f"  {format_command(result.args)}",

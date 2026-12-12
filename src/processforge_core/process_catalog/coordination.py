@@ -1,3 +1,5 @@
+"""Resolve the coordination requirements declared by a process."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -10,6 +12,7 @@ PROCESS_COORDINATION_MODES = {
 
 
 def process_coordination_requirements(process_data: dict[str, Any]) -> dict[str, Any]:
+    """Read the process's declared coordination requirements."""
     raw_value = process_data.get("coordination_requirements")
     raw = raw_value if isinstance(raw_value, dict) else {}
     mode = str(raw.get("mode") or "simple_allowed")

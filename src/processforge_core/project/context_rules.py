@@ -9,6 +9,7 @@ class ProjectContextRules:
     """Evaluate existing context rules without retaining inputs or results."""
 
     def list_values(self, text: str, key: str) -> list[str]:
+        """Read string list values declared across context input sources."""
         values: list[str] = []
         lines = text.splitlines()
         key_pattern = re.compile(rf"^(\s*){re.escape(key)}\s*:\s*$")
@@ -16,7 +17,11 @@ class ProjectContextRules:
         for index, line in enumerate(lines):
             inline = inline_pattern.match(line)
             if inline:
-                values.extend(item.strip().strip('"').strip("'") for item in inline.group(1).split(",") if item.strip())
+                values.extend(
+                    item.strip().strip('"').strip("'")
+                    for item in inline.group(1).split(",")
+                    if item.strip()
+                )
                 continue
             match = key_pattern.match(line)
             if not match:
@@ -34,6 +39,7 @@ class ProjectContextRules:
         return values
 
     def action_rules(self, texts: dict[str, str]) -> tuple[list[str], list[str]]:
+        """Read the supported context action declarations."""
         allowed = {"read_required_sources"}
         forbidden = {"edit_forbidden_files", "rebuild_context_without_approval"}
         for text in texts.values():
@@ -41,14 +47,22 @@ class ProjectContextRules:
             forbidden.update(self.list_values(text, "forbidden_actions"))
         return sorted(allowed), sorted(forbidden)
 
-    def conflict_report(self, status: str, conflicts: list[dict[str, str]], fingerprints: dict[str, str]) -> str:
+    def conflict_report(
+        self, status: str, conflicts: list[dict[str, str]], fingerprints: dict[str, str]
+    ) -> str:
+        """Summarize blocking and advisory context conflicts."""
         blocking = [item for item in conflicts if item["status"] == "blocked"]
         warnings = [item for item in conflicts if item["status"] == "warn"]
-        approvals = [item for item in conflicts if item["status"] == "requires_approval"]
+        approvals = [
+            item for item in conflicts if item["status"] == "requires_approval"
+        ]
         resolved = [item for item in conflicts if item["status"] == "resolved"]
 
         def lines(items: list[dict[str, str]]) -> list[str]:
-            return [f"- {item['message']} ({item.get('source', 'unknown')})" for item in items] or ["- None."]
+            return [
+                f"- {item['message']} ({item.get('source', 'unknown')})"
+                for item in items
+            ] or ["- None."]
 
         output: list[str] = [
             "schema_version: 1",
@@ -78,5 +92,7 @@ class ProjectContextRules:
             "## Source Fingerprints",
             "",
         ]
-        output.extend(f"- {path}: {fingerprint}" for path, fingerprint in fingerprints.items())
+        output.extend(
+            f"- {path}: {fingerprint}" for path, fingerprint in fingerprints.items()
+        )
         return "\n".join(output) + "\n"

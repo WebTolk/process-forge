@@ -21,12 +21,14 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def tmp_path() -> Path:
+    """Create an isolated directory on the configured test-owned volume."""
     root = Path(os.environ["PF_PRIVATE_PROCESS_TEST_ROOT"]) / uuid.uuid4().hex
     root.mkdir(parents=True)
     return root
 
 
 def load_native() -> Any:
+    """Load the real native control module from its source file."""
     spec = importlib.util.spec_from_file_location(
         "private_process_native", ROOT / "tools/pf_native_control.py"
     )
@@ -39,15 +41,16 @@ def load_native() -> Any:
 
 @pytest.fixture
 def sealed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Capture a sealed native image using the disposable fixture root."""
     native = load_native()
-    image = native.NativeImage.__new__(native.NativeImage)
-    image.root = tmp_path.resolve()
-    image.files = {
+    payload = {
         "tools/pinned.py": b"answer = 42\n",
         "processes/core/pinned.yaml": b"id: captured-core\n",
         "processes/user/pinned.yaml": b"id: captured-private\n",
     }
-    image._active = False
+    image = native.NativeImage.from_publication(
+        tmp_path, native.Publication(payload, "", "")
+    )
     # Restore every process-global hook installed by activate at fixture exit.
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
@@ -63,6 +66,7 @@ def sealed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def physical_write(native: Any, path: Path, raw: bytes) -> None:
+    """Write actual bytes while preparing a fixture outside the captured view."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with native._PHYSICAL_OPEN(path, "wb") as stream:
         stream.write(raw)
@@ -79,6 +83,7 @@ def physical_write(native: Any, path: Path, raw: bytes) -> None:
     ],
 )
 def test_private_reads_live_snapshots(sealed: Any, opener: Any, relative: str) -> None:
+    """Read the accepted private snapshot through the live native view."""
     native, image = sealed
     path = image.root / relative
     first = "id: first\r\nname: Проверка\r\n".encode()
@@ -100,6 +105,7 @@ def test_private_reads_live_snapshots(sealed: Any, opener: Any, relative: str) -
     ["processes/user/pinned.yaml", "processes/core/pinned.yaml", "tools/pinned.py"],
 )
 def test_accepted_bytes_win_over_disk_drift(sealed: Any, relative: str) -> None:
+    """Keep accepted private bytes stable after the source on disk changes."""
     native, image = sealed
     path = image.root / relative
     physical_write(native, path, b"replaced on disk\n")
@@ -123,6 +129,7 @@ def test_accepted_bytes_win_over_disk_drift(sealed: Any, relative: str) -> None:
     ],
 )
 def test_unrelated_data_and_code_remain_closed(sealed: Any, relative: str) -> None:
+    """Deny unrelated data and source code through the private reader."""
     native, image = sealed
     path = image.root / relative
     physical_write(native, path, b"present on disk")
@@ -138,6 +145,7 @@ def test_unrelated_data_and_code_remain_closed(sealed: Any, relative: str) -> No
 def test_private_writes_and_updates_are_refused(
     sealed: Any, opener: Any, mode: str
 ) -> None:
+    """Refuse writes and updates through the private file interface."""
     native, image = sealed
     path = image.root / "processes/user/work.yaml"
     physical_write(native, path, b"id: unchanged\n")
@@ -149,6 +157,7 @@ def test_private_writes_and_updates_are_refused(
 
 @pytest.mark.parametrize("option", ["opener", "closefd"])
 def test_private_open_options_cannot_escape(sealed: Any, option: str) -> None:
+    """Reject open options that would grant access beyond the private reader."""
     native, image = sealed
     path = image.root / "processes/custom/work.yaml"
     physical_write(native, path, b"id: safe\n")
@@ -167,12 +176,13 @@ def test_private_open_options_cannot_escape(sealed: Any, option: str) -> None:
 
 
 def test_private_binary_text_options_and_missing_files(sealed: Any) -> None:
+    """Handle private binary and text modes and report missing files."""
     native, image = sealed
     path = image.root / "processes/user/work.yaml"
     physical_write(native, path, b"id: safe\n")
     for option in ({"encoding": "utf-8"}, {"errors": "replace"}, {"newline": ""}):
         with pytest.raises(ValueError):
-            open(path, "rb", **option)
+            open(path, "rb", **option)  # type: ignore[call-overload]
     path.unlink()
     with pytest.raises(native.NativeControlError):
         path.read_bytes()
@@ -187,6 +197,7 @@ def test_private_binary_text_options_and_missing_files(sealed: Any) -> None:
     ],
 )
 def test_private_traversal_is_refused(sealed: Any, relative: str) -> None:
+    """Refuse private paths that traverse outside the allowed directory."""
     native, image = sealed
     for name in (
         "processes/custom/work.yaml",
@@ -199,6 +210,7 @@ def test_private_traversal_is_refused(sealed: Any, relative: str) -> None:
 
 
 def test_private_hardlink_is_refused(sealed: Any) -> None:
+    """Refuse access through a hard link in the private tree."""
     native, image = sealed
     source = image.root / "original.yaml"
     target = image.root / "processes/custom/work.yaml"
@@ -211,6 +223,7 @@ def test_private_hardlink_is_refused(sealed: Any) -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows alternate data streams")
 def test_private_alternate_data_stream_is_refused(sealed: Any) -> None:
+    """Refuse access to a private Windows alternate data stream."""
     native, image = sealed
     source = image.root / "processes/user/work.yaml"
     physical_write(native, source, b"id: base\n")
@@ -222,6 +235,7 @@ def test_private_alternate_data_stream_is_refused(sealed: Any) -> None:
 
 @pytest.mark.parametrize("directory", [False, True])
 def test_private_symlinks_are_refused(sealed: Any, directory: bool) -> None:
+    """Refuse a symlink when reading through the private file interface."""
     native, image = sealed
     source = image.root / "original/work.yaml"
     physical_write(native, source, b"id: linked\n")
@@ -242,6 +256,7 @@ def test_private_symlinks_are_refused(sealed: Any, directory: bool) -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows junction boundary")
 def test_private_directory_junction_is_refused(sealed: Any) -> None:
+    """Refuse a directory junction in the private file path."""
     native, image = sealed
     source = image.root / "original/work.yaml"
     physical_write(native, source, b"id: linked\n")
@@ -263,6 +278,7 @@ def test_private_directory_junction_is_refused(sealed: Any) -> None:
 def test_private_read_refuses_identity_or_content_race(
     sealed: Any, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
+    """Refuse a private read when file identity or content changes concurrently."""
     native, image = sealed
     path = image.root / "processes/user/work.yaml"
     replacement = path.with_name("replacement.yaml")
@@ -325,6 +341,7 @@ def test_private_read_refuses_identity_or_content_race(
 def test_private_same_length_write_with_preserved_times(
     sealed: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Detect a same-length change with preserved file timestamps."""
     native, image = sealed
     path = image.root / "processes/user/work.yaml"
     original = b"id: before\n"
@@ -410,6 +427,7 @@ def test_private_same_length_write_with_preserved_times(
 def test_live_private_catalog_coexists_with_captured_core_and_release_policy(
     tmp_path: Path,
 ) -> None:
+    """Read the private catalogue alongside captured Core and release policy."""
     # A clean interpreter imports the real catalog from captured Core sources.
     # Nothing is read from or written to the installed distribution or workplace.
     script = textwrap.dedent(
@@ -431,15 +449,13 @@ def test_live_private_catalog_coexists_with_captured_core_and_release_policy(
                 stream.write(raw)
         put('processes/user/nested/user.yml', b'id: private-user\\nname: First\\n')
         put('processes/custom/custom.yaml', b'id: private-custom\\n')
-        put('processes/core/core.yaml', b'id: disk-drift\\n')
-        image = native.NativeImage.__new__(native.NativeImage)
-        image.root = root.resolve()
-        image.files = {
+        payload = {
             path.relative_to(source).as_posix(): path.read_bytes()
             for path in (source / 'src').rglob('*.py')
         }
-        image.files['processes/core/core.yaml'] = b'id: captured-core\\n'
-        image._active = False
+        payload['processes/core/core.yaml'] = b'id: captured-core\\n'
+        put('processes/core/core.yaml', b'id: disk-drift\\n')
+        image = native.NativeImage.from_publication(root, native.Publication(payload, '', ''))
         image.activate()
         from processforge_core.process_catalog.models import ProcessCatalogContext
         from processforge_core.process_catalog.service import process_catalog_entries, resolve_process_definition

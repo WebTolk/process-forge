@@ -20,10 +20,13 @@ DERIVED_REPORTS = [
 
 @dataclass(frozen=True)
 class DerivedReportLifecycleService:
+    """Report the freshness of artifacts derived from project snapshots."""
+
     snapshots: ProjectSnapshotReadPort = field(kw_only=True)
     flow_root: Callable[[], Path] = field(kw_only=True)
 
     def status(self, *, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Report the state of artifacts derived from the project snapshot."""
         snapshot = snapshot or self.snapshots.load()
         snapshot_meta_value = snapshot.get("snapshot")
         snapshot_meta = (

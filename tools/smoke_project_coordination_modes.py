@@ -8,27 +8,51 @@ import sys
 import tempfile
 from pathlib import Path
 
-from processforge_subprocess import CommandResult, diagnostic_text, run_command as run_processforge_command
-
+from processforge_subprocess import (
+    CommandResult,
+    diagnostic_text,
+)
+from processforge_subprocess import (
+    run_command as run_processforge_command,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
-    result = run_processforge_command([sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout)
+    """Run the fixture's ProcessForge command and check the expected result."""
+    result = run_processforge_command(
+        [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
+    )
     if result.timed_out:
-        raise AssertionError("timeout: " + " ".join(args) + "\n" + diagnostic_text(result))
+        raise AssertionError(
+            "timeout: " + " ".join(args) + "\n" + diagnostic_text(result)
+        )
     if result.returncode != expect:
-        raise AssertionError(f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}")
+        raise AssertionError(
+            f"expected {expect}, got {result.returncode}: {' '.join(args)}\n{diagnostic_text(result)}"
+        )
     return result
 
 
 def status(project: Path, workplace: Path) -> dict[str, object]:
-    return json.loads(pf("project-mode", "status", "--project-root", str(project), "--workplace", str(workplace), "--json").stdout)
+    """Read the current status for the fixture operation."""
+    return json.loads(
+        pf(
+            "project-mode",
+            "status",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--json",
+        ).stdout
+    )
 
 
 def main() -> int:
+    """Verify workplace/project coordination mode resolution."""
     with tempfile.TemporaryDirectory(prefix="pf-project-coordination-") as temp:
         root = Path(temp)
         workplace = root / "workplace"
@@ -58,9 +82,38 @@ def main() -> int:
             ),
             encoding="utf-8",
         )
-        pf("workplace-init", "--workplace", str(workplace), "--answers", str(answers), "--apply")
-        pf("project-onboard", "--project-root", str(project_a), "--workplace", str(workplace), "--type", "generic-software-project", "--coordination-mode", "organized", "--apply")
-        pf("project-onboard", "--project-root", str(project_b), "--workplace", str(workplace), "--type", "generic-software-project", "--coordination-mode", "simple", "--apply")
+        pf(
+            "workplace-init",
+            "--workplace",
+            str(workplace),
+            "--answers",
+            str(answers),
+            "--apply",
+        )
+        pf(
+            "project-onboard",
+            "--project-root",
+            str(project_a),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic-software-project",
+            "--coordination-mode",
+            "organized",
+            "--apply",
+        )
+        pf(
+            "project-onboard",
+            "--project-root",
+            str(project_b),
+            "--workplace",
+            str(workplace),
+            "--type",
+            "generic-software-project",
+            "--coordination-mode",
+            "simple",
+            "--apply",
+        )
 
         a_status = status(project_a, workplace)
         b_status = status(project_b, workplace)
@@ -68,14 +121,47 @@ def main() -> int:
             raise AssertionError(f"project A effective mode mismatch: {a_status}")
         if b_status["effective_mode"] != "simple":
             raise AssertionError(f"project B effective mode mismatch: {b_status}")
-        pf("project-mode", "set", "--project-root", str(project_b), "--workplace", str(workplace), "--mode", "organized", "--init-office")
+        pf(
+            "project-mode",
+            "set",
+            "--project-root",
+            str(project_b),
+            "--workplace",
+            str(workplace),
+            "--mode",
+            "organized",
+            "--init-office",
+        )
         if status(project_b, workplace)["effective_mode"] != "organized":
             raise AssertionError("project B did not switch to organized")
-        pf("project-mode", "set", "--project-root", str(project_b), "--workplace", str(workplace), "--mode", "simple")
+        pf(
+            "project-mode",
+            "set",
+            "--project-root",
+            str(project_b),
+            "--workplace",
+            str(workplace),
+            "--mode",
+            "simple",
+        )
         if status(project_b, workplace)["effective_mode"] != "simple":
             raise AssertionError("project B did not switch back to simple")
-        pf("project-mode", "doctor", "--project-root", str(project_a), "--workplace", str(workplace))
-        pf("project-mode", "doctor", "--project-root", str(project_b), "--workplace", str(workplace))
+        pf(
+            "project-mode",
+            "doctor",
+            "--project-root",
+            str(project_a),
+            "--workplace",
+            str(workplace),
+        )
+        pf(
+            "project-mode",
+            "doctor",
+            "--project-root",
+            str(project_b),
+            "--workplace",
+            str(workplace),
+        )
         pf("workplace-mode", "doctor", "--workplace", str(workplace))
 
     print("PASS: project coordination modes smoke")

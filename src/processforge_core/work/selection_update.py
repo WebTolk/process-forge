@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from ..database import SqlSession, SqlStatement, SqlValue
+from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import JsonValue
 from .mutation_codec import document, raw_text
@@ -54,10 +55,12 @@ def write(sql: SqlSession, query: str, args: tuple[SqlValue, ...]) -> None:
 
 
 def insert(sql: SqlSession, table: str, row: Row) -> None:
-    """Internal helper; table/column identifiers come exclusively from code."""
+    """Insert a row with quoted table and column names and bound values."""
+    columns = ",".join(quote_identifier(key) for key in row)
+    marks = ",".join("?" for _ in row)
     write(
         sql,
-        f"INSERT INTO {table}({','.join(row)}) VALUES({','.join('?' for _ in row)})",
+        f"INSERT INTO {quote_identifier(table)}({columns}) VALUES({marks})",  # nosec B608
         tuple(row.values()),
     )
 
@@ -272,6 +275,7 @@ class SelectionUpdater:
     """Private fixed algorithm owned by one repository transaction."""
 
     def __init__(self, sql: SqlSession, p: str, plan: MutationPlan) -> None:
+        """Bind selection updates to the transaction and project identity."""
         self.sql, self.p = sql, p
         self.run_ids = {
             e.after.key.entity_id for e in plan.entities if e.after.key.kind == "run"
@@ -386,7 +390,8 @@ class SelectionUpdater:
             if current is None:
                 raise MutationError("selection_invariant_failed")
             data = body(current)
-            assert data is not None
+            if data is None:
+                raise MutationError("selection_invariant_failed")
             facts = run_facts(data, string(current, "source_order"))
             old = _counts(before) if before is not None else (0,) * 7
             counts = tuple(integer(old[i] + deltas[r][i]) for i in range(7))
@@ -407,8 +412,8 @@ class SelectionUpdater:
             else:
                 write(
                     self.sql,
-                    "UPDATE work_run_selection SET "
-                    + ",".join(k + "=?" for k in facts)
+                    "UPDATE work_run_selection SET "  # nosec B608
+                    + ",".join(f"{quote_identifier(key)}=?" for key in facts)
                     + " WHERE p=? AND r=? AND revision=?",
                     (*facts.values(), self.p, r, before["revision"]),
                 )
@@ -430,8 +435,8 @@ class SelectionUpdater:
                 }
                 write(
                     self.sql,
-                    "UPDATE work_selection_edges SET "
-                    + ",".join(k + "=?" for k in fields)
+                    "UPDATE work_selection_edges SET "  # nosec B608
+                    + ",".join(f"{quote_identifier(key)}=?" for key in fields)
                     + " WHERE p=? AND r=? AND ordinal=? AND revision=?",
                     (*fields.values(), self.p, r, ordinal, before["revision"]),
                 )

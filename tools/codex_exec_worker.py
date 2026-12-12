@@ -7,7 +7,7 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 from datetime import datetime, timezone
@@ -26,7 +26,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -44,10 +44,12 @@ else:
 
 
 def read_text(path: Path) -> str:
+    """Read the prepared worker's text input as UTF-8."""
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
 def resolved_workspace_dirs(workspace_access: Path) -> list[Path]:
+    """Resolve the workspace access directories allowed for the worker."""
     if not workspace_access.is_file():
         return []
     data = json.loads(workspace_access.read_text(encoding="utf-8"))
@@ -78,6 +80,7 @@ def resolved_workspace_dirs(workspace_access: Path) -> list[Path]:
 
 
 def codex_executable() -> str:
+    """Resolve the executable for the configured Codex worker."""
     source = str(_native_root / "src")
     if source not in sys.path:
         sys.path.insert(0, source)
@@ -158,6 +161,7 @@ def prompt_payload(
     workspace_access: Path,
     prepared: dict[str, Any] | None = None,
 ) -> str:
+    """Build the worker prompt and its authorized context references."""
     introduction = (
         read_text(worker_prompt).rstrip()
         if prepared is None
@@ -203,7 +207,6 @@ def capture_worker_input(payload_text: str, output: Path) -> dict[str, Any]:
     The raw envelope is private.  The derived system message deliberately
     contains only stable ids, a digest and a repository-relative report ref.
     """
-
     import processforge as core
     from pf_runtime import host
     from pf_runtime.provider_adapters import worker_input_summary
@@ -318,6 +321,7 @@ def capture_worker_input(payload_text: str, output: Path) -> dict[str, Any]:
 def write_heartbeat(
     path: Path | None, status: str, extra: dict[str, Any] | None = None
 ) -> None:
+    """Publish a heartbeat when the worker has a heartbeat destination."""
     if not path:
         return
     payload = {"schema_version": 1, "status": status, **(extra or {})}
@@ -350,6 +354,7 @@ class ManagedUsageCapture:
     def __init__(
         self, project_root: Path, output: Path, model: str, *, configuration: Any = None
     ) -> None:
+        """Bind the execution guard to the worker's prepared project scope."""
         self.project_root = project_root
         self.output = output
         self.model = model
@@ -378,7 +383,8 @@ class ManagedUsageCapture:
                 pass
 
     def _write_json(self, name: str, data: dict[str, Any]) -> None:
-        assert self.directory is not None
+        if self.directory is None:
+            raise AssertionError("Accounting capture requires its receipt directory")
         path = self.directory / name
         from processforge_core.maintenance.temporary_disposal import atomic_staging
 
@@ -488,7 +494,8 @@ class ManagedUsageCapture:
             from processforge_core.accounting.collectors import import_timing
 
             service = self.composition.service(create=True)
-            assert service is not None
+            if service is None:
+                raise AssertionError("Accounting capture requires a writable store")
             # Publish an unknown-duration open revision before optional setup
             # finishes; final revision measures only the subprocess invocation.
             import_timing(self.directory / "timing.json", self.binding, service)
@@ -531,7 +538,8 @@ class ManagedUsageCapture:
             )
 
             service = self.composition.service(create=True)
-            assert service is not None
+            if service is None:
+                raise AssertionError("Accounting capture requires a writable store")
             import_timing(self.directory / "timing.json", self.binding, service)
             result = ProviderCollector().collect(
                 self.directory / "codex.jsonl", self.binding, service
@@ -542,6 +550,7 @@ class ManagedUsageCapture:
 
 
 def main() -> int:
+    """Run the prepared Codex worker and record its outcome."""
     from pf_native_control import NativeControlError
 
     try:
@@ -721,9 +730,11 @@ def _main_in_operation() -> int:
                         while job.active():
                             time.sleep(0.05)
                         job.close()
-                    assert native.returncode is not None
+                    returncode = native.returncode
+                    if returncode is None:
+                        raise AssertionError("The completed child has no exit code")
                     result: subprocess.CompletedProcess[bytes] = (
-                        subprocess.CompletedProcess(command, native.returncode)
+                        subprocess.CompletedProcess(command, returncode)
                     )
                 except BaseException:
                     _terminate_and_wait(native)

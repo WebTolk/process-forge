@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..maintenance.package_publication import (
+    PackageUnavailable,
+    package_read,
+    publication_state,
+)
 from .catalog_read import WorkplaceSearchCatalogReader
 from .local_search import SCHEMA_VERSION, LocalSearchError, ResourceSearchIndex
 
@@ -168,9 +173,10 @@ class IndexObservationService:
         """Capture private durable identities around a complete metadata/query read."""
         token = read_invalidation_token(self.workplace_root)
         notifications = pending_invalidation_notifications(self.workplace_root)
-        if notifications:
+        generation, pending = publication_state(self.workplace_root)
+        if notifications or generation or pending:
             token = hashlib.sha256(
-                json.dumps([token, notifications]).encode("utf-8")
+                json.dumps([token, notifications, generation, pending]).encode("utf-8")
             ).hexdigest()
         return (
             _maintenance_state(self.workplace_root).fingerprint,
@@ -214,6 +220,15 @@ class IndexObservationService:
         return {**original, **state}
 
     def _observe(self, read_status: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            with package_read(self.workplace_root):
+                return self._observe_index(read_status)
+        except PackageUnavailable as error:
+            return {**_incomplete_status("unavailable"), "error": error.code}
+
+    def _observe_index(
+        self, read_status: Callable[[], dict[str, Any]]
+    ) -> dict[str, Any]:
         before = _maintenance_state(self.workplace_root)
         if before.status is not None and before.status != "complete":
             return _incomplete_status(before.status)

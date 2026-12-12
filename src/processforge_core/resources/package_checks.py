@@ -11,6 +11,7 @@ from ..common.privacy import is_public_path_safe
 from ..common.text import check_with_hint
 from ..common.yaml_io import yaml_error
 from ..maintenance.documents import UpdateDocumentReader
+from ..maintenance.package_publication import package_read
 from ..work.context_documents import ContextContractInputs
 from .index_checks import KnowledgeResourceIndexService
 from .project_packages import ProjectPackageCatalogReader
@@ -21,6 +22,7 @@ class KnowledgePackageValidationService:
     """Observe each supplied workplace without retaining parsed documents."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind package diagnostics to the selected distribution and readers."""
         self.distribution_root = distribution_root
         self.packages = ProjectPackageCatalogReader(distribution_root)
         self.documents = UpdateDocumentReader(distribution_root)
@@ -30,6 +32,13 @@ class KnowledgePackageValidationService:
 
     def doctor(
         self, workplace_root: Path, package_id: str, package_root_id: str | None = None
+    ) -> list[Check]:
+        """Check a workplace package within package read admission."""
+        with package_read(workplace_root):
+            return self._checks(workplace_root, package_id, package_root_id)
+
+    def _checks(
+        self, workplace_root: Path, package_id: str, package_root_id: str | None
     ) -> list[Check]:
         manifest_path, manifest, package_root = self.packages.load_manifest(
             workplace_root, package_id, package_root_id, mode="read"

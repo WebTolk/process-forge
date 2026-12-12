@@ -10,10 +10,13 @@ from processforge_core.evidence.guidance import EvidenceGuidancePolicy
 
 @dataclass(frozen=True, kw_only=True)
 class TransitionRejectionPolicy:
+    """Classify transition blockers and retain state in rejection responses."""
+
     state: Callable[..., dict[str, Any]] = field(repr=False, compare=False)
 
     @staticmethod
     def is_recoverable(blocker: Any) -> bool:
+        """Check whether a rejected transition can be retried after recovery."""
         if not isinstance(blocker, dict):
             return False
         return str(blocker.get("code") or "") in {
@@ -33,6 +36,7 @@ class TransitionRejectionPolicy:
         reason: str,
         blockers: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        """Build the rejected transition result with its observed Work state."""
         state = self.state(
             run_id=str(run.get("id") or ""),
             assignment_id=str(assignment.get("id") or ""),

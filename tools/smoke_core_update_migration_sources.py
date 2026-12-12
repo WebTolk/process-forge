@@ -43,6 +43,7 @@ MIGRATION_PATH = "updates/migrations/fixture.yaml"
 
 
 def migration_yaml(operations: list[dict[str, str]]) -> str:
+    """Render a Workplace migration definition for the archive fixture."""
     lines = [
         "schema_version: 1",
         "kind: processforge.workplace_migration",
@@ -71,6 +72,7 @@ def write_archive(
     *,
     directory_entries: tuple[str, ...] = (),
 ) -> None:
+    """Write the archive fixture."""
     core_content = "same"
     manifest = make_core_manifest(
         version="1.1.0",
@@ -94,6 +96,7 @@ def write_archive(
 
 
 def make_fixture(root: Path) -> tuple[Path, Path]:
+    """Create a Core archive and Workplace for the migration source check."""
     core = root / "core"
     core.mkdir()
     (core / "a.txt").write_text("same", encoding="utf-8")
@@ -121,6 +124,7 @@ def assert_blocked_source(
     directory: bool = False,
     temp_root: Path | None = None,
 ) -> None:
+    """Assert blocked source."""
     with tempfile.TemporaryDirectory(
         prefix="pf-migration-source-", dir=temp_root
     ) as raw:
@@ -148,6 +152,7 @@ def assert_blocked_source(
 
 
 def main() -> int:
+    """Verify archive-declared Workplace migration sources."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root", default=None, help="Optional disposable fixture parent."

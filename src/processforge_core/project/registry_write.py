@@ -20,11 +20,13 @@ class WorkplaceRegistryWriter:
     """Preserve the existing validation and same-parent replacement algorithm."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind workplace registry writes to the selected distribution."""
         self.distribution_root = distribution_root
         self.documents = YamlDocumentReader(_parse_simple_yaml)
         self._update_schema_checks = UpdateSchemaChecks(distribution_root)
 
     def upsert(self, path: Path, collection_key: str, entry: dict[str, Any]) -> str:
+        """Update a registered entry by its stable resource identifier."""
         entries: object
         if path.exists() and not path.is_file():
             raise SystemExit(f"FAIL: registry path is not a file: {path}")

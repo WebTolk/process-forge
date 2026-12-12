@@ -67,6 +67,7 @@ def released_content(path: Path) -> bytes:
 
 
 def sha256(path: Path) -> str:
+    """Hash a shipped file using its canonical release bytes."""
     return hashlib.sha256(released_content(path)).hexdigest()
 
 
@@ -105,6 +106,7 @@ def public_files(root_path: Path) -> list[Path]:
 
 
 def build_inventory(root_path: Path) -> str:
+    """Build the distribution's checksum inventory."""
     lines = []
     for archive_path, source_path in public_file_entries(root_path):
         lines.append(f"{sha256(source_path)}  {archive_path}")
@@ -112,6 +114,7 @@ def build_inventory(root_path: Path) -> str:
 
 
 def resolve_inventory_path(root_path: Path, requested: str | None = None) -> Path:
+    """Resolve the selected inventory path within the distribution."""
     if requested:
         path = Path(requested).expanduser()
         return path if path.is_absolute() else root_path / path
@@ -119,6 +122,7 @@ def resolve_inventory_path(root_path: Path, requested: str | None = None) -> Pat
 
 
 def check_inventory(root_path: Path, output: Path) -> int:
+    """Compare the recorded checksums with the distribution's current bytes."""
     if not output.is_file():
         print(
             f"FAIL: checksum inventory missing: {output.relative_to(root_path)}; run with --write"
@@ -144,6 +148,7 @@ def check_inventory(root_path: Path, output: Path) -> int:
 
 
 def main() -> int:
+    """Generate or validate the ProcessForge checksum inventory."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."

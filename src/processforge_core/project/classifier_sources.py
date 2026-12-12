@@ -22,6 +22,7 @@ class ProjectClassifierSourceReader:
     """Read current classifier inputs against an explicit distribution root."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind classifier discovery to the installed distribution."""
         self.distribution_root = distribution_root
         self.inputs = ContextContractInputs()
         self.classifier_rules = ProjectClassifierRulePolicy()
@@ -64,6 +65,7 @@ class ProjectClassifierSourceReader:
         workplace_manifest: Path | None,
         project_root: Path,
     ) -> list[tuple[dict[str, Any], Path]]:
+        """Read classifier registry documents declared by the project."""
         documents: list[tuple[dict[str, Any], Path]] = []
         if workplace_manifest and workplace_manifest.is_file():
             registry = WorkplaceRegistryReader(
@@ -117,6 +119,7 @@ class ProjectClassifierSourceReader:
         project_root: Path,
         explicit_paths: list[Path] | None = None,
     ) -> list[Path]:
+        """Resolve candidate classifier definition files for the project."""
         candidates = [path.expanduser().resolve() for path in explicit_paths or []]
         for registry, base in self.project_classifier_registry_documents(
             workplace_manifest, project_root
@@ -210,6 +213,7 @@ class ProjectClassifierSourceReader:
         project_root: Path,
         files: list[Path] | None = None,
     ) -> list[str]:
+        """Describe inactive-pack classifier sources known to the distribution."""
         active_ids = OfficialProcessPackReader(
             workplace_manifest, distribution_root=self.distribution_root
         ).active_ids()

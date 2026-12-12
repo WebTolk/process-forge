@@ -30,11 +30,13 @@ import pytest
     ],
 )
 def test_mapping_rejects_missing_hidden_or_malformed_vectors(raw: str) -> None:
+    """Reject absent, hidden and malformed namespace process ID vectors."""
     with pytest.raises(linux.LinuxControlError, match="linux_pid_mapping_invalid"):
         linux._pid_numbers(raw, "NSpid")
 
 
 def test_mapping_accepts_ancestor_procfs_vector() -> None:
+    """Accept the process ID vector visible from ancestor procfs."""
     assert linux._pid_numbers("Name: python\nNSpid:\t710\t9\t2\n", "NSpid") == (
         710,
         9,
@@ -60,6 +62,7 @@ def test_retained_mapping_rejects_sibling_reuse_or_exit(
     ready: bool,
     expected: str | None,
 ) -> None:
+    """Reject retained process identities after sibling reuse or exit."""
     closed: list[int] = []
     monkeypatch.setattr(
         linux, "os", SimpleNamespace(pidfd_open=lambda pid: 42, close=closed.append)
@@ -81,6 +84,7 @@ def test_retained_mapping_rejects_sibling_reuse_or_exit(
 def test_mapping_preserves_observation_error_and_releases_handle(
     monkeypatch: pytest.MonkeyPatch, number: int
 ) -> None:
+    """Preserve the observation error and release the retained handle."""
     closed: list[int] = []
     error = OSError(number, "fixture observation denied")
     monkeypatch.setattr(
@@ -101,6 +105,7 @@ def test_mapping_preserves_observation_error_and_releases_handle(
 def test_mapping_rechecks_handle_after_birth_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Recheck the handle after observing the process birth identity."""
     closed: list[int] = []
     mappings = iter([(710, 9), (711, 9)])
     monkeypatch.setattr(
@@ -119,6 +124,7 @@ def test_mapping_rechecks_handle_after_birth_read(
 def test_ephemeral_close_attempts_both_descriptors_on_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Attempt to close both descriptors even when one close fails."""
     closed: list[int] = []
     failure = OSError(errno.EIO, "fixture close failure")
 
@@ -149,12 +155,14 @@ def test_ephemeral_close_attempts_both_descriptors_on_failure(
 def test_fdinfo_refuses_conflicting_or_dead_identity(
     monkeypatch: pytest.MonkeyPatch, raw: str
 ) -> None:
+    """Refuse conflicting or exited identity in descriptor metadata."""
     monkeypatch.setattr(linux.Path, "read_text", lambda *args, **kwargs: raw)
     with pytest.raises(linux.LinuxControlError):
         linux._pidfd_pids(42)
 
 
 def test_ephemeral_identifier_is_rejected_by_durable_reopen() -> None:
+    """Reject an ephemeral identifier as durable reopen input."""
     name = "linux-pidns-ephemeral-v1:" + "a" * 32 + ":700:33:44:55"
     assert linux._valid_ephemeral_tree(name, "a" * 32)
     assert not linux.validate_tree_id(name, "a" * 32)
@@ -176,6 +184,7 @@ def test_ephemeral_identifier_is_rejected_by_durable_reopen() -> None:
 def test_independent_durable_inputs_refuse_before_launch(
     monkeypatch: pytest.MonkeyPatch, option: str
 ) -> None:
+    """Refuse incompatible durable arguments before independent launch."""
     monkeypatch.setattr(linux, "inherited", lambda env: None)
     options: dict[str, Any] = {option: {}}
     with pytest.raises(
@@ -185,11 +194,13 @@ def test_independent_durable_inputs_refuse_before_launch(
 
 
 def test_independent_flag_requires_boolean() -> None:
+    """Require a Boolean independent launch flag."""
     with pytest.raises(TypeError, match="independent must be a bool"):
         native.spawn_owned(["must-not-execute"], independent="yes")  # type: ignore[arg-type]
 
 
 def test_helper_and_native_regression_scripts_compile() -> None:
+    """Compile the native regression and helper scripts before execution."""
     for name, source in (
         ("helper", linux._HELPER),
         ("supervisor", _SUPERVISOR),
@@ -204,6 +215,7 @@ def test_helper_and_native_regression_scripts_compile() -> None:
     reason="Owned execution platform",
 )
 def test_unknown_option_refuses_before_target(tmp_path: Path) -> None:
+    """Refuse an unknown helper option before executing its target."""
     marker = tmp_path / "must-not-exist"
     with pytest.raises(TypeError):
         native.spawn_owned(
@@ -222,6 +234,7 @@ def test_unknown_option_refuses_before_target(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="Real Windows Job regression")
 def test_windows_independent_retains_real_job_and_stdlib_wait() -> None:
+    """Retain a real Windows job and its standard subprocess wait behavior."""
     process = native.spawn_owned(
         [sys.executable, "-B", "-c", "import time; time.sleep(60)"],
         independent=True,
@@ -432,6 +445,7 @@ finally:
 def test_nested_independent_cleanup_preserves_outer(
     tmp_path: Path, outcome: str
 ) -> None:
+    """Preserve outer ownership when nested independent cleanup completes."""
     environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     # Make the accepted isolated source available to the actual nested interpreter.
     environment["PYTHONPATH"] = os.pathsep.join(

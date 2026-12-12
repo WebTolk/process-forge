@@ -28,6 +28,7 @@ def assert_unknown(identity: CoreIdentity, reason: str, private: Path) -> None:
 def test_native_metadata_labels(
     tmp_path, write_distribution, release_label, source_commit
 ):
+    """Read the labels from native Core metadata."""
     properties = write_distribution(tmp_path, release_label)
     identity = properties.loaded
     raw = (tmp_path / CORE_MANIFEST_NAME).read_bytes()
@@ -48,6 +49,7 @@ def test_native_metadata_labels(
 def test_loaded_survives_update_removal_and_new_construction(
     tmp_path, write_distribution
 ):
+    """Preserve loaded metadata through update, removal, and a new construction."""
     properties = write_distribution(tmp_path)
     loaded = properties.loaded
     replacement = write_distribution(tmp_path, "8.1.2-dev.4+new")
@@ -68,6 +70,7 @@ def test_loaded_survives_update_removal_and_new_construction(
 def test_same_label_new_metadata_build_and_no_payload_integrity_claim(
     tmp_path, write_distribution
 ):
+    """Distinguish same-label builds using available metadata provenance."""
     properties = write_distribution(tmp_path)
     loaded = properties.loaded
     newer = write_distribution(tmp_path, generated_at="2024-01-03T03:04:05Z")
@@ -87,6 +90,8 @@ def test_same_label_new_metadata_build_and_no_payload_integrity_claim(
         b"",
         b"wrong",
         b"v1.2.3",
+        b"1.2.3-rc.01",
+        b" 1.2.3\n",
         b"01.2.3",
         b"1.2",
         b"1.2.3\nPRIVATE_CANARY",
@@ -95,6 +100,7 @@ def test_same_label_new_metadata_build_and_no_payload_integrity_claim(
     ],
 )
 def test_invalid_version_is_honest_unknown(tmp_path, raw):
+    """Report invalid version metadata as unknown."""
     (tmp_path / "VERSION").write_bytes(raw)
     assert_unknown(
         DistributionMetadataReader(tmp_path).read(), "version_invalid", tmp_path
@@ -102,6 +108,7 @@ def test_invalid_version_is_honest_unknown(tmp_path, raw):
 
 
 def test_missing_version_does_not_select_cwd(tmp_path, monkeypatch, write_distribution):
+    """Keep a missing version from falling back to the working directory."""
     neighbour = tmp_path / "neighbour"
     write_distribution(neighbour, "99.3.4+neighbour")
     target = tmp_path / "target"
@@ -114,6 +121,7 @@ def test_missing_version_does_not_select_cwd(tmp_path, monkeypatch, write_distri
 
 @pytest.mark.parametrize("raw", [b"{", b"\xff", b"[]", b"null", b'"PRIVATE_CANARY"'])
 def test_malformed_manifest(tmp_path, write_distribution, raw):
+    """Report malformed manifest data as incomplete metadata."""
     write_distribution(tmp_path)
     (tmp_path / CORE_MANIFEST_NAME).write_bytes(raw)
     assert_unknown(
@@ -133,6 +141,7 @@ def test_malformed_manifest(tmp_path, write_distribution, raw):
     ],
 )
 def test_invalid_manifest_structure(tmp_path, write_distribution, field, value):
+    """Reject an invalid Core manifest structure."""
     write_distribution(tmp_path)
     path = tmp_path / CORE_MANIFEST_NAME
     metadata = json.loads(path.read_bytes())
@@ -155,6 +164,7 @@ def test_invalid_manifest_structure(tmp_path, write_distribution, field, value):
 def test_native_manifest_file_validation_is_used(
     tmp_path, write_distribution, field, value
 ):
+    """Validate the manifest using native file access."""
     write_distribution(tmp_path)
     path = tmp_path / CORE_MANIFEST_NAME
     metadata = json.loads(path.read_bytes())
@@ -166,6 +176,7 @@ def test_native_manifest_file_validation_is_used(
 
 
 def test_inconsistent_version_and_manifest(tmp_path, write_distribution):
+    """Identify inconsistent version and manifest metadata."""
     properties = write_distribution(tmp_path)
     (tmp_path / "VERSION").write_text("8.0.0-rc.2", encoding="utf-8")
     assert_unknown(properties.installed(), "version_manifest_mismatch", tmp_path)
@@ -176,6 +187,7 @@ def test_inconsistent_version_and_manifest(tmp_path, write_distribution):
 def test_unreadable_metadata_does_not_leak_os_error(
     tmp_path, monkeypatch, write_distribution, name
 ):
+    """Keep OS error details out of portable identity output."""
     properties = write_distribution(tmp_path)
     original = Path.open
 
@@ -195,6 +207,7 @@ def test_unreadable_metadata_does_not_leak_os_error(
 def test_oversized_metadata_has_bounded_read(
     tmp_path, monkeypatch, write_distribution, name, limit
 ):
+    """Bound the bytes read from oversized metadata."""
     properties = write_distribution(tmp_path)
     target = tmp_path / name
     target.write_bytes(b"x" * (limit + 17))
@@ -226,6 +239,7 @@ def test_oversized_metadata_has_bounded_read(
 def test_metadata_changed_mid_observation_is_rejected(
     tmp_path, monkeypatch, write_distribution, name
 ):
+    """Reject metadata that changes during an observation."""
     properties = write_distribution(tmp_path)
     original = DistributionMetadataReader._read
     changed = False
@@ -234,6 +248,7 @@ def test_metadata_changed_mid_observation_is_rejected(
         nonlocal changed
         result = original(path, limit)
         if path == tmp_path / name and not changed:
+            assert result is not None
             changed = True
             path.write_bytes(result + b" ")
         return result
@@ -245,6 +260,7 @@ def test_metadata_changed_mid_observation_is_rejected(
 
 @pytest.mark.parametrize("commit", [None, 7, "broken", "f" * 39])
 def test_invalid_manifest_provenance_is_partial(tmp_path, write_distribution, commit):
+    """Report invalid manifest provenance as partial identity."""
     write_distribution(tmp_path)
     path = tmp_path / CORE_MANIFEST_NAME
     metadata = json.loads(path.read_bytes())
@@ -260,6 +276,7 @@ def test_invalid_manifest_provenance_is_partial(tmp_path, write_distribution, co
 
 
 def test_manifest_removal_observes_partial_metadata(tmp_path, write_distribution):
+    """Observe partial identity when the manifest is removed."""
     properties = write_distribution(tmp_path)
     (tmp_path / CORE_MANIFEST_NAME).unlink()
     installed = properties.installed()
@@ -277,6 +294,7 @@ def test_manifest_removal_observes_partial_metadata(tmp_path, write_distribution
 def test_git_head_provenance_with_unicode_refs(
     tmp_path, monkeypatch, source_commit, kind
 ):
+    """Read Git HEAD provenance through a Unicode reference."""
     root = tmp_path / "source"
     root.mkdir()
     (root / "VERSION").write_text("8.9.1-dev.7", encoding="utf-8")
@@ -341,6 +359,7 @@ def test_git_head_provenance_with_unicode_refs(
     [b"garbage", b"\xff", b"ref: refs/heads/../../PRIVATE_CANARY", b"x" * 513],
 )
 def test_unavailable_git_revision_does_not_invent_provenance(tmp_path, head):
+    """Keep Git revision provenance unknown when it is unavailable."""
     (tmp_path / "VERSION").write_text("8.9.1-dev.7", encoding="utf-8")
     git = tmp_path / ".git"
     git.mkdir()
@@ -354,6 +373,7 @@ def test_unavailable_git_revision_does_not_invent_provenance(tmp_path, head):
 
 
 def test_identity_is_a_frozen_portable_value_and_reader_is_injected():
+    """Freeze the portable identity value and use the provided reader."""
     first = CoreIdentity(version="7.8.9-dev.2", status="partial")
     second = CoreIdentity(version="9.8.7+changed", status="partial")
 
@@ -375,7 +395,7 @@ def test_identity_is_a_frozen_portable_value_and_reader_is_injected():
     assert properties.installed() is second
     assert properties.installed() is second and reader.calls == 3
     with pytest.raises(AttributeError):
-        properties.loaded = second
+        properties.loaded = second  # type: ignore[misc]
     for field in fields(first):
         with pytest.raises(FrozenInstanceError):
             setattr(first, field.name, "changed")

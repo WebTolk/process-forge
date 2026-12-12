@@ -17,6 +17,8 @@ from .snapshot import WorkspacePathReferenceReader, _PackageRootResolution
 
 @dataclass
 class PackageRootResolution:
+    """Report a package root's resolved path, status and warnings."""
+
     root_id: str
     original_path: str
     resolved_path: Path
@@ -28,11 +30,14 @@ class PackageRootResolution:
 
 @dataclass(frozen=True)
 class ProjectPackageCatalogReader:
+    """Read the package roots and packages available to a project."""
+
     distribution_root: Path
 
     def root_from_entry(
         self, workplace_root: Path, entry: dict[str, Any]
     ) -> PackageRootResolution:
+        """Resolve a workplace package root from a registry entry."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -54,6 +59,7 @@ class ProjectPackageCatalogReader:
         )
 
     def root_entries(self, workplace_root: Path) -> list[dict[str, Any]]:
+        """Read package root entries from the workplace registry."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -69,6 +75,7 @@ class ProjectPackageCatalogReader:
         *,
         mode: str = "read",
     ) -> PackageRootResolution:
+        """Resolve the package root with the requested identifier."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -80,6 +87,7 @@ class ProjectPackageCatalogReader:
         )
 
     def path_candidates(self, root_path: Path, package_id: str) -> list[Path]:
+        """Enumerate paths that may provide the requested knowledge package."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             root_path,
@@ -96,6 +104,7 @@ class ProjectPackageCatalogReader:
         *,
         mode: str = "read",
     ) -> tuple[PackageRootResolution, Path]:
+        """Resolve the package path from its declaration and workspace scope."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -110,6 +119,7 @@ class ProjectPackageCatalogReader:
     def find_manifests(
         self, workplace_root: Path, package_id: str
     ) -> list[tuple[PackageRootResolution, Path]]:
+        """Discover eligible package manifests beneath the selected roots."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -134,6 +144,7 @@ class ProjectPackageCatalogReader:
         *,
         mode: str = "read",
     ) -> tuple[Path, dict[str, Any], PackageRootResolution]:
+        """Read and validate the package's manifest."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         paths = WorkspacePathReferenceReader(
             workplace_root,
@@ -148,6 +159,7 @@ class ProjectPackageCatalogReader:
     def workplace_roots(
         self, workplace_manifest: Path | None
     ) -> list[PackageRootResolution]:
+        """Resolve enabled workplace package roots from its manifest."""
         if not workplace_manifest or not workplace_manifest.is_file():
             return []
         workplace_root = workplace_manifest.parent
@@ -164,6 +176,7 @@ class ProjectPackageCatalogReader:
         ]
 
     def workplace_root_paths(self, workplace_manifest: Path | None) -> list[Path]:
+        """Return the resolved paths of available workplace package roots."""
         return [root.resolved_path for root in self.workplace_roots(workplace_manifest)]
 
     def candidates(
@@ -172,6 +185,7 @@ class ProjectPackageCatalogReader:
         distribution_root: Path | None,
         workplace_manifest: Path | None = None,
     ) -> list[Path]:
+        """Enumerate knowledge packages visible to the project."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         project = ProjectMetadataReader(project_root, documents=documents)
         flow_root = project.flow_root()
@@ -223,6 +237,7 @@ class ProjectPackageCatalogReader:
         distribution_root: Path | None,
         workplace_manifest: Path | None = None,
     ) -> dict[str, dict[str, Any]]:
+        """Index visible packages by their package identifiers."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         index: dict[str, dict[str, Any]] = {}
         duplicates: dict[str, list[str]] = {}
@@ -256,6 +271,7 @@ class ProjectPackageCatalogReader:
         return index
 
     def dependencies(self, manifest: dict[str, Any]) -> list[str]:
+        """Read the required package dependencies from the manifest."""
         dependencies = set(list_value(manifest.get("dependencies")))
         requires_value = manifest.get("requires")
         requires = requires_value if isinstance(requires_value, dict) else {}

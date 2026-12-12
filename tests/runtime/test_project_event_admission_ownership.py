@@ -116,10 +116,13 @@ def _write(path: Path, payload: dict[str, Any]) -> None:
 
 
 class ProjectEventAdmissionTests(unittest.TestCase):
+    """Exercise project-event admission ownership with real process boundaries."""
+
     _cli: ClassVar[Callable[[list[str]], int]]
 
     @classmethod
     def setUpClass(cls) -> None:
+        """Load the real CLI in a test-owned module search path."""
         cls.enterClassContext(patch.object(sys, "path", sys.path.copy()))
         native = sys.modules.get("pf_native_control")
 
@@ -134,6 +137,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         cls._cli = entry["main"]
 
     def setUp(self) -> None:
+        """Create an isolated project and Workplace for each admission scenario."""
         scratch = TemporaryDirectory(prefix="event-admission-")
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name).resolve()
@@ -266,6 +270,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         )
 
     def test_one_shot_and_real_os_contention(self) -> None:
+        """Check nonblocking admission and contention with a real process."""
         owner = registry.prepare_registry_owner()
         for hold, result in (
             (_child(_GUARD_CHILD, str(self.gate)), "guard_busy"),
@@ -325,6 +330,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                     clock.sleep.assert_not_called()
 
     def test_full_probe_releases_workplace_and_project_admission(self) -> None:
+        """Release Workplace and project admission after a complete probe."""
         service = self._service()
         entered, release = threading.Event(), threading.Event()
         original = registry._selected_registry_owner_alive
@@ -371,6 +377,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
             self.assertFalse(_marker(self.gate).exists())
 
     def test_millisecond_floor_and_inherited_admission(self) -> None:
+        """Preserve the millisecond wait floor and recognize inherited admission."""
         _write(_marker(self.gate), _owner(os.getpid(), host="remote.invalid"))
         service = self._service()
         with selected._bind_selected_target(self.gate, self.workplace):
@@ -395,6 +402,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                 self.fail("unexpected target acquisition")
 
     def test_timeout_retains_assessment_when_probe_uses_remaining_budget(self) -> None:
+        """Retain the owner assessment when the probe consumes the wait budget."""
         marker = _marker(self.gate)
         _write(marker, _owner(os.getpid()))
         fake_time = 20.0
@@ -424,6 +432,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         self.assertEqual(json.loads(marker.read_bytes())["host"], "changed.invalid")
 
     def test_public_refuses_project_only_admission_before_waiting(self) -> None:
+        """Refuse a project-only lease before starting a public admission wait."""
         self._pending()
         with (
             registry.ExecutionAdmission().project(self.project),
@@ -443,6 +452,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         start.assert_not_called()
 
     def test_public_rendering_uses_attempt_assessment(self) -> None:
+        """Render the observed assessment from the actual admission attempt."""
         self._pending()
         self._bound_target_wait()
         for gate in (self.intent, self.gate):
@@ -473,6 +483,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
             marker.unlink()
 
     def test_expired_retry_retains_only_the_same_owner_observation(self) -> None:
+        """Reuse an expired attempt's assessment only for the same owner."""
         self._pending()
         original_open = Path.open
         owner = _owner(os.getpid())
@@ -545,6 +556,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         return patch.object(owner, "wait_registry_file_lock", fixed_wait)
 
     def test_public_death_proven_after_deadline_preserves_marker(self) -> None:
+        """Preserve the marker when proof of owner exit arrives after the deadline."""
         self._pending()
         original_probe = registry._selected_registry_owner_alive
         with _child(_CHILD) as child:
@@ -579,6 +591,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                 marker.unlink()
 
     def test_expired_full_wait_unwinds_without_entering(self) -> None:
+        """Release admission cleanly when the full wait expires."""
         owner = registry.prepare_registry_owner()
         original_lock = registry._registry_lock_try_os_lock
         original_fsync = os.fsync
@@ -619,6 +632,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                     self.assertEqual(acquired, "acquired")
 
     def test_unreadable_or_disappeared_marker_evidence(self) -> None:
+        """Handle unreadable and missing markers using the observable evidence."""
         marker = _marker(self.gate)
         _write(marker, _owner(os.getpid()))
         original = Path.open
@@ -644,6 +658,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
             self.assertTrue(marker.is_file())
 
     def test_backend_and_marker_publication_failures(self) -> None:
+        """Release admission after backend or marker publication failure."""
         fd = os.open(self.target.target, os.O_RDONLY)
         os.close(fd)
         with self.assertRaises(OSError) as invalid_descriptor:
@@ -683,6 +698,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
             self.assertEqual(acquired, "acquired")
 
     def test_public_apply_and_resume_report_guards_and_marker_ownership(self) -> None:
+        """Report apply and resume guards together with marker ownership."""
         self._pending()
         elapsed = 0.0
         clock = self.enterContext(patch.object(registry, "time", wraps=time))
@@ -731,6 +747,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                             marker.unlink(missing_ok=True)
 
     def test_public_reclaims_dead_markers_and_resumes_same_plan(self) -> None:
+        """Reclaim a dead owner's marker and resume the selected plan."""
         selector, initial = self._pending()
         pin_path = self.flow / "data/storage-identities.json"
         pending = json.loads(pin_path.read_bytes())["slots"][0]
@@ -764,6 +781,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         self.assertFalse(_marker(self.intent).exists())
 
     def test_public_owner_selected_by_host_remains_pinned(self) -> None:
+        """Keep the owner selected by the host pinned for the operation."""
         manifest = self.flow / "process-forge.yaml"
         original = manifest.read_bytes()
         selector = migration.StorageMigrationService._selector(self.flow, self.target)
@@ -796,6 +814,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                     manifest.write_bytes(original)
 
     def test_public_unimported_history_refuses_before_publication(self) -> None:
+        """Refuse publication while the existing history still needs import."""
         code = "storage_project_event_import_required"
         path = self.target.target.with_suffix(".ndjson")
         source = path.with_name("fixture-history")
@@ -839,6 +858,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
         self.assertEqual(pin.read_bytes(), identity)
 
     def test_public_runtime_capability_and_missing_plan_refusals(self) -> None:
+        """Expose runtime capability and missing-plan refusals through the CLI."""
         self._blocked("resume", "storage_project_event_plan_missing", retryable=False)
         control = self.workplace / "runtime/pf-runtime/service.json"
         state = json.loads(control.read_bytes())
@@ -851,6 +871,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "native Windows required")
     def test_windows_exited_runtime_with_handle_retained(self) -> None:
+        """Prove native Windows process exit while its handle is retained."""
         with _child(_CHILD) as child:
             self._runtime(child.pid)
             selected.require_compatible_runtime(self.workplace)
@@ -859,6 +880,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
                 self._blocked(operation, _RUNTIME_UNKNOWN, retryable=True)
 
     def test_linux_parser_accepts_only_positive_live_states(self) -> None:
+        """Accept only valid positive live process states on Linux."""
         pid = 1455
         for state in ("R", "S", "D", "T", "t", "P", "I", "Z", "X", "x", "?", "bad"):
             stat = f"{pid} (comm with ) space) {state} " + "0 " * 18 + "123456"
@@ -881,6 +903,7 @@ class ProjectEventAdmissionTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "native Linux required")
     def test_linux_unknown_state_and_unreaped_runtime(self) -> None:
+        """Treat unknown Linux state and an unreaped process distinctly."""
         with _child(_CHILD) as child:
             self._runtime(child.pid)
             selected.require_compatible_runtime(self.workplace)

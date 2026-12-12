@@ -548,6 +548,61 @@ def build_storage_migration_host(
     # The closed default is SQLite; the resolved full snapshot is bound when
     # context is first requested, before any service operation connects.
     class FreshAwareStorageService(StorageMigrationService):
+        def project_journals(
+            self, context: StorageMigrationContext
+        ) -> list[dict[str, Any]]:
+            from .project_journals import inventory
+
+            if context.project_root is None:
+                return []
+            journals = [
+                target
+                for target in context.targets
+                if target.scope == "project" and target.kind in {"events", "raw"}
+            ]
+            if not journals:
+                return []
+            relative = _execution_profile(configuration.current().database)[1]
+            flow = ProjectMetadataReader(context.project_root).flow_root()
+            main = StoreTarget(
+                "main", flow / relative, relative, "project", journals[0].owner_id
+            )
+            return inventory(
+                StorageMigrationHost(context, self), context, main, journals
+            )
+
+        def inspect(self, context: StorageMigrationContext) -> dict[str, Any]:
+            import sqlite3
+            from dataclasses import replace
+
+            from .database import DatabaseError
+            from .executions.model import ExecutionError
+
+            try:
+                from .history.workplace import native_inventory
+
+                journals = self.project_journals(context) + native_inventory(context)
+            except (
+                MaintenanceError,
+                DatabaseError,
+                ExecutionError,
+                OSError,
+                sqlite3.Error,
+            ) as error:
+                return self._failure(self._report("storage-inspect"), error)
+            if not journals:
+                return super().inspect(context)
+            others = tuple(
+                t
+                for t in context.targets
+                if (t.scope, t.kind)
+                not in {(row["scope"], row["kind"]) for row in journals}
+            )
+            report = super().inspect(replace(context, targets=others))
+            report["targets"].extend(journals)
+            report["per_target_counts"]["ready"] += len(journals)
+            return report
+
         def _proof(
             self, context: StorageMigrationContext, expected: str | None = None
         ) -> MigrationSafety:
@@ -591,6 +646,17 @@ def build_storage_migration_host(
         ) -> dict[str, Any]:
             from .maintenance.fresh_project import identity_access, owns_target
             from .maintenance.storage_migration import _slot, storage_owner_root
+
+            if target.scope == "workplace" and target.kind in {"raw", "accounting"}:
+                from .history.workplace import native_inventory
+
+                for journal in native_inventory(context):
+                    if journal["kind"] == target.kind:
+                        return journal
+            if target.scope == "project" and target.kind in {"events", "raw"}:
+                for journal in self.project_journals(context):
+                    if journal["kind"] == target.kind:
+                        return journal
 
             # Fresh receipts are distinct from immutable migration plans.
             # Resume a pinned lazy initializer; leave unused stores absent.
@@ -660,26 +726,47 @@ def build_storage_migration_host(
 
 
 def build_journal_maintenance_service(
-    project_root: Path, workplace_root: Path
+    project_root: Path,
+    workplace_root: Path,
+    *,
+    configuration: ConfigurationProvider | None = None,
+    device_config_path: Path | None = None,
 ) -> JournalMaintenanceService:
     """Compose the existing explicit operator importer with its storage identities."""
     from .configuration import ConfigurationProvider
+    from .maintenance.contracts import MaintenanceError
+    from .maintenance.fresh_project import _receipt
     from .maintenance.journals import JournalMaintenanceService
     from .maintenance.storage_migration import _safe
+    from .project.metadata import ProjectMetadataReader
 
     project = _safe(project_root.absolute())
     workplace = _safe(workplace_root.absolute())
-    provider = build_configuration_provider(
-        project_root=project, workplace_root=workplace
-    )
+    owner_workplace: Path | None = workplace
+    manifest = ProjectMetadataReader(project).workplace_manifest()
+    if manifest is not None and _safe(manifest).parent != workplace:
+        raise MaintenanceError("storage_fresh_target_conflict")
+    receipt = _receipt(project)
+    if receipt is not None:
+        if receipt["workplace"] == "" and manifest is None:
+            owner_workplace = None
+        elif receipt["workplace"] != str(workplace):
+            raise MaintenanceError("storage_fresh_target_conflict")
+    provider = configuration
+    if provider is None:
+        provider = build_configuration_provider(
+            project_root=project,
+            workplace_root=owner_workplace,
+            device_config_path=device_config_path,
+        )
     snapshot = provider.snapshot()
     configuration = ConfigurationProvider.pinned(
         snapshot.config, errors=snapshot.errors
     )
     host = build_storage_migration_host(
         project_root=project,
-        workplace_root=workplace,
-        device_config_path=provider.device_path,
+        workplace_root=owner_workplace,
+        device_config_path=device_config_path or provider.device_path,
         configuration=configuration,
         offline_confirmed=True,
     )
@@ -1244,7 +1331,9 @@ def build_project_context_service(
         resource_readiness=lambda *, snapshot, check: garage.ResourceSearchService(
             project_root,
             workplace_root,
-            LegacyResourceSearchReadAdapter(project_root, workplace_root, core),
+            _ResourceSearchReadAdapter(
+                project_root, workplace_root, lambda: core.project_context_check_result
+            ),
         ).readiness(snapshot=snapshot, check=check),
         work_summary=lambda: build_current_work_service(
             project_root, work_metadata=work_metadata
@@ -1272,10 +1361,10 @@ def build_context_reconciliation_service(
 
 
 @dataclass(frozen=True)
-class LegacyResourceSearchReadAdapter:
+class _ResourceSearchReadAdapter:
     project_root: Path
     workplace_root: Path
-    core: Any
+    context_checker: Callable[[], ProjectContextCheck]
 
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
@@ -1283,14 +1372,6 @@ class LegacyResourceSearchReadAdapter:
         from .project.snapshot import load_snapshot
 
         return load_snapshot(self.project_root, snapshots=snapshots)
-
-    def context_checker(self) -> ProjectContextCheck:
-        return self.core.project_context_check_result
-
-    def runtime_snapshot_reader(self) -> Callable[[Path], dict[str, Any]]:
-        from .resources.catalog_read import WorkplaceSearchCatalogReader
-
-        return lambda root: WorkplaceSearchCatalogReader(root).runtime_snapshot()
 
     def search_roots_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
         from .resources.snapshot import snapshot_with_resolved_search_roots
@@ -1309,10 +1390,18 @@ def build_resource_search_service(
 ) -> ResourceSearchService:
     from .resources.access import ResourceSearchService
 
+    def context_checker() -> ProjectContextCheck:
+        from .project.context_read import _build_project_context_check
+
+        return _build_project_context_check(
+            distribution_root=lambda: core.ROOT,
+            build_current_snapshot=lambda: core.build_project_context_snapshot,
+        )
+
     return ResourceSearchService(
         project_root,
         workplace_root,
-        LegacyResourceSearchReadAdapter(project_root, workplace_root, core),
+        _ResourceSearchReadAdapter(project_root, workplace_root, context_checker),
         snapshots=snapshots,
     )
 

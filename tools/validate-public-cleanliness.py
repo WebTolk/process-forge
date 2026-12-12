@@ -3,19 +3,42 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import sys
-import argparse
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
-PUBLIC_DIRS = ["docs", "schemas", "processes", "packages", "packs", "templates", "prompts", "examples", "policies", "seeds", "bin", "tools", "updates", "checksums"]
+PUBLIC_DIRS = [
+    "docs",
+    "schemas",
+    "processes",
+    "packages",
+    "packs",
+    "templates",
+    "prompts",
+    "examples",
+    "policies",
+    "seeds",
+    "bin",
+    "tools",
+    "updates",
+    "checksums",
+]
 PUBLIC_ROOT_FILES = [
-    "AGENTS.md", "CONTRIBUTING.md", "CONTRIBUTING.ru.md",
-    "README.md", "README.ru.md", "QUICKSTART.md", "QUICKSTART.ru.md",
-    "LICENSE", "NOTICE", "CHANGELOG.md", "VERSION", "requirements.txt",
+    "AGENTS.md",
+    "CONTRIBUTING.md",
+    "CONTRIBUTING.ru.md",
+    "README.md",
+    "README.ru.md",
+    "QUICKSTART.md",
+    "QUICKSTART.ru.md",
+    "LICENSE",
+    "NOTICE",
+    "CHANGELOG.md",
+    "VERSION",
+    "requirements.txt",
     ".processforge-releaseignore",
 ]
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
@@ -36,7 +59,18 @@ FORBIDDEN_REGEX_PATTERNS = [
 ]
 PYTHON_PRIVATE_PATH_FIXTURE_MARKER = "public-cleanliness: allow-private-path-fixture"
 
-FLOW_CORE_DIRS = {"schemas", "processes", "packages", "templates", "prompts", "bin", "tools", "updates", "policies", "seeds"}
+FLOW_CORE_DIRS = {
+    "schemas",
+    "processes",
+    "packages",
+    "templates",
+    "prompts",
+    "bin",
+    "tools",
+    "updates",
+    "policies",
+    "seeds",
+}
 ALLOWED_PLATFORM_ID_PREFIXES = (
     "platform.example",
     "platform.test",
@@ -75,6 +109,7 @@ DOCS_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(docs\.[A-Za-z0-9][A-Za-z0-9.-]*)")
 
 
 def public_files(root_path: Path) -> list[Path]:
+    """List files within the public release cleanliness scan."""
     files: list[Path] = []
     for name in PUBLIC_ROOT_FILES:
         path = root_path / name
@@ -94,6 +129,7 @@ def public_files(root_path: Path) -> list[Path]:
 
 
 def flow_core_files(root_path: Path) -> list[Path]:
+    """List Flow Core files subject to domain-neutrality checks."""
     files: list[Path] = []
     for dirname in FLOW_CORE_DIRS:
         root = root_path / dirname
@@ -146,6 +182,7 @@ def platform_identifiers(text: str, *, python: bool) -> list[str]:
 
 
 def platform_neutrality_failures(root_path: Path) -> list[str]:
+    """Check source files for platform-specific content outside its owner."""
     failures: list[str] = []
     for path in flow_core_files(root_path):
         rel = path.relative_to(root_path).as_posix()
@@ -162,6 +199,7 @@ def platform_neutrality_failures(root_path: Path) -> list[str]:
 
 
 def runtime_driver_neutrality_failures(root_path: Path) -> list[str]:
+    """Check driver definitions for distribution-specific assumptions."""
     failures: list[str] = []
     checked_roots = [
         root_path / "templates" / "runtime-drivers",
@@ -186,7 +224,11 @@ def runtime_driver_neutrality_failures(root_path: Path) -> list[str]:
     files: list[Path] = []
     for root in checked_roots:
         if root.is_dir():
-            files.extend(path for path in root.rglob("*") if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES)
+            files.extend(
+                path
+                for path in root.rglob("*")
+                if path.is_file() and path.suffix.lower() in TEXT_SUFFIXES
+            )
     files.extend(path for path in checked_files if path.is_file())
     forbidden_terms = [
         "cod" + "ex",
@@ -202,14 +244,18 @@ def runtime_driver_neutrality_failures(root_path: Path) -> list[str]:
         "docs/ru/concepts/runtime-drivers.md",
         "tools/smoke_runtime_driver_registry.py",
     }
-    for path in sorted(set(files), key=lambda item: item.relative_to(root_path).as_posix()):
+    for path in sorted(
+        set(files), key=lambda item: item.relative_to(root_path).as_posix()
+    ):
         rel = path.relative_to(root_path).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace").lower()
         for term in forbidden_terms:
             if term in {"codex", "chatgpt"} and rel in provider_specific_driver_files:
                 continue
             if term in text:
-                failures.append(f"{rel}: runtime driver surface mentions agent ecosystem term {term!r}")
+                failures.append(
+                    f"{rel}: runtime driver surface mentions agent ecosystem term {term!r}"
+                )
     return failures
 
 
@@ -217,26 +263,41 @@ RUSSIAN_MOJIBAKE_MARKERS = ("Рџ", "РЎ", "РЋ", "Р€", "вЂ", "Гђ", "Г
 
 
 def russian_docs_mojibake_failures(root_path: Path) -> list[str]:
+    """Find damaged character encoding in shipped Russian documentation."""
     failures: list[str] = []
-    files = [root_path / "README.ru.md", root_path / "QUICKSTART.ru.md", root_path / "CONTRIBUTING.ru.md"]
+    files = [
+        root_path / "README.ru.md",
+        root_path / "QUICKSTART.ru.md",
+        root_path / "CONTRIBUTING.ru.md",
+    ]
     ru_root = root_path / "docs" / "ru"
     if ru_root.is_dir():
         files.extend(path for path in ru_root.rglob("*.md") if path.is_file())
-    for path in sorted({path for path in files if path.is_file()}, key=lambda item: item.relative_to(root_path).as_posix()):
+    for path in sorted(
+        {path for path in files if path.is_file()},
+        key=lambda item: item.relative_to(root_path).as_posix(),
+    ):
         text = path.read_text(encoding="utf-8", errors="replace")
         markers = [marker for marker in RUSSIAN_MOJIBAKE_MARKERS if marker in text]
         if markers:
-            failures.append(f"{path.relative_to(root_path).as_posix()}: mojibake markers {', '.join(markers)}")
+            failures.append(
+                f"{path.relative_to(root_path).as_posix()}: mojibake markers {', '.join(markers)}"
+            )
     return failures
 
 
 def validate_releaseignore(root_path: Path) -> list[str]:
+    """Check that release ignore rules cover excluded checkout inputs."""
     failures: list[str] = []
     path = root_path / ".processforge-releaseignore"
     if not path.is_file():
         failures.append(".processforge-releaseignore missing")
         return failures
-    lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip() and not line.strip().startswith("#")]
+    lines = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
     required = [
         ".idea/",
         ".serena/",
@@ -249,22 +310,38 @@ def validate_releaseignore(root_path: Path) -> list[str]:
             failures.append(f".processforge-releaseignore missing {item}")
     if not {".pf/", "/.pf/"}.intersection(lines):
         failures.append(".processforge-releaseignore missing whole root .pf/ exclusion")
-    broad_forbidden = {"artifacts/", "assignments/", "logs/", "reviews/", "handoffs/", "contexts/"}
+    broad_forbidden = {
+        "artifacts/",
+        "assignments/",
+        "logs/",
+        "reviews/",
+        "handoffs/",
+        "contexts/",
+    }
     for item in broad_forbidden:
         if item in lines:
-            failures.append(f".processforge-releaseignore excludes whole skeleton directory {item}")
+            failures.append(
+                f".processforge-releaseignore excludes whole skeleton directory {item}"
+            )
     return failures
 
 
 def private_path_failures(path: Path, rel: str, text: str) -> list[str]:
     """Detect private paths without treating Python escape syntax as a path."""
-
     if path.suffix.lower() != ".py":
-        return [f"{rel}: forbidden private/local path pattern {pattern.pattern!r}" for pattern in FORBIDDEN_REGEX_PATTERNS if pattern.search(text)]
+        return [
+            f"{rel}: forbidden private/local path pattern {pattern.pattern!r}"
+            for pattern in FORBIDDEN_REGEX_PATTERNS
+            if pattern.search(text)
+        ]
     try:
         tree = ast.parse(text.lstrip("\ufeff"), filename=rel)
     except SyntaxError:
-        return [f"{rel}: unreadable Python source contains private/local path pattern {pattern.pattern!r}" for pattern in FORBIDDEN_REGEX_PATTERNS if pattern.search(text)]
+        return [
+            f"{rel}: unreadable Python source contains private/local path pattern {pattern.pattern!r}"
+            for pattern in FORBIDDEN_REGEX_PATTERNS
+            if pattern.search(text)
+        ]
     lines = text.splitlines()
     failures: list[str] = []
     for node in ast.walk(tree):
@@ -274,15 +351,19 @@ def private_path_failures(path: Path, rel: str, text: str) -> list[str]:
         marker_start = max(0, line_number - 2)
         marker_end = min(len(lines), line_number + 1)
         acknowledged_fixture = rel.startswith("tools/smoke_") and any(
-            PYTHON_PRIVATE_PATH_FIXTURE_MARKER in line for line in lines[marker_start:marker_end]
+            PYTHON_PRIVATE_PATH_FIXTURE_MARKER in line
+            for line in lines[marker_start:marker_end]
         )
         for pattern in FORBIDDEN_REGEX_PATTERNS:
             if pattern.search(node.value) and not acknowledged_fixture:
-                failures.append(f"{rel}: forbidden private/local path pattern {pattern.pattern!r}")
+                failures.append(
+                    f"{rel}: forbidden private/local path pattern {pattern.pattern!r}"
+                )
     return failures
 
 
 def main() -> int:
+    """Run public distribution cleanliness checks."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(ROOT), help="ProcessForge root path.")
     args = parser.parse_args()

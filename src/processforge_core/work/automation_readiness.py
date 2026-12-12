@@ -13,6 +13,8 @@ from ..project.configuration_inputs import project_configuration_reader
 
 @dataclass(frozen=True, kw_only=True)
 class AutomationReadinessService:
+    """Evaluate stage automation prerequisites and available output checks."""
+
     project_root: Path = field(repr=False, compare=False)
     has_output_checks: Callable[[], bool] = field(repr=False, compare=False)
     output_checks: Callable[[Path, dict[str, Any]], Any] = field(
@@ -35,6 +37,7 @@ class AutomationReadinessService:
     def states(
         self, process: dict[str, Any], stage: dict[str, Any], assignment: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """Evaluate stage automation readiness against declared bindings."""
         raw_bindings = stage.get("automation_bindings")
         bindings = raw_bindings if isinstance(raw_bindings, list) else []
         if not bindings and isinstance(stage.get("technical_obligations"), list):
@@ -94,6 +97,7 @@ class AutomationReadinessService:
     def latest_assignment_event(
         self, assignment_id: str, event_types: set[str]
     ) -> dict[str, Any] | None:
+        """Find the latest matching event for the selected assignment."""
         if not event_types or not self.has_event_paths():
             return None
         events_path, _outbox = self.event_paths(self.project_root)

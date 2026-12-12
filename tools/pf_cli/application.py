@@ -31,6 +31,7 @@ class CliApplication:
         project_id_resolver: Callable[[Path], str],
         entry_file: str | Path,
     ) -> None:
+        """Bind the CLI application to its parser and command output."""
         self._parser_factory = parser_factory
         self._project_id_resolver = project_id_resolver
         self._entry_file = entry_file
@@ -38,6 +39,7 @@ class CliApplication:
     def run(
         self, argv: list[str] | None = None, *, output: CommandOutput | None = None
     ) -> int:
+        """Parse the arguments and dispatch the selected command."""
         parser = self._parser_factory()
         args = parser.parse_args(argv)
         if output is not None:
@@ -59,12 +61,22 @@ class CliApplication:
         ):
             # Long-lived dispatch owns short startup/request/cycle/final scopes.
             return args.func(args)
+        # Stage selection can run under the normal invocation leases. An external
+        # Core installer needs those leases released before replacing this client.
+        if args.command == "update" and getattr(args, "update_command", "") == "apply":
+            args._deferred_core_update = None
         with ExitStack() as operation:
             from pf_native_control import current_entry
 
             entry = current_entry()
             if entry is not None:
                 operation.enter_context(entry.operation())
+            if args.command.partition("-")[0] in {"work", "continuation"}:
+                from processforge_core.project.coordination_state import (
+                    bind_work_executor,
+                )
+
+                bind_work_executor(operation, "garage")
             if args.command != "config":
                 from processforge_core.project.configuration_inputs import (
                     configuration_operation,
@@ -104,7 +116,11 @@ class CliApplication:
                             ),
                         )
                     )
-            return self._run_parsed(parser, args)
+            result = self._run_parsed(parser, args)
+        install_core = getattr(args, "_deferred_core_update", None)
+        if result == 0 and install_core is not None:
+            return install_core()
+        return result
 
     def _run_parsed(
         self, parser: argparse.ArgumentParser, args: argparse.Namespace
@@ -176,6 +192,8 @@ class CliApplication:
             logger,
             "cli",
             str(args.command),
+            defer_project_writes=args.command.partition("-")[0]
+            in {"work", "continuation"},
             project_id=self._project_id_resolver(project)
             if project and (project / ".pf").is_dir()
             else None,
@@ -186,6 +204,7 @@ class CliApplication:
             try:
                 result = args.func(args)
             except ForgeWorkError as exc:
+                diagnostics.refuse_project_write()
                 output = command_output(args)
                 if getattr(args, "json", False):
                     output.write(

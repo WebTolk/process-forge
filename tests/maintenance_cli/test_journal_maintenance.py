@@ -45,6 +45,7 @@ class ParserTests(unittest.TestCase):
     """Check required selectors, explicit effects and parser isolation."""
 
     def test_all_five_operations_accept_json_and_explicit_paths(self) -> None:
+        """Accept explicit path selectors and JSON output across maintenance actions."""
         parser = parser_for(JournalMaintenanceCommand())
         cases = {
             "backup": ["--database", "db", "--output", "bundle"],
@@ -70,6 +71,7 @@ class ParserTests(unittest.TestCase):
                     self.assertFalse(args.skip_invalid)
 
     def test_incomplete_selectors_and_abbreviated_effects_are_rejected(self) -> None:
+        """Reject incomplete selectors and abbreviated effect identifiers."""
         parser = parser_for(JournalMaintenanceCommand())
         cases: tuple[list[str], ...] = (
             [],
@@ -94,6 +96,7 @@ class ParserTests(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
 
     def test_inspect_cannot_apply_or_silently_skip_corruption(self) -> None:
+        """Keep inspect read-only and report corrupt input explicitly."""
         parser = parser_for(JournalMaintenanceCommand())
         for flag in ("--apply", "--skip-invalid"):
             with self.subTest(flag=flag), redirect_stderr(io.StringIO()):
@@ -111,6 +114,7 @@ class ParserTests(unittest.TestCase):
                     )
 
     def test_help_discloses_immediate_writes_and_evidence_side_effects(self) -> None:
+        """Document immediate writes and optional evidence effects in CLI help."""
         parser = parser_for(JournalMaintenanceCommand())
         for operation, expected in (
             ("backup", "immediately"),
@@ -126,6 +130,7 @@ class ParserTests(unittest.TestCase):
                 self.assertIn(expected, output.getvalue())
 
     def test_construction_and_registration_are_cold(self) -> None:
+        """Keep maintenance construction and command registration free of I/O."""
         factory = Mock(side_effect=AssertionError("unexpected service construction"))
         command = JournalMaintenanceCommand(
             backup_factory=factory, scan_factory=factory, maintenance_factory=factory
@@ -135,12 +140,14 @@ class ParserTests(unittest.TestCase):
         factory.assert_not_called()
 
     def test_parser_builds_keep_their_own_handler(self) -> None:
+        """Keep each registered maintenance parser bound to its own handler."""
         first, second = JournalMaintenanceCommand(), JournalMaintenanceCommand()
         options = ["journal-maintenance", "verify", "--backup", "bundle"]
         self.assertEqual(parser_for(first).parse_args(options).func, first.execute)
         self.assertEqual(parser_for(second).parse_args(options).func, second.execute)
 
     def test_default_adapter_import_never_loads_main_or_host(self) -> None:
+        """Import the default adapter independently of the CLI and Runtime host."""
         script = """
 import sys
 from importlib.abc import MetaPathFinder
@@ -176,6 +183,7 @@ class MaintenanceFixture(unittest.TestCase):
     """Keep every synthetic project, database and temporary file in owned scratch."""
 
     def setUp(self) -> None:
+        """Prepare isolated journal and database maintenance fixtures."""
         SCRATCH.mkdir(parents=True, exist_ok=True)
         self.root = (SCRATCH / ("cli-" + uuid4().hex)).resolve()
         self.assertTrue(self.root.is_relative_to(SCRATCH.resolve()))
@@ -255,6 +263,7 @@ class CommandTests(MaintenanceFixture):
     """Cover actual owners, corruption refusal, explicit skip and replay."""
 
     def test_live_wal_backup_verify_and_restore_without_apply(self) -> None:
+        """Back up a committed WAL, verify it, and restore without implicit apply."""
         source = self.database()
         bundle, restored = self.root / "bundle", self.root / "restored.sqlite3"
         with closing(sqlite3.connect(source)) as writer:
@@ -288,6 +297,7 @@ class CommandTests(MaintenanceFixture):
         self.assertTrue((bundle / "manifest.json").is_file())
 
     def test_existing_bundle_and_restore_destination_are_preserved(self) -> None:
+        """Preserve existing backup bundles and restore destinations."""
         source, bundle = self.database(), self.root / "bundle"
         self.assertEqual(
             self.invoke("backup", "--database", str(source), "--output", str(bundle))[
@@ -310,6 +320,7 @@ class CommandTests(MaintenanceFixture):
         self.assertEqual(destination.read_bytes(), b"original destination")
 
     def test_tampered_backup_refuses_verify_and_restore(self) -> None:
+        """Refuse verification and restore of a tampered backup."""
         source, bundle = self.database(), self.root / "bundle"
         self.invoke("backup", "--database", str(source), "--output", str(bundle))
         database = bundle / "database.sqlite3"
@@ -326,6 +337,7 @@ class CommandTests(MaintenanceFixture):
         self.assertFalse(destination.exists())
 
     def test_missing_backup_and_non_database_return_json_failure(self) -> None:
+        """Return structured errors for missing or non-database backups."""
         code, report = self.invoke("verify", "--backup", str(self.root / "missing"))
         self.assertEqual((code, report["status"]), (1, "failed"))
         invalid = self.root / "invalid.sqlite3"
@@ -341,6 +353,7 @@ class CommandTests(MaintenanceFixture):
         self.assertNotIn("private record", json.dumps(report))
 
     def test_inspect_and_plan_leave_project_bytes_unchanged(self) -> None:
+        """Preserve project file bytes during inspection and planning."""
         before = self.project_bytes()
         for operation in ("inspect", "import"):
             code, report = self.invoke(operation, *self.selectors)
@@ -350,6 +363,7 @@ class CommandTests(MaintenanceFixture):
             self.assertEqual(self.project_bytes(), before)
 
     def test_explicit_inspect_quarantine_preserves_exact_nul_bytes(self) -> None:
+        """Keep NUL bytes exact in explicitly requested quarantine evidence."""
         damaged = b"\x00private corrupt record\r\n"
         self.source.write_bytes(self.valid_line + damaged)
         before = self.project_bytes()
@@ -372,6 +386,7 @@ class CommandTests(MaintenanceFixture):
         self.assertEqual(record["sha256"], hashlib.sha256(damaged).hexdigest())
 
     def test_corrupt_apply_quarantines_without_creating_databases(self) -> None:
+        """Quarantine corrupt apply input before creating destination databases."""
         self.source.write_bytes(self.valid_line + b"\x00broken\n")
         before = self.project_bytes()
         code, report = self.invoke("import", *self.selectors, "--apply")
@@ -386,6 +401,7 @@ class CommandTests(MaintenanceFixture):
         self.assertEqual(report["quarantine"]["status"], "verified")
 
     def test_explicit_skip_and_replay_avoid_duplicates(self) -> None:
+        """Deduplicate data when applying explicit skip and replay."""
         original = self.valid_line + b"\x00broken\n"
         self.source.write_bytes(original)
         code, plan = self.invoke("import", *self.selectors, "--skip-invalid")
@@ -414,6 +430,7 @@ class CommandTests(MaintenanceFixture):
             )
 
     def test_identity_conflicts_remain_failures_with_explicit_skip(self) -> None:
+        """Keep identity conflicts fatal when corrupt records may be skipped."""
         conflict = {**self.event, "event_type": "different"}
         original = self.valid_line + (json.dumps(conflict) + "\n").encode()
         self.source.write_bytes(original)
@@ -426,12 +443,14 @@ class CommandTests(MaintenanceFixture):
         self.assertEqual(self.source.read_bytes(), original)
 
     def test_missing_project_manifest_is_a_json_input_failure(self) -> None:
+        """Report a missing project manifest as a structured input failure."""
         (self.project / ".pf/process-forge.yaml").unlink()
         code, report = self.invoke("inspect", *self.selectors)
         self.assertEqual((code, report["error"]), (1, "maintenance_input_invalid"))
         self.assertNotIn(str(self.project), json.dumps(report))
 
     def test_error_mapping_hides_exception_details(self) -> None:
+        """Keep internal exception details out of the public error result."""
         cases = (
             (MaintenanceError("backup_hash_mismatch"), "backup_hash_mismatch"),
             (
@@ -455,6 +474,7 @@ class CommandTests(MaintenanceFixture):
                 self.assertNotIn("private", json.dumps(report))
 
     def test_command_does_not_resolve_away_backend_path_guards(self) -> None:
+        """Preserve backend path checks through CLI dispatch."""
         backend = Mock(spec=SQLiteBackupService)
         backend.create.return_value = {"status": "ok"}
         command = JournalMaintenanceCommand(backup_factory=lambda: backend)
@@ -464,6 +484,7 @@ class CommandTests(MaintenanceFixture):
         backend.create.assert_called_once_with(Path("link/../db"), Path("bundle"))
 
     def test_invalid_backend_reports_cannot_claim_success(self) -> None:
+        """Refuse to report success for invalid backend result payloads."""
         cases = (
             ({"status": "ready", "blocked": True}, None),
             ({"status": "unknown"}, None),
@@ -517,6 +538,7 @@ class RegisteredCliTests(MaintenanceFixture):
         return result.returncode, report
 
     def test_registered_backup_verify_restore(self) -> None:
+        """Run registered backup, verify, and restore commands."""
         source, bundle = self.database(), self.root / "bundle"
         code, created = self.cli(
             "backup", "--database", str(source), "--output", str(bundle), "--json"
@@ -534,6 +556,7 @@ class RegisteredCliTests(MaintenanceFixture):
         self.assertTrue(destination.is_file())
 
     def test_registered_inspect_and_import_plan_have_no_project_writes(self) -> None:
+        """Keep registered inspect and import planning read-only."""
         before = self.project_bytes()
         for operation in ("inspect", "import"):
             code, report = self.cli(operation, *self.selectors, "--json")
@@ -541,6 +564,7 @@ class RegisteredCliTests(MaintenanceFixture):
             self.assertEqual(self.project_bytes(), before)
 
     def test_registered_corrupt_apply_requires_explicit_skip_and_replays(self) -> None:
+        """Require explicit corruption skip and preserve replay semantics."""
         original = self.valid_line + b"\x00broken\n"
         self.source.write_bytes(original)
         self.assertEqual(self.cli("import", *self.selectors, "--apply")[0], 1)
@@ -554,6 +578,7 @@ class RegisteredCliTests(MaintenanceFixture):
         self.assertEqual(self.source.read_bytes(), original)
 
     def test_registered_failure_is_one_json_object_with_exit_one(self) -> None:
+        """Return one JSON failure document and exit with status one."""
         code, report = self.cli(
             "verify", "--backup", str(self.root / "missing"), "--json"
         )
@@ -561,7 +586,10 @@ class RegisteredCliTests(MaintenanceFixture):
 
 
 class ExecutionRegistrationTests(unittest.TestCase):
+    """Verify registration and lifecycle of real execution CLI factories."""
+
     def test_real_parser_keeps_execution_factory_cold(self) -> None:
+        """Keep execution factory construction lazy in the real parser."""
         import processforge as cli
 
         with patch.object(

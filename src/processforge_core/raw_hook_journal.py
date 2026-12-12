@@ -56,14 +56,50 @@ def _legacy_constant(value: str) -> None:
 
 
 class RawHookJournal:
+    """Persist native ingress events, receipts, and migration state."""
+
     def __init__(
         self,
         *,
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind the raw hook journal to its storage host and driver."""
         self.driver = driver
         self.storage_host = storage_host
+
+    def check_ingress_history(
+        self, path: Path, *, project_root: Path | None, workplace_root: Path
+    ) -> None:
+        """Check for legacy history that must be migrated before ingress."""
+        from .project_journals import unified_layout
+
+        if (
+            project_root is not None
+            and (project_root / ".pf/data/execution-storage.json").is_file()
+            and unified_layout(project_root)
+        ):
+            if not any(
+                (root / "raw/v1").exists()
+                for root in (path.parent, workplace_root / "runtime/agent-events")
+            ):
+                return
+            with self.connection(
+                path, storage_host=self.storage_host, driver=self.driver
+            ) as db:
+                from .project_journals import is_project_database
+
+                if (
+                    is_project_database(db)
+                    and db.execute(
+                        "SELECT EXISTS(SELECT 1 FROM receipts) OR "
+                        "EXISTS(SELECT 1 FROM project_journal_imports WHERE table_name='plan')"
+                    ).fetchone()[0]
+                ):
+                    return
+        self.require_legacy_migration(
+            path, project_root=project_root, workplace_root=workplace_root
+        )
 
     @staticmethod
     def require_legacy_migration(
@@ -127,6 +163,7 @@ class RawHookJournal:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ):
+        """Open the selected native ingress journal using its bound database."""
         return database(
             path,
             application_id=APPLICATION_ID,
@@ -146,6 +183,7 @@ class RawHookJournal:
         migrating: bool = False,
         legacy_location: str | None = None,
     ) -> dict[str, Any]:
+        """Accept an admitted event and return its persisted receipt."""
         with self.connection(
             path,
             writable=True,
@@ -165,6 +203,14 @@ class RawHookJournal:
     @staticmethod
     def _accept(connection, path, record, *, retain_raw, legacy_location=None):
         raw_id, digest = record["raw_event_id"], record["raw_payload_hash"]
+        from .project_journals import archive_payload, is_project_database, metadata_key
+
+        def retained_body() -> str:
+            body = _encode(record)
+            return (
+                archive_payload(path, body) if is_project_database(connection) else body
+            )
+
         native_key = record.get("native_identity_key")
         existing = connection.execute(
             "SELECT seq, raw_event_id, raw_payload_hash FROM receipts WHERE raw_event_id = ?",
@@ -192,7 +238,7 @@ class RawHookJournal:
                     raw_id,
                     digest,
                     prior["raw_event_id"],
-                    _encode(record) if retain_raw else None,
+                    retained_body() if retain_raw else None,
                 ),
             )
             return {
@@ -224,11 +270,12 @@ class RawHookJournal:
         if retain_raw:
             cursor = connection.execute(
                 "INSERT INTO raw_events VALUES (?, ?) ON CONFLICT(raw_event_id) DO NOTHING",
-                (raw_id, _encode(record)),
+                (raw_id, retained_body()),
             )
             if cursor.rowcount:
                 connection.execute(
-                    "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = 'history_count'"
+                    "UPDATE journal_metadata SET value = CAST(value AS INTEGER) + 1 WHERE key = ?",
+                    (metadata_key(connection, "raw", "history_count"),),
                 )
         if legacy_location is not None:
             connection.execute(
@@ -246,6 +293,7 @@ class RawHookJournal:
         }
 
     def finish(self, path: Path, raw_event_id: str, response: dict[str, Any]) -> None:
+        """Record the final result of processing an accepted event."""
         with self.connection(
             path, writable=True, driver=self.driver, storage_host=self.storage_host
         ) as connection:
@@ -256,6 +304,7 @@ class RawHookJournal:
                 )
 
     def result(self, path: Path, raw_event_id: str) -> dict[str, Any] | None:
+        """Read the result recorded for the native event identity."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -280,6 +329,7 @@ class RawHookJournal:
         provider: str | None = None,
         adapter: str | None = None,
     ) -> Iterator[dict[str, Any]]:
+        """Stream raw hook receipts and payloads in sequence order."""
         after = 0
         clauses, values = [], []
         for column, value in (
@@ -298,8 +348,9 @@ class RawHookJournal:
                 with self.connection(
                     path, driver=self.driver, storage_host=self.storage_host
                 ) as connection:
+                    # The filter columns are fixed and every value is bound.
                     rows = connection.execute(
-                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "
+                        "SELECT r.seq, COALESCE(h.record, r.pending_record) AS record FROM receipts r "  # nosec B608
                         "LEFT JOIN raw_events h ON h.raw_event_id = r.raw_event_id WHERE "
                         + where
                         + "r.seq > ? ORDER BY r.seq LIMIT 1000",
@@ -313,7 +364,9 @@ class RawHookJournal:
                 if row["record"] is not None:
                     location = f"{path.name}:{row['seq']}"
                     try:
-                        record = json.loads(row["record"])
+                        from .project_journals import read_payload
+
+                        record = json.loads(read_payload(path, row["record"]))
                     except (TypeError, ValueError):
                         yield {"malformed": True, "raw_location": location}
                         return
@@ -321,15 +374,17 @@ class RawHookJournal:
             after = rows[-1]["seq"]
 
     def count(self, path: Path) -> int:
+        """Count the matching raw ingress records."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
-                return int(metadata(connection, "history_count") or 0)
+                return int(metadata(connection, "history_count", domain="raw") or 0)
         except FileNotFoundError:
             return 0
 
     def finish_migration(self, path: Path) -> None:
+        """Finalize migration of the legacy raw hook journal."""
         with self.connection(
             path,
             writable=True,
@@ -340,5 +395,5 @@ class RawHookJournal:
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise JournalError("journal_integrity_check_failed")
             with transaction(connection):
-                set_metadata(connection, "legacy_imported", "1")
-                set_metadata(connection, "migration_state", "ready")
+                set_metadata(connection, "legacy_imported", "1", domain="raw")
+                set_metadata(connection, "migration_state", "ready", domain="raw")

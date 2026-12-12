@@ -13,6 +13,7 @@ from processforge_core.resources.local_search import maintenance_tick, search
 
 
 def main() -> int:
+    """Verify Joomla article full-text search and source navigation."""
     with tempfile.TemporaryDirectory(prefix="pf-garage-resource-search-") as raw:
         project = Path(raw) / "project"
         project.mkdir()
@@ -39,7 +40,12 @@ def main() -> int:
                         "enabled": True,
                         "mode": "fulltext",
                         "sources": [
-                            {"path": ".", "mode": "fulltext", "include": ["**/*.md"], "exclude": []}
+                            {
+                                "path": ".",
+                                "mode": "fulltext",
+                                "include": ["**/*.md"],
+                                "exclude": [],
+                            }
                         ],
                     },
                 },
@@ -53,7 +59,9 @@ def main() -> int:
                     "indexing": {
                         "enabled": True,
                         "mode": "metadata",
-                        "sources": [{"path": ".", "mode": "metadata", "role": "source_tree"}],
+                        "sources": [
+                            {"path": ".", "mode": "metadata", "role": "source_tree"}
+                        ],
                     },
                 },
             ],

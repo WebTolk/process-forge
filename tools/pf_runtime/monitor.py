@@ -31,6 +31,7 @@ MAX_JOBS = 32
 
 
 def read_record(path: Path, limit: int = STATE_LIMIT) -> tuple[dict[str, Any], str]:
+    """Read and validate a bounded Runtime observation document."""
     try:
         with path.open("rb") as stream:
             raw = stream.read(limit + 1)
@@ -45,13 +46,14 @@ def read_record(path: Path, limit: int = STATE_LIMIT) -> tuple[dict[str, Any], s
 
 
 def positive_pid(value: Any) -> bool:
+    """Check that a value can represent a positive native process ID."""
     return type(value) is int and 0 < value <= 2147483647
 
 
 def pid_alive(pid: int) -> bool | None:
     """None means the probe failed; never equate uncertainty with a dead owner."""
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import ctypes
             from ctypes import wintypes
 
@@ -84,7 +86,7 @@ def pid_alive(pid: int) -> bool | None:
         return None
 
 
-def probe_ready(endpoint: str) -> tuple[bool | None, str]:
+def probe_ready(endpoint: object) -> tuple[bool | None, str]:
     """Minimal loopback HTTP probe with an absolute deadline and byte ceilings.
 
     No token, proxy, redirect, DNS lookup or full /status request is involved.
@@ -185,6 +187,7 @@ def probe_ready(endpoint: str) -> tuple[bool | None, str]:
 def freshness(
     value: Any, now: datetime, maximum_age: float = STALE_SECONDS
 ) -> dict[str, Any]:
+    """Classify the timestamp's freshness against the monitoring interval."""
     try:
         stamp = (
             datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -205,6 +208,7 @@ def freshness(
 
 
 def safe_text(value: Any, limit: int = 64, *, ascii_only: bool = False) -> str:
+    """Sanitize and bound text for terminal display."""
     text = value if isinstance(value, str) else "unknown"
     text = "".join(
         c if not unicodedata.category(c).startswith("C") and c not in "\r\n\t" else "?"
@@ -216,6 +220,7 @@ def safe_text(value: Any, limit: int = 64, *, ascii_only: bool = False) -> str:
 
 
 def version(value: Any) -> str:
+    """Render a validated version string or the unknown value."""
     return (
         value
         if isinstance(value, str) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,63}", value)
@@ -224,6 +229,7 @@ def version(value: Any) -> str:
 
 
 def applied_interval(configuration: Any) -> float | None:
+    """Read the effective metrics interval from Runtime settings."""
     from processforge_core.configuration import MetricsConfig
 
     try:
@@ -240,12 +246,20 @@ def collect_snapshot(
     alive: Callable = pid_alive,
     probe: Callable = probe_ready,
 ) -> dict[str, Any]:
+    """Collect read-only service, worker, and metric observations for display."""
     now = now or datetime.now(timezone.utc)
     state, state_reason = read_record(service.service_path(workplace))
     lock, lock_reason = read_record(service.lock_path(workplace), LOCK_LIMIT)
-    cache, cache_reason = read_record(
-        workplace / "runtime" / "pf-runtime-host" / "state.json"
-    )
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    registry = HostRegistry(workplace)
+    if registry.path.exists() or registry.witness.exists():
+        try:
+            cache, cache_reason = registry.snapshot(), "ok"
+        except (OSError, ValueError, TypeError):
+            cache, cache_reason = {}, "unreadable"
+    else:
+        cache, cache_reason = read_record(registry.selector)
     issues = []
     for label, reason in [
         ("state", state_reason),
@@ -372,7 +386,7 @@ def collect_snapshot(
         "projects": len(cache["projects"])
         if isinstance(cache.get("projects"), list)
         else None,
-        "sessions": len(cache["sessions"])
+        "sessions": cache.get("session_count", len(cache["sessions"]))
         if isinstance(cache.get("sessions"), dict)
         else None,
         "freshness": cache_age,
@@ -442,6 +456,7 @@ def collect_snapshot(
 
 
 def cell_width(text: str) -> int:
+    """Measure the display width of a terminal string in cells."""
     return sum(
         0
         if unicodedata.combining(c)
@@ -453,6 +468,7 @@ def cell_width(text: str) -> int:
 
 
 def crop(text: str, columns: int, *, ascii_only: bool = False) -> str:
+    """Trim sanitized display text to the available cell width."""
     text = safe_text(text, 512, ascii_only=ascii_only)
     result = ""
     width = 0
@@ -474,6 +490,7 @@ def render_details(
     *,
     ascii_only: bool = False,
 ) -> list[str]:
+    """Render the detailed Runtime snapshot for the current terminal size."""
     runtime = snapshot["runtime"]
     age = snapshot["state_freshness"]
     age_text = "unknown" if age["age_seconds"] is None else f"{age['age_seconds']:.1f}s"
@@ -534,6 +551,7 @@ def render_details(
 
 
 def banner(ascii_only: bool = False) -> list[str]:
+    """Return the monitor heading for the selected character set."""
     return (
         ["PP  FF   ProcessForge Server", "P   F    PF"]
         if ascii_only
@@ -602,6 +620,7 @@ def render(
     details: bool = False,
     decorative: bool = False,
 ) -> list[str]:
+    """Render a Runtime snapshot in the requested terminal view."""
     if details:
         return render_details(snapshot, columns, lines, ascii_only=ascii_only)
     runtime = snapshot["runtime"]
@@ -662,11 +681,13 @@ class Screen:
     """Small diff renderer; external text never supplies terminal controls."""
 
     def __init__(self, stream: TextIO) -> None:
+        """Attach the redraw buffer to a terminal stream."""
         self.stream = stream
         self.rows: list[str] = []
         self.size: tuple[int, int] | None = None
 
     def draw(self, rows: list[str], size: tuple[int, int]) -> None:
+        """Draw updated lines and handle a changed terminal size."""
         output = []
         if self.size != size:
             output.append("\x1b[2J")
@@ -682,12 +703,13 @@ class Screen:
 
 @contextlib.contextmanager
 def terminal_mode(stream: TextIO, input_stream: TextIO):
+    """Enter the applicable terminal mode and restore it on exit."""
     restore = []
     interactive = (
         stream.isatty() and input_stream.isatty() and os.environ.get("TERM") != "dumb"
     )
     try:
-        if interactive and os.name == "nt":
+        if interactive and sys.platform == "win32":
             import ctypes
             import msvcrt
 
@@ -735,9 +757,10 @@ def terminal_mode(stream: TextIO, input_stream: TextIO):
 
 
 def wait_for_exit(seconds: float, input_stream: TextIO) -> bool:
+    """Wait briefly for an interactive exit command."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             if msvcrt.kbhit():
@@ -759,6 +782,7 @@ def wait_for_exit(seconds: float, input_stream: TextIO) -> bool:
 
 
 def interval_value(value: str) -> float:
+    """Parse and bound the requested view refresh interval."""
     try:
         interval = float(value)
         if not math.isfinite(interval) or not 1 <= interval <= 60:
@@ -779,6 +803,7 @@ def run_view(
     wait: Callable = wait_for_exit,
     size: Callable = shutil.get_terminal_size,
 ) -> int:
+    """Render the Runtime monitor once or until an exit event."""
     # Legacy Windows pipe encodings may represent the header but not a chosen
     # workplace name. Use a predictable ASCII fallback for any non-UTF-8 sink.
     ascii_only = (
@@ -847,6 +872,7 @@ def run_view(
 
 
 def command_monitor(args: argparse.Namespace, core: Any) -> int:
+    """Run the Runtime monitor with the selected CLI options."""
     from processforge_core.composition import build_core_properties
     from processforge_core.configuration import (
         ConfigService,

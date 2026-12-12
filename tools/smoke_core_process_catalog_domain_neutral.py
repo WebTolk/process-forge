@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """Smoke that domain workflow IDs are absent from the canonical core catalog."""
 
-from smoke_domain_neutral_core_helpers import DOMAIN_CORE_PROCESS_IDS, ROOT, load_processforge
+from smoke_domain_neutral_core_helpers import (
+    DOMAIN_CORE_PROCESS_IDS,
+    ROOT,
+    load_processforge,
+)
 
 
 def main() -> None:
+    """Verify that domain workflow IDs are absent from the canonical core catalog."""
     pf = load_processforge()
     entries = pf.process_catalog_entries(ROOT, strict=True)
     violations = [

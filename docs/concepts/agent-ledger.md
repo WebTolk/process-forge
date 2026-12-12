@@ -22,7 +22,7 @@ Local-only Garage does not require Runtime, hooks or Ledger. Automatic delivery
 depends on effective provider hook registration and Host configuration; source
 behavior alone does not verify registration or qualify a particular device.
 
-Runtime events are appended to `runtime/agent-ledger/sessions.ndjson`. Current
+The workplace registry database at `runtime/pf-runtime-host/registry.sqlite3` stores ordered Agent Ledger events in `history_records` with `kind='ledger'`. Current
 presence is stored per session under
 `runtime/agent-presence/<agent-id>/<session-id>.json`, so one `agent_id` may
 have multiple active sessions across projects or terminal windows. Leases in

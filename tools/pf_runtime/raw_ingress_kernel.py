@@ -51,6 +51,8 @@ class NativeAgentEvent:
 
 @dataclass(frozen=True)
 class RawReceipt:
+    """Hold the accepted native event identity and its processing receipt."""
+
     raw_event_id: str | None
     accepted: bool
     deduplicated: bool
@@ -63,7 +65,6 @@ class RawReceipt:
 
 def canonical_json(value: Any) -> bytes:
     """Return deterministic UTF-8 JSON with NFC strings and sorted keys."""
-
     return json.dumps(
         _normalise_json(value),
         ensure_ascii=False,
@@ -74,19 +75,18 @@ def canonical_json(value: Any) -> bytes:
 
 
 def raw_payload_hash(payload: Mapping[str, Any]) -> str:
+    """Compute the content digest of a canonical raw event payload."""
     return "sha256:" + hashlib.sha256(canonical_json(payload)).hexdigest()
 
 
 def raw_event_id(event: NativeAgentEvent) -> str:
     """Derive the v1 raw identity, excluding receipt/transport metadata."""
-
     document = _identity_document(event, include_payload_hash=True)
     return "raw_" + hashlib.sha256(canonical_json(document)).hexdigest()
 
 
 def stable_native_identity_key(event: NativeAgentEvent) -> str | None:
     """Return the conflict-detection key, deliberately excluding payload hash."""
-
     if not _uses_stable_native_id(event):
         return None
     digest = hashlib.sha256(
@@ -103,7 +103,6 @@ def deterministic_derived_key(
     semantic_target: Any,
 ) -> str:
     """Return a deterministic idempotency key for a derived sink effect."""
-
     if not raw_id.startswith("raw_"):
         raise RawIngressError("raw_id must start with raw_")
     return hashlib.sha256(
@@ -122,7 +121,6 @@ def deterministic_derived_key(
 
 def _strip_windows_extended_prefix(value: str) -> str:
     """Return a normal spelling for an equivalent Win32 extended path."""
-
     if value.startswith("\\\\?\\UNC\\"):
         return "\\\\" + value[8:]
     if value.startswith("\\\\?\\"):
@@ -138,6 +136,7 @@ def _resolved_for_containment(path: Path | str) -> Path:
 
 
 def contained_path(root: Path | str, *parts: str) -> Path:
+    """Check containment of a resolved native ingress path."""
     root_path = _resolved_for_containment(root)
     candidate = _resolved_for_containment(root_path.joinpath(*parts))
     try:
@@ -149,7 +148,6 @@ def contained_path(root: Path | str, *parts: str) -> Path:
 
 def atomic_write_json(path: Path, data: Mapping[str, Any], root: Path) -> None:
     """Atomically replace an index/checkpoint file confined to *root*."""
-
     target = contained_path(root, str(path.relative_to(root)))
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary: Path | None = None
@@ -215,7 +213,6 @@ def recover_stale_lock(
     older than the declared lease whose recorded PID is no longer alive on the
     same host, unless an operator passes ``force=True``.
     """
-
     if not path.is_file():
         return False
     try:
@@ -253,6 +250,7 @@ class RawIngressKernel:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind native ingress to its verified raw event journal."""
         from processforge_core.raw_hook_journal import RawHookJournal
 
         self.workplace_root = Path(workplace_root).resolve(strict=False)
@@ -317,11 +315,13 @@ class RawIngressKernel:
     def ingest(
         self, event: NativeAgentEvent, received_at: datetime | None = None
     ) -> RawReceipt:
+        """Admit and persist a native event with its validated identity."""
         from pf_native_control import operation_lease
 
         with operation_lease():
             _validate(event, self.max_payload_bytes)
-            self.storage.require_legacy_migration(
+            storage, retain_raw = self._operation()
+            storage.check_ingress_history(
                 self.database,
                 project_root=self.project_root,
                 workplace_root=self.workplace_root,
@@ -337,7 +337,6 @@ class RawIngressKernel:
                 stable_native_identity_key(event),
                 moment,
             )
-            storage, retain_raw = self._operation()
             result = storage.accept(self.database, record, retain_raw=retain_raw)
             return RawReceipt(
                 event_id,
@@ -349,6 +348,7 @@ class RawIngressKernel:
             )
 
     def finish(self, event_id: str, response: dict[str, Any]) -> None:
+        """Record the final processing result for an accepted native event."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -356,6 +356,7 @@ class RawIngressKernel:
             storage.finish(self.database, event_id, response)
 
     def result(self, event_id: str) -> dict[str, Any] | None:
+        """Read the receipt for a matching native event record."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -363,6 +364,7 @@ class RawIngressKernel:
             return storage.result(self.database, event_id)
 
     def records(self, **filters):
+        """Read the authorized native event records from storage."""
         from pf_native_control import operation_lease
 
         with operation_lease():

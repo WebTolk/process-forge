@@ -11,7 +11,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Empty, Full, Queue
-from subprocess import Popen
+from subprocess import Popen  # nosec B404
 from threading import Event, Thread
 from typing import Any
 
@@ -23,6 +23,7 @@ PAGE_SIZE = 50
 RPC_TIMEOUT_SECONDS = 10.0
 MAX_CURSOR_LENGTH = 256
 
+# The caller supplies the owned process used by the catalog client.
 CatalogProcess = Callable[
     [list[str], Path, Mapping[str, str]], AbstractContextManager[Popen[bytes]]
 ]
@@ -34,6 +35,8 @@ class CatalogError(ValueError):
 
 @dataclass(frozen=True)
 class CodexLaunchProfile:
+    """Capture the executable, project and model settings for a Codex run."""
+
     cwd: Path
     project_root: Path
     environment: dict[str, str]
@@ -45,6 +48,7 @@ class CodexLaunchProfile:
     def from_command(
         cls, project_root: Path, command: dict[str, Any]
     ) -> CodexLaunchProfile:
+        """Build model preferences from the prepared Codex command options."""
         spec = command["command"]
         cwd = Path(spec.get("working_directory") or project_root).resolve()
         environment = WorkerEnvironmentPolicy().materialize(spec)
@@ -70,6 +74,7 @@ class CodexLaunchProfile:
         )
 
     def validate(self, launch: CatalogProcess) -> None:
+        """Validate the requested worker model and reasoning effort."""
         if not self.model and not self.effort:
             return
         if self.executable is None:
@@ -86,6 +91,7 @@ class CodexLaunchProfile:
 
 
 def codex_preferences(environment: Mapping[str, str]) -> tuple[str, str]:
+    """Read supported Codex preferences for the selected driver."""
     return (
         environment.get("PF_AGENT_MODEL") or environment.get("PF_CODEX_MODEL") or "",
         environment.get("PF_CODEX_REASONING_EFFORT") or "",
@@ -122,6 +128,7 @@ def verify_codex_preferences(catalog: dict[str, Any], model: str, effort: str) -
 
 
 def resolve_codex_executable(environment: Mapping[str, str], cwd: Path) -> str | None:
+    """Resolve the Codex executable from configuration or the available path."""
     explicit = environment.get("PF_CODEX_EXECUTABLE") or environment.get(
         "CODEX_EXECUTABLE"
     )
@@ -140,6 +147,7 @@ def resolve_codex_executable(environment: Mapping[str, str], cwd: Path) -> str |
 
 
 def is_codex_exec_driver(driver: dict[str, Any], distribution_root: Path) -> bool:
+    """Recognize the packaged Codex exec runtime driver."""
     command = driver.get("command")
     if driver.get("id") != "codex-exec" or not isinstance(command, dict):
         return False
@@ -161,6 +169,7 @@ def describe_codex_driver(
     distribution_root: Path,
     launch: CatalogProcess,
 ) -> dict[str, Any]:
+    """Describe the Codex driver and its advertised model options."""
     if not is_codex_exec_driver(driver, distribution_root):
         return {"status": "unsupported"}
     policy = WorkerEnvironmentPolicy()
@@ -245,6 +254,7 @@ class CodexCatalogClient:
     """Call the Codex catalog over a bounded stdio session."""
 
     def __init__(self, process: Popen[bytes], deadline: float) -> None:
+        """Track replies and enforce the deadline for the supplied child process."""
         self.process = process
         self.deadline = deadline
         self.frames: Queue[bytes | CatalogError] = Queue(maxsize=4)
@@ -336,6 +346,7 @@ class CodexCatalogClient:
             raise CatalogError("codex_catalog_invalid")
 
     def initialize(self) -> None:
+        """Initialize a local Codex model catalog session."""
         self.reader.start()
         self._call(
             "initialize",
@@ -344,6 +355,7 @@ class CodexCatalogClient:
         self._send({"method": "initialized", "params": {}})
 
     def catalog(self, *, include_hidden: bool = False) -> list[dict[str, Any]]:
+        """Read the model catalog with the requested visibility options."""
         params: dict[str, Any] = {"includeHidden": include_hidden, "limit": PAGE_SIZE}
         models: list[dict[str, Any]] = []
         seen_cursors: set[str] = set()
@@ -369,6 +381,7 @@ class CodexCatalogClient:
         raise CatalogError("codex_catalog_pagination_limit")
 
     def configured_defaults(self, cwd: Path) -> dict[str, Any]:
+        """Read the configured Codex model and reasoning defaults."""
         try:
             result = self._call(
                 "config/read", {"cwd": str(cwd), "includeLayers": False}
@@ -401,6 +414,7 @@ def read_codex_catalog(
     executable: str | None = None,
     project_root: Path | None = None,
 ) -> dict[str, Any]:
+    """Read the installed Codex model catalog through its local interface."""
     executable = executable or resolve_codex_executable(environment, cwd)
     if executable is None:
         return {"status": "unknown", "reason": "codex_executable_unavailable"}

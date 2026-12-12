@@ -42,6 +42,7 @@ class WireClient:
         *,
         backend_timeout_seconds: float | None = None,
     ) -> None:
+        """Launch and capture stdio for the fixture bridge process."""
         command = [
             sys.executable,
             "-B",
@@ -94,6 +95,7 @@ class WireClient:
             self.reader_errors.append(repr(error))
 
     def notify(self, method: str) -> None:
+        """Send a notification without expecting a correlated response."""
         assert self.process.stdin is not None
         self.process.stdin.write(
             json.dumps({"jsonrpc": "2.0", "method": method}) + "\n"
@@ -107,6 +109,7 @@ class WireClient:
         *,
         request_id: str | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Exchange a request and collect its response and notifications."""
         self.counter += 1
         identifier = self.counter if request_id is None else request_id
         request = {
@@ -137,6 +140,7 @@ class WireClient:
             return response, notices
 
     def close(self) -> None:
+        """Close the bridge's stdio and wait for the fixture process."""
         assert self.process.stdin is not None
         self.process.stdin.close()
         try:
@@ -180,6 +184,7 @@ class StdioBridgeTest(unittest.TestCase):
     """Use native subprocesses and isolated source-mode consumer distributions."""
 
     def setUp(self) -> None:
+        """Set up an isolated distribution and its stdio bridge."""
         self.temporary = tempfile.TemporaryDirectory(prefix="pf-mcp-bridge-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
@@ -205,6 +210,7 @@ class StdioBridgeTest(unittest.TestCase):
         inventory.write_text(INVENTORY.build_inventory(self.source), encoding="utf-8")
 
     def identity(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Read loaded identity and related notices over the bridge."""
         response, notices = self.client.exchange(
             "resources/read", {"uri": IDENTITY_URI}
         )
@@ -212,6 +218,7 @@ class StdioBridgeTest(unittest.TestCase):
         return json.loads(response["result"]["contents"][0]["text"]), notices
 
     def work_events(self, journal: Path, run_id: str) -> list[tuple[str, str]]:
+        """Read lifecycle event types and states for a selected Work run."""
         self.assertTrue(journal.is_file(), "Forge Work must use the project journal")
         with closing(
             sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)
@@ -222,6 +229,7 @@ class StdioBridgeTest(unittest.TestCase):
             ).fetchall()
 
     def assert_work_started(self, journal: Path, run_id: str) -> list[tuple[str, str]]:
+        """Require the persisted event sequence for a started Work."""
         events = self.work_events(journal, run_id)
         self.assertEqual(
             [kind for kind, _ in events],
@@ -242,6 +250,7 @@ class StdioBridgeTest(unittest.TestCase):
         journal: Path,
         start_work: Callable[..., dict[str, Any]],
     ) -> None:
+        """Check that Forge publishes the expected Work artifacts."""
         flow = project / ".pf"
         outbox = flow / "runtime/hooks/work-journal-test"
         hooks = {
@@ -425,6 +434,7 @@ class StdioBridgeTest(unittest.TestCase):
     def test_compatible_replacement_keeps_connection_and_refreshes_discovery(
         self,
     ) -> None:
+        """Keep the connection through a compatible Core replacement."""
         ping, _ = self.client.exchange("ping")
         self.assertEqual(ping["result"], {})
         response, notices = self.client.exchange(
@@ -459,11 +469,21 @@ class StdioBridgeTest(unittest.TestCase):
         properties.write_text(changed, encoding="utf-8")
         entry = self.source / "tools/pf_runtime/mcp_server.py"
         original_entry = entry.read_text(encoding="utf-8")
-        changed_entry = original_entry.replace(
-            '"pf.context": "Read Garage context',
-            '"pf.context": "Обновлённый каталог: \u0085 \u2028 \u2029 Read Garage context',
+        previous_description = next(
+            tool["description"]
+            for tool in before["result"]["tools"]
+            if tool["name"] == "pf.context"
         )
-        self.assertNotEqual(original_entry, changed_entry)
+        description = (
+            f"Обновлённый каталог: \u0085 \u2028 \u2029 {previous_description}"
+        )
+        registry_update = "TOOLS.update(TOOL_DESCRIPTIONS)\n"
+        self.assertEqual(original_entry.count(registry_update), 1)
+        changed_entry = original_entry.replace(
+            registry_update,
+            registry_update + f'TOOLS["pf.context"] = {json.dumps(description)}\n',
+            1,
+        )
         entry.write_text(changed_entry, encoding="utf-8")
         self.refresh_inventory()
         print(
@@ -491,9 +511,12 @@ class StdioBridgeTest(unittest.TestCase):
             [tool["name"] for tool in before["result"]["tools"]],
             [tool["name"] for tool in after["result"]["tools"]],
         )
-        self.assertIn("Обновлённый каталог", after["result"]["tools"][0]["description"])
-        for separator in ("\u0085", "\u2028", "\u2029"):
-            self.assertIn(separator, after["result"]["tools"][0]["description"])
+        updated_description = next(
+            tool["description"]
+            for tool in after["result"]["tools"]
+            if tool["name"] == "pf.context"
+        )
+        self.assertEqual(updated_description, description)
         ping, _ = self.client.exchange("ping")
         self.assertEqual(ping["result"], {})
         self.client.exchange("resources/unsubscribe", {"uri": IDENTITY_URI})
@@ -513,6 +536,7 @@ class StdioBridgeTest(unittest.TestCase):
     def test_forge_clients_share_runtime_and_reconnect_without_local_fallback(
         self,
     ) -> None:
+        """Share a Runtime between Forge clients and reconnect through it."""
         workplace = self.root / "forge-workplace"
 
         def cli(*args: object, expected_exit: int = 0) -> dict[str, Any]:
@@ -626,7 +650,8 @@ class StdioBridgeTest(unittest.TestCase):
         state = json.loads(state_path.read_bytes())
         work = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(work["action"], "created_new", work)
-        journal = project / ".pf/runtime/events/events.sqlite3"
+        storage = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
+        journal = project / ".pf" / storage["target_relative_path"]
         started_events = self.assert_work_started(journal, work["run_id"])
         repeated = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(repeated["run_id"], work["run_id"])
@@ -780,6 +805,7 @@ class StdioBridgeTest(unittest.TestCase):
     def test_uncertain_backend_does_not_replay_and_recovers_on_next_request(
         self,
     ) -> None:
+        """Recover an uncertain backend on the next independent request."""
         self.client.exchange("initialize")
         entry = self.source / "tools/pf_runtime/mcp_server.py"
         original = entry.read_bytes()
@@ -812,6 +838,7 @@ class StdioBridgeTest(unittest.TestCase):
         self.assertEqual(marker.read_text(encoding="utf-8"), "attempt\n")
 
     def test_invalid_protocol_does_not_load_business_core(self) -> None:
+        """Reject an invalid protocol payload before loading business logic."""
         # Capture the genuine transport before introducing a business-Core trap.
         ping, _ = self.client.exchange("ping")
         self.assertEqual(ping["result"], {})
@@ -834,6 +861,7 @@ class StdioBridgeTest(unittest.TestCase):
         self.assertEqual(accepted["result"]["protocolVersion"], "2024-11-05")
 
     def test_malformed_frames_do_not_start_backend(self) -> None:
+        """Keep malformed frames from starting the backend."""
         self.client.exchange("ping")
         cases: list[tuple[Any, Any, int]] = [
             ([], None, -32600),
@@ -843,10 +871,11 @@ class StdioBridgeTest(unittest.TestCase):
             ({"jsonrpc": "2.0", "id": "method", "method": 3}, "method", -32600),
             ({"jsonrpc": "2.0", "method": False}, None, -32600),
         ]
-        for identifier in (True, [], {}):
+        invalid_ids: tuple[object, ...] = (True, [], {})
+        for invalid_id in invalid_ids:
             cases.append(
                 (
-                    {"jsonrpc": "2.0", "id": identifier, "method": "initialize"},
+                    {"jsonrpc": "2.0", "id": invalid_id, "method": "initialize"},
                     None,
                     -32600,
                 )
@@ -877,14 +906,19 @@ class StdioBridgeTest(unittest.TestCase):
                     -32602,
                 )
             )
-        for params in ({}, {"name": []}, {"name": "pf.work.start", "arguments": None}):
+        invalid_call_params: tuple[dict[str, object], ...] = (
+            {},
+            {"name": []},
+            {"name": "pf.work.start", "arguments": None},
+        )
+        for call_params in invalid_call_params:
             cases.append(
                 (
                     {
                         "jsonrpc": "2.0",
                         "id": "call",
                         "method": "tools/call",
-                        "params": params,
+                        "params": call_params,
                     },
                     "call",
                     -32602,
@@ -954,9 +988,9 @@ class StdioBridgeTest(unittest.TestCase):
         self.client.process.stdin.flush()
         responses = []
         for _ in range(len(expected) + 1):
-            raw = self.client.messages.get(timeout=20)
-            self.assertIsNotNone(raw)
-            responses.append(json.loads(cast(str, raw)))
+            message = self.client.messages.get(timeout=20)
+            assert message is not None
+            responses.append(json.loads(message))
         self.client.transcript.append(
             {
                 "kind": "malformed-frame-batch",
@@ -993,6 +1027,7 @@ class StdioBridgeTest(unittest.TestCase):
         self.assertEqual(rejected["error"]["code"], -32602)
 
     def test_bad_backend_frames_and_timeout_preserve_connection(self) -> None:
+        """Keep stdio connected across invalid backend frames and timeouts."""
         self.client.exchange("initialize")
         entry = self.source / "tools/pf_runtime/mcp_server.py"
         original = entry.read_bytes()
@@ -1027,6 +1062,7 @@ class StdioBridgeTest(unittest.TestCase):
                 self.assertIn("contents", restored["result"])
 
     def test_surrogate_ids_keep_transport_and_backend_usable(self) -> None:
+        """Preserve transport and backend usability for escaped surrogate IDs."""
         self.client.exchange("initialize")
         entry = self.source / "tools/pf_runtime/mcp_server.py"
         original = entry.read_bytes()
@@ -1061,6 +1097,7 @@ class StdioBridgeTest(unittest.TestCase):
                 self.assertIsNone(self.client.process.poll())
 
     def test_unicode_response_and_opaque_stderr(self) -> None:
+        """Preserve Unicode responses and keep backend stderr opaque."""
         # Wait for the real transport parent before replacing only its backend.
         self.client.exchange("initialize")
         entry = self.source / "tools/pf_runtime/mcp_server.py"

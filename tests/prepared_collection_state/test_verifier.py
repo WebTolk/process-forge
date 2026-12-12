@@ -22,52 +22,64 @@ class FixtureCore:
 
     @staticmethod
     def project_id(project: Path) -> str:
+        """Return the fixed project identifier used in verification fixtures."""
         return "project"
 
     @staticmethod
     def locate_flow_root(project: Path) -> Path:
+        """Locate the fixture project's ProcessForge state directory."""
         return project / ".pf"
 
     @staticmethod
     def assignment_capsule_path(project: Path, task_id: str) -> Path:
+        """Locate the capsule assigned to the selected fixture task."""
         return (
             project / ".pf/contexts/assignment-capsules" / (task_id + ".capsule.yaml")
         )
 
     @staticmethod
     def rel(path: Path, project: Path) -> str:
+        """Express the fixture path relative to the project."""
         return path.relative_to(project).as_posix()
 
     @staticmethod
     def load_yaml_document(path: Path) -> dict[str, Any]:
+        """Load the fixture YAML document from its retained bytes."""
         return yaml.safe_load(path.read_bytes())
 
     @staticmethod
     def project_context_snapshot_paths(project: Path) -> tuple[Path, Path]:
+        """Return the fixture snapshot path and its ProcessForge state root."""
         return project / ".pf/contexts/project-context.snapshot.yaml", project / ".pf"
 
     @staticmethod
     def normalize_execution_mode(value: Any) -> dict[str, Any]:
+        """Copy execution mode values for the verification fixture."""
         return copy.deepcopy(value)
 
     @staticmethod
     def normalize_ownership(metadata: dict, allowed: list) -> dict:
+        """Describe the fixture worker and its allowed files."""
         return {"writer": True, "owner_id": "worker", "owned_files": allowed}
 
     @staticmethod
     def normalize_non_overlap(value: Any, allowed: list) -> dict:
+        """Return the fixture policy for overlapping writes."""
         return {"policy": "block_on_write_overlap"}
 
     @staticmethod
     def normalize_context_artifacts(value: Any) -> list:
+        """Supply an empty context artifact list for verification."""
         return []
 
     @staticmethod
     def normalize_workspace_access(value: Any) -> dict:
+        """Normalize workspace access with the production input rules."""
         return ContextContractInputs().normalize_workspace_access(value)
 
     @staticmethod
     def workspace_access_public_path_issues(value: Any) -> list:
+        """Return an empty public-path diagnostic list for the fixture."""
         return []
 
 
@@ -214,12 +226,14 @@ def accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 def verify(fixture: dict) -> dict:
+    """Verify collection acceptance using the recorded fixture bindings."""
     return prepared.verify_accepted_collection(
         fixture["project"], fixture["task"], fixture["state"], fixture["core"]
     )
 
 
 def rewrite_receipt(fixture: dict, receipt: dict) -> None:
+    """Recompute and save the receipt fingerprint for a mutated fixture."""
     receipt["receipt_id"] = context.fingerprint(
         {k: v for k, v in receipt.items() if k != "receipt_id"}
     )
@@ -230,6 +244,7 @@ def rewrite_receipt(fixture: dict, receipt: dict) -> None:
 
 
 def rewrite_prepared(fixture: dict) -> None:
+    """Recompute the prepared input fingerprint and update its references."""
     fixture["document"]["input_fingerprint"] = context.fingerprint(
         fixture["document"]["input"]
     )
@@ -246,6 +261,7 @@ def rewrite_prepared(fixture: dict) -> None:
 def test_stage_change_and_report_mutation_are_historical(
     accepted, monkeypatch, report_action
 ):
+    """Read accepted history after the stage changes and its report is edited."""
     fixture = accepted
     fixture["task"]["stage"] = "stage-b"
     assert (
@@ -312,6 +328,7 @@ def test_stage_change_and_report_mutation_are_historical(
 
 @pytest.mark.parametrize("missing", ["both", "completion", "receipt"])
 def test_acceptance_is_distinct_from_receipt_creation(accepted, missing):
+    """Require acceptance evidence in addition to the worker's receipt."""
     if missing in {"both", "receipt"}:
         accepted["receipt_path"].unlink()
     if missing in {"both", "completion"}:
@@ -343,6 +360,7 @@ def test_acceptance_is_distinct_from_receipt_creation(accepted, missing):
     ],
 )
 def test_strict_bounded_metadata(accepted, target, mutation):
+    """Enforce the format and size limits of retained metadata."""
     path = accepted[target + "_path"]
     value = json.loads(path.read_bytes())
     if mutation == "unknown":
@@ -396,6 +414,7 @@ def test_strict_bounded_metadata(accepted, target, mutation):
     ],
 )
 def test_output_schema_uses_saved_specs_even_with_rehashed_receipt(accepted, mutation):
+    """Apply the saved output schema even when the receipt hash is updated."""
     receipt = copy.deepcopy(accepted["receipt"])
     records = receipt["outputs"]
     present = next(item for item in records if item["status"] == "present")
@@ -438,6 +457,7 @@ def test_output_schema_uses_saved_specs_even_with_rehashed_receipt(accepted, mut
 
 @pytest.mark.parametrize("key", ["path", "checksum", "attempt", "run_id", "id"])
 def test_exact_trusted_reference(accepted, key):
+    """Require an exact match for the trusted prepared input reference."""
     if key in {"path", "checksum"}:
         accepted["state"]["prepared_input"][key] = (
             "foreign" if key == "path" else prepared.digest(b"foreign")
@@ -464,6 +484,7 @@ def test_exact_trusted_reference(accepted, key):
     ],
 )
 def test_immutable_binding_beyond_load_current_false(accepted, key):
+    """Keep immutable bindings enforced when current-stage reads are disabled."""
     if key == "intent":
         accepted["task"]["objective"] = "replaced immutable intent"
     elif key == "task_pin":
@@ -484,6 +505,7 @@ def test_immutable_binding_beyond_load_current_false(accepted, key):
 
 
 def test_capsule_bytes_are_pinned_even_same_context_id(accepted):
+    """Pin exact capsule bytes even when the context identifier is unchanged."""
     accepted["capsule_path"].write_bytes(accepted["capsule_path"].read_bytes() + b"\n")
     with pytest.raises(ValueError):
         verify(accepted)
@@ -493,6 +515,7 @@ def test_capsule_bytes_are_pinned_even_same_context_id(accepted):
     "key", ["run_id", "assignment_id", "context_id", "project_id", "attempt"]
 )
 def test_receipt_exact_identity_even_with_recomputed_self_hash(accepted, key):
+    """Require exact receipt identity after recomputing its own fingerprint."""
     receipt = copy.deepcopy(accepted["receipt"])
     receipt["identity"][key] = True if key == "attempt" else "foreign"
     rewrite_receipt(accepted, receipt)
@@ -502,6 +525,7 @@ def test_receipt_exact_identity_even_with_recomputed_self_hash(accepted, key):
 
 @pytest.mark.parametrize("key", ["path", "checksum"])
 def test_receipt_exact_reference_even_with_recomputed_self_hash(accepted, key):
+    """Require the exact prepared reference even with a matching receipt hash."""
     receipt = copy.deepcopy(accepted["receipt"])
     receipt["prepared_input"][key] = (
         "foreign" if key == "path" else prepared.digest(b"foreign")
@@ -512,6 +536,7 @@ def test_receipt_exact_reference_even_with_recomputed_self_hash(accepted, key):
 
 
 def test_malformed_receipt_does_not_downgrade_to_not_accepted(accepted):
+    """Treat an invalid receipt as an error even without an acceptance marker."""
     accepted["completion_path"].unlink()
     accepted["receipt_path"].write_bytes(b'{"schema_version":2}')
     with pytest.raises(ValueError):
@@ -519,6 +544,7 @@ def test_malformed_receipt_does_not_downgrade_to_not_accepted(accepted):
 
 
 def test_nested_duplicate_keys_refuse(accepted):
+    """Refuse duplicate JSON members inside retained evidence."""
     raw = accepted["receipt_path"].read_bytes()
     raw = raw.replace(b'"attempt": 1', b'"attempt": 1, "attempt": 1')
     accepted["receipt_path"].write_bytes(raw)
@@ -527,6 +553,7 @@ def test_nested_duplicate_keys_refuse(accepted):
 
 
 def test_old_readiness_blockers_are_not_new_launch_authority(accepted):
+    """Keep historic readiness blockers from authorizing a new launch."""
     capsule = accepted["capsule"]
     contract = capsule["execution_contract"]
     contract["readiness"] = {
@@ -559,6 +586,7 @@ def test_old_readiness_blockers_are_not_new_launch_authority(accepted):
 
 
 def test_revoked_assignment_grant_does_not_validate(accepted):
+    """Refuse verification after the current assignment grant is revoked."""
     accepted["task"]["allowed_actions"] = ["read"]
     with pytest.raises(ValueError):
         verify(accepted)
@@ -568,6 +596,7 @@ def test_revoked_assignment_grant_does_not_validate(accepted):
     "target", ["path", "receipt_path", "completion_path", "capsule_path"]
 )
 def test_snapshot_records_raw_bytes_for_caller_cas(accepted, target):
+    """Retain exact metadata bytes for the caller's compare-and-swap check."""
     proof = verify(accepted)
     path = accepted[target]
     relative = path.relative_to(accepted["project"]).as_posix()
@@ -584,6 +613,7 @@ def test_snapshot_records_raw_bytes_for_caller_cas(accepted, target):
 
 
 def test_receipt_pins_cannot_change_without_completion_binding(accepted):
+    """Reject a changed output pin unless the completion binding agrees."""
     receipt = accepted["receipt"]
     receipt["outputs"][-1]["checksum"] = prepared.digest(b"changed")
     receipt["receipt_id"] = context.fingerprint(
@@ -598,6 +628,7 @@ def test_receipt_pins_cannot_change_without_completion_binding(accepted):
     "mutation", ["duplicate", "bool_schema", "bool_attempt", "nonfinite"]
 )
 def test_prepared_parser_is_strict_even_when_legacy_load_accepts(accepted, mutation):
+    """Apply strict prepared parsing even when the legacy reader accepts it."""
     raw = accepted["path"].read_bytes()
     if mutation == "duplicate":
         raw = raw.rstrip()[:-1] + b', "schema_version": 1}'
@@ -617,6 +648,7 @@ def test_prepared_parser_is_strict_even_when_legacy_load_accepts(accepted, mutat
 
 
 def test_creator_retains_current_stage_validation(accepted, monkeypatch):
+    """Keep current-stage validation when creating a capture receipt."""
     fixture = accepted
     fixture["task"]["stage"] = "stage-b"
 
@@ -634,6 +666,7 @@ def test_creator_retains_current_stage_validation(accepted, monkeypatch):
 
 
 def test_total_output_budget_uses_saved_pins(accepted):
+    """Enforce the total output budget using the retained output pins."""
     fixture = accepted
     # Five distinct outputs are enough to exceed the existing 32 MiB total
     # while every individual pin satisfies its 8 MiB budget.

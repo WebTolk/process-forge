@@ -2,7 +2,18 @@
 
 [Русская версия](ru/release-checklist.md)
 
-Run these checks before publishing a ProcessForge release:
+Run these checks before publishing a ProcessForge release.
+
+For 1.4.0, check that the [release notes](releases/1.4.0.md) and
+[upgrade guide](releases/1.4.0-migration.md) in both languages refer to the
+same Core ZIP and external manifest. Confirm that the bundled update index
+points to the upgrade guide. Keep the public stable channel on the previous
+version until the new assets are available.
+
+Set `PF_PYTHON_QA_ROOT` to the registered shared Python QA bundle. A full
+`release-test --public` run on the clean source automatically runs the source
+quality gate. Record its exact revision and results in the release Work's
+code-quality and test reports.
 
 Prepare a clean source candidate containing the repository's root `AGENTS.md`,
 `CONTRIBUTING.md` and `CONTRIBUTING.ru.md`. These are contributor instructions.
@@ -78,3 +89,8 @@ the actual source commit, version and final archive SHA-256 in qualification
 evidence. A later rebuild needs its own hash and applicable checks. See
 [release publishing](maintainers/release-publishing.md) for publication and
 mirrored-asset verification.
+
+Before switching stable, compare the downloaded ZIP size and SHA-256 with
+`archive.size` and `archive.sha256`. Compare the external manifest byte for
+byte with the historical copy. Check that the tag resolves to `source.commit`
+and its Git tree matches `source.tree` on both hosts.

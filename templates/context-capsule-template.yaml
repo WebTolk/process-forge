@@ -27,7 +27,7 @@ required_capabilities: []
 optional_capabilities: []
 selected_sources: []
 telemetry:
-  events: .pf/runtime/telemetry/example-assignment.ndjson
+  events: pf-history:telemetry/example-assignment
 event_correlation_id: assignment-example-assignment
 allowed_actions:
   - read_required_sources

@@ -25,7 +25,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -100,27 +100,86 @@ def _load_action_tool_api() -> tuple[
 _RUNTIME_BOOTSTRAP: Any | None = None
 
 TOOLS = {
-    "pf.context": "Read Garage context for a ProcessForge project without requiring a Ledger session.",
-    "pf.project_state": "Read the current routed ProcessForge project state.",
-    "pf.project_initialization.status": "Read bounded project initialization status for a ProcessForge project.",
-    "pf.project_initialization.initialize": "With apply: true only, initialize deterministic PF project state for the Ledger-bound project.",
-    "pf.project_initialization.repair": "With apply: true only, repair deterministic PF state or migrate agent entry for the Ledger-bound project.",
-    "pf.work_state": "Compatibility alias for the current declarative work state.",
-    "pf.work.state": "Read the current declarative ProcessForge work state.",
-    "pf.work.start": "Start or continue governed ProcessForge work from a high-level objective.",
-    "pf.work.transition": "Advance governed work using a declared outcome and evidence.",
-    "pf.continuation.create": "Preview or create an exact Work continuation; requires apply true to write.",
-    "pf.continuation.status": "Inspect continuation waiting and Work readiness, or discover candidates without creating Work.",
-    "pf.continuation.resume": "Resume an existing verified Work through its continuation; never create Work or widen scope.",
-    "pf.work.cancel": "Preview or cancel one exact Work with reason and evidence; no process termination or data rollback.",
-    "pf.work.search": "Search verified resources pinned to an explicit Work/context, intersected with current access and stage scope.",
-    "pf.work.resolve": "Resolve a verified resource pinned to an explicit Work/context without widening current access.",
-    "pf.resolve": "Resolve a ProcessForge project or selected knowledge resource.",
-    "pf.search": "Search only fresh snapshot-authorized local resources before using broader search.",
-    "pf.workplace_state": "Read derived workplace ledger state.",
-    "pf.session_context": "Read a bounded current-context projection for the Ledger-bound session.",
-    "pf.session_chat": "Read paginated private transcript messages for the Ledger-bound session.",
-    "pf.session_activity": "Read bounded normalized activity facts for the Ledger-bound session.",
+    "pf.context": (
+        "Read the project mode, context freshness and policy, process choices, and Work summary. "
+        "An explicit project_root can be read without a Ledger session."
+    ),
+    "pf.project_state": (
+        "Read the project state reported by the selected Garage or Forge route. "
+        "Use pf.work.state for the exact Work stage and obligations."
+    ),
+    "pf.project_initialization.status": (
+        "Read initialization readiness and repair recommendations for a project. "
+        "Accepts an explicit project_root without a Ledger session."
+    ),
+    "pf.project_initialization.initialize": (
+        "Initialize project files and context for the project bound to an existing Ledger session. "
+        "Set apply to true to run initialization."
+    ),
+    "pf.project_initialization.repair": (
+        "Apply a supported repair to the Ledger-bound project, including agent entry migration. "
+        "Set apply to true. The default repair_action is refresh_context."
+    ),
+    "pf.work_state": (
+        "Read the legacy project, context, Work and session summary. "
+        "Use pf.work.state with exact selectors for a particular Work."
+    ),
+    "pf.work.state": (
+        "Read the selected Work's stage, context validity, execution readiness, obligations and evidence guidance. "
+        "Supply run_id, assignment_id and context_id to address a known Work."
+    ),
+    "pf.work.start": (
+        "Start governed Work from an objective and optional scope_intent. Supply a returned process_id "
+        "when process choice is required. Use pf.continuation.resume to resume a known Work."
+    ),
+    "pf.work.transition": (
+        "Submit an outcome and required evidence for the selected Work. PF validates the transition "
+        "and determines the next stage or completion."
+    ),
+    "pf.continuation.create": (
+        "Preview a continuation for exact run, assignment and context IDs. "
+        "Set apply to true to persist the reference and its capsule checksum."
+    ),
+    "pf.continuation.status": (
+        "Discover eligible Work candidates when continuation_id is omitted. "
+        "For an exact continuation_id, report waiting conditions and Work readiness separately."
+    ),
+    "pf.continuation.resume": (
+        "Resume a verified v2 continuation by ID and return exact Work selectors. Persist selection when a session "
+        "is bound. A legacy v1 record only resumes waiting; create a v2 binding to resume Work."
+    ),
+    "pf.work.cancel": (
+        "Preview cancellation of one exact Work using its capsule checksum and a reason. "
+        "Set apply to true to cancel the assignment when no worker or active lease blocks it."
+    ),
+    "pf.work.search": (
+        "Search verified material for exact run, assignment and context IDs. "
+        "Results are limited to resources pinned to Work and allowed by current project and stage access."
+    ),
+    "pf.work.resolve": (
+        "Verify and resolve one resource_id for exact run, assignment and context IDs. "
+        "Requires the pinned resource to be allowed by current project and stage access."
+    ),
+    "pf.resolve": (
+        "Read project identity or resolve a resource_id selected in its fresh snapshot. "
+        "Use pf.work.resolve for access within a specific Work."
+    ),
+    "pf.search": (
+        "Search indexed local resources selected in the project's fresh snapshot. "
+        "Return matches or local index status without refreshing the index. Use pf.work.search for Work scope."
+    ),
+    "pf.workplace_state": "Read derived workplace Ledger state using an existing bound Ledger session.",
+    "pf.session_context": (
+        "Read a bounded view of project context, Work, search readiness and blockers for an existing bound Ledger session."
+    ),
+    "pf.session_chat": (
+        "Read a page of private transcript messages for an existing bound Ledger session. "
+        "Use before or cursor to page backward and roles to filter senders."
+    ),
+    "pf.session_activity": (
+        "Read the latest normalized project activity visible to an existing bound Ledger session. "
+        "Use limit to bound the returned entries."
+    ),
 }
 
 MUTATING_TOOLS = {
@@ -138,6 +197,7 @@ MUTATING_TOOLS.update(MUTATING_TOOL_NAMES)
 
 
 def runtime_bootstrap() -> Any:
+    """Load Runtime integration state lazily for the MCP server."""
     global _RUNTIME_BOOTSTRAP
     if _RUNTIME_BOOTSTRAP is None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -186,7 +246,11 @@ def operator_work_start(
     project = runtime.host.resolve_project(start["project_root"], runtime.core)
     declared = ProjectMetadataReader(project).workplace_manifest()
     if declared is not None and declared.parent.resolve() != workplace.resolve():
-        return {"action": "blocked", "reason": "configuration_scope_invalid"}
+        return {
+            "action": "blocked",
+            "reason": "configuration_scope_invalid",
+            "project_write_allowed": False,
+        }
     return tool_result(
         "pf.work.start", start, workplace, "", runtime, operator_security=security
     )
@@ -201,6 +265,7 @@ def tool_result(
     *,
     operator_security: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Run an admitted MCP tool call and build its structured result."""
     from contextlib import ExitStack
 
     from pf_native_control import current_entry
@@ -214,6 +279,13 @@ def tool_result(
             entry = current_entry()
             if entry is not None:
                 operation.enter_context(entry.operation())
+            if isinstance(runtime, _DeferredRuntime):
+                from processforge_core.project.coordination_state import (
+                    bind_work_executor,
+                )
+
+                # The stdio bridge selected the local backend before this request.
+                bind_work_executor(operation, "garage")
             configured = str(session_id or "")
             requested = str(arguments.get("session_id") or "")
             if configured and requested and configured != requested:
@@ -669,6 +741,7 @@ def _tool_result(
 
 
 def scope_intent_tool_schema() -> dict[str, Any]:
+    """Describe the scope declarations accepted by Work tools."""
     from processforge_core.work.context_documents import WORKSPACE_ACCESS_KEYS
     from processforge_core.work.creation_scope import (
         WORKSPACE_ACCESS_MAX_ITEMS,
@@ -788,6 +861,7 @@ def scope_intent_tool_schema() -> dict[str, Any]:
 
 
 def tool_schema(name: str) -> dict[str, Any]:
+    """Return the published input schema for the selected tool."""
     if name in TOOL_DESCRIPTIONS:
         return action_tool_schema(name)
     properties: dict[str, Any] = {
@@ -958,6 +1032,7 @@ def tool_schema(name: str) -> dict[str, Any]:
 
 
 def tool_annotations(name: str) -> dict[str, bool]:
+    """Describe the effect classification of the selected MCP tool."""
     mutating = name in MUTATING_TOOLS
     return {
         "readOnlyHint": not mutating,
@@ -968,6 +1043,7 @@ def tool_annotations(name: str) -> dict[str, bool]:
 
 
 def safe_tool_error(exc: Exception | SystemExit) -> str:
+    """Render a public tool error without sensitive exception details."""
     code = getattr(exc, "code", "read_failed")
     error: dict[str, Any] = {"code": code}
     if code == "missing_session":
@@ -1055,6 +1131,7 @@ def schema_accepts(value: Any, schema: dict[str, Any]) -> bool:
 
 
 def rpc_error(request_id: Any, code: int, message: str) -> dict[str, Any]:
+    """Build the correlated JSON-RPC error response."""
     return {
         "jsonrpc": "2.0",
         "id": request_id,
@@ -1149,7 +1226,9 @@ def _respond_in_operation(
     from processforge_core import diagnostics
 
     arguments = {}
+    tool_name = ""
     if isinstance(request, dict) and isinstance(request.get("params"), dict):
+        tool_name = str(request["params"].get("name") or "")
         candidate = request["params"].get("arguments")
         arguments = candidate if isinstance(candidate, dict) else {}
     supplied_session = session_id or arguments.get("session_id") or None
@@ -1193,7 +1272,13 @@ def _respond_in_operation(
     }
     if identity["request_id"] is None:
         identity.pop("request_id")  # generated operation id, never a fabricated session
-    with diagnostics.operation(logger, "mcp", "mcp.request", **identity):
+    with diagnostics.operation(
+        logger,
+        "mcp",
+        "mcp.request",
+        defer_project_writes=tool_name.startswith(("pf.work.", "pf.continuation.")),
+        **identity,
+    ):
         response = _respond(request, workplace, session_id, runtime)
         if response and (
             "error" in response or response.get("result", {}).get("isError")
@@ -1387,6 +1472,7 @@ def _backend_metadata(runtime: Any) -> dict[str, Any]:
 def respond_valid(
     request: dict[str, Any], workplace: Path, session_id: str, runtime: Any
 ) -> dict[str, Any] | None:
+    """Dispatch a validated MCP request to its supported handler."""
     method = str(request.get("method") or "")
     request_id = request.get("id")
     if method == "ping":
@@ -1488,6 +1574,7 @@ def respond_valid(
 
 
 def reject_json_constant(value: str) -> Any:
+    """Reject a JSON value that is outside the protocol's numeric format."""
     raise ValueError(f"invalid JSON constant: {value}")
 
 
@@ -1506,6 +1593,7 @@ def _configure_stdio_utf8() -> None:
 
 
 def main() -> int:
+    """Run the local ProcessForge MCP server."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--workplace", required=True)
     parser.add_argument("--session", default=os.environ.get("PF_MCP_SESSION_ID", ""))

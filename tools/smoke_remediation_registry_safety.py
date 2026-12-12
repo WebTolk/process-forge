@@ -3,18 +3,19 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -25,7 +26,10 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def assert_refused_without_mutation(registry: Path, payload: bytes, workplace: Path) -> None:
+def assert_refused_without_mutation(
+    registry: Path, payload: bytes, workplace: Path
+) -> None:
+    """Assert refused without mutation."""
     registry.write_bytes(payload)
     result = run(
         "tool-register",
@@ -44,6 +48,7 @@ def assert_refused_without_mutation(registry: Path, payload: bytes, workplace: P
 
 
 def main() -> int:
+    """Verify corrupt-registry preservation in PF-AUD-006."""
     with tempfile.TemporaryDirectory(prefix="pf-remediation-registry-") as tmp:
         workplace = Path(tmp) / "workplace"
         initialized = run("workplace-init", "--workplace", str(workplace), "--apply")

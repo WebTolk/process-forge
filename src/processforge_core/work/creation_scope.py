@@ -19,6 +19,8 @@ WORKSPACE_ACCESS_MAX_ITEMS = 64
 
 @dataclass(frozen=True)
 class CreationScopeService:
+    """Resolve the read and write scope for newly created Work."""
+
     project_root: Path
     normalizer: Callable[[], Callable[[Any], dict[str, Any]]] = field(
         kw_only=True, repr=False, compare=False
@@ -170,6 +172,7 @@ class CreationScopeService:
     def apply(
         self, assignment: dict[str, Any], intent: dict[str, Any]
     ) -> dict[str, Any]:
+        """Apply the authorized creation scope to a copy of the assignment."""
         result = copy.deepcopy(assignment)
         result.update(copy.deepcopy(intent["assignment"]))
         if "execution_mode" in intent["assignment"]:

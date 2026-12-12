@@ -19,6 +19,7 @@ from processforge_core.sqlite_storage import JournalError, set_metadata, transac
 
 
 def project_fixture(root: Path) -> tuple[ProcessEventRecorder, Path]:
+    """Build a project fixture and the real recorder for its event journal."""
     write_yaml_file(root / ".pf/process-forge.yaml", {"project": {"id": "read-owner"}})
     recorder = ProcessEventRecorder(
         configuration=ConfigurationProvider.pinned(PFConfig())
@@ -27,6 +28,7 @@ def project_fixture(root: Path) -> tuple[ProcessEventRecorder, Path]:
 
 
 def files(root: Path) -> dict[str, bytes]:
+    """Capture the fixture's relative file paths and bytes."""
     return {
         p.relative_to(root).as_posix(): p.read_bytes()
         for p in root.rglob("*")
@@ -46,6 +48,8 @@ def test_absent_journal_does_not_resolve_configuration_or_create_files(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Read an absent journal without opening configuration or creating files."""
+
     class UnavailableConfiguration:
         def project_configuration(self, *_args: object) -> None:
             pytest.fail("absent journal attempted configuration resolution")
@@ -59,6 +63,7 @@ def test_absent_journal_does_not_resolve_configuration_or_create_files(
 
 
 def test_unbound_journal_read_keeps_bytes_schema_and_no_uuid(tmp_path: Path) -> None:
+    """Read an unbound journal while preserving its schema, bytes, and identity."""
     recorder, path = project_fixture(tmp_path)
     event = {
         "event_id": "last",
@@ -78,6 +83,7 @@ def test_unbound_journal_read_keeps_bytes_schema_and_no_uuid(tmp_path: Path) -> 
 
 @pytest.mark.parametrize("damage", ["corrupt", "pending", "unhosted-envelope"])
 def test_refused_read_preserves_storage_and_cause(tmp_path: Path, damage: str) -> None:
+    """Preserve storage state and causal diagnostics when a read is refused."""
     recorder, path = project_fixture(tmp_path)
     journal = ProcessEventJournal()
     journal.append(path, {"event_id": "preserved"})
@@ -144,6 +150,7 @@ def bound_fixture(root: Path) -> tuple[ProcessEventRecorder, Path, Path]:
 
 
 def test_configured_owner_reads_bound_journal_without_adoption(tmp_path: Path) -> None:
+    """Read the bound journal using its configured owner without adoption."""
     recorder, path, _pin = bound_fixture(tmp_path)
     with pytest.raises(JournalError, match="storage_host_required"):
         ProcessEventJournal().latest(path)
@@ -162,6 +169,7 @@ def test_configured_owner_reads_bound_journal_without_adoption(tmp_path: Path) -
 def test_bound_owner_refusals_preserve_bytes_and_identity(
     tmp_path: Path, damage: str
 ) -> None:
+    """Keep bytes and database identity unchanged after an owner refusal."""
     recorder, path, pin = bound_fixture(tmp_path)
     if damage == "corrupt":
         path.write_bytes(b"corrupt bound store")

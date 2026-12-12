@@ -22,6 +22,7 @@ class Probe:
     """Deterministic root/backend observations with an explicit simulated clock."""
 
     def __init__(self) -> None:
+        """Initialize deterministic retirement time and ownership counters."""
         self.now = 100.0
         self.root_delay = 0.0
         self.query_delay = 0.0
@@ -38,14 +39,17 @@ class Probe:
         self.close_error: Exception | None = None
 
     def monotonic(self) -> float:
+        """Return the probe's current elapsed-time reading."""
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        """Advance the probe clock by a permitted polling interval."""
         assert 0 < seconds <= 0.01
         self.sleeps.append(seconds)
         self.now += seconds
 
     def wait(self, *, timeout: float) -> int:
+        """Record the wait budget and return or raise the configured result."""
         self.waits.append(timeout)
         if len(self.waits) == 1:
             self.now += self.root_delay
@@ -55,12 +59,14 @@ class Probe:
         return self.returncode
 
     def active(self) -> int:
+        """Check that activity is observed while ownership remains retained."""
         assert self.closed == 0, "ownership must be retained during observation"
         self.queries.append(self.now)
         self.now += self.query_delay
         return self.query()
 
     def stop(self, *, deadline: float) -> bool:
+        """Record a request to stop the controlled process tree."""
         self.stops += 1
         if self.stop_error is not None:
             raise self.stop_error
@@ -68,6 +74,7 @@ class Probe:
         return True
 
     def close(self) -> None:
+        """Record ownership closure and raise a configured close failure."""
         self.closed += 1
         if self.close_error is not None:
             raise self.close_error
@@ -75,6 +82,7 @@ class Probe:
 
 @pytest.fixture
 def probe(monkeypatch: pytest.MonkeyPatch) -> Probe:
+    """Wire native retirement to a deterministic local probe."""
     probe = Probe()
     process = SimpleNamespace(
         native_job=probe, wait=probe.wait, poll=lambda: None if probe.live else 0
@@ -102,6 +110,7 @@ def _facts(caplog: pytest.LogCaptureFixture) -> dict[str, Any]:
 def test_controlled_delayed_retirement_requires_actual_empty_observation(
     probe: Probe, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Require an observed empty process tree before reporting retirement."""
     values = iter([1, 1, 0])
     probe.root_delay = 4.5
     probe.query = lambda: next(values)
@@ -121,6 +130,7 @@ def test_controlled_delayed_retirement_requires_actual_empty_observation(
 def test_controlled_success_is_silent_under_public_logging(
     probe: Probe, caplog: pytest.LogCaptureFixture, level: int
 ) -> None:
+    """Keep successful retirement silent in public log mode."""
     values = iter([1, 0])
     probe.query = lambda: next(values)
     with caplog.at_level(level, logger=native.__name__):
@@ -133,6 +143,8 @@ def test_controlled_success_is_silent_under_public_logging(
 def test_controlled_success_survives_diagnostic_output_failure(
     probe: Probe, monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
+    """Preserve successful retirement when diagnostic output fails."""
+
     def refuse_output(*args: object, **kwargs: object) -> None:
         raise failure("private diagnostic output failure")
 
@@ -145,6 +157,8 @@ def test_controlled_success_survives_diagnostic_output_failure(
 def test_controlled_success_diagnostic_preserves_process_signals(
     probe: Probe, monkeypatch: pytest.MonkeyPatch, signal: type[BaseException]
 ) -> None:
+    """Allow process interruption to propagate through retirement diagnostics."""
+
     def interrupt_output(*args: object, **kwargs: object) -> None:
         raise signal()
 
@@ -157,6 +171,7 @@ def test_controlled_success_diagnostic_preserves_process_signals(
 def test_controlled_persistent_activity_refuses_at_existing_deadline(
     probe: Probe, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Refuse retirement when activity persists through the deadline."""
     probe.root_delay = 4.975
     probe.query = lambda: 1
     assert not native.supports_owned_execution()
@@ -172,6 +187,7 @@ def test_controlled_persistent_activity_refuses_at_existing_deadline(
 def test_controlled_root_wait_does_not_restart_retirement_budget(
     probe: Probe,
 ) -> None:
+    """Share one retirement deadline across root waiting and activity queries."""
     values = iter([1, 0])
     probe.root_delay = 4.995
     probe.query = lambda: next(values)
@@ -185,6 +201,7 @@ def test_controlled_root_wait_does_not_restart_retirement_budget(
 
 
 def test_controlled_empty_query_finishing_after_deadline_refuses(probe: Probe) -> None:
+    """Refuse an empty activity result that arrives after the deadline."""
     probe.root_delay = 4.99
     probe.query_delay = 0.02
     assert not native.supports_owned_execution()
@@ -194,6 +211,7 @@ def test_controlled_empty_query_finishing_after_deadline_refuses(probe: Probe) -
 def test_controlled_root_wait_exhausts_deadline_before_first_query(
     probe: Probe,
 ) -> None:
+    """Stop before activity queries when root waiting uses the full budget."""
     probe.root_delay = 5
     assert not native.supports_owned_execution()
     assert probe.queries == [] and probe.closed == 1
@@ -205,6 +223,8 @@ def test_controlled_root_wait_exhausts_deadline_before_first_query(
 def test_controlled_query_error_refuses_and_redacts(
     probe: Probe, caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
+    """Refuse a failed activity query and redact its private details."""
+
     def refuse() -> int:
         raise error
 
@@ -220,6 +240,7 @@ def test_controlled_query_error_refuses_and_redacts(
 def test_controlled_nonzero_root_refuses_without_query(
     probe: Probe, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Refuse a nonzero root exit before polling retained activity."""
     probe.returncode = 7
     assert not native.supports_owned_execution()
     assert probe.queries == [] and probe.closed == 1
@@ -229,6 +250,7 @@ def test_controlled_nonzero_root_refuses_without_query(
 def test_controlled_root_timeout_preserves_cleanup(
     probe: Probe, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """Retain the cleanup sequence when the root wait times out."""
     probe.root_delay = 5
     probe.wait_error = subprocess.TimeoutExpired("private-command", 5)
     assert not native.supports_owned_execution()
@@ -239,6 +261,7 @@ def test_controlled_root_timeout_preserves_cleanup(
 
 
 def test_controlled_cleanup_failure_still_closes_ownership(probe: Probe) -> None:
+    """Attempt ownership closure even if process tree cleanup fails."""
     probe.wait_error = subprocess.TimeoutExpired("private-command", 5)
     probe.stop_error = OSError(5, "private-stop")
     assert not native.supports_owned_execution()
@@ -246,6 +269,7 @@ def test_controlled_cleanup_failure_still_closes_ownership(probe: Probe) -> None
 
 
 def test_controlled_close_failure_refuses(probe: Probe) -> None:
+    """Report refusal when retained ownership cannot be closed."""
     probe.close_error = OSError(5, "private-close")
     assert not native.supports_owned_execution()
     assert probe.closed == 1
@@ -255,6 +279,7 @@ def test_controlled_close_failure_refuses(probe: Probe) -> None:
 def test_controlled_missing_publication_cannot_probe(
     probe: Probe, monkeypatch: pytest.MonkeyPatch, entry: Any
 ) -> None:
+    """Require published ownership before observing the controlled process."""
     monkeypatch.setattr(native, "_ENTRY", entry)
     assert not native.supports_owned_execution()
     assert probe.waits == [] and probe.queries == [] and probe.closed == 0
@@ -263,6 +288,7 @@ def test_controlled_missing_publication_cannot_probe(
 def test_controlled_linux_inherited_namespace_keeps_existing_semantics(
     probe: Probe, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve inherited Linux namespace behavior during retirement."""
     import pf_linux_native_control as linux
 
     monkeypatch.setattr(

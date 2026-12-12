@@ -12,24 +12,41 @@ if TYPE_CHECKING:
 
 
 class WorkCatalogInventory(Protocol):
-    def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]: ...
-    def assignment(self, assignment_id: str) -> dict[str, Any]: ...
+    """Read stored runs and assignments for the Work catalog."""
+
+    def runs(self) -> Iterator[tuple[Path, dict[str, Any]]]:
+        """Iterate persisted run records and their document paths."""
+        ...
+
+    def assignment(self, assignment_id: str) -> dict[str, Any]:
+        """Read the persisted document for one assignment."""
+        ...
 
 
 class WorkCatalogInventoryFactory(Protocol):
+    """Build a Work catalog inventory bound to a project and document reader."""
+
     def __call__(
         self, flow_root: Path, load_document: Callable[[Path], dict[str, Any]]
-    ) -> WorkCatalogInventory: ...
+    ) -> WorkCatalogInventory:
+        """Open the inventory of Work records below the selected flow root."""
+        ...
 
 
 class CompletionIntentLookup(Protocol):
+    """Read a completion intent and its evidence for a run and assignment."""
+
     def __call__(
         self, run: dict[str, Any], assignment: dict[str, Any]
-    ) -> tuple[dict[str, Any] | None, object]: ...
+    ) -> tuple[dict[str, Any] | None, object]:
+        """Read the completion intent and its associated verification details."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkRecordCatalogService:
+    """Assemble the Work catalog from persisted records and completion state."""
+
     record_reader: Callable[[], WorkRecordReadPort | None] = field(
         repr=False, compare=False
     )
@@ -58,6 +75,7 @@ class WorkRecordCatalogService:
     )
 
     def records(self, *, include_historical: bool) -> list[dict[str, Any]]:
+        """Collect portable Work records from the selected project inventory."""
         records: list[dict[str, Any]] = []
         reader = self.record_reader()
         if reader is None:

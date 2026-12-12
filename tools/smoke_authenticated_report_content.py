@@ -22,6 +22,7 @@ from processforge_core.common.privacy import contains_secret_value
 
 
 def main() -> int:
+    """Keep diagnostic path text only for authenticated, secret-free PF reports."""
     with tempfile.TemporaryDirectory(prefix="pf-report-content-") as raw:
         root = Path(raw)
         workplace, project, _, run_id, task_id, attempt, report_rel = (
@@ -79,6 +80,7 @@ def main() -> int:
             diagnostics = result["diagnostics"]
             assert isinstance(diagnostics, dict), result
             denial = diagnostics["conversation"]
+            assert isinstance(denial, dict), result
             assert denial["status"] == "denied" and denial["reason"] in {
                 "provenance_rejected",
                 "session_not_authorized",

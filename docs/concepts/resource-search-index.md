@@ -23,6 +23,10 @@ and ranking are returned.
 other projects, home directories, Context7, the web, or a hidden `rg` pass over
 large source trees.
 
+The workplace catalogue feeds index maintenance and project resource selection.
+The MCP search tools use the selected project or Work scope. To add a known
+registered resource, follow the [resource selection procedure for Work](work-resources.md#add-a-registered-resource-to-governed-work).
+
 Each result contains a stable `document_id`, `resource_id`, canonical relative
 locator, provenance, and `match_reason` (`content` or `metadata`). Its metadata
 identifies the indexed instance, version or generation, and canonical root. The locator

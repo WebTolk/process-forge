@@ -1,4 +1,5 @@
 """Publish an already permitted Work start through existing ordered operations."""
+
 from __future__ import annotations
 
 import hashlib
@@ -21,6 +22,8 @@ from .start_intent import (
 
 
 class StartEventWriter(Protocol):
+    """Publish a Work start lifecycle event for the new run and assignment."""
+
     def __call__(
         self,
         event_type: str,
@@ -32,23 +35,43 @@ class StartEventWriter(Protocol):
         previous_stage_id: str = "",
         next_stage_id: str = "",
         event_id: str | None = None,
-    ) -> None: ...
+    ) -> None:
+        """Publish the recorded event for the initial Work stage."""
+        ...
 
 
 class StartStateReader(Protocol):
-    def __call__(self, *, run_id: str, assignment_id: str, session_id: str) -> dict[str, Any]: ...
+    """Read the state of a newly published Work selection."""
+
+    def __call__(
+        self, *, run_id: str, assignment_id: str, session_id: str
+    ) -> dict[str, Any]:
+        """Read the state of the newly published Work selection."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkStartPublicationService:
+    """Publish prepared start documents and return the resulting Work state."""
+
     run_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
-    assignment_path: Callable[[], Callable[[str], Path]] = field(repr=False, compare=False)
-    atomic_yaml: Callable[[], Callable[[Path, dict[str, Any]], Any]] = field(repr=False, compare=False)
-    atomic_text: Callable[[], Callable[[Path, str], Any]] = field(repr=False, compare=False)
-    write_task_index: Callable[[], Callable[[dict[str, Any]], Any]] = field(repr=False, compare=False)
+    assignment_path: Callable[[], Callable[[str], Path]] = field(
+        repr=False, compare=False
+    )
+    atomic_yaml: Callable[[], Callable[[Path, dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
+    atomic_text: Callable[[], Callable[[Path, str], Any]] = field(
+        repr=False, compare=False
+    )
+    write_task_index: Callable[[], Callable[[dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
     emit: Callable[[], StartEventWriter] = field(repr=False, compare=False)
     state: Callable[[], StartStateReader] = field(repr=False, compare=False)
-    write_projection: Callable[[], Callable[[dict[str, Any]], Any]] = field(repr=False, compare=False)
+    write_projection: Callable[[], Callable[[dict[str, Any]], Any]] = field(
+        repr=False, compare=False
+    )
 
     def publish(
         self,
@@ -67,6 +90,7 @@ class WorkStartPublicationService:
         request: dict[str, Any],
         admission: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> dict[str, Any]:
+        """Write the prepared Work-start intent and publish its records."""
         intent = {
             "schema_version": 1,
             "kind": "pf.work.start-intent",
@@ -90,6 +114,7 @@ class WorkStartPublicationService:
         session_id: str,
         admission: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> dict[str, Any]:
+        """Recover publication of a previously prepared Work start."""
         run, assignment = intent["run"], intent["assignment"]
         run_id, assignment_id = str(run["id"]), str(assignment["id"])
         stage_id, objective = str(intent["stage_id"]), str(intent["objective"])

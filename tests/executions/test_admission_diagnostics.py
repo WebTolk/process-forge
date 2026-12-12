@@ -5,6 +5,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import copy_context
+from typing import Any
 
 import pytest
 
@@ -15,7 +16,8 @@ from processforge_core.runtime import execution_admission as module
 
 @pytest.fixture
 def capture():
-    records = []
+    """Record diagnostics in memory with a fixture logger."""
+    records: list[dict[str, Any]] = []
     logger = diag.Logger(sinks=[records.append])
     token = diag._CURRENT.set(logger)
     identity = diag._IDENTITY.set({"request_id": "request", "run_id": "run"})
@@ -29,14 +31,15 @@ def capture():
 @pytest.mark.parametrize("phase", ["acquire", "release"])
 @pytest.mark.parametrize("kind", ["io", "timeout", "exit"])
 def test_normalized_failure_is_correlated_and_sanitized(tmp_path, capture, phase, kind):
+    """Correlate a normalized lock failure and redact private details."""
     failure = {
         "io": OSError(errno.EBADF, "PRIVATE_LOCK_MESSAGE"),
         "timeout": TimeoutError("PRIVATE_LOCK_MESSAGE"),
         "exit": SystemExit("PRIVATE_LOCK_MESSAGE"),
     }[kind]
     if kind == "exit":
-        failure.registry_lock_reason = "contention_timeout"
-        failure.registry_lock_phase = "owner"
+        setattr(failure, "registry_lock_reason", "contention_timeout")
+        setattr(failure, "registry_lock_phase", "owner")
     calls = []
 
     @contextmanager
@@ -88,6 +91,7 @@ def test_normalized_failure_is_correlated_and_sanitized(tmp_path, capture, phase
 def test_inner_business_error_is_same_object_and_not_lock_failure(
     tmp_path, capture, failure
 ):
+    """Propagate the original business exception as an operation error."""
     calls = []
 
     @contextmanager
@@ -106,7 +110,8 @@ def test_inner_business_error_is_same_object_and_not_lock_failure(
 
 
 def test_nested_failure_logs_only_after_all_gates_release(tmp_path, monkeypatch):
-    events = []
+    """Emit nested admission diagnostics after every gate has been released."""
+    events: list[str] = []
 
     @contextmanager
     def lock(path, **options):
@@ -133,6 +138,7 @@ def test_nested_failure_logs_only_after_all_gates_release(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize("hostile", [False, True])
 def test_optional_sink_cannot_change_failure_or_success(tmp_path, monkeypatch, hostile):
+    """Keep the original outcome when an optional diagnostic sink fails."""
     calls = []
 
     def unavailable(*args, **kwargs):
@@ -159,7 +165,11 @@ def test_optional_sink_cannot_change_failure_or_success(tmp_path, monkeypatch, h
 
 
 def test_malformed_lock_metadata_does_not_escape_or_change_error(tmp_path, capture):
+    """Keep malformed lock metadata from escaping or changing the error."""
+
     class Hostile(OSError):
+        registry_lock_reason: dict[str, str]
+
         @property
         def registry_lock_phase(self):
             raise KeyboardInterrupt()
@@ -182,6 +192,7 @@ def test_malformed_lock_metadata_does_not_escape_or_change_error(tmp_path, captu
 
 
 def test_real_logger_contains_hostile_sink_failure(tmp_path):
+    """Contain exceptions raised by a hostile diagnostic sink."""
     calls = []
 
     def sink(record):
@@ -207,11 +218,13 @@ def test_real_logger_contains_hostile_sink_failure(tmp_path):
 
 @contextmanager
 def failing_lock(*args, **kwargs):
+    """Raise a synthetic native failure before acquiring the admission lock."""
     raise OSError(13, "synthetic private failure")
     yield
 
 
 def test_sink_reentry_sequential_and_copied_context(tmp_path, monkeypatch):
+    """Check sink reentry across sequential calls and copied contexts."""
     calls = []
     contexts = []
     errors = []
@@ -246,6 +259,7 @@ def test_sink_reentry_sequential_and_copied_context(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("failure", [KeyboardInterrupt("sink"), SystemExit("sink")])
 def test_emit_baseexception_restores_guard(tmp_path, monkeypatch, failure):
+    """Restore the logging guard after a BaseException escapes emission."""
     calls = []
 
     def emit(*args, **kwargs):
@@ -265,6 +279,7 @@ def test_emit_baseexception_restores_guard(tmp_path, monkeypatch, failure):
 
 
 def test_other_thread_emits_while_sink_active(tmp_path, monkeypatch):
+    """Allow diagnostics from a second thread while the sink is active."""
     from threading import local
 
     state = local()

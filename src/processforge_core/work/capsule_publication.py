@@ -25,7 +25,9 @@ class ContextFieldsBuilder(Protocol):
         *,
         pin: dict[str, Any],
         run_record: dict[str, Any],
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Publish a capsule for the prepared assignment and snapshot pin."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -47,6 +49,7 @@ class AssignmentCapsulePublisher:
     def prepare(
         self, run: dict[str, Any], assignment: dict[str, Any], pin: dict[str, Any]
     ) -> tuple[Path, bytes]:
+        """Prepare the immutable context capsule and its publication inputs."""
         from .context import ContextContractError
 
         path = (
@@ -99,6 +102,7 @@ class AssignmentCapsulePublisher:
     def publish(
         self, run: dict[str, Any], assignment: dict[str, Any], pin: dict[str, Any]
     ) -> tuple[str, str]:
+        """Publish the prepared capsule under the selected assignment."""
         from .context import ContextContractError
 
         path, raw = self.prepare(run, assignment, pin)

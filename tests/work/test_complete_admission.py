@@ -11,8 +11,9 @@ import processforge as core
 import pytest
 import yaml
 from process_execution_smoke_support import PROCESS, stage_evidence
-from smoke_garage_mode_not_promoted_by_session import cli
 from smoke_sql_project import initialize_sql_project
+
+from processforge_core.process_execution import ProcessExecutionService
 
 
 def make_work(
@@ -21,10 +22,13 @@ def make_work(
     final_retry: bool = False,
     verify_outcomes: list[dict[str, str]] | None = None,
 ):
+    """Create isolated Work records for completion and interruption tests."""
     workplace, project = root / "workplace", root / "project"
-    cli("workplace-init", "--workplace", str(workplace), "--apply")
+    # These cases share the loaded CLI for workplace and context setup.
+    init_exit = core.main(["workplace-init", "--workplace", str(workplace), "--apply"])
+    assert init_exit == 0
     initialize_sql_project(project, workplace)
-    process = copy.deepcopy(PROCESS)
+    process: dict[str, Any] = copy.deepcopy(PROCESS)
     if final_retry:
         process["stages"][-1]["outcomes"] = [
             {"id": "completed", "next_stage": ""},
@@ -41,17 +45,21 @@ def make_work(
     manifest_path.write_text(
         yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
     )
-    cli(
-        "project-context-refresh",
-        "--project-root",
-        str(project),
-        "--workplace",
-        str(workplace),
-        "--reason",
-        "completion admission fixture",
-        "--apply",
+    refresh_exit = core.main(
+        [
+            "project-context-refresh",
+            "--project-root",
+            str(project),
+            "--workplace",
+            str(workplace),
+            "--reason",
+            "completion admission fixture",
+            "--apply",
+        ]
     )
+    assert refresh_exit == 0
     service = core.process_execution_service(project, str(workplace))
+    assert isinstance(service, ProcessExecutionService)
     started = service.start(
         objective="Complete only the whole Work",
         scope_intent={
@@ -83,6 +91,7 @@ def make_work(
 
 
 def saved_work(project: Path) -> dict[str, bytes]:
+    """Capture durable Work and journal bytes around completion checks."""
     result = {}
     databases = (
         project / ".pf/data/pf.sqlite3",
@@ -105,6 +114,7 @@ def saved_work(project: Path) -> dict[str, bytes]:
 
 
 def final_stage(service: Any, selection: dict[str, str]) -> None:
+    """Advance the fixture through its required stages to the final stage."""
     for artifact, gate in [("brief", "prepare-ready"), ("change", "build-ready")]:
         result = service.transition(
             **selection, outcome="completed", evidence=stage_evidence(artifact, gate)
@@ -114,6 +124,7 @@ def final_stage(service: Any, selection: dict[str, str]) -> None:
 
 
 def reason_codes(result: dict[str, Any]) -> set[str]:
+    """Collect the rejection and blocker codes from a completion result."""
     return {str(result.get("reason") or "")} | {
         str(item.get("code") or "") for item in result.get("blockers", [])
     }
@@ -121,6 +132,7 @@ def reason_codes(result: dict[str, Any]) -> set[str]:
 
 @pytest.mark.parametrize("evidence_kind", ["absent", "valid", "malformed"])
 def test_complete_nonfinal_is_read_only(tmp_path: Path, evidence_kind: str) -> None:
+    """Preserve Work bytes when completion is requested before the final stage."""
     service, selection, project, _workplace = make_work(tmp_path)
     readiness = service.can_complete(**selection)
     assert not readiness["can_complete"]
@@ -139,6 +151,7 @@ def test_complete_nonfinal_is_read_only(tmp_path: Path, evidence_kind: str) -> N
 
 
 def test_complete_final_accepts_incoming_evidence(tmp_path: Path) -> None:
+    """Accept incoming evidence when completing the final stage."""
     service, selection, _project, _workplace = make_work(tmp_path)
     final_stage(service, selection)
     result = service.complete(
@@ -150,6 +163,7 @@ def test_complete_final_accepts_incoming_evidence(tmp_path: Path) -> None:
 
 
 def test_complete_does_not_use_nonterminal_outcome(tmp_path: Path) -> None:
+    """Refuse a configured completion outcome that leads to another stage."""
     service, selection, project, _workplace = make_work(tmp_path, final_retry=True)
     final_stage(service, selection)
     evidence = stage_evidence("report", "verify-ready")
@@ -169,6 +183,7 @@ def test_complete_does_not_use_nonterminal_outcome(tmp_path: Path) -> None:
 def test_complete_uses_effective_duplicate_outcome(
     tmp_path: Path, terminal_first: bool
 ) -> None:
+    """Use the effective outcome when a final stage has duplicate IDs."""
     terminal = {"id": "completed", "next_stage": ""}
     retry = {"id": "completed", "next_stage": "prepare"}
     outcomes = [terminal, retry] if terminal_first else [retry, terminal]
@@ -197,6 +212,7 @@ def test_complete_uses_effective_duplicate_outcome(
 def test_complete_rechecks_stage_inside_run_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Recheck the current stage while holding the run lock."""
     service, selection, project, workplace = make_work(tmp_path, final_retry=True)
     final_stage(service, selection)
     other = core.process_execution_service(project, str(workplace))
@@ -236,6 +252,7 @@ def test_complete_rechecks_stage_inside_run_lock(
 def test_complete_replays_previously_committed_nonterminal_intent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Replay a committed completion intent despite its nonterminal stage."""
     service, selection, project, workplace = make_work(tmp_path)
     intent = project / ".pf/runs" / selection["run_id"] / "completion-intent.yaml"
     assignment = project / ".pf/assignments" / (selection["assignment_id"] + ".yaml")
@@ -264,6 +281,7 @@ def test_complete_replays_previously_committed_nonterminal_intent(
             )
     assert interrupted and intent.exists()
     fresh = core.process_execution_service(project, str(workplace))
+    assert isinstance(fresh, ProcessExecutionService)
     recovered = fresh.complete(
         **selection, outcome="ignored-invalid-retry", notes="ignored retry note"
     )

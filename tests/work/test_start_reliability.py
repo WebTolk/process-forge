@@ -43,7 +43,10 @@ class Journal(ProcessEventJournal):
 
 
 class PublicationCase:
+    """Model an interrupted Work start with real journal records."""
+
     def __init__(self, root: Path) -> None:
+        """Create a scoped project and initialize the proposed publication."""
         self.root = root
         self.flow = root / ".pf"
         self.flow.mkdir(parents=True)
@@ -83,6 +86,7 @@ class PublicationCase:
         self.state_admission: list[bool] = []
 
     def atomic_text(self, path: Path, content: str) -> None:
+        """Publish staged text and inject the configured publication fault."""
         target = path.name
         inject = target == self.fail_target and not self.failed
         if inject and self.fail_when == "before":
@@ -95,6 +99,7 @@ class PublicationCase:
             raise OSError("injected publication failure")
 
     def state(self, **selectors: Any) -> dict[str, Any]:
+        """Record admission ownership while returning Work publication state."""
         self.state_admission.append(ExecutionAdmission.held(self.root, None))
         reason = pending_reason(self.run_path, "fixture")
         return {
@@ -115,6 +120,7 @@ class PublicationCase:
         next_stage_id: str = "",
         event_id: str | None = None,
     ) -> None:
+        """Send a process event through the fixture's real journal recorder."""
         self.recorder.emit_process_event(
             self.root,
             event_type,
@@ -126,6 +132,7 @@ class PublicationCase:
         )
 
     def service(self) -> WorkStartPublicationService:
+        """Build the Work start publisher with fixture dependencies."""
         return WorkStartPublicationService(
             run_path=lambda: lambda _: self.run_path,
             assignment_path=lambda: lambda _: self.assignment_path,
@@ -149,11 +156,13 @@ class PublicationCase:
         )
 
     def admission(self):
+        """Open the fixture's event publication admission scope."""
         return self.recorder.publication(
             self.root, None, event_time=str(self.run["created_at"])
         )
 
     def start(self):
+        """Publish the fixture's proposed Work start."""
         return self.service().publish(
             run_id="run",
             assignment_id="task",
@@ -171,11 +180,13 @@ class PublicationCase:
         )
 
     def recover(self):
+        """Find and replay the pending start for the fixture objective."""
         intent = find_pending(self.flow, str(self.run["objective"]), "fixture")
         assert intent is not None
         return self.service().replay(intent, session_id="", admission=self.admission)
 
     def event_ids(self):
+        """Read the persisted event identifiers from the fixture journal."""
         path = self.recorder.inputs.event_runtime_paths(self.root)[0]
         with self.recorder.journal.connection(
             path, storage_host=self.recorder.journal.storage_host
@@ -190,11 +201,13 @@ class PublicationCase:
 
 @pytest.fixture
 def case(tmp_path, monkeypatch):
+    """Create an isolated start publication fixture with no selected hooks."""
     monkeypatch.setattr(HookDispatchPolicy, "selected_hooks", lambda *_: [])
     return PublicationCase(tmp_path / "project")
 
 
 def test_admission_failure_precedes_all_authoritative_work(case, monkeypatch):
+    """Refuse a Work start before authoritative writes when admission fails."""
     failure = ExecutionError("execution_activity_unknown")
     monkeypatch.setattr(
         case.recorder.journal, "connection", lambda *a, **kw: _Refused(failure)
@@ -233,6 +246,7 @@ class _Refused:
 )
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_each_file_failure_replays_exact_identity(case, target, when):
+    """Recover the same Work identity after each file publication failure."""
     case.fail_target, case.fail_when = target, when
     with pytest.raises(OSError, match="injected publication failure"):
         case.start()
@@ -258,6 +272,7 @@ def test_each_file_failure_replays_exact_identity(case, target, when):
 
 @pytest.mark.parametrize("position", [1, 2, 3, 4])
 def test_event_interruption_rolls_back_batch_and_replays(case, monkeypatch, position):
+    """Roll back interrupted event writes and replay them as one batch."""
     original = ProcessEventRecorder.emit_process_event
     seen = 0
 
@@ -281,6 +296,7 @@ def test_event_interruption_rolls_back_batch_and_replays(case, monkeypatch, posi
 
 
 def test_projection_failure_does_not_duplicate_dispatch(case, monkeypatch):
+    """Keep event dispatch singular when state projection fails."""
     monkeypatch.setattr(
         HookDispatchPolicy, "selected_hooks", lambda *_: [{"id": "hook"}]
     )
@@ -300,6 +316,7 @@ def test_projection_failure_does_not_duplicate_dispatch(case, monkeypatch):
 
 
 def test_changed_authoritative_bytes_refuse_replay(case):
+    """Reject replay if authoritative publication bytes have changed."""
     case.fail_target, case.fail_when = "process-execution-state.json", "before"
     with pytest.raises(OSError):
         case.start()
@@ -312,6 +329,7 @@ def test_changed_authoritative_bytes_refuse_replay(case):
 
 
 def test_other_project_cannot_inherit_render_bypass(case, tmp_path):
+    """Prevent one project from using another project's render bypass."""
     case.fail_target, case.fail_when = "process-execution-state.json", "before"
     with pytest.raises(OSError):
         case.start()
@@ -332,6 +350,7 @@ def test_other_project_cannot_inherit_render_bypass(case, tmp_path):
 
 
 def test_capsule_publish_is_atomic_and_does_not_clobber(tmp_path):
+    """Publish capsule bytes atomically and preserve any existing file."""
     path = tmp_path / "capsule.yaml"
     with patch(
         "processforge_core.work.capsule_publication.os.link",
@@ -347,6 +366,7 @@ def test_capsule_publish_is_atomic_and_does_not_clobber(tmp_path):
 
 
 def test_real_work_retry_and_direct_worker_guard():
+    """Exercise real Work retry and the direct worker's publication guard."""
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -405,6 +425,7 @@ def test_real_work_retry_and_direct_worker_guard():
 
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_capsule_interruption_keeps_recoverable_exact_plan(case, monkeypatch, when):
+    """Keep the exact recovery plan after capsule publication is interrupted."""
     original = publish_capsule_bytes
 
     def interrupted(path, raw):
@@ -426,6 +447,7 @@ def test_capsule_interruption_keeps_recoverable_exact_plan(case, monkeypatch, wh
 
 
 def test_dispatch_failure_keeps_pending_delivery_and_exact_retry(case, monkeypatch):
+    """Retain pending delivery and retry the exact committed event."""
     monkeypatch.setattr(
         HookDispatchPolicy, "selected_hooks", lambda *_: [{"id": "hook"}]
     )
@@ -450,6 +472,7 @@ def test_dispatch_failure_keeps_pending_delivery_and_exact_retry(case, monkeypat
 
 
 def test_standalone_retry_delivers_the_committed_event(case, monkeypatch):
+    """Deliver the committed event through standalone retry."""
     recorder = case.recorder
     path = recorder.inputs.event_runtime_paths(case.root)[0]
     event = {"event_id": "receipt-retry", "data": {"value": "original"}}
@@ -479,6 +502,7 @@ def test_standalone_retry_delivers_the_committed_event(case, monkeypatch):
 
 
 def test_legacy_pending_routes_remain_bound_until_receipt(case):
+    """Retain legacy route bindings until their delivery receipt exists."""
     recorder = case.recorder
     journal = recorder.journal
     path = recorder.inputs.event_runtime_paths(case.root)[0]
@@ -504,6 +528,7 @@ def test_legacy_pending_routes_remain_bound_until_receipt(case):
 def test_cli_reports_receipts_when_host_acknowledges_first(
     tmp_path, monkeypatch, capsys
 ):
+    """Report the delivery receipt even when Host acknowledges first."""
     import processforge as core
 
     case = PublicationCase(tmp_path / "project")
@@ -562,6 +587,7 @@ def test_cli_reports_receipts_when_host_acknowledges_first(
 
 
 def test_corrupt_intent_cannot_bypass_pending_readiness(case):
+    """Keep readiness checks active when a pending intent is corrupt."""
     case.fail_target, case.fail_when = "process-execution-state.json", "before"
     with pytest.raises(OSError):
         case.start()
@@ -636,6 +662,7 @@ def automatic_legacy_case(case):
 def test_publication_refuses_unmigrated_journal_without_historical_parity(
     automatic_legacy_case, monkeypatch
 ):
+    """Refuse to publish with an unmigrated journal and no parity proof."""
     from processforge_core.maintenance import storage_migration as migration
     from processforge_core.maintenance.contracts import MaintenanceError
 
@@ -683,6 +710,7 @@ def workspace_scope(access):
 
 
 def test_workspace_access_reaches_governed_capsule_and_native_input():
+    """Carry the selected workspace access into capsule and native input."""
     import processforge as core
     from garage_search_smoke_support import (
         register_fixture_resource,
@@ -778,6 +806,7 @@ def test_workspace_access_reaches_governed_capsule_and_native_input():
 
 
 def test_workspace_access_changed_pending_retry_cannot_widen_capsule():
+    """Keep capsule grants fixed when a pending request changes on retry."""
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -817,6 +846,7 @@ def test_workspace_access_changed_pending_retry_cannot_widen_capsule():
 
 @pytest.mark.parametrize("access", [{}, {"tools": []}])
 def test_empty_workspace_request_keeps_prepared_grants_empty(access):
+    """Prepare an empty grant set for an empty workspace access request."""
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -845,6 +875,7 @@ def test_empty_workspace_request_keeps_prepared_grants_empty(access):
 
 
 def test_unavailable_explicit_tool_still_fails_native_authorization():
+    """Refuse native authorization for an explicitly unavailable tool."""
     import processforge as core
     from process_execution_smoke_support import fixture
 
@@ -874,6 +905,7 @@ def test_unavailable_explicit_tool_still_fails_native_authorization():
 def test_sql_reservation_wait_does_not_hold_workplace_admission(
     automatic_legacy_case, monkeypatch
 ):
+    """Release Workplace admission while an SQL reservation waits."""
     from processforge_core.database import SQLiteDriver
     from processforge_core.maintenance.contracts import MigrationSafety
     from processforge_core.maintenance.storage_migration import run_storage_migration

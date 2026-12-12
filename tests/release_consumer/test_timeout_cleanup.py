@@ -25,7 +25,10 @@ spec.loader.exec_module(adapter)
 
 
 class ConsumerTreeCleanup(unittest.TestCase):
+    """Check native process output and fixture cleanup ordering."""
+
     def test_run_step_preserves_native_stdout_and_stderr(self):
+        """Preserve a child command's native output streams."""
         with tempfile.TemporaryDirectory(prefix="pf-output-test-") as temporary:
             root = Path(temporary)
             (root / "bin").mkdir()
@@ -55,6 +58,7 @@ module.run_step(root, dict(os.environ), 'fixture')
             self.assertIn("consumer-stderr", result.stderr)
 
     def exercise(self, mode, *, cleanup_failure=False, stop_failure=False):
+        """Run a real fixture process tree with the selected exit behavior."""
         with tempfile.TemporaryDirectory(prefix="pf-tree-test-") as temporary:
             root = Path(temporary)
             (root / "bin").mkdir()
@@ -161,24 +165,28 @@ module.run_step(root, dict(os.environ), 'fixture')
                         rmtree(base)
 
     def test_timeout_waits_for_real_child_and_grandchild_before_cleanup(self):
+        """Wait for the child and grandchild before cleaning up a timeout."""
         result, stdout, stderr = self.exercise("timeout")
         self.assertEqual(result, 1)
         self.assertIn("TimeoutExpired", stderr)
         self.assertNotIn("PASS:", stdout)
 
     def test_failure_with_descendants_preserves_exit_code(self):
+        """Preserve the failing exit code when descendants remain."""
         result, stdout, stderr = self.exercise(17)
         self.assertEqual(result, 17)
         self.assertIn("command exited 17", stderr)
         self.assertNotIn("PASS:", stdout)
 
     def test_success_with_descendants_waits_before_cleanup(self):
+        """Wait for successful descendants before cleaning up the fixture."""
         result, stdout, stderr = self.exercise(0)
         self.assertEqual(result, 0)
         self.assertIn("PASS: events-validate", stdout)
         self.assertEqual(stderr, "")
 
     def test_fixture_cleanup_failure_retains_primary_exit_code(self):
+        """Retain the primary failure if fixture cleanup also fails."""
         result, stdout, stderr = self.exercise(17, cleanup_failure=True)
         self.assertEqual(result, 17)
         self.assertIn("command exited 17", stderr)
@@ -187,6 +195,7 @@ module.run_step(root, dict(os.environ), 'fixture')
         self.assertNotIn("PASS:", stdout)
 
     def test_unconfirmed_tree_exit_retains_fixture_and_timeout(self):
+        """Retain the timeout and fixture when tree exit is unconfirmed."""
         result, stdout, stderr = self.exercise("timeout", stop_failure=True)
         self.assertEqual(result, 1)
         self.assertIn("TimeoutExpired", stderr)
@@ -194,6 +203,7 @@ module.run_step(root, dict(os.environ), 'fixture')
         self.assertNotIn("PASS:", stdout)
 
     def test_fixture_cleanup_failure_retains_primary_timeout(self):
+        """Preserve the primary timeout when fixture cleanup fails."""
         result, stdout, stderr = self.exercise("timeout", cleanup_failure=True)
         self.assertEqual(result, 1)
         self.assertIn("TimeoutExpired after 3 seconds", stderr)
@@ -202,6 +212,7 @@ module.run_step(root, dict(os.environ), 'fixture')
         self.assertNotIn("PASS:", stdout)
 
     def test_cleanup_failure_prevents_success(self):
+        """Report failure when cleanup prevents a successful result."""
         result, stdout, stderr = self.exercise(0, cleanup_failure=True)
         self.assertEqual(result, 1)
         self.assertIn("fixture cleanup", stderr)

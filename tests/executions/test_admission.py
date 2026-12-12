@@ -48,6 +48,7 @@ def real_registry_lock() -> LockFactory:
 
 
 def test_gate_order_and_remaining_budget(isolated_path: Path) -> None:
+    """Acquire the gates in order and pass the remaining admission budget."""
     events: list[tuple[str, Path, float]] = []
 
     @contextmanager
@@ -78,6 +79,7 @@ def test_gate_order_and_remaining_budget(isolated_path: Path) -> None:
 def test_short_contention_can_retry_before_the_deadline(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retry brief native contention before the admission deadline."""
     elapsed = 0.0
     waits: list[float] = []
     available = iter((False, False, True))
@@ -106,6 +108,7 @@ def test_short_contention_can_retry_before_the_deadline(
 def test_releasing_file_guard_wakes_local_waiter(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Wake a local waiter when the active file guard is released."""
     from concurrent.futures import ThreadPoolExecutor
 
     path = isolated_path / "local"
@@ -139,6 +142,7 @@ def test_releasing_file_guard_wakes_local_waiter(
 def test_registry_retries_only_would_block(
     monkeypatch: pytest.MonkeyPatch, error_number: int
 ) -> None:
+    """Retry native registry file locking only on would-block errors."""
     if sys.platform == "win32":
         import msvcrt
 
@@ -168,6 +172,7 @@ def test_registry_retries_only_would_block(
 def test_registry_noncontention_failure_is_not_retried(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Propagate a registry failure that does not indicate contention."""
     failure = OSError(errno.EBADF, "private backend failure")
     calls = 0
 
@@ -190,6 +195,7 @@ def test_registry_noncontention_failure_is_not_retried(
 def test_registry_timeout_retains_safe_phase_and_original_context(
     isolated_path: Path,
 ) -> None:
+    """Report the correct timeout phase and retain the original exception."""
     gate = isolated_path / ".pf/runtime/execution-admission"
     with admission_module.registry_file_lock(gate):
         with pytest.raises(ExecutionError) as caught:
@@ -261,6 +267,7 @@ def test_registry_owner_cleanup_preserves_primary_error(
     phase: str,
     kind: type[BaseException],
 ) -> None:
+    """Keep the primary error when registry owner cleanup also fails."""
     gate = isolated_path / "registry.json"
     lock = (
         real_registry_lock() if entry == "cli" else admission_module.registry_file_lock
@@ -292,6 +299,7 @@ def test_registry_owner_cleanup_failure_after_success_is_visible(
     entry: str,
     outer_error: bool,
 ) -> None:
+    """Surface owner cleanup failure after an otherwise successful operation."""
     gate = isolated_path / "registry.json"
     lock = (
         real_registry_lock() if entry == "cli" else admission_module.registry_file_lock
@@ -323,6 +331,7 @@ def test_admission_owner_cleanup_preserves_operation_and_releases_gates(
     monkeypatch: pytest.MonkeyPatch,
     kind: type[BaseException],
 ) -> None:
+    """Preserve the operation exception and release its admission gates."""
     gate = isolated_path / ".pf/runtime/execution-admission"
     primary = kind("fixture admitted operation failure")
     _refuse_registry_owner_cleanup(monkeypatch, gate)
@@ -338,6 +347,7 @@ def test_admission_owner_cleanup_preserves_operation_and_releases_gates(
 
 
 def test_deadline_failure_and_exception_release(isolated_path: Path) -> None:
+    """Release each held gate when admission expires or its body raises."""
     events: list[str] = []
 
     @contextmanager
@@ -373,6 +383,7 @@ def test_deadline_failure_and_exception_release(isolated_path: Path) -> None:
 def test_operation_exception_identity_and_reentrant_release(
     isolated_path: Path, enrolled: bool, error: BaseException
 ) -> None:
+    """Propagate the original operation error and release reentrant gates."""
     events: list[tuple[str, Path]] = []
     observed: list[BaseException] = []
 
@@ -430,6 +441,7 @@ def test_admission_owned_failures_remain_normalized(
     phase: str,
     error: BaseException,
 ) -> None:
+    """Normalize failures raised by the admission implementation itself."""
     events: list[tuple[str, Path]] = []
     project = isolated_path / "project"
     workplace = isolated_path / "workplace"
@@ -482,6 +494,7 @@ def test_stopping_state_io_failure_is_normalized_for_every_caller(
     phase: str,
     error_type: type[OSError],
 ) -> None:
+    """Map stopping-state read errors consistently across callers."""
     import traceback
 
     sys.path.insert(0, str(_CLI.parent))
@@ -537,6 +550,8 @@ def test_stopping_state_io_failure_is_normalized_for_every_caller(
 def test_shutdown_requires_exact_selector_and_refuses_lock_timeout(
     isolated_path: Path,
 ) -> None:
+    """Require an exact shutdown selector and fail on admission timeout."""
+
     @contextmanager
     def unavailable(path: Path, **options: float) -> Iterator[None]:
         raise SystemExit("private registry diagnostics must not escape")
@@ -554,6 +569,7 @@ def test_shutdown_requires_exact_selector_and_refuses_lock_timeout(
 
 
 def test_real_guard_persists_after_success_and_crash(isolated_path: Path) -> None:
+    """Retain the real registry guard after release and after process death."""
     admission = ExecutionAdmission(real_registry_lock())
     project = isolated_path / "project"
     gate = project / ".pf/runtime/.execution-admission.lock.guard"
@@ -630,6 +646,7 @@ def test_native_core_guard_is_compatible_with_cli(isolated_path: Path) -> None:
 
 
 def test_nested_native_admission_tracks_current_thread(isolated_path: Path) -> None:
+    """Track nested native admission in the thread that owns the gate."""
     admission = ExecutionAdmission()
     workplace = isolated_path / "workplace"
     project = isolated_path / "project"
@@ -717,6 +734,7 @@ def native_runtime_fixture(root: Path) -> tuple[RuntimeProcess, ModuleType]:
 def test_runtime_stopping_is_durable_before_start_gate_release(
     isolated_path: Path,
 ) -> None:
+    """Persist stopping state before releasing the start admission gate."""
     runtime, service = native_runtime_fixture(isolated_path / "workplace")
     assert (
         runtime.request_shutdown(guarded=True, expected_instance_id=runtime.instance_id)
@@ -737,6 +755,7 @@ def test_runtime_stopping_is_durable_before_start_gate_release(
 def test_runtime_shutdown_refuses_unknown_registration_and_owner_change(
     isolated_path: Path,
 ) -> None:
+    """Refuse Runtime shutdown for an unknown registration or changed owner."""
     runtime, service = native_runtime_fixture(isolated_path / "workplace")
     assert (
         runtime.request_shutdown(guarded=True, expected_instance_id="other-instance")
@@ -759,6 +778,7 @@ def test_actual_shutdown_contends_with_independent_core_start(
     isolated_path: Path,
     route: str,
 ) -> None:
+    """Make an independent Core start contend with Runtime shutdown."""
     runtime, service = native_runtime_fixture(isolated_path / "workplace")
     script = """import sys
 from pathlib import Path
@@ -828,6 +848,7 @@ with gate:
 def test_corrupt_stopping_state_cannot_admit_start(
     isolated_path: Path, raw: bytes
 ) -> None:
+    """Refuse a new start when the retained stopping state is corrupt."""
     workplace = isolated_path / "workplace"
     path = workplace / "runtime/pf-runtime/service.json"
     path.parent.mkdir(parents=True)
@@ -867,8 +888,7 @@ def first_start_project(
 def test_first_start_publishes_route_for_shutdown_and_global_count(
     first_start_project: tuple[ModuleType, Path, Path], storage: str, existing: bool
 ) -> None:
-    import json
-
+    """Publish the first start route for shutdown and global counting."""
     from pf_runtime import host
 
     from processforge_core.common.yaml_io import write_yaml_file
@@ -910,7 +930,9 @@ def test_first_start_publishes_route_for_shutdown_and_global_count(
     with core._worker_start_admission(project):
         assert cache.read_bytes() == published
     if existing:
-        assert json.loads(published)["sessions"] == {"kept": {"cache_only": True}}
+        assert host.load_state(workplace, sessions=True)["sessions"] == {
+            "kept": {"cache_only": True}
+        }
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] == 1
     assert runtime.active_worker_count(runtime.known_project_roots()) == 1
     assert (
@@ -938,6 +960,7 @@ def test_first_start_registration_refuses_without_replacing_coverage(
     monkeypatch: pytest.MonkeyPatch,
     failure: str,
 ) -> None:
+    """Keep existing coverage when a new start registration is refused."""
     import json
 
     from pf_runtime import host
@@ -1063,6 +1086,7 @@ def fixture_guard_holder(
 def test_released_copied_context_contends_with_independent_process(
     isolated_path: Path, enrolled: bool, exceptional: bool
 ) -> None:
+    """Require independent admission after a copied context is released."""
     from contextvars import copy_context
 
     project = isolated_path / "project"
@@ -1111,6 +1135,7 @@ def test_released_copied_context_contends_with_independent_process(
 def test_live_context_copy_reenters_but_cannot_lend_to_another_thread(
     isolated_path: Path, enrolled: bool
 ) -> None:
+    """Allow live context reentry only in the owning thread."""
     import threading
     from contextvars import copy_context
 
@@ -1149,6 +1174,7 @@ def test_live_context_copy_reenters_but_cannot_lend_to_another_thread(
 def test_expired_context_does_not_suppress_admission_failure_diagnostic(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep admission failure diagnostics visible in an expired context."""
     from contextvars import copy_context
 
     admission = ExecutionAdmission()
@@ -1181,8 +1207,8 @@ def test_host_routing_collision_preserves_worker_and_shutdown_coverage(
     monkeypatch: pytest.MonkeyPatch,
     entry: str,
 ) -> None:
+    """Keep worker and shutdown routes when Host registration collides."""
     import argparse
-    import json
 
     from pf_runtime import host
 
@@ -1199,9 +1225,9 @@ def test_host_routing_collision_preserves_worker_and_shutdown_coverage(
             project / ".pf/runtime/agent-runs/run/task/status.json",
             {"status": "running"},
         )
-    state = json.loads(cache.read_bytes())
+    state = host.load_state(workplace, sessions=True)
     state["sessions"] = {"kept": {"cache_only": True}}
-    host.write_json(cache, state)
+    host.save_state(workplace, state, core)
     before = cache.read_bytes()
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] == 1
     other = project.parent / "same-id"
@@ -1277,6 +1303,7 @@ def test_host_routing_collision_preserves_worker_and_shutdown_coverage(
 def test_same_root_host_refresh_preserves_sessions_and_is_idempotent(
     first_start_project: tuple[ModuleType, Path, Path],
 ) -> None:
+    """Preserve sessions when refreshing the same Host root repeatedly."""
     from pf_runtime import host
 
     core, project, workplace = first_start_project
@@ -1284,7 +1311,7 @@ def test_same_root_host_refresh_preserves_sessions_and_is_idempotent(
         pass
     state = host.load_state(workplace)
     state["sessions"] = {"kept": {"cache_only": True}}
-    host.write_json(host.state_path(workplace), state)
+    host.save_state(workplace, state, core)
     first = host.status_payload(workplace, [project], core)
     second = host.status_payload(workplace, [project], core)
     assert first["projects"] == second["projects"]
@@ -1296,6 +1323,7 @@ def test_same_root_host_refresh_preserves_sessions_and_is_idempotent(
 def test_same_id_with_unknown_recorded_root_is_not_silently_repaired(
     isolated_path: Path, old_root: object
 ) -> None:
+    """Keep a recorded project entry when its root cannot be established."""
     from pf_runtime import host
 
     state = {
@@ -1316,6 +1344,7 @@ def test_refused_singleton_preserves_independent_owner_snapshot(
     monkeypatch: pytest.MonkeyPatch,
     entry: str,
 ) -> None:
+    """Preserve the independent owner's snapshot when singleton is refused."""
     from pf_runtime import service
 
     core, _project, workplace = first_start_project
@@ -1391,6 +1420,7 @@ def test_acquired_singleton_still_publishes_failure_and_releases_its_lock(
     first_start_project: tuple[ModuleType, Path, Path],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Publish failure and release the singleton acquired by this process."""
     from pf_runtime import service
 
     core, _project, workplace = first_start_project

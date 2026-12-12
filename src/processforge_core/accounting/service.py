@@ -113,8 +113,9 @@ class AccountingService:
                 )
             ]
             predicate, values = self.repository.where(projects, filters, kind)
+            # where() returns schema predicates with separately bound values.
             count = connection.execute(
-                f"SELECT COUNT(*) FROM current_facts c WHERE {predicate}",
+                f"SELECT COUNT(*) FROM current_facts c WHERE {predicate}",  # nosec B608
                 values,
             ).fetchone()[0]
             result.update(
@@ -141,10 +142,11 @@ class AccountingService:
                 predicate, values = self.repository.where(
                     projects, filters, cast(Kind, kind)
                 )
+                # The projection is fixed and all filter values are bound.
                 observed.update(
                     row[0]
                     for row in connection.execute(
-                        f"SELECT DISTINCT c.project_id FROM current_facts c WHERE {predicate}",
+                        f"SELECT DISTINCT c.project_id FROM current_facts c WHERE {predicate}",  # nosec B608
                         values,
                     )
                 )
@@ -237,8 +239,9 @@ class AccountingService:
             values.append(filters.source_id)
         # Source inventory is current, not a receipt; calendar/task/model filters
         # do not erase missing source declarations for the selected projects.
+        # The predicate contains only fixed columns and binding placeholders.
         for row in connection.execute(
-            f"SELECT payload FROM source_capabilities WHERE {predicate}",
+            f"SELECT payload FROM source_capabilities WHERE {predicate}",  # nosec B608
             values,
         ):
             yield cast(dict[str, object], json.loads(row[0]))
@@ -263,7 +266,8 @@ class AccountingService:
         partial_usage = 0
         unknown_usage = 0
         for fact in self.repository.facts(connection, projects, filters, "usage"):
-            assert isinstance(fact, UsageRecord)
+            if not isinstance(fact, UsageRecord):
+                raise AssertionError("The usage query returned a different fact type")
             usage_count += 1
             partial_usage += fact.quality == "partial"
             unknown_usage += fact.quality == "unknown"
@@ -312,7 +316,10 @@ class AccountingService:
         for fact in self.repository.facts(
             connection, projects, filters, "activity", order="agent"
         ):
-            assert isinstance(fact, ActivityInterval)
+            if not isinstance(fact, ActivityInterval):
+                raise AssertionError(
+                    "The activity query returned a different fact type"
+                )
             activity_count += 1
             partial_activity += (
                 fact.end is None
@@ -340,7 +347,10 @@ class AccountingService:
             for interval in self.repository.facts(
                 connection, projects, filters, "activity", order="time"
             ):
-                assert isinstance(interval, ActivityInterval)
+                if not isinstance(interval, ActivityInterval):
+                    raise AssertionError(
+                        "The activity query returned a different fact type"
+                    )
                 span = clipped(interval, filters)
                 if span is not None:
                     yield span
@@ -369,8 +379,9 @@ class AccountingService:
             if kind == "usage":
                 usage_predicate, usage_values = predicate, values
             else:
+                # Both predicates come from where() and use separate bindings.
                 observed_source_count = connection.execute(
-                    "SELECT COUNT(*) FROM (SELECT c.project_id,c.origin_id,c.source_id "
+                    "SELECT COUNT(*) FROM (SELECT c.project_id,c.origin_id,c.source_id "  # nosec B608
                     f"FROM current_facts c WHERE {usage_predicate} UNION "
                     "SELECT c.project_id,c.origin_id,c.source_id "
                     f"FROM current_facts c WHERE {predicate})",

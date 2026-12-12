@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge import process_catalog_entries, resolve_process_definition  # noqa: E402
 
-
 PROCESS = """schema_version: 1
 id: {process_id}
 name: {name}
@@ -28,6 +27,7 @@ evolution_policy: stable
 
 
 def write_process(root: Path, process_id: str, name: str) -> Path:
+    """Write the process fixture."""
     path = root / f"{process_id}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(PROCESS.format(process_id=process_id, name=name), encoding="utf-8")
@@ -35,10 +35,13 @@ def write_process(root: Path, process_id: str, name: str) -> Path:
 
 
 def main() -> int:
+    """Verify process resolution precedence across Core, user, and custom roots."""
     with tempfile.TemporaryDirectory(prefix="pf-process-roots-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()
-        (project / ".pf" / "process-forge.yaml").write_text("schema_version: 1\nid: smoke\n", encoding="utf-8")
+        (project / ".pf" / "process-forge.yaml").write_text(
+            "schema_version: 1\nid: smoke\n", encoding="utf-8"
+        )
         write_process(project / "processes" / "core", "shared-flow", "Core Flow")
         write_process(project / "processes" / "user", "user-flow", "User Flow")
         write_process(project / "processes" / "custom", "custom-flow", "Custom Flow")

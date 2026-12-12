@@ -13,6 +13,7 @@ from processforge import process_catalog_entries  # noqa: E402
 
 
 def main() -> int:
+    """Verify the root-aware process directory layout."""
     core = ROOT / "processes" / "core"
     user = ROOT / "processes" / "user"
     custom = ROOT / "processes" / "custom"
@@ -24,7 +25,9 @@ def main() -> int:
     entries = process_catalog_entries(ROOT)
     core_ids = {entry.process_id for entry in entries if entry.origin == "core"}
     assert "task-batch-execution" in core_ids, "neutral core process not resolved"
-    assert all(entry.path.is_file() for entry in entries), "resolved process path missing"
+    assert all(entry.path.is_file() for entry in entries), (
+        "resolved process path missing"
+    )
     print("PASS: process directory layout")
     return 0
 

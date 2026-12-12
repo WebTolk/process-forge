@@ -8,6 +8,7 @@ import os
 import platform
 import socket
 import ssl
+import sys
 import threading
 from pathlib import Path
 
@@ -51,6 +52,7 @@ LOADED_ID = _disk_identity()
 
 
 def implementation_id():
+    """Return the loaded transport identity after checking its source files."""
     if _disk_identity() != LOADED_ID:
         raise EgressError("enforcement_unavailable")
     return LOADED_ID
@@ -58,7 +60,7 @@ def implementation_id():
 
 def windows_tls_context():
     """OS trust store only: no SSLKEYLOGFILE, SSL_CERT_FILE or home configuration."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         raise EgressError("enforcement_unavailable")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -78,7 +80,10 @@ def windows_tls_context():
 
 
 class JsonTransport:
+    """Exchange authorized JSON requests with a configured recipient."""
+
     def __init__(self, recipient, *, credential=None):
+        """Bind the JSON transport to its recipient and credential provider."""
         self.recipient = dict(recipient)
         self.url = route(recipient)
         self.credential = credential
@@ -92,6 +97,7 @@ class JsonTransport:
         self.tls = windows_tls_context() if self.url.scheme == "https" else None
 
     def exchange(self, raw: bytes, maximum: int) -> bytes:
+        """Send the admitted request and read its bounded JSON response."""
         if (
             fingerprint(self.recipient) != self.binding
             or route(self.recipient) != self.url

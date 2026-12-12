@@ -15,6 +15,7 @@ import pytest
 def test_cli_mcp_and_action_catalogue_consume_loaded_owner(
     adapters, capsys, write_distribution, change
 ):
+    """Use the loaded owner across the CLI, MCP, and action catalogue."""
     a = adapters
     original = a.properties.loaded
     assert a.runtime.properties is a.properties
@@ -71,6 +72,7 @@ def test_cli_mcp_and_action_catalogue_consume_loaded_owner(
 def test_runtime_host_and_console_preserve_loaded_identity(
     adapters, monkeypatch, write_distribution
 ):
+    """Preserve loaded identity in Runtime host and console responses."""
     a = adapters
     write_distribution(a.root, "8.3.2-dev.8+new")
     a.factory.reset_mock()
@@ -97,7 +99,7 @@ def test_runtime_host_and_console_preserve_loaded_identity(
     }
     a.host.save_state(a.workplace, host_state, object())
     a.factory.assert_called_once_with()
-    written = json.loads(a.host.state_path(a.workplace).read_bytes())
+    written = a.host.load_state(a.workplace)
     assert written["processforge_core_version"] == a.properties.loaded.version
     assert written["schema_version"] == 2
     assert written["core_identity"]["loaded"] == a.properties.loaded.record()
@@ -123,6 +125,7 @@ def test_runtime_host_and_console_preserve_loaded_identity(
 def test_runtime_truth_observes_disk_without_rewriting_loaded_fields(
     adapters, write_distribution, change
 ):
+    """Observe disk changes alongside the loaded Runtime identity."""
     a = adapters
     state = a.service.base_state(a.workplace, object(), status="ready")
     loaded = a.properties.loaded
@@ -175,6 +178,7 @@ def test_doctor_compares_active_instance_to_live_disk(
     disk_change,
     expected,
 ):
+    """Compare the active Runtime identity with the current installation."""
     a = adapters
     if disk_change == "update":
         write_distribution(a.root, "8.0.1+updated")
@@ -217,6 +221,7 @@ def test_doctor_checks_protocol_from_actual_compact_publication(
     protocol: str,
     bad_details: bool,
 ) -> None:
+    """Read protocol state from the real compact publication."""
     from processforge_core.agents.registry import AgentWorkplaceRegistry
     from processforge_core.runtime_service_state import (
         SERVICE_STATE_MAX_BYTES,
@@ -282,6 +287,7 @@ def test_doctor_checks_protocol_from_actual_compact_publication(
 
 
 def test_oversized_protocol_control_refuses_before_any_write(adapters: Any) -> None:
+    """Refuse an oversized protocol control record before writing."""
     from processforge_core.runtime_service_state import (
         SERVICE_STATE_MAX_BYTES,
         RuntimeServiceStateStore,
@@ -302,6 +308,7 @@ def test_oversized_protocol_control_refuses_before_any_write(adapters: Any) -> N
 def test_real_monitor_collects_loaded_cli_version(
     adapters, monkeypatch, write_distribution
 ):
+    """Collect the loaded CLI version through the monitor."""
     a = adapters
     write_distribution(a.root, "8.0.1+updated")
     snapshots = []
@@ -326,6 +333,7 @@ def test_real_monitor_collects_loaded_cli_version(
 def test_unknown_loaded_identity_uses_existing_adapter_fields(
     adapters, monkeypatch, capsys, damage
 ):
+    """Use existing adapter fields when the loaded identity is unknown."""
     from processforge_core.common.properties import CoreProperties
 
     a = adapters
@@ -364,7 +372,7 @@ def test_unknown_loaded_identity_uses_existing_adapter_fields(
     assert state["processforge_core_version"] == "unknown"
     assert state["installed_pf"] == {"version": "unknown"}
     a.host.save_state(a.workplace, {}, object())
-    saved = json.loads(a.host.state_path(a.workplace).read_bytes())
+    saved = a.host.load_state(a.workplace)
     assert saved["processforge_core_version"] == "unknown"
     catalogue = a.mcp.tool_result(
         "pf.actions.list",

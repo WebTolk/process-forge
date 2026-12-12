@@ -5,6 +5,10 @@ on:
     branches: [dev, main]
   workflow_dispatch:
     inputs:
+      source_quality:
+        description: Run all Python source quality checks on the selected revision
+        type: boolean
+        default: false
       full_archive:
         description: Run the full public suite from the extracted candidate on both platforms
         type: boolean
@@ -15,6 +19,66 @@ permissions:
   actions: read
 
 jobs:
+  source-quality:
+    name: Release source quality (${{ matrix.os }})
+    if: github.base_ref == 'main' || inputs.source_quality == true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 135
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - name: Install candidate runtime and source QA dependencies
+        run: >-
+          python -m pip install -r requirements.txt pytest==9.1.1
+          setuptools==84.1.0 types-PyYAML==6.0.12.20261206
+      - name: Fetch the pinned public refactoring contract fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release download v1.3.0 --repo WebTolk/process-forge
+          --pattern processforge-1.3.0.zip --pattern processforge-1.3.0.manifest.json
+          --dir .pf/tmp/refactoring-contract-assets
+      - name: Run the public source QA gate
+        shell: python
+        env:
+          PF_CONTRACT_ARCHIVE: ${{ github.workspace }}/.pf/tmp/refactoring-contract-assets/processforge-1.3.0.zip
+        run: |
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          tools = Path(os.environ["RUNNER_TEMP"]) / "release-python-qa"
+          subprocess.run([sys.executable, "tools/python-qa/install.py",
+                          "--tools-root", str(tools), "--python", sys.executable],
+                         check=True)
+          environment = dict(os.environ, PF_PYTHON_QA_ROOT=str(tools))
+          if os.name == "nt":
+              # Native hooks launch py -3 and need the runner's selected Python.
+              environment["PY_PYTHON3"] = sys.winver
+              environment["PYTHON_MANAGER_DEFAULT"] = sys.winver
+          subprocess.run([sys.executable, "-B", "bin/pf.py", "release-test",
+                          "--public", "--no-clean", "--only", "source-python-qa"],
+                         env=environment, check=True)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: release-source-quality-${{ matrix.os }}
+          path: .pf/tmp/release-source-quality/source-*/report.json
+          include-hidden-files: true
+          if-no-files-found: error
+
   candidate:
     name: Build shared public-upgrade candidate
     runs-on: ubuntu-22.04
@@ -23,6 +87,9 @@ jobs:
       artifact_name: ${{ steps.build.outputs.artifact_name }}
       archive_sha256: ${{ steps.build.outputs.archive_sha256 }}
       source_commit: ${{ steps.build.outputs.source_commit }}
+      channel_commit: ${{ steps.channel.outputs.commit }}
+      channel_sha256: ${{ steps.channel.outputs.sha256 }}
+      channel_archive_basename: ${{ steps.channel.outputs.archive_basename }}
     env:
       PYTHONUTF8: "1"
       PYTHONDONTWRITEBYTECODE: "1"
@@ -68,13 +135,119 @@ jobs:
               output.write("artifact_name=" + artifact + "\n")
               output.write("archive_sha256=" + archive_hash + "\n")
               output.write("source_commit=" + head + "\n")
+      - name: Select the Core archive for channel qualification
+        id: channel
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path.cwd()
+          assets = root / ".pf/tmp/t06-public-core/assets"
+          archive = assets / "processforge-candidate.zip"
+          metadata = json.loads(archive.with_suffix(".manifest.json").read_bytes())
+          source = root
+          # A development checkout can still advertise the public predecessor's version.
+          if metadata["version"] == "1.3.1":
+              source = Path(os.environ["RUNNER_TEMP"]) / "channel-fixture-source"
+              subprocess.run(["git", "worktree", "add", "--detach", str(source), "HEAD"], check=True)
+              (source / "VERSION").write_text("1.4.0-rc.1\n", encoding="utf-8")
+              subprocess.run([sys.executable, "tools/validate-process-forge-checksums.py", "--write"], cwd=source, check=True)
+              subprocess.run(["git", "add", "--", "VERSION", "checksums/processforge.sha256"], cwd=source, check=True)
+              subprocess.run(["git", "-c", "user.name=Qualification", "-c", "user.email=fixture@localhost",
+                              "commit", "--allow-empty", "-m", "Isolated channel qualification version"],
+                             cwd=source, check=True)
+              archive = assets / "processforge-channel.zip"
+              subprocess.run([sys.executable, "-B", "bin/pf.py", "release-pack", "--root", str(source),
+                              "--output", str(archive)], cwd=source, check=True, timeout=90)
+              metadata = json.loads(archive.with_suffix(".manifest.json").read_bytes())
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+          digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+          assert metadata["source"]["commit"] == commit and not metadata["source"]["dirty"]
+          assert metadata["archive"]["sha256"] == digest
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"commit={commit}\nsha256={digest}\narchive_basename={archive.stem}\n")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ steps.build.outputs.artifact_name }}
           path: |
             .pf/tmp/t06-public-core/assets/processforge-candidate.zip
             .pf/tmp/t06-public-core/assets/processforge-candidate.manifest.json
+            .pf/tmp/t06-public-core/assets/processforge-channel.zip
+            .pf/tmp/t06-public-core/assets/processforge-channel.manifest.json
           if-no-files-found: error
+          include-hidden-files: true
+
+  core-channel:
+    name: Channel and direct Core update from public 1.3.1 (${{ matrix.os }})
+    needs: candidate
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 15 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    env:
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt pytest==9.1.1
+      - name: Compare both installers and exercise existing package updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVES: ${{ needs.candidate.outputs.artifact_name }}
+          SHA256: ${{ needs.candidate.outputs.channel_sha256 }}
+          COMMIT: ${{ needs.candidate.outputs.channel_commit }}
+          ARCHIVE_BASENAME: ${{ needs.candidate.outputs.channel_archive_basename }}
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path.cwd()
+          scratch = Path(os.environ["RUNNER_TEMP"]) / "pf-channel"
+          assets = scratch / "archives"
+          assets.mkdir(parents=True)
+          repo = "WebTolk/process-forge"
+          subprocess.run(["gh", "run", "download", os.environ["GITHUB_RUN_ID"],
+                          "--repo", os.environ["GITHUB_REPOSITORY"],
+                          "--name", os.environ["ARCHIVES"], "--dir", str(assets)], check=True, timeout=90)
+          for version in ("1.3.0", "1.3.1"):
+              subprocess.run(["gh", "release", "download", "v" + version, "--repo", repo,
+                              "--pattern", f"processforge-{version}.zip",
+                              "--pattern", f"processforge-{version}.manifest.json",
+                              "--dir", str(assets)], check=True, timeout=90)
+          archive = assets / (os.environ["ARCHIVE_BASENAME"] + ".zip")
+          subprocess.run([sys.executable, "-B", "tools/smoke_core_update_channel.py",
+                          "--public-dir", str(assets), "--candidate", str(archive),
+                          "--sidecar", str(archive.with_suffix(".manifest.json")), "--sha256", os.environ["SHA256"],
+                          "--commit", os.environ["COMMIT"], "--root", str(scratch / "fixture"),
+                          "--out", str(root / ".pf/artifacts/core-channel")],
+                         check=True, timeout=900 if sys.platform == "win32" else 600)
+          subprocess.run([sys.executable, "-B", "tools/smoke_update_stage_verify_apply_file_provider.py"],
+                         env={**os.environ, "PF_TEST_SCRATCH_ROOT": str(scratch)}, check=True, timeout=300)
+          subprocess.run(
+              [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/update_versions"],
+              env={**os.environ, "PYTHONPATH": os.pathsep.join(str(root / name) for name in ("src", "tools"))},
+              check=True, timeout=300,
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: core-channel-${{ matrix.os }}
+          path: .pf/artifacts/core-channel/
           include-hidden-files: true
 
   core-files:
@@ -114,10 +287,11 @@ jobs:
           environment["PYTHONPATH"] = os.pathsep.join(str(root / p) for p in ("src", "tools", "tests"))
           for name in ("TMPDIR", "TEMP", "TMP"):
               environment[name] = str(scratch)
+          # The full maintenance suite can exceed six minutes on either hosted OS.
           subprocess.run([
               sys.executable, "-B", "-m", "pytest", "-q", "-ra", "-p", "no:cacheprovider",
               "--basetemp=" + str(scratch / "pytest"), "tests/maintenance",
-           ], env=environment, check=True, timeout=360)
+          ], env=environment, check=True, timeout=600)
       - name: Qualify the same Core archive and real recovery on each OS
         shell: python
         env:
@@ -143,7 +317,7 @@ jobs:
           print("SOURCE_HEAD", head, "ARCHIVE_SHA256", os.environ["T06_ARCHIVE_SHA256"], flush=True)
           subprocess.run([
               "gh", "run", "download", os.environ["GITHUB_RUN_ID"],
-              "--repo", "WebTolk/process-forge",
+              "--repo", os.environ["GITHUB_REPOSITORY"],
               "--name", os.environ["T06_ARTIFACT_NAME"], "--dir", str(assets),
           ], check=True, timeout=90)
           subprocess.run([
@@ -187,6 +361,28 @@ jobs:
           assert set(recovery["matrix"]) == required
           assert all(value == "pass" for value in recovery["matrix"].values())
           assert recovery["full_t06_accepted"] is False
+      - name: Install and discover the published Joomla process pack
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_archive }}
+        shell: python
+        env:
+          T06_ARCHIVE_SHA256: ${{ needs.candidate.outputs.archive_sha256 }}
+          T06_SOURCE_COMMIT: ${{ needs.candidate.outputs.source_commit }}
+        run: |
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path.cwd()
+          scratch = root / ".pf/tmp/t06-public-core"
+          subprocess.run([
+              sys.executable, "-B", "tools/smoke_public_joomla_pack.py",
+              "--candidate", str(scratch / "assets/processforge-candidate.zip"),
+              "--sha256", os.environ["T06_ARCHIVE_SHA256"],
+              "--commit", os.environ["T06_SOURCE_COMMIT"],
+              "--root", str(scratch / "joomla-pack"),
+              "--out", str(root / ".pf/artifacts/joomla-pack"),
+          ], check=True, timeout=600)
       - name: Validate the full extracted public archive
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_archive }}
         shell: python
@@ -248,5 +444,6 @@ jobs:
             .pf/artifacts/t06-public-core/
             .pf/artifacts/t06-file-recovery/
             .pf/artifacts/full-archive/
+            .pf/artifacts/joomla-pack/
           if-no-files-found: warn
           include-hidden-files: true

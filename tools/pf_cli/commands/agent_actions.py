@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 
 class ActionsCommand:
+    """Read and display public ProcessForge actions from the CLI."""
+
     def __init__(
         self,
         *,
@@ -28,6 +30,7 @@ class ActionsCommand:
         dump_yaml: Callable[[dict[str, Any]], str],
         version: str,
     ) -> None:
+        """Bind the action command to the parser and project services."""
         self._parser_factory = parser_factory
         self._execution_factory = execution_factory
         self._require_flow_root = require_flow_root
@@ -43,6 +46,7 @@ class ActionsCommand:
         return 0 if payload.get("status") == "ready" else 1
 
     def execute(self, args: argparse.Namespace) -> int:
+        """List or describe actions using the selected CLI filters."""
         from pf_runtime.action_catalog import catalog_payload
 
         request = {

@@ -14,6 +14,7 @@ class ProjectContextReadinessPolicy:
         optional: list[str],
         providers: dict[str, str],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Report capability readiness from the available providers."""
         available = set(providers)
 
         def record(capability: str, required_capability: bool) -> dict[str, Any]:
@@ -23,10 +24,16 @@ class ProjectContextReadinessPolicy:
                 "id": capability,
                 "status": "available" if is_available else "missing",
                 "provider": provider if is_available else None,
-                "severity": "fail" if required_capability and not is_available else ("warn" if not required_capability and not is_available else "info"),
+                "severity": "fail"
+                if required_capability and not is_available
+                else (
+                    "warn" if not required_capability and not is_available else "info"
+                ),
             }
 
-        return [record(item, True) for item in required], [record(item, False) for item in optional]
+        return [record(item, True) for item in required], [
+            record(item, False) for item in optional
+        ]
 
     def execution(
         self,
@@ -35,6 +42,7 @@ class ProjectContextReadinessPolicy:
         *,
         coordination_blocked: bool = False,
     ) -> dict[str, Any]:
+        """Report the project's executable readiness and unmet requirements."""
         missing_capabilities: list[dict[str, Any]] = []
         blockers: list[dict[str, Any]] = []
         seen_capabilities: set[tuple[str, str]] = set()
@@ -59,8 +67,14 @@ class ProjectContextReadinessPolicy:
             missing_capabilities.append(missing)
             blockers.append({"type": "capability_missing", **missing})
 
-        resolution = capability_resolution if isinstance(capability_resolution, dict) else {}
-        for item in resolution.get("unsatisfied", []) if isinstance(resolution.get("unsatisfied"), list) else []:
+        resolution = (
+            capability_resolution if isinstance(capability_resolution, dict) else {}
+        )
+        for item in (
+            resolution.get("unsatisfied", [])
+            if isinstance(resolution.get("unsatisfied"), list)
+            else []
+        ):
             if not isinstance(item, dict):
                 continue
             capability = str(item.get("capability") or "")
@@ -75,7 +89,10 @@ class ProjectContextReadinessPolicy:
                 "capability": capability,
                 "required_by": required_by,
                 "availability": "missing",
-                "reason": str(item.get("reason") or "selected execution resources do not provide the capability"),
+                "reason": str(
+                    item.get("reason")
+                    or "selected execution resources do not provide the capability"
+                ),
                 "expected_provider_scope": "specialization resource profile, active process pack, or workplace registry",
             }
             missing_capabilities.append(missing)
@@ -104,6 +121,7 @@ class ProjectContextReadinessPolicy:
         specialization_conflicts: list[dict[str, Any]],
         parameter_conflicts: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        """Collect blocking resource findings for the resolved context."""
         blockers: list[dict[str, Any]] = []
         for item in platform_resolution.get("missing_required_contracts", []):
             blockers.append({"type": "platform_contract_missing", "id": str(item)})

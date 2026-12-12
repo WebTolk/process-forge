@@ -104,6 +104,7 @@ class ExecutionService:
     """Expose lifecycle interpretation and DTO production without OS composition."""
 
     def __init__(self, repository: ExecutionRepository) -> None:
+        """Bind execution lifecycle operations to the selected repository."""
         self.repository = repository
 
     def observe(

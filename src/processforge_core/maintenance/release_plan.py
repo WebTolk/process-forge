@@ -11,9 +11,12 @@ from processforge_core.maintenance.release_commands import ReleaseCommand
 
 
 class ReleaseCommandPlanBuilder:
+    """Build the ordered checks for source and public release qualification."""
+
     def release_test_commands(
         self, root: Path, *, clean_first: bool = True, public: bool = False
     ) -> list[ReleaseCommand]:
+        """Build the acceptance commands for the selected release artifact."""
         commands: list[ReleaseCommand] = [
             ReleaseCommand(
                 "py_compile",
@@ -2353,4 +2356,19 @@ class ReleaseCommandPlanBuilder:
                 )
         if public:
             commands = [item for item in commands if item.public_gate]
+            if (root / ".git").exists():
+                commands.insert(
+                    2 if clean_first else 1,
+                    ReleaseCommand(
+                        "source-python-qa",
+                        [
+                            sys.executable,
+                            str(root / "tools" / "python-qa" / "release.py"),
+                            "--root",
+                            str(root),
+                        ],
+                        7200,
+                        layer="source",
+                    ),
+                )
         return commands

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol, cast
 
+from ..maintenance.package_publication import PackageUnavailable, package_read
 from ..ports import ProjectSnapshotReadPort
 from ..project.context_read import ProjectContextCheck
 from .index_observation import IndexObservationService
@@ -19,13 +20,21 @@ from .snapshot import add_private_navigation, selected_resource
 
 
 class ResourceSearchReadPort(Protocol):
+    """Supply project snapshot and context inputs for resource search."""
+
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the current snapshot through the search context services."""
+        ...
 
-    def context_checker(self) -> ProjectContextCheck: ...
+    def context_checker(self) -> ProjectContextCheck:
+        """Return the checker for the project's context readiness."""
+        ...
 
-    def search_roots_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]: ...
+    def search_roots_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Return a resolver for search roots declared by a snapshot."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -263,17 +272,27 @@ class ResourceSearchService:
 
 
 class ResourceResolveReadPort(Protocol):
-    def project_id(self) -> str: ...
+    """Read resource resolution state and authorized project context."""
+
+    def project_id(self) -> str:
+        """Return the identifier for the selected project."""
+        ...
 
     def read_snapshot(
         self, snapshots: ProjectSnapshotReadPort | None
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the current snapshot through the resource context services."""
+        ...
 
-    def path_ref_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]: ...
+    def path_ref_resolver(self) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Return a resolver for declared workspace path references."""
+        ...
 
 
 @dataclass(frozen=True)
 class ResourceResolveService:
+    """Resolve resource references against admitted project and Workplace state."""
+
     project_root: Path
     workplace_root: Path
     reads: ResourceResolveReadPort | None = field(
@@ -284,6 +303,7 @@ class ResourceResolveService:
     )
 
     def __post_init__(self) -> None:
+        """Attach the default resource resolver when reads use the standard service."""
         if self.reads is None:
             from .resolve_read import ResourceResolveReadService
 
@@ -294,6 +314,7 @@ class ResourceResolveService:
             )
 
     def resolve(self, *, resource_id: str | None = None) -> dict[str, Any]:
+        """Resolve a resource within the admitted project context."""
         payload: dict[str, Any] = {
             "schema_version": 1,
             "kind": "pf.resolve",
@@ -327,6 +348,18 @@ class ResourceResolveService:
             "application": selected.get("application")
             or {"package_id": selected.get("package_id"), "kind": selected.get("kind")},
         }
+        try:
+            with package_read(self.workplace_root):
+                self._resolve_path(selected, resource)
+        except PackageUnavailable as error:
+            resource = {
+                "id": resource_id,
+                "status": "unavailable",
+                "reason": error.code,
+            }
+        return {**payload, "resource": resource}
+
+    def _resolve_path(self, selected: dict[str, Any], resource: dict[str, Any]) -> None:
         if isinstance(selected.get("path_ref"), dict):
             resolution = cast(ResourceResolveReadPort, self.reads).path_ref_resolver()(
                 selected["path_ref"]
@@ -336,4 +369,3 @@ class ResourceResolveService:
                 resource["navigation"] = "private_runtime_authorized"
             else:
                 resource["resolution_status"] = resolution.get("status") or "unresolved"
-        return {**payload, "resource": resource}

@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedResourceSnapshotReader:
+    """Read the retained resource snapshot for preparation."""
+
     flow_root: Callable[[], Callable[[Path], Path]] = field(repr=False, compare=False)
     snapshot_paths: Callable[[], Callable[[Path], tuple[Path, Path]]] = field(
         repr=False, compare=False
@@ -36,6 +38,7 @@ class PreparedResourceSnapshotReader:
         contract: dict[str, Any],
         workplace: Path,
     ) -> tuple[dict[str, Any], dict[str, Any], str, str]:
+        """Load the pinned snapshot for a prepared execution."""
         flow_root = self.flow_root()(project).resolve()
         current_path, _ = self.snapshot_paths()(project)
         try:

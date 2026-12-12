@@ -18,13 +18,13 @@ class DiagnosticsCommandParser:
         status: Callable[[argparse.Namespace], int],
         export: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind project diagnostics configuration and reporting handlers."""
         self._configure = configure
         self._status = status
         self._export = export
 
-    def register(
-        self, add_parser: Callable[..., argparse.ArgumentParser]
-    ) -> None:
+    def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register diagnostics configuration, status, and export commands."""
         configure = add_parser(
             "diagnostics-configure",
             help="Plan or apply a bounded diagnostic profile change.",
@@ -34,7 +34,9 @@ class DiagnosticsCommandParser:
             "--profile", choices=list(diagnostics.PROFILES), required=True
         )
         configure.add_argument(
-            "--duration", type=int, default=600,
+            "--duration",
+            type=int,
+            default=600,
             help="Detailed profile lifetime in seconds (1..900).",
         )
         configure_scope = configure.add_mutually_exclusive_group()

@@ -17,19 +17,29 @@ class WorkplaceRegistryValidationService:
     """Preserve ordered registry diagnostics using current operation roots."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind registry diagnostics to the shared YAML document reader."""
         self.documents = YamlDocumentReader(_parse_simple_yaml)
         self.inputs = ContextContractInputs(documents=self.documents)
         self.package_catalog = ProjectPackageCatalogReader(distribution_root)
 
     def paths(self, workplace_root: Path, workplace_manifest: Path) -> list[Check]:
+        """Read and validate workplace path registry entries."""
         paths = WorkspacePathReferenceReader(
-            workplace_root, workplace_root, workplace_manifest=workplace_manifest,
+            workplace_root,
+            workplace_root,
+            workplace_manifest=workplace_manifest,
             inputs=self.inputs,
         )
         checks: list[Check] = []
-        constants = paths.load_workplace_path_constants(workplace_manifest, workplace_root)
+        constants = paths.load_workplace_path_constants(
+            workplace_manifest, workplace_root
+        )
         manifest_data = self.documents.load(workplace_manifest)
-        registries = manifest_data.get("registries", {}) if isinstance(manifest_data.get("registries"), dict) else {}
+        registries = (
+            manifest_data.get("registries", {})
+            if isinstance(manifest_data.get("registries"), dict)
+            else {}
+        )
         for key, default_name in [
             ("distributions", "distributions.yaml"),
             ("platforms", "platforms.yaml"),
@@ -41,13 +51,22 @@ class WorkplaceRegistryValidationService:
             ("process_packs", "process-packs.yaml"),
         ]:
             raw_path = str(registries.get(key) or f"registries/{default_name}")
-            resolution = paths.resolve_path_with_constants(raw_path, workplace_root, constants)
+            resolution = paths.resolve_path_with_constants(
+                raw_path, workplace_root, constants
+            )
             errors = resolution.get("errors", [])
             if errors:
-                checks.append(check("FAIL", f"registry {key} path failed: {', '.join(errors)}"))
+                checks.append(
+                    check("FAIL", f"registry {key} path failed: {', '.join(errors)}")
+                )
             else:
                 path = paths.path_resolution_to_path(resolution)
-                checks.append(check("PASS" if path.is_file() else "FAIL", f"registry {key} resolves to {paths.normalize_path_string(str(path))}"))
+                checks.append(
+                    check(
+                        "PASS" if path.is_file() else "FAIL",
+                        f"registry {key} resolves to {paths.normalize_path_string(str(path))}",
+                    )
+                )
         registry_specs = [
             ("knowledge-roots.yaml", "knowledge_roots", "path"),
             ("package-roots.yaml", "package_roots", "path"),
@@ -56,15 +75,27 @@ class WorkplaceRegistryValidationService:
             ("mcp.yaml", "mcp_servers", "command"),
         ]
         for registry_file, collection_key, path_key in registry_specs:
-            registry_path = paths.resolve_registry_path(workplace_manifest, collection_key if collection_key != "mcp_servers" else "mcp", registry_file)
+            registry_path = paths.resolve_registry_path(
+                workplace_manifest,
+                collection_key if collection_key != "mcp_servers" else "mcp",
+                registry_file,
+            )
             if collection_key == "template_roots":
-                registry_path = paths.resolve_registry_path(workplace_manifest, "templates", registry_file)
+                registry_path = paths.resolve_registry_path(
+                    workplace_manifest, "templates", registry_file
+                )
             elif collection_key == "tools":
-                registry_path = paths.resolve_registry_path(workplace_manifest, "tools", registry_file)
+                registry_path = paths.resolve_registry_path(
+                    workplace_manifest, "tools", registry_file
+                )
             elif collection_key == "knowledge_roots":
-                registry_path = paths.resolve_registry_path(workplace_manifest, "knowledge_roots", registry_file)
+                registry_path = paths.resolve_registry_path(
+                    workplace_manifest, "knowledge_roots", registry_file
+                )
             elif collection_key == "package_roots":
-                registry_path = paths.resolve_registry_path(workplace_manifest, "package_roots", registry_file)
+                registry_path = paths.resolve_registry_path(
+                    workplace_manifest, "package_roots", registry_file
+                )
             if not registry_path.is_file():
                 continue
             data = self.documents.load(registry_path)
@@ -75,34 +106,73 @@ class WorkplaceRegistryValidationService:
                 if not isinstance(entry, dict) or not entry.get(path_key):
                     continue
                 entry_id = str(entry.get("id", "entry"))
-                resolution = paths.resolve_path_with_constants(str(entry[path_key]), workplace_root, constants)
+                resolution = paths.resolve_path_with_constants(
+                    str(entry[path_key]), workplace_root, constants
+                )
                 errors = resolution.get("errors", [])
                 if errors:
-                    checks.append(check("FAIL", f"{collection_key}.{entry_id}.{path_key} failed: {', '.join(errors)}"))
+                    checks.append(
+                        check(
+                            "FAIL",
+                            f"{collection_key}.{entry_id}.{path_key} failed: {', '.join(errors)}",
+                        )
+                    )
                     continue
                 if path_key == "path":
                     resolved_path = paths.path_resolution_to_path(resolution)
-                    requires_existing = str(entry.get("status", "available")) == "available" or bool(entry.get("must_exist", False))
-                    level = "PASS" if resolved_path.exists() or not requires_existing else "WARN"
-                    checks.append(check(level, f"{collection_key}.{entry_id}.path resolves ({resolution.get('path_status')})"))
+                    requires_existing = str(
+                        entry.get("status", "available")
+                    ) == "available" or bool(entry.get("must_exist", False))
+                    level = (
+                        "PASS"
+                        if resolved_path.exists() or not requires_existing
+                        else "WARN"
+                    )
+                    checks.append(
+                        check(
+                            level,
+                            f"{collection_key}.{entry_id}.path resolves ({resolution.get('path_status')})",
+                        )
+                    )
                 else:
-                    checks.append(check("PASS", f"{collection_key}.{entry_id}.{path_key} resolves constants"))
+                    checks.append(
+                        check(
+                            "PASS",
+                            f"{collection_key}.{entry_id}.{path_key} resolves constants",
+                        )
+                    )
         return checks
 
     def packages(self, workplace_root: Path) -> list[Check]:
+        """Check registered package locations and manifest records."""
         checks: list[Check] = []
         registry_path = workplace_root / "registries" / "package-roots.yaml"
         if not registry_path.is_file():
-            return [check("WARN", "registries/package-roots.yaml missing; package writes will use fallback <workplace-root>/packages")]
+            return [
+                check(
+                    "WARN",
+                    "registries/package-roots.yaml missing; package writes will use fallback <workplace-root>/packages",
+                )
+            ]
         entries = self.package_catalog.root_entries(workplace_root)
         if not entries:
-            return [check("WARN", "package_roots registry is empty; package writes will use fallback <workplace-root>/packages")]
+            return [
+                check(
+                    "WARN",
+                    "package_roots registry is empty; package writes will use fallback <workplace-root>/packages",
+                )
+            ]
         ids: dict[str, int] = {}
         for entry in entries:
             root_id = str(entry.get("id", ""))
             ids[root_id] = ids.get(root_id, 0) + 1
         for root_id, count in sorted(ids.items()):
-            checks.append(check("FAIL" if count > 1 else "PASS", f"package_root id {root_id or '<missing>'} unique"))
+            checks.append(
+                check(
+                    "FAIL" if count > 1 else "PASS",
+                    f"package_root id {root_id or '<missing>'} unique",
+                )
+            )
         selectable = False
         for entry in entries:
             if not isinstance(entry, dict):

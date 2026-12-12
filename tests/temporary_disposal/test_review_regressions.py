@@ -23,12 +23,14 @@ SqlFixture = tuple[Path, Any, argparse.Namespace, Path]
 
 
 def stage(resource: disposal.OwnedTemporary) -> None:
+    """Return the retained migration staging resource for inspection."""
     resources = migration._STAGING.get()
     assert resources is not None
     resources.append(resource)
 
 
 def managed_scope(root: Path) -> None:
+    """Install a controlled temporary-disposal scope for worker preparation."""
     import processforge as core
 
     from processforge_core.prepared import input as prepared_input
@@ -54,6 +56,7 @@ def managed_scope(root: Path) -> None:
 def test_cancelled_never_launched_can_prepare_again(
     sql_cli_fixture: SqlFixture, managed: bool
 ) -> None:
+    """Allow preparation again when a cancelled attempt never launched."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -95,6 +98,7 @@ def test_cancelled_never_launched_can_prepare_again(
 def test_tampered_prepared_launch_preserves_denial_and_scratch_obligation(
     sql_cli_fixture: SqlFixture, managed: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Deny a tampered prepared launch and preserve its cleanup obligation."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -143,6 +147,7 @@ def test_tampered_prepared_launch_preserves_denial_and_scratch_obligation(
 def test_cancelled_projection_cannot_prove_uncertain_attempt_unused(
     sql_cli_fixture: SqlFixture, monkeypatch: pytest.MonkeyPatch, actual: str
 ) -> None:
+    """Reject cancellation as proof that an uncertain attempt is unused."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -193,6 +198,7 @@ def test_cancelled_projection_cannot_prove_uncertain_attempt_unused(
 def test_preparation_lifetime_transfers_only_with_durable_binding(
     sql_cli_fixture: SqlFixture, monkeypatch: pytest.MonkeyPatch, point: str
 ) -> None:
+    """Transfer scratch cleanup only after its execution binding is durable."""
     import processforge as core
 
     from processforge_core.prepared import input as prepared_input
@@ -277,6 +283,7 @@ def test_preparation_lifetime_transfers_only_with_durable_binding(
 def test_entry_finalization_preserves_exception_or_incomplete(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch, point: str, primary: bool
 ) -> None:
+    """Preserve a primary exception and report incomplete entry cleanup."""
     from processforge_core import diagnostics
 
     resource = disposal.create_owned_directory(isolated_path)
@@ -348,6 +355,7 @@ def test_entry_finalization_preserves_exception_or_incomplete(
 def test_ambiguous_publication_readback_preserves_resource_and_primary(
     sql_cli_fixture: SqlFixture, monkeypatch: pytest.MonkeyPatch, committed: bool
 ) -> None:
+    """Keep staged data and the primary error when readback is ambiguous."""
     import processforge as core
 
     root, repository, args, _driver = sql_cli_fixture
@@ -377,6 +385,7 @@ def test_ambiguous_publication_readback_preserves_resource_and_primary(
 def test_entry_secondary_diagnostic_failure_cannot_mask_result(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch, primary: bool
 ) -> None:
+    """Preserve the primary result if reporting cleanup diagnostics fails."""
     from processforge_core import diagnostics
 
     class PrimaryError(RuntimeError):
@@ -420,6 +429,7 @@ def test_entry_secondary_diagnostic_failure_cannot_mask_result(
 def test_ambiguous_publication_reentry_resolves_before_allocation(
     sql_cli_fixture: SqlFixture, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
+    """Resolve pending publication before allocating scratch on reentry."""
     import processforge as core
 
     from processforge_core.prepared import command as scratch
@@ -523,6 +533,7 @@ def test_ambiguous_publication_reentry_resolves_before_allocation(
 def test_committed_ambiguous_retry_preserves_binding_for_start(
     sql_cli_fixture: SqlFixture, monkeypatch: pytest.MonkeyPatch, retain: bool
 ) -> None:
+    """Keep the committed binding for start after an ambiguous retry."""
     import processforge as core
 
     from processforge_core.common.yaml_io import write_yaml_file
@@ -573,6 +584,7 @@ def test_committed_ambiguous_retry_preserves_binding_for_start(
 def test_bound_launch_reservation_cannot_be_replaced_or_disposed(
     sql_cli_fixture: SqlFixture, phase: str
 ) -> None:
+    """Protect a bound launch reservation from replacement and cleanup."""
     import processforge as core
 
     root, repository, args, driver = sql_cli_fixture
@@ -611,6 +623,7 @@ def test_bound_launch_reservation_cannot_be_replaced_or_disposed(
 def test_owned_creation_security_and_default_cleanup(
     isolated_path: Path, private: bool
 ) -> None:
+    """Create owned scratch with the requested security and dispose it normally."""
     import os
 
     resource = disposal.create_owned_directory(isolated_path, private=private)
@@ -641,6 +654,7 @@ def test_owned_creation_collision_never_adopts_or_changes_existing(
     private: bool,
     existing_private: bool,
 ) -> None:
+    """Leave an existing directory unchanged when a new name collides."""
     from types import SimpleNamespace
 
     fixed = SimpleNamespace(hex="c" * 32)
@@ -663,6 +677,7 @@ def test_owned_creation_collision_never_adopts_or_changes_existing(
 def test_private_creation_failure_preserves_error_and_allocates_nothing(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve the private creation error without leaving scratch behind."""
     import os
 
     if os.name != "nt":
@@ -689,6 +704,7 @@ def test_private_creation_failure_preserves_error_and_allocates_nothing(
 def test_entry_private_staging_failure_keeps_owned_cleanup(
     isolated_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain responsibility for existing resources when private staging fails."""
     (isolated_path / ".pf").mkdir()
     with migration.entry_lock(isolated_path):
         pass

@@ -78,7 +78,10 @@ RELEASE_ALLOWED_PROJECTION_DIRTY_PATHS = {
 
 
 class ReleaseSourcePolicy:
+    """Apply release source inventory and exclusion rules."""
+
     def release_ignore_patterns(self, root: Path) -> list[str]:
+        """Read the path patterns excluded from the Core release archive."""
         path = root / ".processforge-releaseignore"
         if not path.is_file():
             return []
@@ -90,6 +93,7 @@ class ReleaseSourcePolicy:
         return patterns
 
     def release_ignore_match(self, rel_path: str, patterns: list[str]) -> bool:
+        """Check whether a normalized archive path matches an exclusion rule."""
         normalized = rel_path.replace("\\", "/").lstrip("./")
         for pattern in patterns:
             candidate = pattern.lstrip("./")
@@ -108,6 +112,7 @@ class ReleaseSourcePolicy:
         return False
 
     def release_source_files(self, root: Path) -> list[tuple[str, Path]]:
+        """Enumerate source files eligible for Core packaging."""
         files: list[tuple[str, Path]] = []
         for name in RELEASE_ROOT_FILES:
             path = root / name
@@ -125,6 +130,7 @@ class ReleaseSourcePolicy:
         return sorted(files, key=lambda item: item[0])
 
     def release_path_is_forbidden(self, rel_path: str) -> str | None:
+        """Check whether a path is prohibited in a release archive."""
         normalized = rel_path.replace("\\", "/")
         if (
             normalized.startswith(("processes/user/", "processes/custom/"))
@@ -164,11 +170,13 @@ class ReleaseSourcePolicy:
         return None
 
     def release_git_dirty_path(self, status_line: str) -> tuple[str, str]:
+        """Parse the status and destination from a Git porcelain entry."""
         status = status_line[:2]
         path = status_line[3:].replace("\\", "/") if len(status_line) > 3 else ""
         return status, path
 
     def release_git_dirty_is_allowed_projection(self, status_line: str) -> bool:
+        """Check whether a dirty path can be an accepted release projection."""
         status, path = self.release_git_dirty_path(status_line)
         return (
             status in {" M", "M ", "MM"}

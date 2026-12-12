@@ -1,4 +1,5 @@
 """Safe content-based parsing reuse, with an additional synchronous request scope."""
+
 from __future__ import annotations
 
 import contextvars
@@ -18,6 +19,8 @@ _PARSE_CACHE = YamlParseCache()
 
 @dataclass
 class RequestScope:
+    """Track parsed document snapshots and cache use within one request."""
+
     documents: dict[tuple[Any, ...], Any] = field(default_factory=dict)
     bytes: int = 0
     loads: int = 0
@@ -25,7 +28,9 @@ class RequestScope:
     hits: int = 0
 
 
-_CURRENT: contextvars.ContextVar[RequestScope | None] = contextvars.ContextVar("pf_request_scope", default=None)
+_CURRENT: contextvars.ContextVar[RequestScope | None] = contextvars.ContextVar(
+    "pf_request_scope", default=None
+)
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -46,10 +51,13 @@ class _ScopeContext:
 
 
 def request_scope() -> _ScopeContext:
+    """Open or reuse the synchronous document cache for this request."""
     return _ScopeContext()
 
 
 def scoped_request(function: F) -> F:
+    """Share parsed documents across calls made by the decorated operation."""
+
     @wraps(function)
     def scoped(*args: Any, **kwargs: Any) -> Any:
         outermost = _CURRENT.get() is None
@@ -63,19 +71,29 @@ def scoped_request(function: F) -> F:
                 # The optional span needs only completion, not exception injection.
                 trace.__exit__(None, None, None)
                 if outermost:
-                    diagnostics.emit("debug", "work.request.yaml", {
-                        "operation": function.__name__, "loads": scope.loads,
-                        "parses": scope.parses, "hits": scope.hits,
-                        "entries": len(scope.documents), "bytes": scope.bytes,
-                    })
+                    diagnostics.emit(
+                        "debug",
+                        "work.request.yaml",
+                        {
+                            "operation": function.__name__,
+                            "loads": scope.loads,
+                            "parses": scope.parses,
+                            "hits": scope.hits,
+                            "entries": len(scope.documents),
+                            "bytes": scope.bytes,
+                        },
+                    )
+
     return cast(F, scoped)
 
 
 def safe_load(text: str) -> Any:
+    """Parse a YAML document with the safe loader and a reusable parse cache."""
     return _load(text, None)
 
 
 def safe_load_fields(text: str, fields: tuple[str, ...]) -> dict[str, Any]:
+    """Parse the selected fields of a YAML mapping using the safe loader."""
     return _load(text, fields)
 
 
@@ -93,18 +111,26 @@ def _load(text: str, fields: tuple[str, ...] | None) -> Any:
         return copy.deepcopy(scope.documents[key])
     if scope is not None:
         scope.parses += 1
-    value, reused = _PARSE_CACHE.load(text, loader, yaml.load, policy=policy, fields=fields)
+    value, reused = _PARSE_CACHE.load(
+        text, loader, yaml.load, policy=policy, fields=fields
+    )
     if scope is None:
         return value
     if reused:
         scope.parses -= 1
         scope.hits += 1
     # Retain an independent snapshot; callers may mutate even the first result.
-    if (policy is not None and _PARSE_CACHE.policy(loader, yaml.load) == policy
-            and len(text) <= MAX_DOCUMENT_BYTES):
+    if (
+        policy is not None
+        and _PARSE_CACHE.policy(loader, yaml.load) == policy
+        and len(text) <= MAX_DOCUMENT_BYTES
+    ):
         size = len(text.encode("utf-8"))
-        if (size <= MAX_DOCUMENT_BYTES and len(scope.documents) < MAX_CACHE_ENTRIES
-                and scope.bytes + size <= MAX_CACHE_BYTES):
+        if (
+            size <= MAX_DOCUMENT_BYTES
+            and len(scope.documents) < MAX_CACHE_ENTRIES
+            and scope.bytes + size <= MAX_CACHE_BYTES
+        ):
             scope.documents[key] = copy.deepcopy(value)
             scope.bytes += size
     return value

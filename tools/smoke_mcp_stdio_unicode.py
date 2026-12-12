@@ -15,7 +15,7 @@ import io
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import uuid
@@ -28,7 +28,10 @@ class CheckFailure(Exception):
 
 
 class FixtureError(Exception):
+    """Carry the expected error code from a stdio fixture."""
+
     def __init__(self, code: str):
+        """Save the expected diagnostic code from the fixture."""
         self.code = code
 
 
@@ -38,34 +41,43 @@ class BorrowedText:
     reconfigure = None
 
     def __init__(self, value: str = ""):
+        """Initialize the in-memory stream with the supplied text."""
         self.text = io.StringIO(value)
 
     def __iter__(self):
+        """Iterate over the supplied Unicode text stream."""
         return iter(self.text)
 
     def write(self, value: str) -> int:
+        """Capture protocol output bytes in the fixture stream."""
         return self.text.write(value)
 
     def flush(self) -> None:
+        """Honor the stream interface for the in-memory fixture sink."""
         self.text.flush()
 
     @property
     def closed(self) -> bool:
+        """Report whether the fixture stream has been closed."""
         return self.text.closed
 
     def close(self) -> None:
+        """Mark the fixture stream as closed."""
         self.text.close()
 
     def getvalue(self) -> str:
+        """Return the bytes captured by the fixture stream."""
         return self.text.getvalue()
 
 
 def require(condition: bool, label: str) -> None:
+    """Check require for the MCP stdio unicode scenario."""
     if not condition:
         raise CheckFailure(label)
 
 
 def inside(path: Path, root: Path) -> Path:
+    """Check whether a path is contained by the fixture directory."""
     resolved = path.resolve()
     try:
         resolved.relative_to(root.resolve())
@@ -75,16 +87,19 @@ def inside(path: Path, root: Path) -> Path:
 
 
 def save_json(path: Path, value: object) -> None:
+    """Write a UTF-8 JSON fixture file."""
     path.write_text(
         json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
 
 
 def digest(raw: bytes) -> str:
+    """Calculate the content digest used to compare fixture reads."""
     return hashlib.sha256(raw).hexdigest()
 
 
 def stream_settings(stream) -> dict:
+    """Report the stream encoding and error-handling settings."""
     return {
         name: getattr(stream, name, None)
         for name in ("encoding", "errors", "line_buffering", "write_through", "closed")
@@ -92,6 +107,7 @@ def stream_settings(stream) -> dict:
 
 
 def load_server(server: Path, expected_sha: str):
+    """Load the server used by the scenario."""
     streams = (sys.stdin, sys.stdout, sys.stderr)
     before = [stream_settings(stream) for stream in streams]
     raw = server.read_bytes()
@@ -99,7 +115,7 @@ def load_server(server: Path, expected_sha: str):
     module = ModuleType("unicode_stdio_fixture_server")
     module.__file__ = str(server)
     # Compile the sealed bytes themselves, avoiding a second loader read/race.
-    exec(compile(raw, str(server), "exec"), module.__dict__)
+    exec(compile(raw, str(server), "exec"), module.__dict__)  # nosec B102
     require(
         all(a is b for a, b in zip(streams, (sys.stdin, sys.stdout, sys.stderr))),
         "import replaced a borrowed stream",
@@ -112,6 +128,7 @@ def load_server(server: Path, expected_sha: str):
 
 
 def request_for(data: dict) -> dict:
+    """Build an MCP request for the fixture path."""
     return {
         "jsonrpc": "2.0",
         "id": data["name"],
@@ -127,6 +144,7 @@ def request_for(data: dict) -> dict:
 
 
 def controlled_server(module, data: dict, run_root: Path, events: list):
+    """Run the server with fixture-owned bootstrap and tool handlers."""
     # safe_tool_error imports session_read but does not use it in these cases.
     # Supply an inert import, never the Host/device bootstrap or optional logger.
     package = ModuleType("pf_runtime")
@@ -189,6 +207,7 @@ def controlled_server(module, data: dict, run_root: Path, events: list):
 
 
 def wire_messages(raw: bytes) -> list:
+    """Decode the captured MCP protocol responses."""
     require(bool(raw) and raw.endswith(b"\n"), "missing newline-framed output")
     messages = []
     for line in raw.split(b"\n")[:-1]:
@@ -200,6 +219,7 @@ def wire_messages(raw: bytes) -> list:
 
 
 def check_path_output(raw: bytes, data: dict) -> None:
+    """Check path output."""
     messages = wire_messages(raw)
     require(len(messages) == 1, "unexpected stdout response count")
     response = messages[0]
@@ -227,6 +247,7 @@ def check_path_output(raw: bytes, data: dict) -> None:
 
 
 def protocol_requests(escaped: bool, data: dict) -> tuple[bytes, list]:
+    """Build the protocol requests used by the stdio scenario."""
     lines = ["", " \t", "{bad-json", "NaN", "[]"]
     expected: list[
         tuple[object, int | None] | tuple[object, int | None, str | None]
@@ -316,6 +337,7 @@ def protocol_requests(escaped: bool, data: dict) -> tuple[bytes, list]:
 
 
 def check_protocol(raw: bytes, expected: list, audit: dict) -> None:
+    """Check protocol."""
     messages = wire_messages(raw)
     require(len(messages) == len(expected), "protocol/notification response count")
     for response, spec in zip(messages, expected):
@@ -350,6 +372,7 @@ def check_protocol(raw: bytes, expected: list, audit: dict) -> None:
 
 
 def embedding_checks(module, data: dict, events: list) -> int:
+    """Exercise the stdio entry point with embedded Python streams."""
     saved = sys.stdin, sys.stdout, sys.stderr, sys.argv
     request = json.dumps(request_for(data), ensure_ascii=False) + "\r\n"
     checks = 0
@@ -551,6 +574,7 @@ def embedding_checks(module, data: dict, events: list) -> int:
 
 
 def child(args) -> int:
+    """Run the child-process side of the stdio fixture."""
     run_root = args.fixture.parent.resolve()
     inside(run_root, args.scratch_root)
     inside(args.fixture, run_root)
@@ -583,6 +607,7 @@ def child(args) -> int:
 
 
 def fixtures(run_root: Path, module_sha: str) -> tuple[list, list]:
+    """Prepare the Unicode input and filesystem oracle for the stdio checks."""
     names = [
         ("ascii", "ascii/data.txt"),
         ("cyrillic", "Кириллица/Ёж е ё.txt"),
@@ -634,6 +659,7 @@ def execute(
     mode: str,
     raw: bytes,
 ) -> tuple[dict, bytes, dict]:
+    """Execute the selected protocol fixture and capture its output."""
     name = data["name"] + "-" + mode + "-" + codec + ("-escaped" if escaped else "-raw")
     audit_path = inside(run_root / (name + ".audit.json"), run_root)
     argv = [
@@ -666,6 +692,7 @@ def execute(
     }
     env.update(selected)
     try:
+        # The fixture builds argv and sends protocol bytes to stdin.
         completed = subprocess.run(
             argv,
             input=raw,
@@ -673,7 +700,7 @@ def execute(
             cwd=run_root,
             env=env,
             timeout=30,
-            shell=False,
+            shell=False,  # nosec B603
         )
         stdout, stderr, code = completed.stdout, completed.stderr, completed.returncode
     except subprocess.TimeoutExpired as exc:
@@ -702,6 +729,7 @@ def execute(
 
 
 def run_checks(args, run_root: Path) -> dict:
+    """Exercise embedded and child-process MCP protocol streams."""
     seal = digest(args.server.read_bytes())
     cases, limits = fixtures(run_root, seal)
     receipts, failures = [], []
@@ -801,6 +829,7 @@ def run_checks(args, run_root: Path) -> dict:
 
 
 def main() -> int:
+    """Exercise the MCP stdio dispatcher with Unicode input and output."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--source-root", type=Path, default=Path(__file__).resolve().parents[1]

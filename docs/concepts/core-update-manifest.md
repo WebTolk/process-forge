@@ -67,6 +67,29 @@ Successful file replacement with failed or unverified startup returns exit 2
 and a separate `runtime_lifecycle` result; inspect Runtime before explicitly
 retrying its start. This option never imports project journals.
 
+The channel updater gives its installer separate deadlines for checking supported
+options, planning and applying. A timed-out apply retains the external installer
+and the pinned ZIP. Use that installer to inspect `core-update repair` for the
+same Core. A live or unverified installer tree blocks another writer. After its
+exit is confirmed, follow the repair result with the original archive. Managed
+Runtime startup has its own deadline and reports its result separately.
+
+If a channel apply reports `file_operation_failed`, preserve both paths printed
+by the CLI. `CORE_INSTALLER` identifies the retained installer and
+`CORE_ARCHIVE` the saved ZIP. Preserve those files and the operation journal
+until recovery and validation finish. The [1.3.1 upgrade guide](../releases/1.4.0-migration.md)
+shows how to inspect and resume with the original archive.
+
+For the published 1.3.0 to 1.3.1 upgrade, the controller recognizes the
+verified 1.3.1 ZIP by its SHA-256. It runs that installer in one process. Its
+file-maintenance lock then covers every write until completion or process exit.
+Other channel installers must support managed writer ownership.
+
+On Linux, launch the channel updater as the ordinary account that maintains the
+installation. If the controller cannot preserve that account's filesystem
+permissions and verify process ownership, it reports
+`core_installer_containment_unavailable` before starting the installer.
+
 Backups, progress/failure journals, private data and manifest-last verification
 are preserved. Installer and target roots must not overlap. Historical native
 enrollment markers are neither required nor interpreted as update authority;
@@ -95,12 +118,14 @@ loaded Core identity. See the [public upgrade evidence](../audits/issue-19-publi
 
 ## Workplace and project data
 
-The current file-only apply/resume route uses `--workplace-root` to select the
-Runtime exclusion and optional lifecycle. It does not execute Workplace or
-project data migration. Historical archive migration descriptions and a plan's
-compatibility assessment do not make those operations part of file replacement.
-Workplace configuration maintenance remains a separate explicit operation;
-`workplace-init` remains a first-time initialization command.
+The file-only apply/resume route uses `--workplace-root` to select the Runtime
+exclusion and optional lifecycle. With a Workplace root and a plan containing
+matching archive-declared Workplace file operations, it applies those operations
+from the same verified archive after publishing the Core manifest. For example,
+the 1.0.2 to 1.1.0 migration copies a driver and prepares its registry entry.
+Review the planned operations before confirmation. Other Workplace maintenance
+and project journal migration use separate commands. Use `workplace-init` for
+initial setup.
 
 When PF reports `storage_migration_required` for a project, its agent runs the
 documented migration during work on that project. Core replacement does not
@@ -124,6 +149,16 @@ PF owns the release-owned Core payload. A confirmed update must bring all such
 files to the qualified target release bytes, replacing local Core edits even
 when the official bytes did not change between releases. The manifest
 differences above therefore do not limit which Core files need replacement.
+
+On POSIX, when the updater replaces an existing regular payload file, it copies
+the installed file's owner, group and other read, write and execute bits to the
+staged file before publishing it atomically. The updater reopens the file for
+reading after setting those bits. If reopening fails, the live file and
+installed manifest stay in place. Restore read access before resuming the same
+update. A payload file whose destination is absent uses the normal file creation
+permissions subject to the process umask. The same rules apply to pending writes
+completed by the original external installer during supported `repair --resume`
+recovery. Windows uses its existing file replacement semantics.
 
 Existing public flags remain accepted. Force is not required solely for local
 Core edits and does not bypass authority, ownership, selection, path, collision
