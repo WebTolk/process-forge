@@ -31,6 +31,17 @@ select the destination for a deliverable archive.
 10. Verify an installed previous release discovers the stable version and that
     installation still requires explicit confirmation.
 
+For [1.4.0](../releases/1.4.0.md), link the
+[upgrade guide](../releases/1.4.0-migration.md) in the release description.
+Publish `processforge-1.4.0.zip` and `processforge-1.4.0.manifest.json`.
+Verify the downloaded bytes at each public URL. Compare `archive.filename`,
+`archive.size` and `archive.sha256` with the delivered ZIP. Check the tag
+against `source.commit` and `source.tree`. Copy the external manifest unchanged
+to `release/1.4.0/`. The channel must identify the same Core version and ZIP.
+Keep the bundled `updates/processforge-update-index.yaml` in sync with
+`VERSION` when preparing the source candidate. It supplies local assessments
+and does not publish the stable channel.
+
 The historical sidecar records the tagged source commit/tree. Release metadata
 generated from that commit is committed afterward, avoiding a commit-hash
 self-reference. If a rebuild changes ZIP bytes, the rebuilt SHA-256 is

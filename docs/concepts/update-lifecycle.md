@@ -1,6 +1,6 @@
 # Update Lifecycle
 
-The update lifecycle is explicit and operator-controlled:
+The operator controls each update. For an ordinary package, follow these steps.
 
 1. `update entity-sources rebuild` derives installed update sites from subject manifests, installed subjects, registries, and overrides.
 2. `update candidates refresh` fetches local/remote manifests, compares installed and available versions, writes `runtime/update/candidates.json`, and creates notifications.
@@ -15,6 +15,19 @@ The update lifecycle is explicit and operator-controlled:
    installed-subject metadata in the registry, and writes an apply record.
 7. `update rollback --candidate <id>` uses the recorded application and associated local backup to restore the package and its installed-subject metadata. The same ID works after candidate refresh and when the update source is unavailable.
 8. `update doctor` validates update caches and shows local recovery actions.
+
+### Core candidates
+
+For `processforge_core`, verification checks the channel digest and version in
+the root `processforge-core.manifest.json`. Embedded package manifests keep
+their own versions. Application delegates to the target Core installer.
+Use an explicit, nonempty `--core-root` for another installation and keep
+that selection across refresh, verify and apply. A supplied ZIP goes directly
+to the installer. See [Core updates and recovery](../getting-started/update-system.md#update-the-installed-core).
+
+Package rollback and Core recovery have different inputs. Keep the candidate ID
+and backup for a package. For Core keep the original ZIP and installer, inspect
+`core-update repair` and check whether file replacement can resume.
 
 ### Interrupted package updates
 

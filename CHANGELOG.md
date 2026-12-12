@@ -1,14 +1,19 @@
 # Changelog
 
-## 1.4.0
+## 1.4.0 - 2026-12-12
 
 See the [release notes](docs/releases/1.4.0.md) and
 [примечания к выпуску](docs/ru/releases/1.4.0.md).
+For existing installations see [Upgrade from 1.3.1](docs/releases/1.4.0-migration.md)
+or [Переход с 1.3.1](docs/ru/releases/1.4.0-migration.md).
 
 - Use the Core installer for channel and local ZIP updates. Check the target
-  archive and preserve update recovery when installation is interrupted.
+  archive and preserve update recovery when installation is interrupted. A
+  failed file replacement keeps the installer and original ZIP for repair.
 - Consolidate project data in SQLite. Preserve historical events and Workplace
-  Agent Ledger bindings when resuming supported migrations.
+  Agent Ledger bindings when resuming supported migrations. Record all
+  existing Workplace SQLite sources before the first backup, including
+  installations that have no file journals.
 - Apply consistent Work admission in CLI and MCP, including projects that
   require a Director.
 - Install an explicitly selected official process pack in the Core catalog,

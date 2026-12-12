@@ -1,38 +1,42 @@
-# ProcessForge Self Update
+# ProcessForge self-update
 
-When a ProcessForge update changes resources used by a project context snapshot,
-the updater does not rewrite the snapshot in place. It writes the update record,
-marks impacted project snapshots stale, and leaves existing assignment capsules
-pinned to their original snapshot id and checksum.
+[Русская версия](../ru/concepts/processforge-self-update.md) · [Operator commands](../getting-started/update-system.md)
 
-ProcessForge is a versioned product. Linked projects can keep their own `.pf/`
-artifacts while the shared ProcessForge distribution is updated separately.
+| Question | Command | Result |
+|---|---|---|
+| Which version does this distribution describe? | `self-update-check` | Read the local update index and compare versions. |
+| What does a linked project need? | `project-upgrade-check --project-root PROJECT` | Write the project assessment under `.pf/artifacts/`. |
+| What does the configured channel offer? | `update candidates refresh --workplace WORKPLACE` followed by `update candidates list` for the same Workplace | Refresh and read the local candidate cache. |
+| What would a supplied ZIP change? | `core-update plan --core-root CORE --archive ARCHIVE --workplace-root WORKPLACE` | Inspect an explicit archive offline. |
 
-The MVP update model is file-first:
+## Local assessment
 
-- the distribution contains `updates/processforge-update-index.yaml`
-- migration guides live under `updates/migrations/`
-- `self-update-check` reads only the distribution-local update index
-- `project-upgrade-check` writes `.pf/artifacts/processforge-update-assessment.md`
-- no project files are modified automatically
+The distribution includes `updates/processforge-update-index.yaml`.
+`self-update-check` reads this local index, including its declared current
+version. Use `--current-version` to compare a previous installation.
+Core reads its own release label from `VERSION`. A local index entry alone
+gives no information about availability on a remote server.
 
-The assessment records installed version, available version, channel, breaking
-changes, required migrations, affected files, manual review needs, recommended
-steps, and rollback notes.
+The project assessment records the versions, channel, breaking changes,
+migration instructions, affected files and review steps in
+`.pf/artifacts/processforge-update-assessment.md`. It leaves the project's
+configuration and databases in place. [Storage checks](../releases/1.4.0-migration.md#4-check-existing-data)
+determine which operations are necessary for the actual data.
 
-The newer `pf update ...` commands are now the unified updater MVP surface. They
-validate global bootstrap update sources, derive installed entity update sites
-from manifests and registries, read local override metadata, fetch local or
-HTTP(S) manifests from `manifest_url`, write candidate and notification caches,
-stage artifacts, verify sha256 and package identity, apply supported local-file
-package/tool updates with `--confirm`, and roll back from backups.
+## Core and package updates
 
-`installed-subjects.yaml` is local installed-state metadata. Scanned manifests
-remain the primary source of update-site discovery; when an installed subject
-record matches a scanned manifest, its version and update policy annotate the
-derived update site record.
+On a fresh Workplace the distribution supplies the default Update URL. Keep
+the operator's source settings when checking an existing installation. The
+channel obtains the archive and verifies its digest and root Core version.
+The [Core installer](core-update-manifest.md) handles file replacement for
+both the channel and a supplied ZIP. An operator must confirm application.
+For the published 1.3.1 client, follow the [upgrade procedure](../releases/1.4.0-migration.md).
 
-Self-update for the ProcessForge distribution remains conservative: check,
-stage, and verify are safe paths, while applying over a source checkout requires
-an explicit operator decision and may be documented as manual recovery instead
-of an automatic overlay.
+The `installed-subjects.yaml` registry records installed versions and policies
+alongside sites discovered from package manifests. Use [package rollback](update-lifecycle.md)
+for supported packages. Inspect an interrupted Core update with
+`core-update status` and `core-update repair`.
+
+When an update affects resources used by a project snapshot, refresh the
+affected project's context after maintenance. Existing assignments keep their
+original snapshot ID and checksum. Use the governed handoff for a new binding.

@@ -33,8 +33,15 @@ human-readable change log. The manifest may be a local file, as in the example
 above, or a remote HTTP(S) URL. ProcessForge chooses the read path from the URL
 itself; operators do not need to declare a source type.
 
-Public smokes use local `file:///` manifests and artifacts so tests stay
-deterministic.
+A fresh Workplace can discover Core through the distribution's Update URL.
+The stable channel describes the subject as `processforge_core` with ID
+`processforge`. An operator's source settings still apply. The local index
+used by `self-update-check` and the remote channel answer
+[different questions](processforge-self-update.md).
+
+For an explicit archive, follow the [offline procedure](../getting-started/update-system.md#update-the-installed-core).
+Deterministic fixtures can use `file:///` URLs. The public upgrade workflow
+also exercises the official source.
 
 Supported installed subject types include `processforge_distribution`, `workplace`, `process_package`, `knowledge_package`, `template_package`, `tool_package`, `tool_definition`, `platform_contract`, `mcp_definition`, `process_definition`, `reusable_template`, and `knowledge_resource`. `project_pf` is assessment-only and is excluded from normal downloadable update candidates.
 

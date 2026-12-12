@@ -5,13 +5,20 @@ Python environment selected during [installation](installation.md). Workplaces
 and projects remain outside the replaceable Core directory. Ordinary project
 agents must not update Core or repair optional infrastructure as a task workaround.
 
+| Starting point | Next step |
+|---|---|
+| Installed 1.3.1 | [Use the verified target installer](../releases/1.4.0-migration.md) |
+| Channel candidate for Core | Discover, stage and verify below, then [review the plan](#update-the-installed-core) |
+| Verified ZIP supplied directly | Go to [Core installation](#update-the-installed-core) and use the explicit archive procedure |
+| Optional process pack | [Install and activate the pack](#install-an-optional-official-process-pack) |
+
 ## Discover and review an update
 
 On a fresh Workplace, candidate refresh uses the Update URL declared by the
 installed Core. To check a different installation, pass its directory to
 `update candidates refresh --core-root` and use that same directory for
-`update verify` and `update apply`. The unified updater discovers candidates, stages an artifact,
-verifies it, and applies supported file-based updates after explicit confirmation:
+`update verify` and `update apply`. The commands below prepare the selected
+candidate. Choose the procedure for its type before confirming any change.
 
 ```bash
 python bin/pf.py update entity-sources rebuild --workplace <workplace>
@@ -21,8 +28,6 @@ python bin/pf.py update notifications list --workplace <workplace>
 python bin/pf.py update changelog show --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py update stage --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py update verify --workplace <workplace> --candidate <candidate-id>
-python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --confirm
-python bin/pf.py update rollback --workplace <workplace> --candidate <candidate-id>
 ```
 
 Use `file:///` manifest/artifact URLs for deterministic local testing. Real
@@ -58,6 +63,10 @@ On a Workplace with an earlier copy under `packages/`, explicit selection can
 install the same release into the official catalog. Its rollback restores the
 legacy registration. Use the existing package ID for updates and the process ID
 for Work.
+
+For a supported package, `update rollback --workplace <workplace> --candidate <candidate-id>`
+restores the recorded previous state. Run it only when you intend to undo the
+package update. Keep its apply record and backup until then.
 
 ## Update the installed Core
 
@@ -115,6 +124,10 @@ For an interrupted file replacement,
 inspect `core-update status` and use the supported `core-update repair` flow.
 [Workplace and project data](../concepts/core-update-manifest.md#workplace-and-project-data)
 
+After an interrupted channel update keep the reported `CORE_INSTALLER` and
+`CORE_ARCHIVE` together. Confirm the installer has stopped and inspect the
+operation before using [repair with the retained ZIP](../releases/1.4.0-migration.md#3-recover-an-interrupted-replacement-if-needed).
+
 The older public 1.0.2 distribution has no manifest-based Core updater. Its
 first managed transition uses the updater from an extracted target distribution,
 with the same explicit installed Core and workplace targets. The original
@@ -135,6 +148,11 @@ This writes `.pf/artifacts/processforge-update-assessment.md` using the installe
 update index. It does not automatically migrate project configuration or prove
 that journal data has been migrated. Read the assessment and the target release's
 migration instructions before changing files.
+
+Start with [storage inspection](../releases/1.4.0-migration.md#4-check-existing-data).
+The following import commands apply only to the named legacy formats. Follow
+the specific diagnosis for project database consolidation or history migration.
+Check the Workplace history once and each project's history separately.
 
 Existing projects with legacy journals refuse ordinary writes with
 `storage_migration_required`. New projects create SQL journals immediately;

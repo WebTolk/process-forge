@@ -74,6 +74,12 @@ same Core. A live or unverified installer tree blocks another writer. After its
 exit is confirmed, follow the repair result with the original archive. Managed
 Runtime startup has its own deadline and reports its result separately.
 
+If a channel apply reports `file_operation_failed`, preserve both paths printed
+by the CLI. `CORE_INSTALLER` identifies the retained installer and
+`CORE_ARCHIVE` the saved ZIP. Preserve those files and the operation journal
+until recovery and validation finish. The [1.3.1 upgrade guide](../releases/1.4.0-migration.md)
+shows how to inspect and resume with the original archive.
+
 For the published 1.3.0 to 1.3.1 upgrade, the controller recognizes the
 verified 1.3.1 ZIP by its SHA-256. It runs that installer in one process. Its
 file-maintenance lock then covers every write until completion or process exit.

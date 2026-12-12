@@ -52,3 +52,11 @@ See `stage_completion`, `run_completion`, and `process_transitions` in the proce
 ## What this process demonstrates
 
 This process is a public stable built-in reference for the ProcessForge process catalog contract.
+
+## Interpreting the result
+
+The process uses the [local distribution index](../concepts/processforge-self-update.md)
+and writes an assessment. Use [candidate refresh](../getting-started/update-system.md)
+to check a published channel. For an existing installation, follow the
+[upgrade and storage procedure](../releases/1.4.0-migration.md) before resuming
+ordinary project writes.

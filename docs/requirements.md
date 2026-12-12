@@ -43,6 +43,10 @@ write, rename and lock files in the workplace and project `.pf/` directories.
 Updating Core additionally needs write access to the distribution and space for
 the archive, staged files and backups. Validation can also write reports.
 
+For an [upgrade to 1.4.0](releases/1.4.0-migration.md), allow space outside
+the Core directory for the original ZIP and the extracted installer. Keep
+both available until the update and any recovery have finished.
+
 Store SQLite journals on a local filesystem with reliable locking and support
 for adjacent `-wal` and `-shm` files. Write permission on the database alone is
 insufficient; its directory must also be writable. Do not assume a network share

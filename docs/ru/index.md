@@ -19,6 +19,8 @@ workplace; репозиторий хранит состояние процесс
 умолчанию используйте пошаговую настройку workplace. Полностью автоматический
 путь используйте только когда оператор дал явные пути и решения.
 
+**1.4.0** · [Установить Core](getting-started/installation.md) · [Обновить существующую установку](releases/1.4.0-migration.md) · [Что изменилось](releases/1.4.0.md)
+
 ## Для человека
 
 - [Корневой README](../../README.ru.md)
@@ -41,7 +43,7 @@ workplace; репозиторий хранит состояние процесс
 - [Промпт агента для пошаговой настройки workplace](../../prompts/guided-workplace-setup-agent.md)
 - [Промпт агента для автоматической инициализации workplace](../../prompts/workplace-initialization-agent.md)
 - [Промпт агента для подключения проекта](../../prompts/project-onboarding-agent.md)
-- [Чек-лист релиза](../release-checklist.md)
+- [Чек-лист релиза](release-checklist.md)
 - [Проверки](../validation/validation.md)
 
 ## Начало работы
@@ -137,8 +139,14 @@ Platform contracts являются композиционными манифе�
 
 ## Релизы
 
-- [Что меняется в 1.2.0](releases/1.2.0.md)
-- [Обновление и миграция](releases/1.2.0-migration.md)
+- [Проверить локальную версию или удалённый канал](concepts/processforge-self-update.md)
+- [Обновить Core и пакеты](getting-started/update-system.md)
+- [Продолжить прерванную замену файлов Core](concepts/core-update-manifest.md#recovery)
+- [Создать резервные копии и перенести прежние журналы](concepts/sqlite-journal-maintenance.md)
+
+- [Что изменилось в ProcessForge 1.4.0](releases/1.4.0.md)
+- [Переход с 1.3.1, восстановление Core и проверка SQLite](releases/1.4.0-migration.md)
+- Предыдущие версии · [1.3.1](releases/1.3.1.md) · [1.3.0](../../release/1.3.0/notes.ru.md) · [1.2.0](releases/1.2.0.md) · [миграция 1.2.0](releases/1.2.0-migration.md)
 - [Публикация релиза](../maintainers/release-publishing.md)
 - [Initial release notes](releases/initial-release.md)
 - [Ограничения](known-limitations.md)

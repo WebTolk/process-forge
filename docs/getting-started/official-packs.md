@@ -33,3 +33,12 @@ the owning pack and the activation command.
 
 Official packs are normal data packs. Use the process and package authoring
 tools to build custom workflows with the same separation from the kernel.
+
+## Optional packs from an update source
+
+To add Joomla Content Management to an existing installation, use the
+[installation and activation steps](update-system.md#install-an-optional-official-process-pack).
+Select `processforge.official.joomla-content-management` for installation,
+then activate the pack in the intended Workplace. Use
+`joomla-content-management` as the process ID. Activation in one Workplace
+leaves the other Workplaces and previously pinned Work unchanged.

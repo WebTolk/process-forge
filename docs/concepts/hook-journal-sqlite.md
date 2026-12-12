@@ -47,6 +47,10 @@ existing transcript owner stores conversation bodies; event history refers to
 them. These settings do not erase earlier data or promise physical secure erasure.
 See [configuration](../authoring/workplace-configuration.md#project-history-and-raw-hooks).
 
+For an upgrade, start with the [storage decision table](../releases/1.4.0-migration.md#4-check-existing-data).
+Inspect existing sources before the first backup. Keep all original databases
+in place until the selected owner's inspection reports `ready`.
+
 ## Ownership and migration of other journals
 
 | Owner | Database | Journals |
