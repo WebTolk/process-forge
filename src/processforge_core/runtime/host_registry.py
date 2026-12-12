@@ -110,6 +110,8 @@ class HostRegistry:
                     identity, "workplace", os.path.normcase(str(self.workplace))
                 ),
             ),
+            # History shares this rollback journal. Even a reader can delay COMMIT.
+            timeout_ms=5000,
         )
 
     def _marker(self) -> str | None:
@@ -147,7 +149,7 @@ class HostRegistry:
             with SchemaManager._driver(db)._admin(
                 db.target,
                 mode="rw" if write else "ro",
-                timeout_ms=5000,
+                timeout_ms=db.timeout_ms,
                 deadline=deadline,
             ) as con:
                 if _status(con, db.target.identity, (_SCHEMA,)).state != "ready":
@@ -418,7 +420,7 @@ class HostRegistry:
                 # Host writers already serialize on workplace admission. Rollback mode
                 # also lets a read-only monitor open a stopped Host without creating WAL sidecars.
                 with SchemaManager._driver(db)._admin(
-                    db.target, mode="rw", timeout_ms=5000
+                    db.target, mode="rw", timeout_ms=db.timeout_ms
                 ) as con:
                     if con.execute("PRAGMA journal_mode=DELETE").fetchone() != (
                         "delete",

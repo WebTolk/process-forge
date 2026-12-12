@@ -55,6 +55,7 @@ class InitialSources:
 
     records: dict[str, str]
     host_token: str | None
+    databases: dict[str, str] | None = None
 
 
 def initial(bundle: Path) -> InitialSources | None:
@@ -68,21 +69,35 @@ def initial(bundle: Path) -> InitialSources | None:
         raise MaintenanceError("history_backup_invalid")
     try:
         content = payload.decode("utf-8")
-        if content.startswith("v2\n"):
+        if content.startswith(("v2\n", "v3\n")):
             token, _, encoded = content[3:].partition("\n")
             if not re.fullmatch(r"[a-f0-9]{32}", token):
                 raise MaintenanceError("history_backup_invalid")
-            return InitialSources(_decoded(encoded), token)
+            databases = None
+            if content.startswith("v3\n"):
+                encoded, _, native = encoded.partition("\n")
+                databases = _decoded(native)
+                if not databases:
+                    raise MaintenanceError("history_backup_invalid")
+            return InitialSources(_decoded(encoded), token, databases)
         return InitialSources(_decoded(content), None)
     except UnicodeError as error:
         raise MaintenanceError("history_backup_invalid") from error
 
 
-def publish_initial(bundle: Path, records: dict[str, str], host_token: str) -> None:
+def publish_initial(
+    bundle: Path,
+    records: dict[str, str],
+    host_token: str,
+    databases: dict[str, str] | None = None,
+) -> None:
     """Publish the complete source set and exact Host state in one immutable receipt."""
     bundle.mkdir(parents=True, exist_ok=True)
     _sync_parent(bundle)
-    raw = f"v2\n{host_token}\n{_encoded(records)}".encode("utf-8")
+    payload = f"{host_token}\n{_encoded(records)}"
+    raw = (
+        f"v3\n{payload}\n{_encoded(databases)}" if databases else f"v2\n{payload}"
+    ).encode("utf-8")
     publish_immutable_bytes(
         _safe(bundle / "initial-source-set"),
         hashlib.sha256(raw).hexdigest().encode("ascii") + b"\n" + raw,

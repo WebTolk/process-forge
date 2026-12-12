@@ -4694,10 +4694,6 @@ def command_release_test(args: argparse.Namespace) -> int:
     )
     only = set(getattr(args, "only", []) or [])
     skip = set(getattr(args, "skip", []) or [])
-    if public_requested and not only and {"source-python-qa", "public-gate"} & skip:
-        if any(item.label == "source-python-qa" for item in commands):
-            print("FAIL: the full public source release plan requires source-python-qa")
-            return 1
     if getattr(args, "list", False):
         for item in commands:
             print(
@@ -4706,6 +4702,10 @@ def command_release_test(args: argparse.Namespace) -> int:
         print("public-gate")
         print("git diff --check")
         return 0
+    if public_requested and not only and {"source-python-qa", "public-gate"} & skip:
+        if any(item.label == "source-python-qa" for item in commands):
+            print("FAIL: the full public source release plan requires source-python-qa")
+            return 1
     if only:
         known = {item.label for item in commands}
         known.update({"public-gate", "git diff --check"})
@@ -20562,6 +20562,14 @@ def _official_install_site(workplace_root: Path, pack_id: str) -> dict[str, Any]
     return site
 
 
+def _update_requires_signature(trust: dict[str, Any]) -> bool:
+    return bool(
+        trust.get("require_signature_for_install")
+        or trust.get("signature_required")
+        or trust.get("allow_unsigned") is False
+    )
+
+
 def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     """Resolve update offers from the selected sites and record policy conflicts."""
     workplace_root = update_workplace_root(args.workplace)
@@ -20671,15 +20679,16 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             )
             continue
         trust = as_dict(source.get("trust"))
-        if managed_pack and (
-            trust.get("require_signature_for_install")
-            or trust.get("signature_required")
-            or trust.get("allow_unsigned") is False
-        ):
+        core = _update_site_policy.core_subject(subject)
+        if (managed_pack or core) and _update_requires_signature(trust):
             conflicts.append(
                 {
                     "site_id": site.get("site_id"),
-                    "reason": "official process pack signature verification unavailable",
+                    "reason": (
+                        "Core update source requires signature verification, which is unavailable"
+                        if core
+                        else "official process pack signature verification unavailable"
+                    ),
                 }
             )
             continue
@@ -21194,11 +21203,7 @@ def _check_core_update_source(
     trust = source.get("trust", {})
     if not isinstance(trust, dict):
         raise ValueError("invalid Core update source trust settings")
-    if (
-        trust.get("require_signature_for_install")
-        or trust.get("signature_required")
-        or trust.get("allow_unsigned") is False
-    ):
+    if _update_requires_signature(trust):
         raise ValueError(
             "Core update source requires signature verification, which is unavailable"
         )
@@ -21238,11 +21243,7 @@ def _check_official_pack_update_source(
     trust = source.get("trust", {})
     if not isinstance(trust, dict):
         raise ValueError("invalid official process pack update source trust settings")
-    if (
-        trust.get("require_signature_for_install")
-        or trust.get("signature_required")
-        or trust.get("allow_unsigned") is False
-    ):
+    if _update_requires_signature(trust):
         raise ValueError("official process pack signature verification unavailable")
     policy = _update_site_policy.policy(source, current)
     selected, _, reason = _update_version_selection_policy.select_admissible(
@@ -21522,7 +21523,12 @@ def _command_update_apply_locked(
         subject
     ) or _update_site_policy.core_candidate_site(candidate)
     managed_pack = candidate.get("managed_official_pack") is True
+    core_root = getattr(args, "core_root", None)
+    manage_runtime = bool(getattr(args, "manage_runtime", False))
     if not core_candidate:
+        if core_root or manage_runtime:
+            print("FAIL: --core-root and --manage-runtime require a Core candidate")
+            return 1
         activation = PackageActivation(
             workplace_root, args.candidate, core_root=ROOT if managed_pack else None
         )
@@ -21551,8 +21557,6 @@ def _command_update_apply_locked(
     artifact_path = path_resolution_to_path(
         workplace_path_resolution(workplace_root, str(artifact_info.get("path") or ""))
     )
-    core_root = getattr(args, "core_root", None)
-    manage_runtime = bool(getattr(args, "manage_runtime", False))
     if core_candidate:
         from processforge_core.maintenance.core_candidate import apply_core_candidate
         from processforge_core.maintenance.update import CoreUpdateError
@@ -21575,9 +21579,6 @@ def _command_update_apply_locked(
                 return 1
 
         return install_core
-    if core_root or manage_runtime:
-        print("FAIL: --core-root and --manage-runtime require a Core candidate")
-        return 1
     backup_dir = _update_document_reader.backup_dir(workplace_root, args.candidate)
     apply_path = _update_document_reader.applied_path(workplace_root, args.candidate)
     file_mode = not managed_pack and package_file_mode(subject, policy)

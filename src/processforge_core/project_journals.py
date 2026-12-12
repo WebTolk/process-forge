@@ -281,7 +281,7 @@ def open_journal(
     database: Database,
     *,
     writable: bool,
-    expected: tuple[str, str] | None = None,
+    expected: tuple[str, str] | Mapping[str, str] | None = None,
     migrating: bool = False,
     legacy_path: Path | None = None,
 ) -> Iterator[sqlite3.Connection]:
@@ -293,9 +293,9 @@ def open_journal(
         state = _status(db, database.target.identity, (PROJECT_JOURNALS,))
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
-        require_domains(
-            db, {expected[0]: expected[1]} if expected is not None else None
-        )
+        if isinstance(expected, tuple):
+            expected = {expected[0]: expected[1]}
+        require_domains(db, expected)
         if not migrating:
             blocker = journal_import_blocker(db, legacy_path)
             if blocker:

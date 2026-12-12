@@ -24,6 +24,7 @@ from processforge_core.maintenance import journal_scan, journals
 from processforge_core.maintenance import project_database as migration
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import JsonObject, MaintenanceError
+from processforge_core.maintenance.first_write import ensure_execution_storage_ready
 from processforge_core.maintenance.journals import JournalMaintenanceService
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.raw_hook_journal import RawHookJournal
@@ -212,6 +213,8 @@ def test_unimported_legacy_event_blocks_readiness_and_recovers_once(
         )
         with pytest.raises(MaintenanceError, match="journal_migration_required"):
             journal.get(path, "file-event")
+        with pytest.raises(MaintenanceError, match="journal_migration_required"):
+            ensure_execution_storage_ready(project, None, initialize=False)
     with pytest.raises(MaintenanceError, match="journal_migration_required"):
         migration.consolidate(host, "apply")
     if not already_switched:
@@ -224,6 +227,7 @@ def test_unimported_legacy_event_blocks_readiness_and_recovers_once(
     assert first["applied"] and first["imported_counts"]["events"] == 1
     assert migration.consolidate(host, "apply")["state"] == "ready"
     assert journal.get(path, "file-event") == event
+    ensure_execution_storage_ready(project, None, initialize=False)
     assert journal.count(path) == 261
     again = importer.migrate(project, workplace, apply=True)
     assert again["applied"] and again["imported_counts"]["events"] == 0
@@ -1083,6 +1087,8 @@ def test_consolidation_checks_both_pinned_journal_identities(project, kind):
             migration.consolidate(host, action)
     with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
         host.service.project_journals(host.context)
+    with pytest.raises(MaintenanceError, match="storage_identity_conflict"):
+        ensure_execution_storage_ready(project, None, initialize=False)
 
 
 def test_consolidation_refuses_legacy_identity_different_from_creation_receipt(project):

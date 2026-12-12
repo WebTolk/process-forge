@@ -59,12 +59,18 @@ def history_records(database: Path, kind: str, stream: str | None = None) -> lis
             return []
         # The optional filter is a literal and both input values are bound.
         rows = sql.execute(
-            "SELECT record FROM history_records WHERE kind=?"  # nosec B608
+            "SELECT stream,record FROM history_records WHERE kind=?"  # nosec B608
             + (" AND stream=?" if stream is not None else "")
             + " ORDER BY seq",
             (kind, stream) if stream is not None else (kind,),
         )
-        return [json.loads(row[0]) for row in rows]
+        records = []
+        for actual_stream, body in rows:
+            record = json.loads(body)
+            if kind == "chat" and record.get("session_id") != actual_stream:
+                raise AssertionError("Chat session differs from its stored stream")
+            records.append(record)
+        return records
 
 
 def workplace_records(workplace: Path, kind: str) -> list[Any]:

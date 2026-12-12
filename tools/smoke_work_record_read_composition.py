@@ -135,7 +135,9 @@ class CompositionTests(unittest.TestCase):
                 UnusableCore("unused_runtime_module"),
                 UnusableCore("unused_server_module"),
             )
-            records, observer = MemoryRecords(), d.NULL
+            records = MemoryRecords()
+            events: list[dict[str, Any]] = []
+            observer = d.Logger(d.resolve_config(), sinks=[events.append])
             injected = runtime.process_execution_service(
                 Path("project"), None, records=records, observer=observer
             )

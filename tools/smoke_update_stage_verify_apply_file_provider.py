@@ -124,6 +124,7 @@ def check_preview_and_verification(root: Path) -> bool:
                 with staged_zip.open("ab") as handle:
                     handle.write(b"changed staged ZIP")
 
+            original = yaml.safe_load(stage_record.read_bytes())
             before = snapshot_tree(workplace)
             result = run_pf(
                 "update",
@@ -146,19 +147,23 @@ def check_preview_and_verification(root: Path) -> bool:
 
             after = snapshot_tree(workplace)
             if writes_verification:
-                require_verified_stage(stage_record)
+                verified_record = require_verified_stage(stage_record)
+                assert verified_record == {
+                    **original,
+                    "verified_at": verified_record["verified_at"],
+                    "status": "verified",
+                    "verification": {"sha256": "pass", "subject_identity": "pass"},
+                }, "verification changed unrelated stage fields"
                 stage_path = stage_record.relative_to(workplace).as_posix()
                 before_record = before.pop(stage_path)
                 after_record = after.pop(stage_path)
                 assert before_record != after_record, f"{stage_path} was not updated"
-                if command[0] == "apply":
-                    # The normal apply lock leaves a permanent empty registry guard.
-                    guard = "registries/.installed-subjects.yaml.lock.guard"
-                    guard_path = workplace / guard
-                    assert guard_path.is_file() and guard_path.stat().st_size == 0, (
-                        guard
-                    )
-                    del after[guard]
+            if command[0] == "apply" and "--dry-run" not in command:
+                # The normal apply lock leaves a permanent empty registry guard.
+                guard = "registries/.installed-subjects.yaml.lock.guard"
+                guard_path = workplace / guard
+                assert guard_path.is_file() and guard_path.stat().st_size == 0, guard
+                del after[guard]
             require_same_tree(before, after)
         except AssertionError as error:
             failures.append(f"FAIL: {name}: {error}")
@@ -207,6 +212,13 @@ def check_preview_and_verification(root: Path) -> bool:
     check(
         "verify-sha", ("verify",), exit_code=1, stdout=(sha_refusal,), tamper_zip=True
     )
+    for option in (("--manage-runtime",), ("--core-root", str(root))):
+        check(
+            "package-" + option[0].removeprefix("--"),
+            ("apply", "--confirm", *option),
+            exit_code=1,
+            stdout=("FAIL: --core-root and --manage-runtime require a Core candidate",),
+        )
     check(
         "apply-policy",
         ("apply", "--confirm"),

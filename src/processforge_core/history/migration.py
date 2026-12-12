@@ -320,7 +320,11 @@ def _prepare_workplace_registry(
     from ..runtime.execution_admission import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
     from . import registry_checkpoint, source_checkpoint
-    from .workplace import legacy_database_targets
+    from .workplace import (
+        database_identities,
+        legacy_database_targets,
+        verify_initial_databases,
+    )
 
     registry = HostRegistry(owner.root)
     bundle = _safe(owner.root / "maintenance/history-v1")
@@ -411,10 +415,17 @@ def _prepare_workplace_registry(
             inputs["verified_journal_backup"] = "required"
         if any(state != "verified" for state in inputs.values()):
             raise HistoryRecoveryError(inputs)
+        identities = database_identities(owner)
+        if initial is not None and initial.databases is not None:
+            verify_initial_databases(
+                owner, initial.databases, identities, ready=checkpoint.ready
+            )
         if host is None:
             return available, ()
         # SQLite backups need the same Host binding even with no file journals.
         databases = legacy_database_targets(owner, host)
+        if identities.keys() != {target.kind for target in databases}:
+            raise MaintenanceError("history_source_changed")
         if has_ledger:
             missing_selector = not registry._safe(registry.selector).exists()
             if missing_selector:
@@ -437,7 +448,10 @@ def _prepare_workplace_registry(
         ):
             if initial is None:
                 source_checkpoint.publish_initial(
-                    bundle, available, registry_checkpoint.binding_token(registry)
+                    bundle,
+                    available,
+                    registry_checkpoint.binding_token(registry),
+                    identities,
                 )
             if not checkpoint.bound:
                 registry_checkpoint.bind(registry, receipt)
@@ -480,6 +494,14 @@ def migrate(
         if con is None:
             return {**report, "status": "migration_required"}
         registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+        if owner.scope == "workplace":
+            from .workplace import database_identities, verify_imports
+
+            imported = verify_imports(
+                con, owner, host.service.driver if host else owner.driver, repair=apply
+            )
+            if not apply and database_identities(owner).keys() - imported:
+                report["status"] = "migration_required"
         if apply:
             con.execute(
                 "UPDATE history_control SET state='importing' WHERE singleton=1"
@@ -551,7 +573,7 @@ def migrate(
             old.rename(target)
             _sync_parent(target)
             _sync_parent(old)
-    if apply and owner.scope == "workplace":
+    if apply and owner.scope == "workplace" and host is not None:
         from .workplace import freeze_imports
 
         freeze_imports(owner, host)

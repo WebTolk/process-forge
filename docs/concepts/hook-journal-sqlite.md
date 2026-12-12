@@ -75,7 +75,9 @@ with the same Workplace after correcting an interruption.
 Before copying journal bytes, PF commits the complete set of source paths and
 SHA-256 hashes through the Workplace database driver. Before that commit, PF
 writes one immutable receipt in `maintenance/history-v1/initial-source-set`
-binding all names and hashes to the exact Host state. Resume checks the Host
+binding all names and hashes to the exact Host state. When SQLite sources
+exist, the same receipt records which databases were present and identifies
+their physical files before any of them can be copied. Resume checks the Host
 checkpoint, the saved originals and the active or retired journal bytes. If a
 journal disappeared or changed during an interruption, restore its original
 bytes at the same path and resume.
@@ -88,6 +90,12 @@ in place while writers are stopped. After an interruption, `--resume` verifies
 the existing copy and compares it with the original before importing rows.
 If a database was moved, return that same file to its path. A replacement
 with identical bytes has a different file identity.
+
+Keep the Workplace `runtime/agent-events/raw-archive/` with the Host database.
+`--inspect` verifies imported references without repairing them. If an object
+is missing, `--resume` can republish it from the verified SQLite backup.
+If an object has different bytes, preserve it for investigation and restore
+the verified original before resuming. PF does not overwrite conflicting data.
 
 An older importer could stop before recording which Host it was using. An
 earlier Host can have the same UUID and still lack sessions. If PF reports
@@ -138,8 +146,8 @@ the file import below. This also repairs a project that an earlier consolidation
 reported as `ready` while a file event was missing. The importer selects the
 current journal, verifies matching IDs against their contents and retains the
 original file. Repeat `--project-database --inspect` after the import. If it
-reports `migration_required`, apply the consolidation. A `ready` project can
-resume normal operation.
+reports `migration_required`, apply the consolidation. Resume normal operation
+when this check and all other required history migrations report `ready`.
 
 Imported verification events can supply a result when no live result matches
 the check. They remain queryable in the event history after subsequent checks.

@@ -371,13 +371,7 @@ def main():
             link, target = base / "redirected", base / "outside"
             target.mkdir()
             cmd = windows_system_directory() / "cmd.exe"
-            if any(
-                char in str(value)
-                for value in (link, target)
-                for char in '"%&|<>^()\r\n'
-            ):
-                raise ValueError("Unsupported character in junction fixture path")
-            # The fixed Windows command receives checked junction fixture paths.
+            # Keep the temporary parent out of the command interpreter's input.
             created = subprocess.run(  # nosec B603
                 [
                     str(cmd),
@@ -386,9 +380,10 @@ def main():
                     "/c",
                     "mklink",
                     "/J",
-                    str(link),
-                    str(target),
+                    "redirected",
+                    "outside",
                 ],
+                cwd=base,
                 capture_output=True,
             )
             assert created.returncode == 0, created.stderr

@@ -57,22 +57,17 @@ def directory_link(path, target):
         from processforge_core.common.windows_system import windows_system_directory
 
         cmd = windows_system_directory() / "cmd.exe"
-        if any(
-            char in str(value) for value in (path, target) for char in '"%&|<>^()\r\n'
-        ):
-            raise ValueError("Unsupported character in junction fixture path")
-        # The fixed Windows command receives checked junction fixture paths.
+        relative = path.relative_to(target.parent)
+        if target.name != "outside" or relative.as_posix() not in {
+            "observation/.pf/tmp/redirect",
+            "observation/.pf/tmp",
+            "observation/.pf",
+        }:
+            raise ValueError("Unexpected junction fixture path")
+        # Only the fixed relative fixture names pass through cmd.exe.
         result = subprocess.run(  # nosec B603
-            [
-                str(cmd),
-                "/d",
-                "/v:off",
-                "/c",
-                "mklink",
-                "/J",
-                str(path),
-                str(target),
-            ],
+            [str(cmd), "/d", "/v:off", "/c", "mklink", "/J", str(relative), "outside"],
+            cwd=target.parent,
             capture_output=True,
         )
         assert result.returncode == 0, "native junction fixture unavailable"

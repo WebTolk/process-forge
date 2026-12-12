@@ -52,8 +52,9 @@ Default export mode is `metadata_only`. Full redacted content requires
 
 ## Privacy
 
-Chat relay redacts secret-like values, stores private history under ignored
-`.pf/runtime/`, and keeps network delivery disabled in the MVP.
+Chat relay redacts secret-like values before storing private history in the
+selected project SQLite database. Include that database in project backups.
+Network delivery is disabled by default.
 
 Raw provider payloads are stored separately in the private project Raw Hook
 Journal. A project event/outbox payload must not contain a full raw body.

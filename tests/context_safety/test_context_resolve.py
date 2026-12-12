@@ -182,6 +182,22 @@ class ContextResolveSafetyTests(unittest.TestCase):
                 self.assertEqual(snapshot, payload["snapshot"])
                 self.assertEqual(before, self.inventory())
 
+    def test_snapshot_without_timezone_is_stale(self) -> None:
+        """Reject ambiguous local expiry times without rewriting the snapshot."""
+        snapshot = self.fresh_snapshot()
+        snapshot["snapshot"]["valid_until"] = "2099-12-31T23:59:59"
+        snapshot["context_policy"]["on_session_start"]["if_stale"] = "block"
+        self.snapshot.write_text(pf.dump_yaml(snapshot), encoding="utf-8")
+        before = self.inventory()
+        code, payload = self.read_json()
+        self.assertEqual(1, code)
+        self.assertEqual("stale", payload["check"]["status"])
+        self.assertIn(
+            {"reason": "valid_until missing or invalid"},
+            payload["check"]["stale_resources"],
+        )
+        self.assertEqual(before, self.inventory())
+
     def test_subsequent_read_observes_same_size_same_mtime_change(self) -> None:
         """Observe a same-size, same-time snapshot change on the next read."""
         snapshot = self.fresh_snapshot()

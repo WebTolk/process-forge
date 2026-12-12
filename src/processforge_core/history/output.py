@@ -7,6 +7,7 @@ import io
 import os
 import sqlite3
 import sys
+import tempfile
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
@@ -150,6 +151,33 @@ class _TextOutput(io.TextIOBase):
     def close(self) -> None:
         self.buffer.close()
         super().close()
+
+
+@contextmanager
+def startup_output(history: History) -> Iterator[tuple[int, int]]:
+    """Keep the tail of early child failures before detached logging is available."""
+    from ..database import DatabaseError
+
+    # A pipe could fill before the parent observes the early exit. These handles
+    # are private, auto-deleted and never become permanent Runtime log files.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            yield out.fileno(), err.fileno()
+        except SystemExit as failure:
+            try:
+                with history.write_connection(diagnostic=True) as con:
+                    for stream, handle in (
+                        ("runtime/stdout", out),
+                        ("runtime/stderr", err),
+                    ):
+                        size = handle.seek(0, os.SEEK_END)
+                        handle.seek(max(0, size - CHUNK))
+                        data = handle.read(CHUNK)
+                        if data:
+                            append_bytes(con, stream, end_offset(con, stream), data)
+            except (OSError, DatabaseError, MaintenanceError, sqlite3.Error) as error:
+                failure.add_note(f"Startup output unavailable ({type(error).__name__})")
+            raise
 
 
 @contextmanager

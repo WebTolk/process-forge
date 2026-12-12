@@ -1806,9 +1806,11 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
             f"FAIL: PF Runtime requires stop/recovery before start: state={inspection['kind']} pid={inspection['pid']}"
         )
     cleanup_stale_runtime(workplace_root, core)
+    from processforge_core.history.output import startup_output
     from processforge_core.history.store import History
 
-    with History(workplace_root, "workplace").connection(write=True):
+    history = History(workplace_root, "workplace")
+    with history.connection(write=True):
         pass
     command = [
         sys.executable,
@@ -1832,16 +1834,26 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
         kwargs["creationflags"] = creationflags
     else:
         kwargs["start_new_session"] = True
-    # Start the selected distribution entry point with the current interpreter.
-    proc = subprocess.Popen(  # nosec B603
-        command,
-        cwd=str(core.ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        close_fds=True,
-        **kwargs,
-    )
+    with startup_output(history) as (out, err):
+        # Start the selected distribution entry point with the current interpreter.
+        proc = subprocess.Popen(  # nosec B603
+            command,
+            cwd=str(core.ROOT),
+            stdout=out,
+            stderr=err,
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+            **kwargs,
+        )
+        return _wait_for_startup(args, core, workplace_root, proc)
+
+
+def _wait_for_startup(
+    args: argparse.Namespace,
+    core: Any,
+    workplace_root: Path,
+    proc: subprocess.Popen[bytes],
+) -> int:
     deadline = time.monotonic() + float(getattr(args, "timeout", 10.0) or 10.0)
     ready_state = {}
     while time.monotonic() < deadline:
@@ -1871,6 +1883,7 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
         proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
         proc.kill()
+        proc.wait(timeout=2)
     cleanup_stale_runtime(workplace_root, core)
     raise SystemExit("FAIL: runtime did not become ready before timeout")
 

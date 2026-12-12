@@ -8,6 +8,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 from pathlib import Path
@@ -24,6 +26,7 @@ from processforge_core.chat.export import ChatExportService
 from processforge_core.chat.transcripts import ChatTranscriptReader
 from processforge_core.chat.writer import ChatTranscriptWriter
 from processforge_core.composition import build_configuration_provider
+from processforge_core.database import DatabaseError
 from processforge_core.history.migration import migrate
 from processforge_core.history.store import History
 from processforge_core.maintenance.contracts import MaintenanceError
@@ -55,6 +58,48 @@ def seed(path, *records):
     )
     path.write_bytes(data)
     return data
+
+
+def test_workplace_ledger_waits_for_a_short_host_reader(tmp_path):
+    """Allow a concurrent reader to finish without replaying a ledger write."""
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: host-readers}\n", encoding="utf-8"
+    )
+    history = History(workplace, "workplace")
+    history.append("ledger", "", {"session_id": "first"})
+    committing = threading.Event()
+
+    def register():
+        with history.write_connection() as con:
+            history.insert(con, "ledger", "", {"session_id": "parallel-9"})
+            con.set_trace_callback(
+                lambda sql: committing.set() if sql == "COMMIT" else None
+            )
+
+    path = HostRegistry(workplace).path
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as reader,
+    ):
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT COUNT(*) FROM history_records").fetchone() == (1,)
+        # Diagnostic writes keep their short cap and still report real contention.
+        with pytest.raises(DatabaseError, match="database_busy"):
+            history.append("ledger", "", {"session_id": "diagnostic"}, diagnostic=True)
+        writer = pool.submit(register)
+        try:
+            assert committing.wait(5)
+            with pytest.raises(TimeoutError):
+                writer.result(timeout=0.25)
+        finally:
+            reader.rollback()
+        writer.result(timeout=5)
+    assert list(history.entries("ledger")) == [
+        {"session_id": "first"},
+        {"session_id": "parallel-9"},
+    ]
 
 
 @pytest.mark.parametrize("configured", [False, True], ids=["default", "workplace"])
@@ -313,6 +358,38 @@ def test_conflicting_import_rolls_back_without_removing_originals(project):
     migrate(history, apply=True)
     assert all(error is None for _, _, error in reader.validate_rows())
     assert reader.messages("late") == [late]
+
+
+def test_detached_runtime_preserves_early_failure_output(tmp_path):
+    """Keep bounded bootstrap diagnostics in SQL even if serve cannot be imported."""
+    import argparse
+    from types import SimpleNamespace
+
+    from pf_runtime.service import command_start
+
+    from processforge_core.history.output import CHUNK, tail
+
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: startup-errors}\n", encoding="utf-8"
+    )
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "processforge.py").write_text(
+        "import sys\n"
+        "sys.stdout.buffer.write(b'bootstrap')\n"
+        "sys.stderr.buffer.write(b'x' * 200000 + b'early failure')\n"
+        "raise SystemExit(7)\n",
+        encoding="utf-8",
+    )
+    core = SimpleNamespace(ROOT=tmp_path, resolve_workplace_root=Path)
+    with pytest.raises(SystemExit, match="runtime exited during startup with code 7"):
+        command_start(argparse.Namespace(workplace=str(workplace), timeout=10), core)
+    owner = History(workplace, "workplace")
+    assert tail(owner, "runtime/stdout", CHUNK) == b"bootstrap"
+    error = tail(owner, "runtime/stderr", CHUNK * 2)
+    assert len(error) == CHUNK and error.endswith(b"early failure")
 
 
 def test_binary_runtime_and_worker_output_survives_cutover(project, tmp_path):
@@ -1071,7 +1148,7 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
             "--inspect",
         ]
         assert recovery["next_action"]["read_only"] is True
-        assert str(workplace) not in json.dumps(recovery)
+        assert json.dumps(str(workplace))[1:-1] not in json.dumps(recovery)
         assert not (bundle / "registry-checkpoint").exists()
         assert ledger.read_bytes() == original
     incomplete = _workplace_history_command(

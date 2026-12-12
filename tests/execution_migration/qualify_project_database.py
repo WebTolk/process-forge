@@ -287,6 +287,8 @@ def qualify(archive, scratch):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Database qualification requires enabled assertions")
     if len(sys.argv) == 5 and sys.argv[1] == "--exercise":
         exercise(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
     else:

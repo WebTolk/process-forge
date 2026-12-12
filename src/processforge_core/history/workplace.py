@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from ..accounting.storage import _COLUMNS
 from ..accounting.storage import _SCHEMA as ACCOUNTING_DDL
-from ..database import SchemaDefinition
+from ..database import DatabaseFactory, SchemaDefinition
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
 from ..maintenance.storage_migration import _safe
@@ -18,6 +21,7 @@ from ..raw_hook_journal import SCHEMA as RAW_DDL
 from ..sqlite_storage import quote_identifier
 
 if TYPE_CHECKING:
+    from ..database import SQLiteDriver
     from ..maintenance.contracts import StoreTarget
     from ..maintenance.storage_migration import StorageMigrationHost
     from .store import History
@@ -147,6 +151,55 @@ def legacy_database_targets(
     return tuple(selected)
 
 
+def _identity_digest(identity: tuple[int, int]) -> str:
+    # Source inventories use bare hex digests, unlike versioned schema hashes.
+    return _hash(list(identity)).removeprefix("sha256:")
+
+
+def database_identities(history: History) -> dict[str, str]:
+    """Bind the physical SQL inputs before publishing the first file receipt."""
+    identities = {}
+    for kind, relative in LEGACY.items():
+        path = _safe(history.root / relative)
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            continue
+        if not path.is_file():
+            raise MaintenanceError("backup_unsafe_path")
+        identities[kind] = _identity_digest((info.st_dev, info.st_ino))
+    return identities
+
+
+def verify_initial_databases(
+    history: History,
+    declared: dict[str, str],
+    identities: dict[str, str],
+    *,
+    ready: bool,
+) -> None:
+    """Keep the original SQL inputs and recognize a later committed batch."""
+    if not declared.keys() <= identities.keys():
+        raise MaintenanceError("history_source_missing")
+    if not declared.items() <= identities.items():
+        raise MaintenanceError("history_source_changed")
+    added = identities.keys() - declared.keys()
+    if ready or not added:
+        return
+    # The immutable receipt describes the first batch. A separate import may
+    # have committed more domains before its legacy writers were retired.
+    with history.connection(migrate=True) as con:
+        if con is not None:
+            added.difference_update(
+                kind
+                for (kind,) in con.execute(
+                    "SELECT kind FROM workplace_journal_domains WHERE backup IS NOT NULL"
+                )
+            )
+    if added:
+        raise MaintenanceError("history_source_changed")
+
+
 def _pending_backups(
     con: sqlite3.Connection, history: History, targets: tuple[StoreTarget, ...]
 ) -> list[tuple[StoreTarget, Path, tuple[int, int]]]:
@@ -156,10 +209,11 @@ def _pending_backups(
         publish_immutable_bytes,
     )
     from .registry_checkpoint import _token
-    from .source_checkpoint import database_inventory
+    from .source_checkpoint import database_inventory, initial
 
     root = _safe(history.root / "maintenance/history-v1")
     selected = {target.kind for target in targets}
+    first = initial(root)
     receipts = {kind: _safe(root / f"sqlite-{kind}-source") for kind in LEGACY}
     known = {kind for kind, receipt in receipts.items() if receipt.exists()}
     imported = dict(
@@ -182,6 +236,13 @@ def _pending_backups(
             raise MaintenanceError("history_backup_invalid")
         info = _safe(target.target).stat()
         identity = (info.st_dev, info.st_ino)
+        if (
+            first is not None
+            and first.databases is not None
+            and kind in first.databases
+            and first.databases[kind] != _identity_digest(identity)
+        ):
+            raise MaintenanceError("history_source_changed")
         binding = _hash([token, sorted(selected), kind, target.owner_id, identity])
         try:
             publish_immutable_bytes(receipts[kind], binding.encode("ascii"))
@@ -290,14 +351,15 @@ def import_databases(
 
 def _verify_original(
     original: sqlite3.Connection, reference: sqlite3.Connection, *, allow_frozen: bool
-) -> None:
-    """Compare the live database with its snapshot before import or retirement."""
+) -> bool:
+    """Verify the original against its snapshot and report if already frozen."""
     from itertools import zip_longest
 
     from ..maintenance.project_database import _records
 
     versions = (1, 2) if allow_frozen else (1,)
-    if original.execute("PRAGMA user_version").fetchone()[0] not in versions:
+    version = original.execute("PRAGMA user_version").fetchone()[0]
+    if version not in versions:
         raise MaintenanceError("history_source_changed")
     if (
         original.execute("PRAGMA application_id").fetchone()
@@ -316,37 +378,98 @@ def _verify_original(
             )
         ):
             raise MaintenanceError("history_source_changed")
+    return bool(version == 2)
 
 
-def freeze_imports(history, host) -> None:
-    """Released writers check user_version before accepting more records."""
+def _verify_archives(
+    con: sqlite3.Connection,
+    reference: sqlite3.Connection,
+    path: Path,
+    *,
+    repair: bool,
+) -> None:
+    """Check only the immutable raw records imported from this snapshot."""
+    from ..project_journals import archive_payload, read_payload
+
+    for source, lookup in (
+        (
+            "SELECT raw_event_id,record FROM raw_events",
+            "SELECT record FROM raw_events WHERE raw_event_id=?",
+        ),
+        (
+            "SELECT seq,record FROM quarantine WHERE record IS NOT NULL",
+            "SELECT record FROM quarantine WHERE seq=?",
+        ),
+    ):
+        for key, body in reference.execute(source):
+            expected = "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
+            if con.execute(lookup, (key,)).fetchone() != (expected,):
+                raise MaintenanceError("history_import_parity_failed")
+            try:
+                read_payload(path, expected)
+            except MaintenanceError as error:
+                if not repair or error.code != "raw_archive_unavailable":
+                    raise
+                archive_payload(path, body)
+                read_payload(path, expected)
+
+
+def verify_imports(
+    con: sqlite3.Connection,
+    history: History,
+    driver: SQLiteDriver | None,
+    *,
+    repair: bool = False,
+    freeze: bool = False,
+) -> set[str]:
+    """Validate persisted sources before changing readiness or retiring writers."""
     from ..maintenance.backup import SQLiteBackupService
     from ..maintenance.storage_migration import _connection
     from ..sqlite_storage import transaction
 
-    backup = SQLiteBackupService(timeout=3600, driver=host.service.driver)
-    with history.connection(migrate=True) as con:
-        if con is None:
-            return
-        imports = con.execute(
-            "SELECT kind,backup,digest,source_identity FROM workplace_journal_domains WHERE backup IS NOT NULL"
-        ).fetchall()
+    imports = con.execute(
+        "SELECT kind,backup,digest,source_identity FROM workplace_journal_domains WHERE backup IS NOT NULL"
+    ).fetchall()
+    if not imports:
+        return set()
+    driver = driver or DatabaseFactory.resolve_driver()
+    backup = SQLiteBackupService(timeout=3600, driver=driver)
     for kind, directory, digest, signature in imports:
-        from uuid import UUID
-
-        if UUID(directory).hex != directory or len(digest) != 64:
+        if (
+            kind not in LEGACY
+            or not isinstance(directory, str)
+            or not re.fullmatch(r"[a-f0-9]{32}", directory)
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)
+        ):
             raise MaintenanceError("history_backup_invalid")
         bundle = _safe(history.root / "maintenance/history-v1/sql" / directory)
         if backup.verify(bundle)["sha256"] != digest:
             raise MaintenanceError("history_backup_invalid")
         path = _safe(history.root / LEGACY[kind])
-        info = path.stat()
-        if json.loads(signature) != [info.st_dev, info.st_ino]:
+        try:
+            info = path.stat()
+        except FileNotFoundError as error:
+            raise MaintenanceError("history_source_missing") from error
+        if signature != json.dumps((info.st_dev, info.st_ino)):
             raise MaintenanceError("history_source_changed")
         with (
-            _connection(bundle / "database.sqlite3", host.service.driver) as reference,
-            _connection(path, host.service.driver, writable=True) as original,
-            transaction(original),
+            _connection(bundle / "database.sqlite3", driver) as reference,
+            _connection(path, driver, writable=freeze) as original,
+            transaction(original) if freeze else nullcontext(),
         ):
-            _verify_original(original, reference, allow_frozen=True)
-            original.execute("PRAGMA user_version=2")
+            if not freeze:
+                original.execute("BEGIN")
+            frozen = _verify_original(original, reference, allow_frozen=True)
+            if kind == "raw":
+                _verify_archives(con, reference, path, repair=repair)
+            if freeze and not frozen:
+                original.execute("PRAGMA user_version=2")
+    return {row[0] for row in imports}
+
+
+def freeze_imports(history: History, host: StorageMigrationHost) -> None:
+    """Released writers check user_version before accepting more records."""
+    with history.connection(migrate=True) as con:
+        if con is not None:
+            verify_imports(con, history, host.service.driver, freeze=True)

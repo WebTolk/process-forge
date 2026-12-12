@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -115,7 +116,11 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         token = (self.bundle / "registry-checkpoint").read_text(encoding="ascii")
         self.assertEqual(
             source_checkpoint.initial(self.bundle),
-            source_checkpoint.InitialSources({}, token),
+            source_checkpoint.InitialSources(
+                {},
+                token,
+                workplace.database_identities(History(self.root, "workplace")),
+            ),
         )
         # A separate reader must see committed proof even during the first import.
         identity = self.registry._marker()
@@ -125,17 +130,26 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
             self.assertEqual(source_checkpoint.database_inventory(con), {})
         return token
 
-    def _check_rows(self, kind: str) -> None:
-        with self.registry._open(self.registry._marker()) as con:
+    def _backup_hashes(self) -> dict[Path, str]:
+        return {
+            path: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (self.bundle / "sql").rglob("*")
+            if path.is_file()
+        }
+
+    def _check_rows(self, *kinds: str) -> None:
+        # Ordinary readers must still be admitted after any rejected retry.
+        with History(self.root, "workplace").connection() as con:
+            assert con is not None
             self.assertEqual(con.execute("PRAGMA integrity_check").fetchone(), ("ok",))
             self.assertIsNone(con.execute("SELECT 1 FROM history_sources").fetchone())
             owners = con.execute(
                 "SELECT kind,owner_id FROM workplace_journal_domains "
                 "WHERE backup IS NOT NULL"
             ).fetchall()
-            owner = "sqlite-only" if kind == "raw" else CURSOR[0]
-            self.assertEqual(owners, [(kind, owner)])
-            if kind == "raw":
+            expected = {"raw": "sqlite-only", "accounting": CURSOR[0]}
+            self.assertEqual(dict(owners), {kind: expected[kind] for kind in kinds})
+            if "raw" in kinds:
                 receipts = con.execute(
                     "SELECT raw_event_id,raw_payload_hash FROM receipts"
                 ).fetchall()
@@ -144,9 +158,9 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
                 )
                 ((record,),) = con.execute("SELECT record FROM raw_events").fetchall()
                 self.assertTrue(record.startswith("sha256:"))
-                path = self.root / workplace.LEGACY[kind]
+                path = self.root / workplace.LEGACY["raw"]
                 self.assertEqual(json.loads(read_payload(path, record)), EVENT)
-            else:
+            if "accounting" in kinds:
                 rows = con.execute("SELECT * FROM source_cursors").fetchall()
                 self.assertEqual(rows, [CURSOR])
 
@@ -163,8 +177,10 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         token = self._checkpoint()
         self._check_rows(kind)
         (backup,) = (self.bundle / "sql").iterdir()
+        frozen = path.read_bytes()
         for action in ("--inspect", "--apply", "--resume"):
             result = self._cli(action)
+            self.assertEqual(path.read_bytes(), frozen)
             self.assertEqual(result["status"], "ready")
             if action != "--inspect":
                 self.assertEqual(result["native_records"], 0)
@@ -255,7 +271,9 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         with closing(sqlite3.connect(path)) as con, con:
             con.execute("UPDATE source_cursors SET revision=10")
         changed = path.read_bytes()
+        copies = self._backup_hashes()
         self._cli("--resume", error="history_source_changed")
+        self.assertEqual(self._backup_hashes(), copies)
         self.assertEqual(path.read_bytes(), changed)
         self.assertEqual(list((self.bundle / "sql").iterdir()), [backup])
         with closing(sqlite3.connect(path)) as con, con:
@@ -268,7 +286,9 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         path, backup = self._interrupt("raw")
         original = path.read_bytes()
         (backup / "database.sqlite3").write_bytes(b"damaged")
+        copies = self._backup_hashes()
         self._cli("--resume", error="backup_hash_mismatch")
+        self.assertEqual(self._backup_hashes(), copies)
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list((self.bundle / "sql").iterdir()), [backup])
 
@@ -291,15 +311,32 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         accounting = self._seed("accounting")
         hooks, backup = self._interrupt("raw")
         original = hooks.read_bytes()
+        token = self._checkpoint()
+        first = self._backup_hashes()
         staged = accounting.rename(self.root.parent / "other.sqlite3")
         self._cli("--resume", error="history_source_missing")
+        shutil.copyfile(staged, accounting)
+        self._cli("--resume", error="history_source_changed")
+        self.assertEqual(self._backup_hashes(), first)
         self.assertEqual(list((self.bundle / "sql").iterdir()), [backup])
         self.assertEqual(hooks.read_bytes(), original)
+        self.assertEqual(accounting.read_bytes(), staged.read_bytes())
+        accounting.unlink()
         staged.rename(accounting)
-        self.assertEqual(self._cli("--resume")["native_records"], 3)
-        self.assertEqual(self._cli("--inspect")["status"], "ready")
-        self.assertEqual(self._cli("--resume")["native_records"], 0)
-        self.assertEqual(len(list((self.bundle / "sql").iterdir())), 2)
+        for expected in (3, 0):
+            self.assertEqual(self._cli("--resume")["native_records"], expected)
+            self.assertEqual(self._cli("--inspect")["status"], "ready")
+            self._check_rows("raw", "accounting")
+            self.assertEqual(self._checkpoint(), token)
+            bundles = list((self.bundle / "sql").iterdir())
+            self.assertEqual(len(bundles), 2)
+            for bundle in bundles:
+                SQLiteBackupService().verify(bundle)
+            current = self._backup_hashes()
+            self.assertLessEqual(first.items(), current.items())
+            if not expected:
+                self.assertEqual(first, current)
+            first = current
 
     def test_unbound_legacy_backup_requires_independent_evidence(self) -> None:
         """Existing SQLite evidence alone cannot establish the initial inventory."""
@@ -348,7 +385,9 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         original = path.read_bytes()
         (backup,) = (self.bundle / "sql").iterdir()
         (backup / "database.sqlite3").write_bytes(b"damaged")
-        self._cli("--resume", error="backup_hash_mismatch")
+        for action in ("--inspect", "--apply", "--resume"):
+            self._cli(action, error="backup_hash_mismatch")
+            self._check_rows("raw")
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual((backup / "database.sqlite3").read_bytes(), b"damaged")
         self._check_rows("raw")
@@ -360,9 +399,169 @@ class WorkplaceSQLiteHistory(unittest.TestCase):
         with closing(sqlite3.connect(path)) as con, con:
             con.execute("UPDATE source_cursors SET revision=10")
         changed = path.read_bytes()
-        self._cli("--resume", error="history_source_changed")
+        for action in ("--inspect", "--resume"):
+            self._cli(action, error="history_source_changed")
+            self._check_rows("accounting")
         self.assertEqual(path.read_bytes(), changed)
-        self._check_rows("accounting")
+
+    def test_replaced_source_preserves_ready_history(self) -> None:
+        """Refuse a clone even after import without locking out ordinary readers."""
+        path = self._seed("raw")
+        self._apply()
+        copies = self._backup_hashes()
+        original = path.rename(self.root.parent / "original.sqlite3")
+        shutil.copyfile(original, path)
+        for action in ("--inspect", "--apply", "--resume"):
+            self._cli(action, error="history_source_changed")
+            self._check_rows("raw")
+        self.assertEqual(self._backup_hashes(), copies)
+        self.assertEqual(original.read_bytes(), path.read_bytes())
+
+    def test_first_receipt_already_binds_sqlite_inputs(self) -> None:
+        """Require the original SQL input even before the Host checkpoint exists."""
+        path = self._seed("raw")
+        with (
+            patch.object(registry_checkpoint, "bind", side_effect=RuntimeError("stop")),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            self._apply()
+        self.assertTrue((self.bundle / "initial-source-set").is_file())
+        self.assertFalse((self.bundle / "registry-checkpoint").exists())
+        original = path.rename(self.root.parent / "original.sqlite3")
+        for action in ("--inspect", "--resume"):
+            self._cli(action, error="history_source_missing")
+        shutil.copyfile(original, path)
+        self._cli("--resume", error="history_source_changed")
+        self.assertFalse((self.bundle / "sql").exists())
+        path.unlink()
+        original.rename(path)
+        self.assertEqual(self._cli("--resume")["native_records"], 2)
+        self._check_rows("raw")
+
+    def _later_source(self, first: str, second: str) -> None:
+        self._seed(first)
+        path = self._seed(second)
+        pending = path.rename(self.root.parent / "later.sqlite3")
+        self._apply()
+        self._check_rows(first)
+        receipt = self.bundle / "initial-source-set"
+        original = receipt.read_bytes()
+        copies = self._backup_hashes()
+        pending.rename(path)
+        self.assertEqual(self._cli("--inspect")["status"], "migration_required")
+        with (
+            patch.object(workplace, "freeze_imports", side_effect=RuntimeError("stop")),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            self._apply()
+        self.assertEqual(self._cli("--inspect")["status"], "resume_required")
+        saved = self._backup_hashes()
+        self.assertLess(copies.items(), saved.items())
+        for _ in range(2):
+            resumed = self._cli("--resume")
+            self.assertEqual(resumed["native_records"], 0)
+            self.assertEqual(resumed["status"], "ready")
+            self.assertEqual(receipt.read_bytes(), original)
+            self.assertEqual(self._backup_hashes(), saved)
+            self._check_rows(first, second)
+
+    def test_interrupted_accounting_after_ready_hooks(self) -> None:
+        """Accept a committed cursor after an earlier, independent raw migration."""
+        self._later_source("raw", "accounting")
+
+    def test_interrupted_hooks_after_ready_accounting(self) -> None:
+        """Accept a committed raw event after an earlier accounting migration."""
+        self._later_source("accounting", "raw")
+
+    def _interrupt_after_commit(self) -> Path:
+        path = self._seed("raw")
+        with (
+            patch.object(workplace, "freeze_imports", side_effect=RuntimeError("stop")),
+            self.assertRaisesRegex(RuntimeError, "stop"),
+        ):
+            self._apply()
+        (archive,) = (path.parent / "raw-archive").glob("*/*")
+        return archive
+
+    def test_restore_missing_payload_after_commit(self) -> None:
+        """Repair a missing object from the verified copy only during application."""
+        archive = self._interrupt_after_commit()
+        original = archive.read_bytes()
+        copies = self._backup_hashes()
+        archive.unlink()
+        self._cli("--inspect", error="raw_archive_unavailable")
+        self.assertFalse(archive.exists())
+        for _ in range(2):
+            self.assertEqual(self._cli("--resume")["native_records"], 0)
+            self.assertEqual(archive.read_bytes(), original)
+            self._check_rows("raw")
+        self.assertEqual(self._backup_hashes(), copies)
+
+    def test_corrupt_payload_after_commit(self) -> None:
+        """Keep conflicting bytes and block readiness until explicitly resolved."""
+        archive = self._interrupt_after_commit()
+        archive.write_bytes(b"damaged")
+        for action in ("--inspect", "--resume"):
+            self._cli(action, error="raw_archive_content_changed")
+            self.assertEqual(archive.read_bytes(), b"damaged")
+            with (
+                self.assertRaisesRegex(
+                    MaintenanceError, "history_migration_incomplete"
+                ),
+                History(self.root, "workplace").connection(),
+            ):
+                self.fail("Incomplete history admitted an ordinary reader")
+        archive.unlink()
+        self.assertEqual(self._cli("--resume")["status"], "ready")
+        self._check_rows("raw")
+
+    def test_wrong_payload_reference_after_commit(self) -> None:
+        """A readable but foreign reference cannot validate the imported event."""
+        archive = self._interrupt_after_commit()
+        original = archive.read_bytes()
+        with self.registry._open(self.registry._marker(), write=True) as con:
+            con.execute("UPDATE raw_events SET record=?", ("sha256:" + "0" * 64,))
+        for action in ("--inspect", "--apply"):
+            self._cli(action, error="history_import_parity_failed")
+        self.assertEqual(archive.read_bytes(), original)
+        self.assertFalse((archive.parent.parent / "00" / ("0" * 64)).exists())
+
+    def test_resume_restores_quarantine_without_touching_later_events(self) -> None:
+        """Check both imported archives while leaving later records untouched."""
+        path = self._seed("raw")
+        conflict = {**EVENT, "raw_payload_hash": "different", "payload": "kept"}
+        with RawHookJournal.connection(path, writable=True) as db:
+            RawHookJournal._accept(db, path, conflict, retain_raw=True)
+        self._apply()
+        history = History(self.root, "workplace")
+        with history.write_connection() as con:
+            (reference,) = con.execute("SELECT record FROM quarantine").fetchone()
+            later = {**EVENT, "raw_event_id": "later"}
+            RawHookJournal._accept(con, path, later, retain_raw=True)
+        digest = reference.removeprefix("sha256:")
+        archived = path.parent / "raw-archive" / digest[:2] / digest
+        archived.unlink()
+        self._cli("--inspect", error="raw_archive_unavailable")
+        self.assertEqual(self._cli("--resume")["native_records"], 0)
+        self.assertEqual(json.loads(read_payload(path, reference)), conflict)
+        with history.connection() as con:
+            assert con is not None
+            (record,) = con.execute(
+                "SELECT record FROM raw_events WHERE raw_event_id='later'"
+            ).fetchone()
+            self.assertEqual(json.loads(read_payload(path, record)), later)
+
+    def test_legacy_first_receipts_remain_readable(self) -> None:
+        """Distinguish earlier receipts from the new physical SQL inventory."""
+        token = "1" * 32
+        self.bundle.mkdir(parents=True)
+        for payload, binding in ((b"{}", None), (f"v2\n{token}\n{{}}".encode(), token)):
+            proof = hashlib.sha256(payload).hexdigest().encode()
+            (self.bundle / "initial-source-set").write_bytes(proof + b"\n" + payload)
+            self.assertEqual(
+                source_checkpoint.initial(self.bundle),
+                source_checkpoint.InitialSources({}, binding),
+            )
 
     def test_clean_workplace(self) -> None:
         """Do not publish evidence when there is nothing to back up."""

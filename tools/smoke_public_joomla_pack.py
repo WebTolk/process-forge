@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
@@ -11,7 +12,7 @@ import zipfile
 from pathlib import Path
 
 import yaml
-from smoke_public_core_upgrade import verify_archive
+from smoke_public_core_upgrade import sha256, verify_archive
 
 PACK_ID = "processforge.official.joomla-content-management"
 PROCESS_ID = "joomla-content-management"
@@ -25,6 +26,8 @@ MANIFEST_URL = (
 
 def main() -> int:
     """Install the public package into an isolated copy of the selected Core."""
+    if not __debug__:
+        raise SystemExit("Package qualification requires enabled assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
@@ -84,7 +87,17 @@ def main() -> int:
         "official",
         "--active",
     )
-    assert PROCESS_ID not in run("catalog-before", *catalog)
+
+    def processes(label: str) -> list[dict[str, str]]:
+        output = run(label, *catalog)
+        if output.strip() == "No processes found.":
+            return []
+        rows = csv.DictReader(output.splitlines(), delimiter="\t")
+        assert {"id", "active", "origin", "pack_id"} <= set(rows.fieldnames or [])
+        return [row for row in rows if row["id"] == PROCESS_ID]
+
+    before = processes("catalog-before")
+    assert not before, before
     registry = workplace / "registries"
     sources = registry / "update-sources.yaml"
     update_sites = yaml.safe_load(sources.read_bytes())
@@ -117,6 +130,10 @@ def main() -> int:
     assert candidate["artifact_sha256"] == PACK_SHA256
     selected = ("--workplace", workplace, "--candidate", candidate["id"])
     run("stage", "update", "stage", *selected)
+    staged = workplace / "runtime/update/staged" / candidate["id"]
+    record = yaml.safe_load((staged / "stage-record.yaml").read_bytes())
+    package_hash = sha256((workplace / record["artifact"]["path"]).read_bytes())
+    assert package_hash == PACK_SHA256
     run("verify", "update", "verify", *selected)
     run("apply", "update", "apply", *selected, "--confirm")
 
@@ -139,7 +156,9 @@ def main() -> int:
         workplace,
         "--apply",
     )
-    assert PROCESS_ID in run("catalog-after", *catalog)
+    (active,) = processes("catalog-after")
+    assert active["active"] == "true" and active["origin"] == "official"
+    assert active["pack_id"] == installed["id"]
     project.mkdir()
     run(
         "project-init",
@@ -168,10 +187,10 @@ def main() -> int:
         "source_commit": args.commit,
         "core_version": release["version"],
         "archive_sha256": args.sha256,
-        "package": PACK_ID,
-        "package_version": PACK_VERSION,
-        "package_sha256": PACK_SHA256,
-        "active_process": PROCESS_ID,
+        "package": installed["id"],
+        "package_version": installed["version"],
+        "package_sha256": package_hash,
+        "active_process": active["id"],
     }
     (out / "result.json").write_text(
         json.dumps(evidence, indent=2) + "\n", encoding="utf-8"

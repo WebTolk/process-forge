@@ -12,7 +12,7 @@ import tempfile
 import threading
 import unittest
 import zipfile
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -225,9 +225,10 @@ class PackageInterruption(unittest.TestCase):
             str(self.workplace),
         )
 
+    @contextmanager
     def launch(self, point):
         """Start the update child with the selected interruption point."""
-        return subprocess.Popen(
+        with subprocess.Popen(
             [
                 sys.executable,
                 str(Path(__file__)),
@@ -240,7 +241,13 @@ class PackageInterruption(unittest.TestCase):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-        )
+        ) as process:
+            try:
+                yield process
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                raise
 
     def reach(self, process):
         """Wait for the child to reach its expected update boundary."""

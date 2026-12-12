@@ -55,9 +55,10 @@ def _parse_snapshot_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return stamp if stamp.utcoffset() is not None else None
 
 
 def _stale_marker_path(flow_root: Path) -> Path:

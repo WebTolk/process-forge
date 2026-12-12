@@ -52,6 +52,8 @@ def prevent_replacement(target: Path) -> Iterator[None]:
 
 def main() -> None:
     """Compare the channel and direct Core installers using verified release archives."""
+    if not __debug__:
+        raise SystemExit("Channel qualification requires enabled assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("public-dir", "candidate", "sidecar", "root", "out"):
         parser.add_argument("--" + name, type=Path, required=True)
@@ -71,13 +73,18 @@ def main() -> None:
     version = meta["version"]
     assert version != PUBLIC_VERSION
 
-    direct, channel, client, workplace = (
-        root / name for name in ("a", "b", "client", "w")
+    direct, channel, recovery_target = (root / name for name in ("a", "b", "c"))
+    client = root / "client"
+    direct_wp, workplace, recovery_wp = (root / name for name in ("wa", "wb", "wc"))
+    targets = (
+        (direct, direct_wp),
+        (channel, workplace),
+        (recovery_target, recovery_wp),
     )
     with zipfile.ZipFile(old) as bundle:
         published_client = root / "published-client"
         bundle.extractall(published_client)
-        for target in (direct, channel):
+        for target, _ in targets:
             bundle.extractall(target)
             (target / "user-notes.txt").write_bytes(b"local\x00data")
             (target / "NOTICE").unlink()
@@ -85,7 +92,7 @@ def main() -> None:
         bundle.extractall(client)
         target_manifest = bundle.read("processforge-core.manifest.json")
     initial = snapshot(direct)
-    assert snapshot(channel) == initial
+    assert snapshot(channel) == snapshot(recovery_target) == initial
     temp = root / "temp"
     temp.mkdir()
     env = {
@@ -109,7 +116,15 @@ def main() -> None:
         expected: int = 0,
         offline: bool = False,
     ) -> str:
-        cmd = [sys.executable, "-I", "-B", str(cli / "bin/pf.py"), *map(str, options)]
+        cmd = [
+            sys.executable,
+            "-I",
+            "-B",
+            "-X",
+            "utf8",
+            str(cli / "bin/pf.py"),
+            *map(str, options),
+        ]
         run_env = env.copy()
         if offline:
             for name in ("http_proxy", "https_proxy", "all_proxy"):
@@ -227,15 +242,20 @@ def main() -> None:
         and not default_status["incomplete_update"]
     )
 
-    workplace.mkdir()
-    (workplace / "workplace.yaml").write_text(
-        "schema_version: 1\nid: channel-fixture\n"
-    )
-    retained = workplace / "private-data.bin"
-    retained.write_bytes(b"keep workplace data")
+    # Each installed Core owns a complete, independently initialized Workplace.
+    for target, selected in targets:
+        run(
+            "init-" + target.name,
+            target,
+            "workplace-init",
+            "--workplace",
+            selected,
+            "--apply",
+        )
+        (selected / "private-data.bin").write_bytes(b"keep workplace data")
     feed_path = root / "channel.json"
     source = workplace / "packages/processforge/package.yaml"
-    source.parent.mkdir(parents=True)
+    source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(
         yaml.safe_dump(
             {
@@ -264,6 +284,8 @@ def main() -> None:
         kind: str = "processforge_core",
         *,
         legacy: bool = False,
+        selected: Path = workplace,
+        target: Path = channel,
     ) -> dict[str, Any]:
         feed = {
             "schema_version": 1,
@@ -300,15 +322,22 @@ def main() -> None:
             "candidates",
             "refresh",
             "--workplace",
-            workplace,
-            *(() if legacy else ("--core-root", channel)),
+            selected,
+            *(() if legacy else ("--core-root", target)),
         )
-        return json.loads((workplace / "runtime/update/candidates.json").read_bytes())
+        return json.loads((selected / "runtime/update/candidates.json").read_bytes())
 
     def stage(
-        label: str, selected_version: str, *, legacy: bool = False
+        label: str,
+        selected_version: str,
+        *,
+        legacy: bool = False,
+        selected: Path = workplace,
+        target: Path = channel,
     ) -> tuple[str, Path]:
-        cache = refresh(label, selected_version, legacy=legacy)
+        cache = refresh(
+            label, selected_version, legacy=legacy, selected=selected, target=target
+        )
         [candidate] = cache["candidates"]
         assert candidate["installed_version"] == PUBLIC_VERSION
         assert candidate["subject"]["type"] == "processforge_core"
@@ -324,37 +353,39 @@ def main() -> None:
             "--candidate",
             ident,
             "--workplace",
-            workplace,
+            selected,
         )
-        stage_record = workplace / "runtime/update/staged" / ident / "stage-record.yaml"
+        stage_record = selected / "runtime/update/staged" / ident / "stage-record.yaml"
         record = yaml.safe_load(stage_record.read_bytes())
-        staged = workplace / record["artifact"]["path"]
+        staged = selected / record["artifact"]["path"]
         assert sha256(staged.read_bytes()) == args.sha256
         return ident, staged
 
     registered = yaml.safe_load(source.read_bytes())
     source.unlink()
     registry = workplace / "registries/update-sources.yaml"
-    registry.parent.mkdir()
+    registry.parent.mkdir(exist_ok=True)
     declared = {
         **registered["update_sites"][0],
         "subjects": [{"type": "processforge_distribution", "ids": ["processforge"]}],
     }
 
-    def configure(enabled: bool) -> None:
+    def configure(enabled: bool, *, require_signature: bool = False) -> None:
+        trust = {**declared["trust"], "signature_required": require_signature}
         registry.write_text(
             yaml.safe_dump(
                 {
                     "schema_version": 1,
                     "product": "processforge",
-                    "sources": [{**declared, "enabled": enabled}],
+                    "sources": [{**declared, "enabled": enabled, "trust": trust}],
                 }
             ),
             encoding="utf-8",
         )
 
     configure(False)
-    assert refresh("disabled", version)["candidates"] == []
+    disabled = refresh("disabled", version)
+    assert disabled["candidates"] == []
     for local_type in ("process_package", "processforge_distribution"):
         source.write_text(
             yaml.safe_dump({**registered, "type": local_type}), encoding="utf-8"
@@ -363,7 +394,15 @@ def main() -> None:
         assert cache["candidates"] == []
         assert snapshot(channel) == initial
     source.unlink()
+    configure(True, require_signature=True)
+    signed = refresh("signature-required", version)
+    assert signed["candidates"] == []
+    assert [row["reason"] for row in signed["conflicts"]] == [
+        "Core update source requires signature verification, which is unavailable"
+    ]
     configure(True)
+    for selected in (direct_wp, recovery_wp):
+        (selected / "registries/update-sources.yaml").write_bytes(registry.read_bytes())
     cache = refresh("wrong-type", version, "process_package")
     assert cache["candidates"] == []
     assert [row["reason"] for row in cache["conflicts"]] == [
@@ -371,7 +410,8 @@ def main() -> None:
     ]
     wrong_version = version.split("-")[0].split("+")[0] + "-qualification.99"
     ident, _ = stage("wrong-version", wrong_version)
-    run(
+    before_refusal = snapshot(workplace)
+    wrong = run(
         "wrong-version",
         client,
         "update",
@@ -384,7 +424,8 @@ def main() -> None:
         channel,
         expected=1,
     )
-    assert snapshot(channel) == initial
+    assert "FAIL: core_version_mismatch:" in wrong
+    assert snapshot(channel) == initial and snapshot(workplace) == before_refusal
 
     source.write_text(yaml.safe_dump(registered), encoding="utf-8")
     old_id, _ = stage("published", version, legacy=True)
@@ -405,7 +446,10 @@ def main() -> None:
     selection = ("--candidate", ident, "--workplace", workplace)
     apply = ("update", "apply", *selection, "--core-root", channel)
     run("fixed-verify", client, "update", "verify", *selection, "--core-root", channel)
-    run("no-confirm", client, *apply, expected=1)
+    before_refusal = snapshot(workplace)
+    unconfirmed = run("no-confirm", client, *apply, expected=1)
+    assert unconfirmed.strip() == "FAIL: update apply requires --confirm"
+    assert snapshot(channel) == initial and snapshot(workplace) == before_refusal
     with staged.open("ab") as handle:
         handle.write(b"damaged staging")
     result = run("corrupt", client, *apply, "--confirm", expected=1)
@@ -413,7 +457,11 @@ def main() -> None:
     ident, staged = stage("restaged", version)
     assert ident == selection[1]
 
-    local = ("--archive", archive, "--workplace-root", workplace, "--core-root", direct)
+    recovery_id, recovery_staged = stage(
+        "recovery", version, selected=recovery_wp, target=recovery_target
+    )
+    assert recovery_staged != staged
+    local = ("--archive", archive, "--workplace-root", direct_wp, "--core-root", direct)
     unavailable_feed = feed_path.with_suffix(".offline")
     feed_path.rename(unavailable_feed)
     plan_a = canonical_result(
@@ -435,7 +483,12 @@ def main() -> None:
     assert {k: plan_a[k] for k in fields} == {k: plan_b[k] for k in fields}
     assert plan_a["status"] == "planned" and not plan_a["blockers"]
     assert "NOTICE" in plan_a["missing_owned"]
-    assert snapshot(channel) == snapshot(direct) == initial
+    assert snapshot(channel) == snapshot(direct) == snapshot(recovery_target) == initial
+    for plan, selected in ((plan_a, direct_wp), (plan_b, workplace)):
+        migration = plan["workplace_migration"]
+        assert Path(migration["workplace_root"]) == selected
+        assert migration["status"] == "not_applicable" and not migration["operations"]
+    before_update = {selected: snapshot(selected) for _, selected in targets}
 
     result_a = canonical_result(
         run(
@@ -450,12 +503,13 @@ def main() -> None:
     )
     unavailable_feed.rename(feed_path)
     result_b = canonical_result(run("channel-apply", client, *apply, "--confirm"))
-    # Reuse the original published client as a third disposable target.
-    recovery_target = published_client
     recovery_apply = (
         "update",
         "apply",
-        *selection,
+        "--candidate",
+        recovery_id,
+        "--workplace",
+        recovery_wp,
         "--core-root",
         recovery_target,
         "--confirm",
@@ -473,21 +527,33 @@ def main() -> None:
             "repair",
             "--resume",
             "--archive",
-            staged,
+            recovery_staged,
             "--core-root",
             recovery_target,
             "--workplace-root",
-            workplace,
+            recovery_wp,
             "--confirm",
         )
     )
-    assert repaired["status"] == "applied" and repaired["resumed"]
-    assert (
-        recovery_target / "processforge-core.manifest.json"
-    ).read_bytes() == target_manifest
-    for target, applied in ((direct, result_a), (channel, result_b)):
-        assert applied["status"] == "applied"
+    assert repaired["resumed"] and repaired["failure_history"]
+    results = (result_a, result_b, repaired)
+    for (target, selected), applied in zip(targets, results, strict=True):
+        assert (
+            applied["status"] == "applied" and applied["available_version"] == version
+        )
+        assert applied["archive_sha256"] == args.sha256
+        assert applied["maintenance_mode"] == "file_only"
+        assert applied["workplace_migration"] is None
         assert applied["backed_up"]["NOTICE"] is None
+        assert (selected / "private-data.bin").read_bytes() == b"keep workplace data"
+        after = snapshot(selected)
+        for guard in (
+            "runtime/pf-runtime/.runtime.lock.lock.guard",
+            "registries/.installed-subjects.yaml.lock.guard",
+        ):
+            if guard in after and guard not in before_update[selected]:
+                assert after.pop(guard) == sha256(b"")
+        assert after == before_update[selected], target.name
         status = canonical_result(
             run(
                 "status-" + target.name,
@@ -521,10 +587,9 @@ def main() -> None:
     )
     cache = json.loads((workplace / "runtime/update/candidates.json").read_bytes())
     assert cache["candidates"] == [] and cache["conflicts"] == []
-    assert retained.read_bytes() == b"keep workplace data"
-    for target in (older_target, direct, channel):
+    for target, selected in ((older_target, clean), *targets):
         diagnostics = run(
-            "doctor-" + target.name, target, "doctor-workplace", "--root", clean
+            "doctor-" + target.name, target, "doctor-workplace", "--root", selected
         )
         assert "FAIL:" not in diagnostics
         for check in (
@@ -545,6 +610,10 @@ def main() -> None:
         "default_archive_sha256": release["sha256"],
         "verified_files": len(json.loads(target_manifest)["files"]),
         "plan_counts": plan_a["counts"],
+        "workplace_migration": plan_a["workplace_migration"]["status"],
+        "isolated_workplaces": len(before_update),
+        "recovery_resumed": repaired["resumed"],
+        "verified_installations": len(results),
     }
     (out / "result.json").write_text(
         json.dumps(evidence, indent=2) + "\n", encoding="utf-8"
