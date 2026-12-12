@@ -186,7 +186,7 @@ jobs:
     name: Channel and direct Core update from public 1.3.1 (${{ matrix.os }})
     needs: candidate
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 20 || 15 }}
     strategy:
       fail-fast: false
       matrix:
@@ -234,7 +234,8 @@ jobs:
                           "--public-dir", str(assets), "--candidate", str(archive),
                           "--sidecar", str(archive.with_suffix(".manifest.json")), "--sha256", os.environ["SHA256"],
                           "--commit", os.environ["COMMIT"], "--root", str(scratch / "fixture"),
-                          "--out", str(root / ".pf/artifacts/core-channel")], check=True, timeout=600)
+                          "--out", str(root / ".pf/artifacts/core-channel")],
+                         check=True, timeout=900 if sys.platform == "win32" else 600)
           subprocess.run([sys.executable, "-B", "tools/smoke_update_stage_verify_apply_file_provider.py"],
                          env={**os.environ, "PF_TEST_SCRATCH_ROOT": str(scratch)}, check=True, timeout=300)
           subprocess.run(

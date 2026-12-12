@@ -87,12 +87,9 @@ def main() -> None:
         for target, _ in targets:
             bundle.extractall(target)
             (target / "user-notes.txt").write_bytes(b"local\x00data")
-            (target / "NOTICE").unlink()
     with zipfile.ZipFile(archive) as bundle:
         bundle.extractall(client)
         target_manifest = bundle.read("processforge-core.manifest.json")
-    initial = snapshot(direct)
-    assert snapshot(channel) == snapshot(recovery_target) == initial
     temp = root / "temp"
     temp.mkdir()
     env = {
@@ -130,9 +127,19 @@ def main() -> None:
             for name in ("http_proxy", "https_proxy", "all_proxy"):
                 run_env[name] = run_env[name.upper()] = "http://127.0.0.1:1"
             run_env["no_proxy"] = run_env["NO_PROXY"] = ""
+        # Windows can spend over three minutes backing up the full installation
+        # before the intentional replacement failure. Keep ordinary probes short.
+        writes_core = label in {
+            "default-apply",
+            "direct-apply",
+            "channel-apply",
+            "interrupted",
+            "resume",
+        }
+        timeout = 360 if os.name == "nt" and writes_core else 180
         # The fixture builds the selected Core CLI argument vector.
         result = subprocess.run(  # nosec B603
-            cmd, cwd=root, env=run_env, capture_output=True, timeout=180
+            cmd, cwd=root, env=run_env, capture_output=True, timeout=timeout
         )
         (out / (label + ".stdout")).write_bytes(result.stdout)
         (out / (label + ".stderr")).write_bytes(result.stderr)
@@ -253,6 +260,10 @@ def main() -> None:
             "--apply",
         )
         (selected / "private-data.bin").write_bytes(b"keep workplace data")
+        # The published bootstrap requires every owned file during initialization.
+        (target / "NOTICE").unlink()
+    initial = snapshot(direct)
+    assert snapshot(channel) == snapshot(recovery_target) == initial
     feed_path = root / "channel.json"
     source = workplace / "packages/processforge/package.yaml"
     source.parent.mkdir(parents=True, exist_ok=True)
