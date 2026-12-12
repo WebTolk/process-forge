@@ -9,6 +9,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class RunCompletionPolicy:
+    """Determine whether evidence and gates allow a run to complete."""
+
     accumulated_evidence: Callable[[dict[str, Any]], list[dict[str, Any]]] = field(
         repr=False, compare=False
     )
@@ -18,6 +20,7 @@ class RunCompletionPolicy:
     def blockers(
         self, process: dict[str, Any], run: dict[str, Any], assignment: dict[str, Any]
     ) -> list[dict[str, Any]]:
+        """Collect blockers imposed by the configured run completion policy."""
         completion_value = process.get("run_completion")
         completion = completion_value if isinstance(completion_value, dict) else {}
         evidence = self.accumulated_evidence(assignment)
@@ -50,6 +53,7 @@ class RunCompletionPolicy:
     def set_task_status(
         self, run: dict[str, Any], assignment_id: str, status: str
     ) -> None:
+        """Update the persisted task status within the run record."""
         tasks_value = run.get("tasks")
         tasks = tasks_value if isinstance(tasks_value, list) else []
         for item in tasks:

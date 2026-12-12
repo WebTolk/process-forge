@@ -23,6 +23,7 @@ class CompactError(ValueError):
     """Expose a stable internal code without paths or untrusted contents."""
 
     def __init__(self, code: str) -> None:
+        """Record the public error code of a compact Work record refusal."""
         self.code = code
         super().__init__(code)
 
@@ -87,6 +88,7 @@ class ObjectRef:
     codec: str
 
     def __post_init__(self) -> None:
+        """Require a supported SHA-256 reference with a bounded content size."""
         if type(self.algorithm) is not str or self.algorithm != "sha256":
             raise CompactError("unsupported_algorithm")
         if not re.fullmatch(r"[a-f0-9]{64}", _string(self.digest)):
@@ -108,6 +110,7 @@ class CapsuleIdentity:
     context_id: str
 
     def __post_init__(self) -> None:
+        """Validate the canonical project UUID and the remaining capsule identifiers."""
         try:
             parsed = UUID(_string(self.project_uuid))
         except (ValueError, AttributeError):
@@ -133,6 +136,7 @@ class CompactPlan:
     objects: tuple[tuple[ObjectRef, bytes], ...]
 
     def __post_init__(self) -> None:
+        """Validate the portable envelope and freeze its referenced object bytes."""
         if type(self.envelope_bytes) is not bytes:
             raise CompactError("invalid_bytes")
         if not re.fullmatch(r"sha256:[a-f0-9]{64}", _string(self.envelope_checksum)):
@@ -159,6 +163,7 @@ class VerifiedCapsule:
     material: tuple[Mapping[str, JsonValue], ...]
 
     def __post_init__(self) -> None:
+        """Require version-two storage and valid capsule identities and checksums."""
         if type(self.storage_version) is not int or self.storage_version != 2:
             raise CompactError("unsupported_storage")
         if type(self.identity) is not CapsuleIdentity:

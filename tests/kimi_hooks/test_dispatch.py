@@ -28,6 +28,7 @@ def test_runtime_denial_never_uses_local_fallback(
     routing: str,
     exit_code: int,
 ) -> None:
+    """Preserve Runtime denial when local fallback is available."""
     body = {
         "accepted": routing != "quarantined",
         "routing_status": routing,
@@ -70,11 +71,13 @@ def test_runtime_denial_never_uses_local_fallback(
     ],
 )
 def test_empty_http_success_is_not_hook_acceptance(body: Any) -> None:
+    """Require an accepted receipt even when the response is HTTP success."""
     with pytest.raises(ValueError):
         kimi_hooks._delivery_result(body, "runtime")
 
 
 def test_receipt_preserves_accepted_effects() -> None:
+    """Preserve effects recorded in an accepted receipt."""
     receipt = {
         "accepted": True,
         "routing_status": "routed",
@@ -90,6 +93,7 @@ def test_receipt_preserves_accepted_effects() -> None:
 def test_unavailable_runtime_uses_existing_file_first_fallback(
     monkeypatch: Any, native_payload: Callable[..., dict[str, Any]], tmp_path: Path
 ) -> None:
+    """Use the file-first path when the Runtime is unavailable."""
     receipt = {
         "accepted": True,
         "routing_status": "routed",
@@ -117,6 +121,7 @@ def test_unavailable_runtime_uses_existing_file_first_fallback(
 def test_http_success_with_invalid_receipt_does_not_bypass_runtime(
     monkeypatch: Any, native_payload: Callable[..., dict[str, Any]], tmp_path: Path
 ) -> None:
+    """Refuse an invalid receipt returned with HTTP success."""
     ingest = Mock()
 
     def request(*_args: Any) -> int:
@@ -145,6 +150,7 @@ def test_main_has_no_codex_specific_context_output(
     native_payload: Callable[..., dict[str, Any]],
     hook: str,
 ) -> None:
+    """Keep Kimi hook context output independent of Codex conventions."""
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(native_payload(hook))))
     monkeypatch.setattr(kimi_hooks, "dispatch", lambda _: {"status": "delivered"})
     monkeypatch.setattr(
@@ -157,6 +163,7 @@ def test_main_has_no_codex_specific_context_output(
 
 
 def test_host_failure_does_not_exit_kimi(monkeypatch: Any) -> None:
+    """Preserve Kimi execution when the hook host reports a failure."""
     monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
     monkeypatch.setattr(
         diagnostics, "for_project", lambda *_args, **_kwargs: diagnostics.NULL
@@ -170,6 +177,7 @@ def test_host_failure_does_not_exit_kimi(monkeypatch: Any) -> None:
 
 
 def test_hook_can_be_invoked_as_a_script_without_a_pf_project(tmp_path: Path) -> None:
+    """Invoke the Kimi hook script outside a ProcessForge project."""
     script = Path(kimi_hooks.__file__).resolve()
     payload = {
         "hook_event_name": "SessionStart",

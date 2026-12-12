@@ -1,3 +1,5 @@
+"""Check that worker environment reports redact secret values."""
+
 from __future__ import annotations
 
 import json
@@ -5,14 +7,15 @@ import os
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge as pf  # noqa: E402
+# Load the source distribution before importing the worker adapters.
+import processforge as pf  # noqa: E402, F401
 
 
 def main() -> int:
+    """Check that worker environment reports redact secret values."""
     inherited_key = "PF_TEST_INHERITED_VALUE"
     inherited_value = "sentinel-private-value"
     previous = os.environ.get(inherited_key)

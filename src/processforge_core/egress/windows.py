@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes as C
 import os
 import stat
+import sys
 from ctypes import wintypes as W
 from pathlib import Path
 from typing import cast
@@ -13,7 +14,8 @@ from .contracts import EgressError
 
 
 def apis():
-    if os.name != "nt":
+    """Load the Windows APIs used for handle and ACL verification."""
+    if sys.platform != "win32":
         raise EgressError("enforcement_unavailable")
     kernel = C.WinDLL("kernel32", use_last_error=True)
     adv = C.WinDLL("advapi32", use_last_error=True)
@@ -78,6 +80,7 @@ def apis():
 
 
 def sid_text(pointer, kernel, adv):
+    """Convert a binary SID to text and release the API's allocation."""
     value = W.LPWSTR()
     if not pointer or not adv.ConvertSidToStringSidW(pointer, C.byref(value)):
         raise EgressError("private_acl_unavailable")
@@ -88,6 +91,7 @@ def sid_text(pointer, kernel, adv):
 
 
 def current_sid():
+    """Read the user SID for the current process token."""
     kernel, adv = apis()
     token, size = W.HANDLE(), W.DWORD()
     if not adv.OpenProcessToken(kernel.GetCurrentProcess(), 8, C.byref(token)):
@@ -105,6 +109,7 @@ def current_sid():
 
 
 def no_reparse(path: Path):
+    """Validate a path and each ancestor against link redirection."""
     path = path.absolute()
     for current in (*reversed(path.parents), path):
         info = current.lstat()
@@ -114,6 +119,9 @@ def no_reparse(path: Path):
 
 
 def private_directory(path: Path):
+    """Create or verify an owner-only Windows directory."""
+    if sys.platform != "win32":
+        raise EgressError("enforcement_unavailable")
     kernel, adv = apis()
     no_reparse(path.parent)
     if not path.exists():
@@ -144,6 +152,7 @@ def private_directory(path: Path):
 
 
 def verify_private(path: Path, *, directory=False):
+    """Check that the path has the expected owner-only security descriptor."""
     no_reparse(path)
     kernel, adv = apis()
     owner, acl, descriptor = C.c_void_p(), C.c_void_p(), C.c_void_p()
@@ -192,6 +201,8 @@ def verify_private(path: Path, *, directory=False):
 
 def read_source(path: Path, maximum: int) -> bytes:
     """Open without sharing writes/deletes; verify actual handle target before read."""
+    if sys.platform != "win32":
+        raise EgressError("enforcement_unavailable")
     import msvcrt
 
     kernel, _ = apis()

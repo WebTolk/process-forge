@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +15,9 @@ PACK_ID = "processforge.official.software-development"
 
 
 def run_pf(*args: str) -> str:
-    result = subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -30,6 +32,7 @@ def run_pf(*args: str) -> str:
 
 
 def main() -> None:
+    """Exercise distribution discovery for the official software process."""
     listed = run_pf("process-list", "--origin", "official", "--available")
     assert PROCESS_ID in listed, listed
     assert PACK_ID in listed, listed

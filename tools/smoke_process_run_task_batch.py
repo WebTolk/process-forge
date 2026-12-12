@@ -3,18 +3,18 @@
 
 from __future__ import annotations
 
-import json
 import re
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import processforge as core
-
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
 
@@ -35,6 +35,7 @@ def run_cmd(
     timeout: int = DEFAULT_TIMEOUT,
     expect: int = 0,
 ) -> CommandResult:
+    """Execute the supplied argument vector and capture diagnostics."""
     result = run_processforge_command(command, cwd=cwd, timeout=timeout)
     if result.timed_out:
         print("FAIL smoke_process_run_task_batch: timeout")
@@ -51,21 +52,25 @@ def run_cmd(
 
 
 def pf(*args: str, expect: int = 0) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     return run_cmd([sys.executable, str(CLI), *args], expect=expect)
 
 
 def assert_file(path: Path) -> None:
+    """Require the expected task batch artifact to exist."""
     if not path.is_file():
         raise AssertionError(f"missing file: {path}")
 
 
 def assert_contains(path: Path, needle: str) -> None:
+    """Assert contains."""
     text = path.read_text(encoding="utf-8", errors="replace")
     if needle not in text:
         raise AssertionError(f"{path} does not contain {needle!r}")
 
 
 def assert_no_private_paths(paths: list[Path]) -> None:
+    """Assert no private paths."""
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="replace")
         if PRIVATE_PATH_PATTERN.search(text):
@@ -73,6 +78,7 @@ def assert_no_private_paths(paths: list[Path]) -> None:
 
 
 def make_project(root: Path, name: str) -> Path:
+    """Create the project used by the smoke scenario."""
     workplace = root / f"{name}-workplace"
     project = root / name
     project.mkdir(parents=True)
@@ -92,12 +98,14 @@ def make_project(root: Path, name: str) -> Path:
 
 
 def event_types(project: Path) -> list[str]:
+    """List the event types recorded for the fixture project."""
     from smoke_hook_sqlite_support import events
 
     return [str(row.get("event_type", "")) for row in events(project)]
 
 
 def positive_workflow(root: Path) -> None:
+    """Exercise the successful task batch workflow."""
     project = make_project(root, "positive")
     run_id = "release-prep"
     pf(
@@ -282,6 +290,7 @@ def positive_workflow(root: Path) -> None:
 
 
 def negative_workflow(root: Path) -> None:
+    """Exercise validation failures in the task batch workflow."""
     project = make_project(root, "negative")
     pf(
         "task-create",
@@ -413,6 +422,7 @@ def negative_workflow(root: Path) -> None:
 
 
 def required_output_check_matrix(root: Path) -> None:
+    """Exercise required output validation across the supported cases."""
     existing = root / "existing.md"
     existing.write_text("# Existing output\n", encoding="utf-8")
     cases = [
@@ -530,6 +540,7 @@ def required_output_check_matrix(root: Path) -> None:
 
 
 def missing_path_workflow(project: Path, run_id: str) -> None:
+    """Exercise a task batch with an absent output path."""
     task_id = "missing-path-task"
     pf(
         "task-create",
@@ -618,6 +629,7 @@ def missing_path_workflow(project: Path, run_id: str) -> None:
 
 
 def required_output_workflow(root: Path) -> None:
+    """Verify that task completion requires the declared output."""
     project = make_project(root, "required-output")
     run_id = "required-output-run"
     report_rel = ".pf/artifacts/required-output-report.md"
@@ -695,6 +707,7 @@ def required_output_workflow(root: Path) -> None:
 
 
 def concurrent_artifact_workflow(root: Path) -> None:
+    """Check task artifact state after competing worker operations."""
     project = make_project(root, "artifact-consistency")
     run_id = "artifact-consistency-run"
     task_id = "artifact-consistency-task"
@@ -758,7 +771,8 @@ def concurrent_artifact_workflow(root: Path) -> None:
         ],
     ]
     processes = [
-        subprocess.Popen(
+        # The child uses the fixture's fixed executable and task arguments.
+        subprocess.Popen(  # nosec B603
             command,
             cwd=str(ROOT),
             stdout=subprocess.PIPE,
@@ -797,6 +811,7 @@ def concurrent_artifact_workflow(root: Path) -> None:
 
 
 def main() -> int:
+    """Verify ProcessForge Process Run / Task Batch MVP."""
     with tempfile.TemporaryDirectory(prefix="pf-run-task-smoke-") as temp:
         root = Path(temp)
         required_output_check_matrix(root)

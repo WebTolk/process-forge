@@ -8,27 +8,16 @@ import copy
 import io
 import json
 import os
-from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-import yaml
-
 import processforge as core
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.runtime.command import WorkerCommandBuilder
-from processforge_core.runtime.selection import RuntimeDriverSelectionService
-import processforge_core.prepared.input as prepared_input
+import yaml
 from process_execution_smoke_support import fixture
-from processforge_core.prepared.input import private_file
-from processforge_core.prepared.collection import (
-    CapturedAttemptReader,
-    CollectionRecoveryStore,
-)
-from processforge_core.process_execution import ProcessExecutionService
 from smoke_garage_mode_not_promoted_by_session import call_mcp
 from smoke_hook_sqlite_support import events as event_rows
 from smoke_prepared_execution_context import (
@@ -42,12 +31,23 @@ from smoke_prepared_execution_context import (
     setup_basic_project,
 )
 
+import processforge_core.prepared.input as prepared_input
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.prepared.collection import (
+    CapturedAttemptReader,
+    CollectionRecoveryStore,
+)
+from processforge_core.prepared.input import private_file
+from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.runtime.command import WorkerCommandBuilder
+from processforge_core.runtime.selection import RuntimeDriverSelectionService
 from processforge_core.work.worker_assignment import WorkerAssignmentService
 
 _worker_assignment_service = WorkerAssignmentService()
 
 
 def terminal_worker_admission() -> None:
+    """Check terminal-state launch refusal against real admission policy."""
     failures = []
     count = 0
     real_prepare = core.prepare_worker_run
@@ -223,7 +223,7 @@ def terminal_worker_admission() -> None:
             before = files()
             stdout = io.StringIO()
             argv = argparse.Namespace(project_root=str(project), task="fixture")
-            admission_failure = {}
+            admission_failure: dict[str, object] = {}
             original_admission = core._worker_start_admission
 
             @contextmanager
@@ -238,6 +238,9 @@ def terminal_worker_admission() -> None:
 
                     if isinstance(exc, ExecutionError):
                         admission_failure["code"] = exc.code
+                        admission_code = vars(original_admission)[
+                            "__wrapped__"
+                        ].__code__
                         frames = []
                         trace = exc.__traceback__
                         while trace is not None:
@@ -249,7 +252,7 @@ def terminal_worker_admission() -> None:
                                     "line": trace.tb_lineno,
                                 }
                             )
-                            if frame.f_code is original_admission.__wrapped__.__code__:
+                            if frame.f_code is admission_code:
                                 local = frame.f_locals
                                 if "complete" in local:
                                     admission_failure["registration_complete"] = local[
@@ -446,6 +449,7 @@ def terminal_worker_admission() -> None:
 
 
 def historical_capture_checks(project: Path, task_id: str, run_id: str) -> None:
+    """Verify historical capture identity and immutable retained inputs."""
     task = _worker_assignment_service.load(project, task_id)
     from processforge_core.work.paths import WorkPaths
 
@@ -808,6 +812,7 @@ def prepared_attempt_type_checks(
 def collection_refusal_checks(
     project: Path, task_id: str, run_id: str, driver: Path
 ) -> None:
+    """Check durable collection refusal and exact retry selection."""
     task = _worker_assignment_service.load(project, task_id)
     from processforge_core.work.paths import WorkPaths
 
@@ -935,12 +940,13 @@ def collection_refusal_checks(
             "manual collect skipped full checks",
         )
 
-        for changes in [
+        mismatches: tuple[dict[str, str | int], ...] = (
             dict(attempt=2),
             dict(attempt=True),
             dict(task_id="foreign"),
             dict(run_id="foreign"),
-        ]:
+        )
+        for changes in mismatches:
             require(
                 store.read(task, dict(state, **changes), run_id=run_id) is None, changes
             )
@@ -1133,6 +1139,7 @@ def collection_refusal_checks(
 
 
 def governed_continuation() -> None:
+    """Collect worker output and continue the same governed Work via MCP."""
     with fixture() as (workplace, project, started):
         code, output = call(
             project, started["assignment_id"], "prepare", driver="manual"
@@ -1213,13 +1220,25 @@ def governed_continuation() -> None:
             and resumed.get("assignment_id") == task,
             resumed,
         )
-        current = call_mcp(workplace, "pf.work.state", {"project_root": str(project)})
-        require(
-            current["run"]["id"] == work["run_id"]
-            and current["assignment"]["id"] == task
-            and current["stage"]["id"] == "prepare",
-            current,
-        )
+
+        def verify_stage(expected_stage: str) -> None:
+            current = call_mcp(
+                workplace, "pf.work.state", {"project_root": str(project)}
+            )
+            run = current.get("run")
+            assignment = current.get("assignment")
+            stage = current.get("stage")
+            require(
+                isinstance(run, dict)
+                and run.get("id") == work["run_id"]
+                and isinstance(assignment, dict)
+                and assignment.get("id") == task
+                and isinstance(stage, dict)
+                and stage.get("id") == expected_stage,
+                current,
+            )
+
+        verify_stage("prepare")
         transitioned = call_mcp(
             workplace,
             "pf.work.transition",
@@ -1238,18 +1257,14 @@ def governed_continuation() -> None:
                 ],
             },
         )
+        stage = transitioned.get("stage")
         require(
             transitioned.get("action") == "stage_transitioned"
-            and transitioned["stage"]["id"] == "build",
+            and isinstance(stage, dict)
+            and stage.get("id") == "build",
             transitioned,
         )
-        continued = call_mcp(workplace, "pf.work.state", {"project_root": str(project)})
-        require(
-            continued["run"]["id"] == work["run_id"]
-            and continued["assignment"]["id"] == task
-            and continued["stage"]["id"] == "build",
-            continued,
-        )
+        verify_stage("build")
         require(
             paths[2].read_bytes() == before[2], "transition rewrote immutable capsule"
         )
@@ -1260,6 +1275,7 @@ def governed_continuation() -> None:
 
 
 def abrupt_collection_recovery() -> None:
+    """Resume collection after abrupt death with one durable receipt."""
     with tempfile.TemporaryDirectory(prefix="pf-prepared-crash-") as raw:
         _, project = setup_basic_project(Path(raw), "crash-project")
         pf(
@@ -1291,7 +1307,8 @@ def interrupted(path,document):
 prepared_input.write_once=interrupted
 core.command_worker_run_collect(argparse.Namespace(project_root=sys.argv[2],task='crash-task'))
 """
-        crashed = subprocess.run(
+        # Interrupt collection in a child running the fixed fixture with the current interpreter.
+        crashed = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", child, str(ROOT / "tools"), str(project)],
             capture_output=True,
             text=True,
@@ -1346,6 +1363,7 @@ core.command_worker_run_collect(argparse.Namespace(project_root=sys.argv[2],task
 
 
 def private_redirect_refused() -> None:
+    """Reject private attempt paths redirected through a link."""
     with tempfile.TemporaryDirectory(prefix="pf-prepared-path-") as raw:
         project = Path(raw).resolve()
         agent = project / ".pf/runtime/agent-runs/path-run/path-task"
@@ -1354,6 +1372,7 @@ def private_redirect_refused() -> None:
         target.mkdir(parents=True)
         link = agent / "attempts"
         if os.name == "nt":
+            from processforge_core.common.windows_system import windows_system_directory
 
             def quote(value: Path) -> str:
                 return "'" + str(value).replace("'", "''") + "'"
@@ -1365,8 +1384,12 @@ def private_redirect_refused() -> None:
                 + quote(target)
                 + " | Out-Null"
             )
-            created = subprocess.run(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            powershell = (
+                windows_system_directory() / "WindowsPowerShell/v1.0/powershell.exe"
+            )
+            # Use system PowerShell to create this junction with escaped fixture paths.
+            created = subprocess.run(  # nosec B603
+                [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
                 capture_output=True,
                 text=True,
                 timeout=20,
@@ -1407,6 +1430,7 @@ def private_redirect_refused() -> None:
 
 
 def windows_extended_private_paths() -> None:
+    """Check extended Windows paths at the prepared-input boundary."""
     if os.name != "nt":
         return
     with tempfile.TemporaryDirectory(prefix="pf-prepared-prefix-") as raw:
@@ -1482,6 +1506,7 @@ def windows_extended_private_paths() -> None:
 
 
 def main() -> int:
+    """Run the prepared execution and recovery checks."""
     terminal_worker_admission()
     windows_extended_private_paths()
     governed_continuation()

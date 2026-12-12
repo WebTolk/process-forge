@@ -5,8 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN_PROCESS_IDS = {
@@ -18,6 +17,7 @@ FORBIDDEN_PROCESS_IDS = {
 
 
 def main() -> int:
+    """Ensure delivery profiles are modeled as operations, not public core processes."""
     process_ids: set[str] = set()
     for path in (ROOT / "processes" / "core").glob("*.yaml"):
         data = yaml.safe_load(path.read_text(encoding="utf-8"))

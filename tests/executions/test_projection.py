@@ -34,12 +34,14 @@ from .test_repository import (
 
 @contextmanager
 def task_lock(run_id: str, task_id: str) -> Iterator[None]:
+    """Supply a no-op task lock for isolated projection checks."""
     yield
 
 
 def test_atomic_publication_and_ack_preserve_lifecycle_revision(
     harness: Harness,
 ) -> None:
+    """Preserve lifecycle revision during publication and acknowledgement."""
     record = harness.start()
     destination = harness.root / "status.json"
     projection = ExecutionProjection(harness.repo, task_lock)
@@ -64,6 +66,7 @@ def test_atomic_publication_and_ack_preserve_lifecycle_revision(
 
 
 def test_crash_after_publish_before_ack_repairs_from_sql(harness: Harness) -> None:
+    """Recover a published projection from SQL when acknowledgement is lost."""
     harness.start()
     destination = harness.root / "status.json"
     projection = ExecutionProjection(harness.repo, task_lock)
@@ -81,6 +84,7 @@ def test_crash_after_publish_before_ack_repairs_from_sql(harness: Harness) -> No
 def test_publish_failure_retains_dirty_and_old_attempt_cannot_ack(
     harness: Harness,
 ) -> None:
+    """Keep failed projections dirty and reject acknowledgement by old attempts."""
     first = harness.finish(harness.start())
     projection = ExecutionProjection(harness.repo, task_lock)
     assert not projection.publish(
@@ -102,6 +106,7 @@ def test_publish_failure_retains_dirty_and_old_attempt_cannot_ack(
 def test_stale_revision_ack_is_false_and_stop_mapping_compatible(
     harness: Harness,
 ) -> None:
+    """Reject stale acknowledgements and preserve the legacy stop payload."""
     start = harness.start()
     stopping = harness.repo.request_stop(
         start.key,
@@ -139,6 +144,7 @@ def test_stale_revision_ack_is_false_and_stop_mapping_compatible(
     ],
 )
 def test_invalid_compatibility_payload_refused(change: dict[str, object]) -> None:
+    """Refuse invalid compatibility payload fields before projection."""
     data = json.loads(payload())
     data.update(change)
     # json.dumps deliberately permits nonfinite input to exercise the validator.
@@ -149,6 +155,7 @@ def test_invalid_compatibility_payload_refused(change: dict[str, object]) -> Non
 
 
 def test_json_duplicate_nul_and_full_fields_refused() -> None:
+    """Refuse duplicate JSON keys, NUL text and incomplete payloads."""
     key = ExecutionKey("project", "run", "task", 1)
     for raw in ('{"x":1,"x":2}', '{"x":"\\u0000"}', "{}"):
         with pytest.raises(ValueError):
@@ -160,6 +167,7 @@ def test_json_duplicate_nul_and_full_fields_refused() -> None:
 
 
 def test_projection_preserves_legacy_statuses_and_extensions(harness: Harness) -> None:
+    """Preserve legacy status and extension fields when projecting SQL state."""
     record = harness.prepare()
     assert projected_payload(record) == json.loads(record.payload_json)
     for status in ("planned", "ready", "manual_required", "blocked"):
@@ -176,6 +184,7 @@ def test_projection_preserves_legacy_statuses_and_extensions(harness: Harness) -
 def test_completed_after_uncertain_exit_clears_only_transient_reason(
     harness: Harness,
 ) -> None:
+    """Clear the transient exit reason on completion and keep other details."""
     started = harness.start()
     unknown = harness.repo.apply_observation(
         receipt(started, "exit", exit_code=0),
@@ -218,6 +227,7 @@ def test_completion_projection_preserves_collection_and_other_failure_reasons(
     reason: str,
     expected: str | None,
 ) -> None:
+    """Preserve collection facts and unrelated failure reasons in projection."""
     completed = harness.finish(harness.start())
     data = json.loads(completed.payload_json)
     data["failure_reason"] = reason

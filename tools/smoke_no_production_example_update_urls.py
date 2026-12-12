@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Reject placeholder domains from production ProcessForge update metadata."""
     candidates = [ROOT / "updates" / "processforge-update-index.yaml"]
     release_root = ROOT / "release"
     if release_root.is_dir():

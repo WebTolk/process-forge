@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
+"""Provide a test worker that records its inputs and exits predictably."""
+
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 def now_utc() -> str:
+    """Return the current UTC time for a fixture worker record."""
     return (
         datetime.now(timezone.utc)
         .replace(microsecond=0)
@@ -17,6 +20,7 @@ def now_utc() -> str:
 
 
 def main() -> int:
+    """Run the echo worker fixture and report its input."""
     parser = argparse.ArgumentParser(
         description="ProcessForge neutral test echo worker."
     )
@@ -48,7 +52,7 @@ def main() -> int:
             [
                 "# Test Echo Worker Report",
                 "",
-                f"- status: `completed`",
+                "- status: `completed`",
                 f"- capsule_exists: `{str(capsule.is_file()).lower()}`",
                 f"- completed_at: `{now_utc()}`",
             ]

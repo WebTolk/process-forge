@@ -1,5 +1,13 @@
+"""Check the process selections returned from the effective catalog."""
+
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,10 +17,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
 def retained(path):
+    """Load the retained implementation for a behavior parity comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +33,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Create isolated state for the scenario."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -36,6 +49,7 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Collect results for the scenario matrix."""
     rows = []
     calls = []
     definitions = {
@@ -110,6 +124,7 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Exercise the composed implementation with explicit fixture dependencies."""
     try:
         from processforge_core.process_catalog.selection import ProcessSelectionService
     except ModuleNotFoundError:
@@ -134,6 +149,7 @@ def direct(root):
 
 
 def main():
+    """Check the process selections returned from the effective catalog."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

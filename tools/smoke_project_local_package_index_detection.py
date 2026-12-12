@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check discovery of a project-local knowledge package index."""
+
 from __future__ import annotations
 
 import tempfile
@@ -6,6 +8,7 @@ from pathlib import Path
 
 from core_boundary_smoke_helpers import write_project
 from processforge import build_project_context_snapshot
+
 from processforge_core.resources.index_checks import KnowledgeResourceIndexService
 
 _knowledge_resource_index_service = KnowledgeResourceIndexService(
@@ -14,6 +17,7 @@ _knowledge_resource_index_service = KnowledgeResourceIndexService(
 
 
 def main() -> int:
+    """Check discovery of a project-local knowledge package index."""
     with tempfile.TemporaryDirectory(prefix="pf-project-package-index-") as raw:
         project = Path(raw)
         flow = write_project(project, project_type="software-project")

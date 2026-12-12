@@ -11,10 +11,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "tools") not in sys.path:
     sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge
+import processforge  # noqa: E402
 
 
 def failures(root: Path) -> list[str]:
+    """Collect failures returned by the release validator."""
     return [
         item.message
         for item in processforge.public_release_checks(root)
@@ -23,6 +24,7 @@ def failures(root: Path) -> list[str]:
 
 
 def main() -> int:
+    """Verify the public release distribution-artifact gate."""
     accepted = (
         "On Windows PowerShell:\n\n```powershell\npython bin/pf.py version\n```",
         "В Windows PowerShell:\n\n```powershell\npython bin/pf.py version\n```",

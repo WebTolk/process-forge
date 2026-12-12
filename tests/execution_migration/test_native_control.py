@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows Job qualificati
 
 @pytest.fixture
 def native_root() -> Path:
+    """Provide a test-owned root for isolated native control fixtures."""
     root = Path(os.environ["W3_FIXTURE_ROOT"]) / uuid4().hex
     root.mkdir(parents=True)
     return root
@@ -38,6 +39,7 @@ def _wait_file(path: Path) -> None:
 
 
 def test_runtime_idle_releases_lease_and_stale_finalizer_writes_nothing() -> None:
+    """Release the idle Runtime lease and fence a stale finalizer."""
     import threading
     from contextlib import contextmanager
     from types import SimpleNamespace
@@ -99,6 +101,7 @@ def test_runtime_idle_releases_lease_and_stale_finalizer_writes_nothing() -> Non
 
 
 def test_runtime_metrics_error_persistence_stays_within_live_cycle() -> None:
+    """Keep Runtime metric error persistence inside the active cycle."""
     import threading
     from contextlib import contextmanager
     from types import SimpleNamespace
@@ -165,6 +168,7 @@ def test_runtime_metrics_error_persistence_stays_within_live_cycle() -> None:
 def test_native_acquire_refusal_does_not_relabel_body_oserror(
     native_root: Path,
 ) -> None:
+    """Keep a body I/O error distinct from native acquisition refusal."""
     guard, epoch = native_root / "guard", native_root / "epoch"
     guard.write_bytes(b"0")
     epoch.write_bytes(b"accepted")
@@ -185,6 +189,7 @@ def test_native_acquire_refusal_does_not_relabel_body_oserror(
 
 
 def test_stale_runtime_closes_idle_transport_without_core_writes() -> None:
+    """Close stale Runtime transport without performing Core writes."""
     import threading
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -205,6 +210,7 @@ def test_stale_runtime_closes_idle_transport_without_core_writes() -> None:
 def test_copied_context_cannot_reuse_released_or_foreign_thread_lease(
     native_root: Path,
 ) -> None:
+    """Reject ownership copied after release or into a different thread."""
     import threading
     from contextvars import copy_context
 
@@ -234,6 +240,7 @@ def test_copied_context_cannot_reuse_released_or_foreign_thread_lease(
 
 
 def test_raw_iterator_retains_lease_until_close() -> None:
+    """Keep the lease while a raw iterator is open."""
     from contextlib import contextmanager
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -276,6 +283,7 @@ def test_raw_iterator_retains_lease_until_close() -> None:
 
 @pytest.mark.parametrize("adapter", ["codex_hooks", "kimi_hooks"])
 def test_stale_hook_returns_neutral_without_diagnostics(adapter, capsys) -> None:
+    """Return a neutral result from a stale hook without diagnostic writes."""
     import importlib
     import io
     from contextlib import contextmanager
@@ -305,6 +313,7 @@ def test_stale_hook_returns_neutral_without_diagnostics(adapter, capsys) -> None
 
 
 def test_stale_executor_and_storage_script_keep_existing_failure_shapes(capsys) -> None:
+    """Preserve failure responses from a stale executor and migration script."""
     import argparse
     import runpy
     from contextlib import contextmanager
@@ -353,6 +362,7 @@ def _chain(root: Path, *, root_exits: bool = False) -> list[str]:
 
 
 def test_timeout_waits_for_cmd_native_grandchild(native_root: Path) -> None:
+    """Wait for the retained native grandchild when the command times out."""
     process = spawn_owned(
         _chain(native_root), env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     )
@@ -372,6 +382,7 @@ def test_timeout_waits_for_cmd_native_grandchild(native_root: Path) -> None:
 
 
 def test_terminal_root_does_not_hide_live_tree(native_root: Path) -> None:
+    """Keep the process tree observable after its root exits."""
     identity = {"run_id": "run", "task_id": "task", "attempt": 7}
     receipt = native_root / "native-tree.json"
     process = spawn_owned(
@@ -399,6 +410,7 @@ def test_terminal_root_does_not_hide_live_tree(native_root: Path) -> None:
 
 
 def test_root_death_last_job_close_cannot_leak_child(native_root: Path) -> None:
+    """Clean managed children when the root and last job handle close."""
     process = spawn_owned(_chain(native_root))
     job = getattr(process, "native_job")
     try:
@@ -415,6 +427,7 @@ def test_root_death_last_job_close_cannot_leak_child(native_root: Path) -> None:
 
 
 def test_reused_pid_or_wrong_attempt_never_signals(native_root: Path) -> None:
+    """Refuse PID reuse or a mismatched attempt without sending a signal."""
     identity = {"run_id": "run", "task_id": "task", "attempt": 1}
     process = spawn_owned(
         [sys.executable, "-B", "-c", "import time;time.sleep(60)"], identity=identity
@@ -436,6 +449,7 @@ def test_reused_pid_or_wrong_attempt_never_signals(native_root: Path) -> None:
 def test_controller_death_fence_is_inherited_before_execution(
     native_root: Path,
 ) -> None:
+    """Inherit the ownership fence before starting the target."""
     tools = Path(__file__).resolve().parents[2] / "tools"
     controller = native_root / "outer.py"
     controller.write_text(
@@ -478,6 +492,7 @@ def test_controller_death_fence_is_inherited_before_execution(
 def test_image_rejects_drift_and_requires_external_expected_pins(
     native_root: Path,
 ) -> None:
+    """Reject image drift and require an independently expected source pin."""
     import hashlib
 
     from pf_native_control import NativeImage
@@ -495,6 +510,7 @@ def test_image_rejects_drift_and_requires_external_expected_pins(
 
 
 def test_image_direct_alias_lazy_import_resource_and_pyc(native_root: Path) -> None:
+    """Read captured aliases, lazy imports and resources from the image."""
     import hashlib
 
     payload = {
@@ -548,6 +564,7 @@ print('image verified')
 def test_operation_lease_releases_at_idle_and_refuses_epoch_drift(
     native_root: Path,
 ) -> None:
+    """Release idle operation ownership and refuse a changed epoch."""
     from pf_native_control import NativeControl
 
     guard, epoch = native_root / "guard", native_root / "epoch"
@@ -575,6 +592,7 @@ def test_native_entry_preserves_frozen_error_and_releases_lease(
     boundary: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Preserve a frozen error and release the native entry lease."""
     from dataclasses import dataclass
 
     @dataclass(frozen=True)
@@ -626,6 +644,7 @@ def test_native_entry_preserves_frozen_error_and_releases_lease(
 
 
 def test_shared_requests_exclude_update_within_deadline(native_root: Path) -> None:
+    """Hold shared requests until the independently timed update is refused."""
     import threading
 
     from pf_native_control import NativeControl
@@ -656,6 +675,7 @@ def test_shared_requests_exclude_update_within_deadline(native_root: Path) -> No
 
 
 def test_operation_lease_excludes_independent_update_process(native_root: Path) -> None:
+    """Exclude an independent updater during a retained operation lease."""
     from pf_native_control import NativeControl
 
     guard, epoch = native_root / "guard", native_root / "epoch"
@@ -691,6 +711,7 @@ except NativeControlError: sys.exit(42)
 def test_storage_context_reselects_owners_and_rejects_stale_selection(
     native_root: Path,
 ) -> None:
+    """Select the current owners and reject stale storage context."""
     from processforge_core.composition import (
         build_configuration_provider,
         build_storage_migration_host,
@@ -733,6 +754,7 @@ def test_storage_context_reselects_owners_and_rejects_stale_selection(
 def test_selected_cmd_round_trips_literal_argv_without_injection(
     native_root: Path,
 ) -> None:
+    """Pass literal command arguments through the selected Windows boundary."""
     fake = native_root / "fake executable.py"
     received = native_root / "received.json"
     fake.write_text(
@@ -790,6 +812,7 @@ def test_selected_cmd_round_trips_literal_argv_without_injection(
 def test_actual_codex_cmd_wrapper_contains_live_native_grandchild(
     native_root: Path,
 ) -> None:
+    """Keep the wrapper's live native grandchild within its ownership."""
     child = native_root / "sleeper.py"
     child.write_text(
         "import os,pathlib,time;pathlib.Path(__file__).with_suffix('.pid').write_text(str(os.getpid()));time.sleep(60)",
@@ -872,6 +895,7 @@ LEAF_SOURCE = (
 def test_mcp_request_holds_real_lease_and_idle_releases(
     native_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain the real lease during MCP dispatch and release it at idle."""
     from pf_runtime import mcp_server
 
     guard, epoch = native_root / "guard", native_root / "epoch"
@@ -919,6 +943,7 @@ def build(payload: dict[str, bytes] | None = None) -> Any:
 def test_qualified_publication_probes_actual_owned_backend_without_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Probe the real owned backend without creating publication files."""
     candidate = build(
         {
             p.LEAF: Path(p.__file__).read_bytes(),
@@ -953,6 +978,7 @@ def encode(data: dict[str, Any]) -> bytes:
 
 
 def test_sealing_is_acyclic_and_second_build_idempotent() -> None:
+    """Seal an acyclic inventory and reproduce it on a second build."""
     candidate = build()
     repeated = build(dict(candidate.payload))
     assert dict(repeated.payload) == dict(candidate.payload)
@@ -974,6 +1000,7 @@ def test_sealing_is_acyclic_and_second_build_idempotent() -> None:
 
 
 def test_original_single_exclusion_has_transitive_inventory_cycle() -> None:
+    """Detect the inventory cycle caused by the former single exclusion."""
     candidate = build()
     data = p.parse_manifest(candidate.manifest)
     data["files"] = [r for r in data["files"] if r["relative_path"] != p.LEAF]
@@ -987,6 +1014,7 @@ def test_original_single_exclusion_has_transitive_inventory_cycle() -> None:
 
 
 def test_old_copy_and_manifest_reserialization_accepts_without_new_script() -> None:
+    """Accept the old copy and reserialized manifest through existing readers."""
     candidate = build()
     root = fixture_root(candidate)
     data = p.parse_manifest(candidate.manifest)
@@ -1001,6 +1029,7 @@ def test_old_copy_and_manifest_reserialization_accepts_without_new_script() -> N
 
 
 def test_payload_tamper_refuses_and_captured_bytes_survive_drift() -> None:
+    """Refuse payload changes while preserving accepted captured bytes."""
     candidate = build()
     root = fixture_root(candidate)
     accepted = p.accept_publication(root, trusted_leaf=candidate.payload[p.LEAF])
@@ -1016,6 +1045,7 @@ def test_payload_tamper_refuses_and_captured_bytes_survive_drift() -> None:
 
 @pytest.mark.parametrize("field", ["version", "source", "generated_at", "files"])
 def test_manifest_repin_from_current_files_cannot_create_authority(field: str) -> None:
+    """Refuse to establish authority by repinning the current files."""
     candidate = build()
     root = fixture_root(candidate)
     data = p.parse_manifest(candidate.manifest)
@@ -1031,6 +1061,7 @@ def test_manifest_repin_from_current_files_cannot_create_authority(field: str) -
 
 
 def test_derived_inventory_is_not_an_unchecked_exemption() -> None:
+    """Verify derived inventory entries within the retained authority."""
     candidate = build()
     root = fixture_root(candidate)
     malicious = b"forged inventory\n"
@@ -1046,6 +1077,7 @@ def test_derived_inventory_is_not_an_unchecked_exemption() -> None:
 
 
 def test_trusted_leaf_entry_still_compares_exact_captured_source() -> None:
+    """Require exact captured bytes at the trusted leaf entry."""
     candidate = build()
     root = fixture_root(candidate)
     data = p.parse_manifest(candidate.manifest)
@@ -1057,6 +1089,7 @@ def test_trusted_leaf_entry_still_compares_exact_captured_source() -> None:
 
 
 def test_duplicate_keys_rows_and_aliases_refuse_before_overwrite() -> None:
+    """Refuse duplicate keys, rows and aliases before any overwrite."""
     candidate = build()
     with pytest.raises(p.Refusal):
         p.parse_manifest(
@@ -1088,11 +1121,13 @@ def test_duplicate_keys_rows_and_aliases_refuse_before_overwrite() -> None:
     ],
 )
 def test_unsafe_paths_refuse(path: str) -> None:
+    """Refuse unsafe paths while validating the captured image."""
     with pytest.raises(p.Refusal):
         p.safe_path(path)
 
 
 def test_file_directory_collision_and_bytecode_rows_refuse() -> None:
+    """Reject file-directory collisions and unapproved bytecode entries."""
     candidate = build()
     data = p.parse_manifest(candidate.manifest)
     data["files"].append({"relative_path": "src", "size": 0, "sha256": "a" * 64})
@@ -1106,6 +1141,7 @@ def test_file_directory_collision_and_bytecode_rows_refuse() -> None:
 
 
 def test_unsealed_unsupported_reads_do_not_touch_or_create_root() -> None:
+    """Keep unsupported unsealed reads free of root creation and other writes."""
     root = Path(os.environ["W3_FIXTURE_ROOT"]) / "publication" / uuid4().hex
     unknown = LEAF_SOURCE.replace(b"None", b"('pf.publication.v999', 'unsupported')")
     for leaf in (b"VALUE = 'legacy'\n", LEAF_SOURCE, unknown):
@@ -1123,6 +1159,7 @@ def test_unsealed_unsupported_reads_do_not_touch_or_create_root() -> None:
 
 @pytest.mark.parametrize("relative", ["src/fixture_core.py", p.LEAF])
 def test_source_compile_ignores_actual_unchecked_pyc(relative: str) -> None:
+    """Compile accepted source without trusting nearby unchecked bytecode."""
     candidate = build()
     root = fixture_root(candidate)
     source = root / relative
@@ -1165,6 +1202,7 @@ def test_source_compile_ignores_actual_unchecked_pyc(relative: str) -> None:
 
 
 def test_canonicalization_precedes_freeze_and_source_is_unchanged() -> None:
+    """Canonicalize before freezing while preserving the original source."""
     candidate = build()
     source = dict(candidate.payload)
     source[p.LEAF] = LEAF_SOURCE.replace(b"\n", b"\r\n")
@@ -1181,6 +1219,7 @@ def test_canonicalization_precedes_freeze_and_source_is_unchanged() -> None:
 def test_real_packager_freezes_before_zip_and_freshness_replays(
     native_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Freeze real package content before zipping and replay its root proof."""
     import hashlib
 
     import processforge as cli
@@ -1243,6 +1282,7 @@ def test_real_packager_freezes_before_zip_and_freshness_replays(
 
 
 def test_real_packager_rejects_duplicates_before_mapping(native_root: Path) -> None:
+    """Reject duplicate source entries before collapsing them into a mapping."""
     import processforge as cli
 
     target = native_root / "x"
@@ -1282,6 +1322,7 @@ def test_actual_trusted_entry_captures_leaf_core_aliases_and_resources(
     native_root: Path,
     entry_name: str,
 ) -> None:
+    """Capture Core leaf modules, aliases and resources at the trusted entry."""
     import processforge as cli
 
     assert p.__file__ is not None
@@ -1458,6 +1499,7 @@ print(json.dumps({"normal": fixture_core.VALUE, "alias": alias.VALUE,
 def test_publication_read_exclusion_blocks_an_old_uncooperative_writer(
     native_root: Path,
 ) -> None:
+    """Block an independent legacy writer while retaining the read exclusion."""
     candidate = build()
     for name, raw in candidate.payload.items():
         path = native_root / name
@@ -1473,7 +1515,7 @@ def test_publication_read_exclusion_blocks_an_old_uncooperative_writer(
 def test_fixture_archive_passes_unchanged_validator_and_real_root_freshness(
     native_root: Path,
 ) -> None:
-
+    """Pass the existing archive validator and recheck actual root freshness."""
     import processforge as cli
 
     assert cli.__file__ is not None
@@ -1559,6 +1601,7 @@ assert p.__file__ is not None
     ],
 )
 def test_bootstrap_python_grammar_floor(relative: str, minor: int) -> None:
+    """Parse the native bootstrap at the supported Python grammar floor."""
     import ast
 
     root = Path(__file__).resolve().parents[2]
@@ -1569,6 +1612,7 @@ def test_bootstrap_python_grammar_floor(relative: str, minor: int) -> None:
 
 @pytest.mark.parametrize("value", [None, object()])
 def test_image_relative_refuses_nonpaths(value: Any) -> None:
+    """Refuse non-path objects when resolving captured relative names."""
     image = p.NativeImage.__new__(p.NativeImage)
     assert image.relative(value) is None
 
@@ -1577,6 +1621,7 @@ def test_image_relative_refuses_nonpaths(value: Any) -> None:
 def test_executor_same_path_preserves_resolution_failure(
     monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
+    """Preserve the underlying resolution error for a same-path executor call."""
     import prepared_executor as executor
 
     root = Path(__file__).resolve().parents[2]
@@ -1593,6 +1638,7 @@ def test_executor_same_path_preserves_resolution_failure(
 def test_executor_failure_receipts_remain_best_effort(
     monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
+    """Retain best-effort reporting for executor failure receipts."""
     import prepared_executor as executor
 
     calls: list[str] = []
@@ -1747,7 +1793,7 @@ finally:
 
 def _portable_candidate() -> Any:
     root = Path(__file__).resolve().parents[2]
-    source = Path(os.environ["W332_SOURCE"])
+    source = Path(os.environ.get("W332_SOURCE", root))
     assert Path(p.__file__).resolve() == root / p.LEAF
     return build(
         {
@@ -1781,6 +1827,7 @@ def _portable_candidate() -> Any:
 def test_portable_snapshot_binds_actual_whole_entries(
     entry_name: str, fault: str
 ) -> None:
+    """Bind the portable snapshot to the complete observed entries."""
     candidate = _portable_candidate()
     root = fixture_root(candidate)
     completed = subprocess.run(
@@ -1809,6 +1856,7 @@ def test_portable_snapshot_binds_actual_whole_entries(
 
 @pytest.mark.parametrize("fault", ["guard", "epoch"])
 def test_portable_snapshot_refuses_incomplete_existing_lease(fault: str) -> None:
+    """Refuse a snapshot with incomplete existing lease evidence."""
     candidate = _portable_candidate()
     root = fixture_root(candidate)
     if fault in {"guard", "epoch"}:
@@ -1842,6 +1890,7 @@ def test_portable_snapshot_refuses_incomplete_existing_lease(fault: str) -> None
 def test_portable_snapshot_reader_retains_nofollow_descriptors(
     monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
+    """Keep no-follow file handles alive while reading the portable snapshot."""
     import io
     import stat
     from types import SimpleNamespace

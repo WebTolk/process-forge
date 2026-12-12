@@ -10,6 +10,7 @@ from update_smoke_helpers import require_ok, run_pf, write_yaml
 
 
 def main() -> int:
+    """Exercise unified update-site schema without provider routing."""
     with tempfile.TemporaryDirectory(prefix="pf-update-sites-schema-") as raw:
         workplace = Path(raw)
         write_yaml(

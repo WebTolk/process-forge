@@ -15,6 +15,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify resolution of platform-specific specialization bindings."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-binding-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

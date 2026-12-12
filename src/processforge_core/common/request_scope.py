@@ -19,6 +19,8 @@ _PARSE_CACHE = YamlParseCache()
 
 @dataclass
 class RequestScope:
+    """Track parsed document snapshots and cache use within one request."""
+
     documents: dict[tuple[Any, ...], Any] = field(default_factory=dict)
     bytes: int = 0
     loads: int = 0
@@ -49,10 +51,13 @@ class _ScopeContext:
 
 
 def request_scope() -> _ScopeContext:
+    """Open or reuse the synchronous document cache for this request."""
     return _ScopeContext()
 
 
 def scoped_request(function: F) -> F:
+    """Share parsed documents across calls made by the decorated operation."""
+
     @wraps(function)
     def scoped(*args: Any, **kwargs: Any) -> Any:
         outermost = _CURRENT.get() is None
@@ -83,10 +88,12 @@ def scoped_request(function: F) -> F:
 
 
 def safe_load(text: str) -> Any:
+    """Parse a YAML document with the safe loader and a reusable parse cache."""
     return _load(text, None)
 
 
 def safe_load_fields(text: str, fields: tuple[str, ...]) -> dict[str, Any]:
+    """Parse the selected fields of a YAML mapping using the safe loader."""
     return _load(text, fields)
 
 

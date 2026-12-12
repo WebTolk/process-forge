@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -24,6 +24,7 @@ from processforge_core.resources.local_search import (  # noqa: E402 - source bo
 
 
 def main() -> int:
+    """Verify the snapshot-authorized SQLite FTS5 search core."""
     with tempfile.TemporaryDirectory() as raw:
         project = Path(raw)
         allowed = project / "allowed"
@@ -90,7 +91,8 @@ def main() -> int:
         )
 
         def cli(*args: str) -> str:
-            result = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, str(ROOT / "tools" / "processforge.py"), *args],
                 cwd=ROOT,
                 text=True,
@@ -530,7 +532,8 @@ def main() -> int:
                 },
             },
         ]
-        result = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        mcp_result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools" / "pf_runtime" / "mcp_server.py"),
@@ -546,9 +549,9 @@ def main() -> int:
             input="\n".join(json.dumps(item) for item in requests) + "\n",
             capture_output=True,
         )
-        assert result.returncode == 0, result.stderr
+        assert mcp_result.returncode == 0, mcp_result.stderr
         responses = [
-            json.loads(line) for line in result.stdout.splitlines() if line.strip()
+            json.loads(line) for line in mcp_result.stdout.splitlines() if line.strip()
         ]
         assert responses[0]["result"]["serverInfo"]["name"] == "processforge"
         assert "pf.search" in [item["name"] for item in responses[1]["result"]["tools"]]

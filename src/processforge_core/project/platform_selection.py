@@ -22,6 +22,7 @@ class ProjectPlatformSelectionService:
     """Coordinate concrete Core readers without retaining project document state."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind platform selection to its distribution and configuration readers."""
         self.distribution_root = distribution_root
         self.contracts = PlatformContractReader(distribution_root)
         self.contract_policy = PlatformContractPolicy(self.contracts)
@@ -53,6 +54,7 @@ class ProjectPlatformSelectionService:
         workplace_manifest: Path | None,
         project_root: Path,
     ) -> list[str]:
+        """Resolve the platform records selected by project inputs."""
         project_answers = (
             answers.get("project", {})
             if isinstance(answers.get("project"), dict)
@@ -73,6 +75,7 @@ class ProjectPlatformSelectionService:
         return sorted(selected)
 
     def project_type_hints(self, contract: dict[str, Any]) -> list[str]:
+        """Read the project type hints for a platform contract."""
         hints = list_value(contract.get("project_type_hints"))
         applies_to_value = contract.get("applies_to")
         applies_to = applies_to_value if isinstance(applies_to_value, dict) else {}
@@ -138,6 +141,7 @@ class ProjectPlatformSelectionService:
     def detected_ids(
         self, workplace_manifest: Path | None, project_root: Path
     ) -> list[str]:
+        """Report platforms whose detection hints match the project."""
         matched: list[str] = []
         for contract_id, entry in self.contracts.index(
             workplace_manifest, project_root
@@ -152,6 +156,7 @@ class ProjectPlatformSelectionService:
         resolved: dict[str, Any],
         package_index_ids: set[str] | None = None,
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Report findings for required and recommended platform resources."""
         package_ids = registry_ids(
             self._references(workplace_manifest).load_workplace_registry(
                 workplace_manifest, "package_roots", "package-roots.yaml"
@@ -242,6 +247,7 @@ class ProjectPlatformSelectionService:
         platform_stack: list[dict[str, Any]],
         process_id: str | None = None,
     ) -> bool:
+        """Check whether selected platforms meet the binding criteria."""
         selected = {self.contracts.contract_id(item) for item in selected_platforms}
         stack_ids = {
             str(
@@ -273,12 +279,14 @@ class ProjectPlatformSelectionService:
         resolved: dict[str, Any],
         package_index_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
+        """Build warnings for missing optional platform resources."""
         _required_missing, recommended_missing = self.resource_findings(
             workplace_manifest, resolved, package_index_ids
         )
         return recommended_missing
 
     def forbidden_base_reference(self, text: str) -> bool:
+        """Check whether the platform policy forbids the requested base reference."""
         policy = self.documents.policy(
             "platform-id-policy.yaml", distribution_root=self.distribution_root
         )
@@ -323,6 +331,7 @@ class ProjectPlatformSelectionService:
     def available_records(
         self, workplace_manifest: Path | None, project_root: Path | None = None
     ) -> list[dict[str, Any]]:
+        """Read platform records available to the selected workplace."""
         if not workplace_manifest or not workplace_manifest.is_file():
             return []
         registry = self._references(

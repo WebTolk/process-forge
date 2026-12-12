@@ -13,6 +13,7 @@ from processforge_core.resources.local_search import maintenance_tick, search
 
 
 def main() -> int:
+    """Verify Joomla article full-text search and source navigation."""
     with tempfile.TemporaryDirectory(prefix="pf-garage-resource-search-") as raw:
         project = Path(raw) / "project"
         project.mkdir()

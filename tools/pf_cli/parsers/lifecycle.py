@@ -20,6 +20,7 @@ class RunCommandParser:
         run_summary: Callable[[argparse.Namespace], int],
         run_statuses: Collection[str],
     ) -> None:
+        """Bind the process run lifecycle command handlers."""
         self._run_complete = run_complete
         self._run_create = run_create
         self._run_doctor = run_doctor
@@ -29,6 +30,7 @@ class RunCommandParser:
         self._run_statuses = run_statuses
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register commands for creating, inspecting, and completing runs."""
         run_create = add_parser("run-create", help="Create a project run/work session.")
         run_create.add_argument(
             "--project-root", required=True, help="Project root path."
@@ -117,6 +119,7 @@ class TaskCommandParser:
         task_list: Callable[[argparse.Namespace], int],
         task_start: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind task assignment lifecycle command handlers."""
         self._task_complete = task_complete
         self._task_create = task_create
         self._task_doctor = task_doctor
@@ -124,6 +127,7 @@ class TaskCommandParser:
         self._task_start = task_start
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register commands for creating and managing task assignments."""
         task_create = add_parser(
             "task-create", help="Create a task assignment inside a run."
         )
@@ -328,12 +332,14 @@ class IterationCommandParser:
         iteration_kinds: Collection[str],
         iteration_statuses: Collection[str],
     ) -> None:
+        """Bind task iteration lifecycle command handlers."""
         self._iteration_add = iteration_add
         self._iteration_complete = iteration_complete
         self._iteration_kinds = iteration_kinds
         self._iteration_statuses = iteration_statuses
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register commands for task iteration records."""
         iteration_add = add_parser(
             "iteration-add", help="Add a work/debug/fix/review iteration to a task."
         )

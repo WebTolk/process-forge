@@ -41,6 +41,7 @@ MAX_AGE = 45
 
 
 def epoch(value: Any) -> float:
+    """Parse a supported timestamp as seconds since the Unix epoch."""
     if not isinstance(value, str):
         raise ValueError("invalid timestamp")
     stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -50,6 +51,7 @@ def epoch(value: Any) -> float:
 
 
 def linked(path: Path) -> bool:
+    """Check whether the path refers to a link or reparse point."""
     st = path.lstat()
     return stat.S_ISLNK(st.st_mode) or bool(
         getattr(st, "st_file_attributes", 0) & 0x400
@@ -57,6 +59,7 @@ def linked(path: Path) -> bool:
 
 
 def contained(path: Path, root: Path) -> None:
+    """Check whether an observation path is under its allowed root."""
     path.relative_to(root)
     for item in (path, *path.parents):
         if item.exists() or item.is_symlink():
@@ -68,12 +71,16 @@ def contained(path: Path, root: Path) -> None:
 
 
 class Budget:
+    """Bound the volume and duration of a metrics scan."""
+
     def __init__(self, *, entries=512, files=128, bytes_=4 * 1024 * 1024, seconds=1.0):
+        """Initialize limits for the files and bytes a metrics reader may inspect."""
         self.entries, self.files, self.bytes = entries, files, bytes_
         self.deadline = time.monotonic() + seconds
         self.issues: set[str] = set()
 
     def check(self):
+        """Check whether the observation budget still permits more work."""
         if (
             min(self.entries, self.files, self.bytes) < 0
             or time.monotonic() > self.deadline
@@ -120,6 +127,7 @@ class Budget:
             self.issues.add("unreadable")
 
     def read(self, path: Path, base: Path, maximum=131072):
+        """Read a metrics source within the configured observation budget."""
         self.files -= 1
         self.check()
         contained(path, base)
@@ -147,6 +155,7 @@ class Budget:
 
 
 def group(name, observed, issues=()):
+    """Build one metrics group and its deduplicated diagnostics."""
     issues = sorted(set(issues))
     return {
         "source": SOURCES[name],
@@ -158,6 +167,7 @@ def group(name, observed, issues=()):
 
 
 def registrations(cache):
+    """Read the workplace's recorded project registrations."""
     valid = (
         isinstance(cache, dict)
         and isinstance(cache.get("projects"), list)
@@ -176,6 +186,7 @@ def registrations(cache):
 
 
 def observe(name, workplace, roots, core, *, now, coverage=True, budget=None):
+    """Collect a selected kind of Runtime metrics observation."""
     budget = budget or Budget()
     counts = dict.fromkeys(FIELDS[name], 0)
     if not coverage and name in {"workers", "work"}:
@@ -397,6 +408,7 @@ def collect(
     now=None,
     interval_seconds=None,
 ):
+    """Build a metrics snapshot for the selected time and workplace."""
     now = time.time() if now is None else now
     groups = {
         name: observe(name, workplace, roots, core, now=now, coverage=coverage)

@@ -18,6 +18,7 @@ from tests.worker_retry_state.test_retry import sql_cli_fixture as sql_cli_fixtu
 def test_old_launch_after_pre_intent_failure_can_retry(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Permit retry of an old launch after a failure before intent publication."""
     root, args, paths = legacy
     ready = paths["status"].read_bytes()
     first = core.json_read(paths["status"])

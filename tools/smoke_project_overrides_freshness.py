@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that changing project overrides marks the snapshot stale."""
     with tempfile.TemporaryDirectory(prefix="pf-overrides-freshness-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

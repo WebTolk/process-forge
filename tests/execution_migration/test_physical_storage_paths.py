@@ -36,6 +36,8 @@ pytestmark = pytest.mark.skipif(
 
 @dataclass
 class Project:
+    """Represent the initialized project's published storage and CLI paths."""
+
     root: Path
     cli: str
     workplace: Path
@@ -45,13 +47,16 @@ class Project:
 
     @property
     def flow(self) -> Path:
+        """Return the project flow directory."""
         return self.project / ".pf"
 
     @property
     def database(self) -> Path:
+        """Resolve the SQLite path recorded in the project binding."""
         return self.flow / self.binding["target_relative_path"]
 
     def worker(self, operation: str, *extra: str) -> subprocess.CompletedProcess[str]:
+        """Invoke a worker lifecycle command against the bound project."""
         return run(
             self.root,
             operation,
@@ -68,6 +73,7 @@ class Project:
 
 @pytest.fixture
 def project(native_root: Path) -> Project:
+    """Publish an isolated Core distribution and initialize its project."""
     cli = str(publish(native_root))
     workplace, root = native_root / "workplace", native_root / "project"
     successful(
@@ -195,6 +201,7 @@ def _refused(result: subprocess.CompletedProcess[str], code: str) -> None:
 def test_offline_move_preserves_sql_but_refuses_bound_attempt_reuse(
     project: Project,
 ) -> None:
+    """Keep SQL available after an offline move and refuse old attempt reuse."""
     identity = _identity(project)
     assert project.binding["profile_id"] == "project_main"
     assert project.binding["target_relative_path"] == "data/pf.sqlite3"
@@ -253,6 +260,7 @@ def test_bound_physical_target_refuses_without_fallback(
     read_code: str,
     write_code: str,
 ) -> None:
+    """Refuse an invalid bound target without falling back to legacy storage."""
     _attach(project)
     original = _identity(project)
     # Publish a genuine JSON projection before breaking the authoritative target.
@@ -338,6 +346,7 @@ def test_bound_physical_target_refuses_without_fallback(
 
 
 def test_real_wal_writer_contention_preserves_sql_authority(project: Project) -> None:
+    """Preserve SQL authority while a real WAL writer holds a competing lock."""
     identity = _identity(project)
     before = _durable_files(project.flow)
     with closing(

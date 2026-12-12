@@ -38,12 +38,16 @@ EVOLVE_PROMOTION_STATUSES = {
 
 
 class KnowledgeCandidateTargetingPolicy:
+    """Resolve candidate destinations, promotion status, and package readiness."""
+
     def id_from_data(self, data: dict[str, Any], fallback: str = "candidate") -> str:
+        """Derive a safe identifier from the candidate's declared metadata."""
         return safe_id(
             str(data.get("id") or data.get("candidate_id") or fallback), "candidate"
         )
 
     def target(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Read the candidate's target with compatibility fallback fields."""
         target = data.get("target")
         if isinstance(target, dict):
             return target
@@ -59,29 +63,35 @@ class KnowledgeCandidateTargetingPolicy:
         return {}
 
     def target_type(self, data: dict[str, Any]) -> str:
+        """Read the declared target resource kind for the candidate."""
         return str(self.target(data).get("type") or "")
 
     def target_id(self, data: dict[str, Any]) -> str:
+        """Read the identifier of the candidate's target resource."""
         return str(self.target(data).get("id") or "")
 
     def routing_destination(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Read the intended package or workspace destination."""
         routing_value = data.get("routing")
         routing = routing_value if isinstance(routing_value, dict) else {}
         destination = routing.get("recommended_destination")
         return destination if isinstance(destination, dict) else {}
 
     def destination_matches(self, data: dict[str, Any], package_id: str) -> bool:
+        """Check whether the requested package is an eligible destination."""
         destination = self.routing_destination(data)
         if str(destination.get("id") or "") == package_id:
             return True
         return self.target_id(data) == package_id
 
     def promotion_status(self, data: dict[str, Any]) -> str:
+        """Read the candidate's current promotion status."""
         promotion_value = data.get("promotion")
         promotion = promotion_value if isinstance(promotion_value, dict) else {}
         return str(promotion.get("status") or "not_requested")
 
     def generalization_level(self, data: dict[str, Any]) -> str:
+        """Read the declared level of candidate generalization."""
         generalization_value = data.get("generalization")
         generalization = (
             generalization_value if isinstance(generalization_value, dict) else {}
@@ -89,6 +99,7 @@ class KnowledgeCandidateTargetingPolicy:
         return str(generalization.get("level") or "")
 
     def is_parent_promotion_candidate(self, data: dict[str, Any]) -> bool:
+        """Check whether the candidate is intended for parent promotion."""
         level = self.generalization_level(data)
         applicability_value = data.get("applicability")
         applicability = (
@@ -105,6 +116,7 @@ class KnowledgeCandidateTargetingPolicy:
         }
 
     def ready_for_curated_package(self, data: dict[str, Any]) -> bool:
+        """Check whether a candidate satisfies the curated package policy."""
         if not self.is_parent_promotion_candidate(data):
             return True
         return self.promotion_status(data) == "approved" or self.generalization_level(
@@ -112,6 +124,7 @@ class KnowledgeCandidateTargetingPolicy:
         ) in {"parent_platform_rule", "universal_rule"}
 
     def validate(self, data: dict[str, Any], *, strict: bool = True) -> list[Check]:
+        """Validate the candidate fields and report issues at the selected severity."""
         checks: list[Check] = []
         level = "FAIL" if strict else "WARN"
         target = self.target(data)

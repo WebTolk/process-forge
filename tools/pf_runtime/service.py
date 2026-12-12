@@ -15,7 +15,7 @@ import math
 import os
 import secrets
 import signal
-import subprocess
+import subprocess  # nosec B404
 import sys
 import threading
 import time
@@ -35,7 +35,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -59,6 +59,7 @@ from .loopback_http import LoopbackHttpClient, LoopbackTransportError  # noqa: E
 
 
 def metrics_core():
+    """Load the Core metrics module after the Runtime bootstrap boundary."""
     # The host may be imported before the Core bootstrap by standalone callers.
     import processforge_core.runtime.metrics as runtime_metrics
 
@@ -70,22 +71,27 @@ MAX_BODY_BYTES = 1024 * 1024
 
 
 def runtime_root(workplace_root: Path) -> Path:
+    """Locate the selected workplace's Runtime state directory."""
     return workplace_root / "runtime" / "pf-runtime"
 
 
 def service_path(workplace_root: Path) -> Path:
+    """Locate the Runtime's published service state record."""
     return runtime_root(workplace_root) / "service.json"
 
 
 def token_path(workplace_root: Path) -> Path:
+    """Locate the Runtime's private token document."""
     return runtime_root(workplace_root) / "token.json"
 
 
 def lock_path(workplace_root: Path) -> Path:
+    """Locate the local Runtime singleton lock."""
     return runtime_root(workplace_root) / "runtime.lock"
 
 
 def operator_log_path(workplace_root: Path) -> Path:
+    """Locate the Runtime operator log."""
     return runtime_root(workplace_root) / "logs" / "operator.log"
 
 
@@ -119,6 +125,7 @@ def last_json_object(path: Path, *, chunk_size: int = 8192) -> dict[str, Any] | 
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Load a Runtime JSON record when its path exists."""
     if not path.is_file():
         return {}
     try:
@@ -129,6 +136,7 @@ def read_json(path: Path) -> dict[str, Any]:
 
 
 def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Publish verified Runtime JSON state atomically."""
     from processforge_core.runtime_service_state import RuntimeServiceStateWriter
 
     RuntimeServiceStateWriter().write(path, payload)
@@ -137,6 +145,7 @@ def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
 def append_operator_log(
     workplace_root: Path, core: Any, event: str, **payload: Any
 ) -> None:
+    """Append the Runtime operation result to the operator log."""
     import processforge_core.common.clock as _core_common_clock
     from processforge_core.history.store import History
 
@@ -147,6 +156,7 @@ def append_operator_log(
 
 
 def load_token(workplace_root: Path) -> str:
+    """Read the Runtime's persisted local access token."""
     payload = read_json(token_path(workplace_root))
     token = str(payload.get("token") or "")
     if token:
@@ -165,6 +175,7 @@ def load_token(workplace_root: Path) -> str:
 
 
 def token_hash(token: str) -> str:
+    """Compute the SHA-256 digest of a Runtime token."""
     import hashlib
 
     return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -179,6 +190,7 @@ def base_state(
     pid: int | None = None,
     instance_id: str = "",
 ) -> dict[str, Any]:
+    """Build an initial Runtime service record with its Core identity."""
     import processforge_core.common.clock as _core_common_clock
     from processforge_core.composition import build_core_properties
     from processforge_core.runtime.schedule import RuntimeSchedule
@@ -232,6 +244,7 @@ def base_state(
 
 
 def save_service_state(workplace_root: Path, core: Any, state: dict[str, Any]) -> None:
+    """Persist service state through the Runtime state store."""
     import processforge_core.common.clock as _core_common_clock
     from processforge_core.runtime_service_state import RuntimeServiceStateStore
 
@@ -261,6 +274,7 @@ def http_json(
     payload: dict[str, Any] | None = None,
     timeout: float = 5.0,
 ) -> tuple[int, dict[str, Any]]:
+    """Exchange a JSON request over the local Runtime connection."""
     data = (
         None
         if payload is None
@@ -381,6 +395,7 @@ def inspect_lifecycle(workplace_root: Path, core: Any) -> dict[str, Any]:
 
 
 def active_service(workplace_root: Path, core: Any) -> tuple[bool, dict[str, Any]]:
+    """Inspect whether the workplace Runtime is ready and return its state."""
     inspection = inspect_lifecycle(workplace_root, core)
     return inspection["kind"] == "ready", inspection["state"]
 
@@ -388,6 +403,7 @@ def active_service(workplace_root: Path, core: Any) -> tuple[bool, dict[str, Any
 def wait_for_ready_service(
     workplace_root: Path, core: Any, timeout: float
 ) -> tuple[bool, dict[str, Any]]:
+    """Wait within the requested deadline for a ready service record."""
     deadline = time.monotonic() + max(0.0, timeout)
     while True:
         inspection = inspect_lifecycle(workplace_root, core)
@@ -399,6 +415,7 @@ def wait_for_ready_service(
 
 
 def cleanup_stale_runtime(workplace_root: Path, core: Any) -> None:
+    """Clean stale Runtime state under the singleton guard."""
     with singleton_critical_section(workplace_root, core):
         inspection = inspect_lifecycle(workplace_root, core)
         if inspection["kind"] in {
@@ -428,10 +445,14 @@ def cleanup_stale_runtime(workplace_root: Path, core: Any) -> None:
 
 
 def terminate_owned_process(pid: int, core: Any, timeout: float) -> bool:
+    """Request termination of the already verified process and wait for exit."""
     try:
         if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
+            from processforge_core.common.windows_system import windows_system_directory
+
+            taskkill = windows_system_directory() / "taskkill.exe"
+            subprocess.run(  # nosec B603
+                [str(taskkill), "/PID", str(pid), "/T", "/F"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
@@ -502,6 +523,7 @@ def singleton_critical_section(workplace_root: Path, core: Any | None = None) ->
 
 
 def acquire_singleton(workplace_root: Path, core: Any, instance_id: str) -> int:
+    """Acquire the singleton lease and record its owned identity."""
     runtime_root(workplace_root).mkdir(parents=True, exist_ok=True)
     path = lock_path(workplace_root)
     with singleton_critical_section(workplace_root, core):
@@ -559,6 +581,7 @@ def acquire_singleton(workplace_root: Path, core: Any, instance_id: str) -> int:
 def release_singleton(
     workplace_root: Path, instance_id: str, core: Any | None = None
 ) -> None:
+    """Release only the singleton lease belonging to this Runtime."""
     with singleton_critical_section(workplace_root, core):
         if (
             str(read_json(lock_path(workplace_root)).get("instance_id") or "")
@@ -568,9 +591,12 @@ def release_singleton(
 
 
 class RuntimeProcess:
+    """Own the local Runtime service lifecycle and request handling."""
+
     def __init__(
         self, workplace_root: Path, core: Any, *, interval: float, configuration=None
     ) -> None:
+        """Initialize configuration, service identity, and Runtime process state."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -619,6 +645,7 @@ class RuntimeProcess:
 
     @property
     def metrics_interval(self) -> float:
+        """Return the configured interval between metrics observations."""
         return self.configuration.config.runtime.metrics.interval_seconds
 
     def _configuration_snapshot(self):
@@ -629,6 +656,7 @@ class RuntimeProcess:
         return self.config_service.read()
 
     def reload_configuration(self) -> None:
+        """Reload and validate Runtime configuration."""
         from processforge_core.configuration import ConfigurationError
 
         error = None
@@ -650,6 +678,7 @@ class RuntimeProcess:
             }
 
     def save(self) -> None:
+        """Publish the current service state with its operation lease."""
         from pf_native_control import operation_lease
 
         with operation_lease():
@@ -665,6 +694,7 @@ class RuntimeProcess:
             threading.Thread(target=server.shutdown, daemon=True).start()
 
     def known_project_roots(self) -> list[Path]:
+        """Read project roots registered for the workplace Runtime."""
         errors: dict[str, str] = {}
         try:
             state = host.load_state(self.workplace_root)
@@ -716,6 +746,7 @@ class RuntimeProcess:
     def publish_metrics(
         self, roots: list[Path], *, registration=None, coverage=None
     ) -> None:
+        """Collect and publish the current Runtime metrics snapshot."""
         snapshot = metrics_core().collect(
             self.workplace_root,
             roots,
@@ -734,6 +765,7 @@ class RuntimeProcess:
             }
 
     def metrics_loop(self) -> None:
+        """Observe and publish scheduled metrics independently of host work."""
         # Observation must not wait for project routing, event replay or tick.
         # Domain readers remain in Core; this thread only schedules/publishes.
         while not self.stop_event.is_set():
@@ -777,6 +809,7 @@ class RuntimeProcess:
                 break
 
     def status_payload(self) -> dict[str, Any]:
+        """Build the live Runtime status payload and its observations."""
         roots = self.known_project_roots()
         try:
             runtime_host = host.load_state(self.workplace_root)
@@ -825,6 +858,7 @@ class RuntimeProcess:
         return add_runtime_truth(payload, self.core, running=True)
 
     def active_worker_count(self, roots: list[Path]) -> int | None:
+        """Return the observed number of active workers among known projects."""
         workers = metrics_core().observe(
             "workers",
             self.workplace_root,
@@ -965,6 +999,7 @@ class RuntimeProcess:
                 self.shutdown_check = False
 
     def last_event(self, roots: list[Path]) -> dict[str, Any] | None:
+        """Find the most recent event recorded by the observed projects."""
         latest: dict[str, Any] | None = None
         for project_root in roots:
             try:
@@ -985,6 +1020,7 @@ class RuntimeProcess:
         return latest
 
     def assert_session_project_scope(self, payload: dict[str, Any]) -> None:
+        """Require that a Runtime request stays within its session's project."""
         session_id = str(payload.get("session_id") or "")
         project_ref = payload.get("project_root")
         if not session_id or not project_ref:
@@ -1003,6 +1039,7 @@ class RuntimeProcess:
             )
 
     def observe_temporary_files(self, roots: list[Path]) -> dict[str, str]:
+        """Observe the configured status of temporary Runtime files."""
         from processforge_core.configuration import ConfigurationError
         from processforge_core.maintenance import temporary_files
 
@@ -1191,6 +1228,7 @@ class RuntimeProcess:
                 )
 
     def scheduler_loop(self) -> None:
+        """Run scheduled Runtime work until the stop event is set."""
         self.scheduler_thread = threading.current_thread()
         while not self.stop_event.wait(self.interval):
             try:
@@ -1232,6 +1270,7 @@ class RuntimeProcess:
                 break
 
     def make_handler(self) -> type[BaseHTTPRequestHandler]:
+        """Build the HTTP request handler bound to this Runtime instance."""
         runtime = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -1614,6 +1653,7 @@ class RuntimeProcess:
         return Handler
 
     def serve(self, port: int) -> int:
+        """Own the service lifetime from singleton acquisition through shutdown."""
         acquired = False
         try:
             with operation_lease():
@@ -1694,6 +1734,7 @@ class RuntimeProcess:
 
 
 def command_serve(args: argparse.Namespace, core: Any) -> int:
+    """Serve the selected workplace Runtime in the foreground."""
     if getattr(args, "journal_output", False):
         from processforge_core.history.output import detached_output
         from processforge_core.history.store import History
@@ -1725,6 +1766,7 @@ def _serve(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_start(args: argparse.Namespace, core: Any) -> int:
+    """Start the configured Runtime after inspecting its current lifecycle state."""
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     inspection = inspect_lifecycle(workplace_root, core)
     state = inspection["state"]
@@ -1764,9 +1806,11 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
             f"FAIL: PF Runtime requires stop/recovery before start: state={inspection['kind']} pid={inspection['pid']}"
         )
     cleanup_stale_runtime(workplace_root, core)
+    from processforge_core.history.output import startup_output
     from processforge_core.history.store import History
 
-    with History(workplace_root, "workplace").connection(write=True):
+    history = History(workplace_root, "workplace")
+    with history.connection(write=True):
         pass
     command = [
         sys.executable,
@@ -1790,15 +1834,26 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
         kwargs["creationflags"] = creationflags
     else:
         kwargs["start_new_session"] = True
-    proc = subprocess.Popen(
-        command,
-        cwd=str(core.ROOT),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        close_fds=True,
-        **kwargs,
-    )
+    with startup_output(history) as (out, err):
+        # Start the selected distribution entry point with the current interpreter.
+        proc = subprocess.Popen(  # nosec B603
+            command,
+            cwd=str(core.ROOT),
+            stdout=out,
+            stderr=err,
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+            **kwargs,
+        )
+        return _wait_for_startup(args, core, workplace_root, proc)
+
+
+def _wait_for_startup(
+    args: argparse.Namespace,
+    core: Any,
+    workplace_root: Path,
+    proc: subprocess.Popen[bytes],
+) -> int:
     deadline = time.monotonic() + float(getattr(args, "timeout", 10.0) or 10.0)
     ready_state = {}
     while time.monotonic() < deadline:
@@ -1828,11 +1883,13 @@ def command_start(args: argparse.Namespace, core: Any) -> int:
         proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
         proc.kill()
+        proc.wait(timeout=2)
     cleanup_stale_runtime(workplace_root, core)
     raise SystemExit("FAIL: runtime did not become ready before timeout")
 
 
 def command_stop(args: argparse.Namespace, core: Any) -> int:
+    """Stop the matching local Runtime through its owned lifecycle state."""
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     inspection = inspect_lifecycle(workplace_root, core)
     state = inspection["state"]
@@ -1970,6 +2027,7 @@ def command_stop(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_restart(args: argparse.Namespace, core: Any) -> int:
+    """Restart the selected Runtime through the supported lifecycle operations."""
     if getattr(args, "command", "") == "server" and getattr(args, "json", False):
         import io
 
@@ -1983,6 +2041,7 @@ def command_restart(args: argparse.Namespace, core: Any) -> int:
 def add_runtime_truth(
     payload: dict[str, Any], core: Any, *, running: bool
 ) -> dict[str, Any]:
+    """Attach current Core identity and Runtime observations to a response."""
     from processforge_core.composition import build_core_properties
 
     runtime_version = str(payload.get("runtime_version") or RUNTIME_VERSION)
@@ -2023,6 +2082,7 @@ def add_runtime_truth(
 
 
 def status_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
+    """Read service lifecycle state and build the Runtime status result."""
     inspection = inspect_lifecycle(workplace_root, core)
     state = inspection["state"]
     kind = inspection["kind"]
@@ -2055,6 +2115,7 @@ def status_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
 
 
 def command_status(args: argparse.Namespace, core: Any) -> int:
+    """Print status for the selected workplace Runtime."""
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     payload = status_payload(workplace_root, core)
     if getattr(args, "json", False):
@@ -2072,6 +2133,7 @@ def command_status(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_doctor(args: argparse.Namespace, core: Any) -> int:
+    """Check Runtime configuration, storage, and the active service."""
     from processforge_core.composition import build_core_properties
     from processforge_core.database import DatabaseError
     from processforge_core.history.store import History
@@ -2178,6 +2240,7 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
 def runtime_request(
     args: argparse.Namespace, core: Any, path: str, payload: dict[str, Any]
 ) -> int:
+    """Send a scoped request to the selected workplace Runtime."""
     workplace_root = core.resolve_workplace_root(getattr(args, "workplace", None))
     active, state = active_service(workplace_root, core)
     if not active:
@@ -2198,6 +2261,7 @@ def runtime_request(
 
 
 def command_event(args: argparse.Namespace, core: Any) -> int:
+    """Send an event to the configured workplace Runtime."""
     raw = host.load_input(args)
     if getattr(args, "project_root", None):
         raw["project_root"] = getattr(args, "project_root")
@@ -2205,6 +2269,7 @@ def command_event(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_session_register(args: argparse.Namespace, core: Any) -> int:
+    """Register a client session through the Runtime interface."""
     payload = {
         "session_id": args.session,
         "agent_id": args.agent or "",
@@ -2215,6 +2280,7 @@ def command_session_register(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_project_state(args: argparse.Namespace, core: Any) -> int:
+    """Request project state through the Runtime interface."""
     return runtime_request(
         args,
         core,
@@ -2224,6 +2290,7 @@ def command_project_state(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_work_state(args: argparse.Namespace, core: Any) -> int:
+    """Request the selected Work state through the Runtime interface."""
     return runtime_request(
         args,
         core,
@@ -2233,6 +2300,7 @@ def command_work_state(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_resolve(args: argparse.Namespace, core: Any) -> int:
+    """Resolve a resource through the Runtime interface."""
     return runtime_request(
         args,
         core,
@@ -2246,6 +2314,7 @@ def command_resolve(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_tick(args: argparse.Namespace, core: Any) -> int:
+    """Request one scheduler tick through the Runtime interface."""
     return runtime_request(
         args,
         core,

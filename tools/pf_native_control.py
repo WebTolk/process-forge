@@ -15,7 +15,7 @@ import logging
 import os
 import re
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import threading
 import time
@@ -41,11 +41,14 @@ class NativeControlError(OSError):
     """Refuse an operation whose exact native ownership cannot be established."""
 
     def __init__(self) -> None:
+        """Create the standard refusal for uncertain native ownership."""
         self.code = "execution_activity_unknown"
         super().__init__("execution_activity_unknown")
 
 
 def _kernel() -> Any:
+    if sys.platform != "win32":
+        raise NativeControlError()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     signatures = (
         ("CreateJobObjectW", (ctypes.c_void_p, wintypes.LPCWSTR), wintypes.HANDLE),
@@ -219,6 +222,7 @@ class OwnedJob:
     """Retain a named non-breakaway Job and query the whole native process set."""
 
     def __init__(self, handle: Any, name: str) -> None:
+        """Retain the Windows Job handle and its exact name."""
         self.handle, self.name = handle, name
         self.kernel = _kernel()
 
@@ -226,6 +230,9 @@ class OwnedJob:
     def create(
         cls, token: str | None = None, *, single_process: bool = False
     ) -> OwnedJob:
+        """Create a fresh named Job with the selected process limit."""
+        if sys.platform != "win32":
+            raise NativeControlError()
         value = token or uuid4().hex
         if len(value) != 32 or any(c not in "0123456789abcdef" for c in value):
             raise NativeControlError()
@@ -254,9 +261,11 @@ class OwnedJob:
             raise
 
     def __del__(self) -> None:
+        """Release the native job handle during finalization."""
         self.close()
 
     def active(self) -> int:
+        """Return the number of active processes in the owned Job."""
         facts = _Accounting()
         if not self.handle or not self.kernel.QueryInformationJobObject(
             self.handle, 1, ctypes.byref(facts), ctypes.sizeof(facts), None
@@ -265,6 +274,7 @@ class OwnedJob:
         return int(facts.active)
 
     def stop(self, *, deadline: float) -> bool:
+        """Terminate the owned Job and wait for its processes to exit."""
         if not self.kernel.TerminateJobObject(self.handle, 130):
             raise NativeControlError()
         while self.active():
@@ -274,6 +284,7 @@ class OwnedJob:
         return True
 
     def close(self) -> None:
+        """Release the held Windows Job handle."""
         if self.handle:
             self.kernel.CloseHandle(self.handle)
             self.handle = None
@@ -386,7 +397,8 @@ def spawn_owned(
         # A POSIX process group is useful for signalling but is not a complete
         # descendant ownership primitive. No positive tree proof is exported.
         options.setdefault("start_new_session", True)
-        return subprocess.Popen(argv, **options)
+        # Pass the caller's argument vector to the fallback process group.
+        return subprocess.Popen(argv, **options)  # nosec B603
     job = OwnedJob.create(token, single_process=single_process)
     duplicate = wintypes.HANDLE()
     kernel = job.kernel
@@ -416,7 +428,8 @@ def spawn_owned(
             executable, command = _windows_batch_command(argv)
             options["executable"] = executable
             options["shell"] = False
-        process = subprocess.Popen(command, env=environment, **options)
+        # Start the prepared command suspended before assigning the verified Job.
+        process = subprocess.Popen(command, env=environment, **options)  # nosec B603
         if not kernel.AssignProcessToJobObject(
             job.handle, int(getattr(process, "_handle"))
         ):
@@ -565,7 +578,7 @@ def is_current_native_owner(facts: dict[str, Any]) -> bool:
 @contextmanager
 def _private_process_open(target: Path) -> Iterator[Any]:
     """Keep Windows writers and replacement excluded while reading private data."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         with _PHYSICAL_OPEN(target, "rb") as stream:
             yield stream
         return
@@ -670,6 +683,7 @@ class NativeImage:
     """
 
     def __init__(self, root: Path, accepted: dict[str, str]) -> None:
+        """Capture and verify the accepted source image at its recorded root."""
         import hashlib
         from types import MappingProxyType
 
@@ -707,6 +721,7 @@ class NativeImage:
         self._source_checkout = False
 
     def relative(self, value: Any) -> str | None:
+        """Map an image-owned path to its relative name."""
         if isinstance(value, int):
             return None
         try:
@@ -734,6 +749,7 @@ class NativeImage:
         return image
 
     def read(self, relative: str) -> bytes:
+        """Return the verified bytes saved for a source path."""
         try:
             return self.files[relative]
         except KeyError:
@@ -819,7 +835,8 @@ class NativeImage:
                     "exec",
                     dont_inherit=True,
                 )
-                exec(code, module.__dict__)
+                # Use source from the verified and captured image.
+                exec(code, module.__dict__)  # nosec B102
 
         class Finder(importlib.abc.MetaPathFinder):
             def find_spec(
@@ -996,6 +1013,7 @@ class NativeControl:
     """
 
     def __init__(self, guard: Path, epoch_path: Path, accepted_epoch: str) -> None:
+        """Bind the request lease to its guard and accepted epoch."""
         if not accepted_epoch or len(accepted_epoch.encode("ascii")) > 256:
             raise NativeControlError()
         self.guard, self.epoch_path, self.accepted_epoch = (
@@ -1525,6 +1543,7 @@ def installed_official_pack_receipt(
 
 
 def read_installed_official_pack(root: Path, relative: str) -> bytes:
+    """Read a verified file from an installed official pack."""
     parts = safe_path(relative).split("/")
     if len(parts) < 4 or parts[:2] != ["packs", "official"]:
         raise NativeControlError()
@@ -2063,7 +2082,7 @@ def _publication_read_exclusion(root: Path) -> Iterator[None]:
     nothing about native-control. This does not attest process/store quiescence.
     POSIX qualification requires the existing installation control instead.
     """
-    if os.name != "nt":
+    if sys.platform != "win32":
         raise NativeControlError()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = (
@@ -2096,6 +2115,8 @@ def _publication_read_exclusion(root: Path) -> Iterator[None]:
 
 def _receipt_handle(path: Path, access: int, flags: int) -> tuple[Any, Any]:
     """Open an exact Windows receipt object without delete sharing."""
+    if sys.platform != "win32":
+        raise NativeControlError()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = (
         wintypes.LPCWSTR,
@@ -2117,6 +2138,9 @@ def _receipt_handle(path: Path, access: int, flags: int) -> tuple[Any, Any]:
 
 def _receipt_stat(handle: Any) -> os.stat_result:
     """Use Python's dev/inode format for the opened Windows identity."""
+    if sys.platform != "win32":
+        raise NativeControlError()
+
     import msvcrt
 
     kernel = _kernel()
@@ -2173,7 +2197,7 @@ def _receipt_dispose(
 ) -> str | None:
     """Remove only this new single-link receipt stage, by handle on Windows."""
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             kernel, handle = _receipt_handle(path, 0x10080, 0x02200000)
             try:
                 info = _receipt_stat(handle)

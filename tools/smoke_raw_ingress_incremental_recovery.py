@@ -3,18 +3,19 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
-from processforge_core.sqlite_storage import transaction
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    """Verify raw ingress rollback, retries, and project isolation."""
     with tempfile.TemporaryDirectory(prefix="pf-raw-sqlite-") as directory:
         root = Path(directory)
         first = RawIngressKernel(root, flow_root=root / "first/.pf", record_raw=False)
@@ -35,12 +36,14 @@ def main():
             root, flow_root=root / "first/.pf", record_raw=False
         )
         assert reopened.ingest(event).deduplicated
+        assert receipt.raw_event_id is not None
         reopened.finish(
             receipt.raw_event_id,
             {"routing_status": "routed", "normalized_event_ids": []},
         )
         assert not list(reopened.records())
-        assert reopened.result(receipt.raw_event_id)["routing_status"] == "routed"
+        result = reopened.result(receipt.raw_event_id)
+        assert result is not None and result["routing_status"] == "routed"
         assert reopened.ingest(event).deduplicated
         assert not list(reopened.records()), (
             "retry restored a completed payload with logging off"

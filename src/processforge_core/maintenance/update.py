@@ -30,19 +30,24 @@ WORKPLACE_MIGRATION_KIND = "processforge.workplace_migration"
 
 @dataclass(frozen=True)
 class CoreUpdateError(Exception):
+    """Carry an update failure code and its display message."""
+
     code: str
     message: str
 
 
 def sha256_bytes(content: bytes) -> str:
+    """Compute a SHA-256 digest for a byte sequence."""
     return hashlib.sha256(content).hexdigest()
 
 
 def sha256_file(path: Path) -> str:
+    """Compute a SHA-256 digest for a Core update file."""
     return _file_digests.sha256_file(path)
 
 
 def safe_relative_path(raw: Any) -> str:
+    """Validate and normalize a relative Core manifest path."""
     if not isinstance(raw, str) or not raw.strip():
         raise CoreUpdateError("invalid_manifest_path", "manifest path is empty")
     value = raw.replace("\\", "/")
@@ -73,6 +78,7 @@ def safe_relative_path(raw: Any) -> str:
 
 
 def ensure_inside(root: Path, relative_path: str) -> Path:
+    """Resolve a candidate path and require containment under the update root."""
     root_resolved = root.resolve()
     target = (root / relative_path).resolve()
     if root_resolved != target and root_resolved not in target.parents:
@@ -83,14 +89,17 @@ def ensure_inside(root: Path, relative_path: str) -> Path:
 
 
 def manifest_path(core_root: Path) -> Path:
+    """Locate the installed Core manifest."""
     return core_root / CORE_MANIFEST_NAME
 
 
 def runtime_root(core_root: Path) -> Path:
+    """Locate the Core update transaction and recovery directory."""
     return core_root / "runtime" / "core-update"
 
 
 def manifest_file_map(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Validate Core manifest entries and index them by relative path."""
     if manifest.get("schema_version") != CORE_MANIFEST_SCHEMA_VERSION:
         raise CoreUpdateError(
             "invalid_core_manifest", "core manifest schema_version must be 1"
@@ -133,6 +142,7 @@ def make_core_manifest(
     files: Iterable[dict[str, Any]],
     generated_at: str | None = None,
 ) -> dict[str, Any]:
+    """Build the portable Core manifest from its release metadata and file list."""
     normalized_files: list[dict[str, Any]] = []
     for item in files:
         relative_path = safe_relative_path(
@@ -165,6 +175,7 @@ def make_core_manifest_from_release_files(
     source: dict[str, Any] | None,
     generated_at: str | None = None,
 ) -> dict[str, Any]:
+    """Build a Core manifest by hashing the packaged source files."""
     entries = []
     for archive_path, source_path in files:
         if archive_path == CORE_MANIFEST_NAME:
@@ -182,10 +193,12 @@ def make_core_manifest_from_release_files(
 
 
 def manifest_bytes(manifest: dict[str, Any]) -> bytes:
+    """Serialize the Core manifest to stable UTF-8 bytes."""
     return (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
 def read_manifest(path: Path) -> dict[str, Any]:
+    """Read and validate the installed Core manifest document."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
@@ -205,6 +218,7 @@ def read_manifest(path: Path) -> dict[str, Any]:
 
 
 def read_archive_manifest(archive_path: Path | BinaryIO) -> dict[str, Any]:
+    """Read the Core manifest embedded in a release archive."""
     try:
         with zipfile.ZipFile(archive_path) as archive:
             try:
@@ -292,6 +306,7 @@ def preflight_archive_version(archive: BinaryIO) -> None:
 def validate_archive_payload(
     archive_path: Path | BinaryIO, manifest: dict[str, Any]
 ) -> None:
+    """Verify archive membership and digests against the Core manifest."""
     new_files = manifest_file_map(manifest)
     version_file = None
     try:
@@ -316,6 +331,7 @@ def validate_archive_payload(
 
 
 def load_yaml_bytes(content: bytes, *, source: str) -> dict[str, Any]:
+    """Decode a YAML document embedded in migration data."""
     try:
         import yaml
     except ModuleNotFoundError as exc:
@@ -337,6 +353,7 @@ def load_yaml_bytes(content: bytes, *, source: str) -> dict[str, Any]:
 
 
 def dump_yaml_bytes(data: dict[str, Any]) -> bytes:
+    """Encode a migration YAML document as UTF-8 bytes."""
     try:
         import yaml
     except ModuleNotFoundError as exc:
@@ -382,6 +399,7 @@ def load_archive_workplace_migration(
 
 
 def workplace_target(workplace_root: Path, relative_path: str) -> Path:
+    """Resolve a migration target below the selected workplace root."""
     return ensure_inside(workplace_root, safe_relative_path(relative_path))
 
 
@@ -407,6 +425,7 @@ def workplace_migration_plan(
     target_version: str,
     workplace_root: Path | None,
 ) -> dict[str, Any]:
+    """Build the workspace migration plan for the selected Core release."""
     result: dict[str, Any] = {
         "status": "not_requested",
         "workplace_root": str(workplace_root.resolve()) if workplace_root else None,
@@ -588,6 +607,7 @@ def workplace_migration_plan(
 def backup_workplace_target(
     workplace_root: Path, backup_dir: Path, relative_path: str
 ) -> dict[str, Any]:
+    """Save a workplace migration preimage and its existence in the journal."""
     source = workplace_target(workplace_root, relative_path)
     record: dict[str, Any] = {"path": relative_path, "existed": source.is_file()}
     if source.is_file():
@@ -604,6 +624,7 @@ def apply_workplace_migration(
     migration_plan: dict[str, Any],
     backup_dir: Path,
 ) -> dict[str, Any]:
+    """Apply the recorded workplace migration operations."""
     operations = migration_plan.get("operations")
     if not isinstance(operations, list):
         operations = []
@@ -661,6 +682,7 @@ def apply_workplace_migration(
 
 
 def installed_manifest(core_root: Path) -> dict[str, Any] | None:
+    """Read the Core manifest if one is installed."""
     path = manifest_path(core_root)
     return read_manifest(path) if path.is_file() else None
 
@@ -668,6 +690,7 @@ def installed_manifest(core_root: Path) -> dict[str, Any] | None:
 def require_installed_version(
     manifest: dict[str, Any] | None, expected: str | None
 ) -> None:
+    """Require the installed metadata to match the expected release."""
     if manifest is not None and release_key(manifest.get("version")) is None:
         raise CoreUpdateError(
             "invalid_core_manifest", "installed version must follow SemVer 2.0.0"
@@ -729,6 +752,7 @@ def build_plan(
     workplace_root: Path | None = None,
     expected_installed_version: str | None = None,
 ) -> dict[str, Any]:
+    """Build a Core update plan for the installed root and candidate release."""
     return _build_plan(
         core_root,
         archive_path,
@@ -847,6 +871,7 @@ def _build_plan(
 
 
 def core_status(core_root: Path) -> dict[str, Any]:
+    """Inspect installed Core state and recovery records."""
     core_root = core_root.resolve()
     manifest = installed_manifest(core_root)
     incomplete_path = runtime_root(core_root) / "in-progress.json"
@@ -871,6 +896,7 @@ def core_status(core_root: Path) -> dict[str, Any]:
 
 
 def backup_file(core_root: Path, backup_dir: Path, relative_path: str) -> str | None:
+    """Preserve the previous version of a file under the update backup root."""
     source = ensure_inside(core_root, relative_path)
     if not source.is_file():
         return None
@@ -881,6 +907,7 @@ def backup_file(core_root: Path, backup_dir: Path, relative_path: str) -> str | 
 
 
 def prune_empty_parents(core_root: Path, relative_path: str) -> None:
+    """Prune empty parent directories below the Core root."""
     root = core_root.resolve()
     parent = ensure_inside(root, relative_path).parent
     while parent != root and root in parent.parents:
@@ -892,6 +919,7 @@ def prune_empty_parents(core_root: Path, relative_path: str) -> None:
 
 
 def atomic_write(target: Path, content: bytes) -> None:
+    """Publish file bytes using an atomic same-directory replacement."""
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".pf-update-tmp")
     with temporary.open("wb") as handle:
@@ -905,6 +933,7 @@ def atomic_write(target: Path, content: bytes) -> None:
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write a recorded Core update document as JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -921,6 +950,7 @@ def apply_update(
     expected_installed_version: str | None = None,
     require_managed_writer: bool = False,
 ) -> dict[str, Any]:
+    """Apply a confirmed Core update and record its recovery state."""
     if not confirm:
         raise CoreUpdateError(
             "confirm_required", "core update apply requires explicit confirmation"
@@ -980,6 +1010,7 @@ def resume_file_update(
 
 
 def recovery_assessment(in_progress: dict[str, Any]) -> str:
+    """Determine possible recovery actions for an incomplete Core update."""
     status = str(in_progress.get("status") or "")
     if status not in {"failed", "applying"}:
         return "manual_repair_required"
@@ -1005,6 +1036,7 @@ def recovery_assessment(in_progress: dict[str, Any]) -> str:
 
 
 def repair_status(core_root: Path) -> dict[str, Any]:
+    """Inspect or repair the recorded incomplete Core update."""
     status = core_status(core_root)
     if not status.get("incomplete_update"):
         return {

@@ -14,6 +14,7 @@ class ProjectContextSnapshotRenderer:
         freshness: str = "fresh",
         reasons: list[str] | None = None,
     ) -> str:
+        """Render the portable Markdown view of a project context snapshot."""
         project = snapshot.get("project", {})
         flow = snapshot.get("flow", {})
         meta = snapshot.get("snapshot", {})

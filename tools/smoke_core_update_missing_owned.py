@@ -40,6 +40,7 @@ SRC = ROOT / "src"
 
 
 def write_archive(path: Path, files: dict[str, str], *, version: str = "2.0.0") -> None:
+    """Write the archive fixture."""
     manifest = make_core_manifest(
         version=version,
         source={"fixture": True},
@@ -59,6 +60,7 @@ def write_archive(path: Path, files: dict[str, str], *, version: str = "2.0.0") 
 
 
 def install_old(core: Path) -> None:
+    """Populate the target with the prior version's owned files."""
     files = {"same.txt": "same", "changed.txt": "old", "removed.txt": "gone"}
     for name, value in files.items():
         (core / name).write_text(value, encoding="utf-8")
@@ -78,6 +80,7 @@ def install_old(core: Path) -> None:
 
 
 def main() -> int:
+    """Verify recovery of missing files owned by the Core manifest."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root",

@@ -7,30 +7,48 @@ from typing import Any, Callable, Protocol
 
 
 class CompletionWorkSelector(Protocol):
+    """Select the run and assignment named in a completion request."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
-    ) -> tuple[dict[str, Any], dict[str, Any]] | None: ...
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """Load the bound run and assignment records for a completion request."""
+        ...
 
 
 class CompletionStateReader(Protocol):
+    """Read the state of the Work selected for completion."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read current Work state for completion validation."""
+        ...
 
 
 class CompletionReadinessReader(Protocol):
+    """Read readiness for a run's completion under the selected session."""
+
     def __call__(
         self, *, run_id: str, assignment_id: str, session_id: str
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Report whether the selected Work is eligible for completion."""
+        ...
 
 
 class CompletionIntentReader(Protocol):
+    """Read a retained completion intent and its validation result."""
+
     def __call__(
         self, run: dict[str, Any], assignment: dict[str, Any]
-    ) -> tuple[dict[str, Any] | None, str | None]: ...
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Read a retained completion intent and its validation error, if any."""
+        ...
 
 
 class CompletionTransition(Protocol):
+    """Apply the final Work transition with its evidence and notes."""
+
     def __call__(
         self,
         *,
@@ -40,11 +58,15 @@ class CompletionTransition(Protocol):
         run_id: str,
         assignment_id: str,
         session_id: str,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Apply a completion outcome with its Work selectors and evidence."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkCompletionRequestService:
+    """Resolve and submit a completion request for the selected Work."""
+
     work_selector: Callable[[], CompletionWorkSelector] = field(
         repr=False, compare=False
     )
@@ -75,6 +97,7 @@ class WorkCompletionRequestService:
     def can_complete(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
+        """Check whether the bound Work satisfies completion requirements."""
         try:
             selected = self.work_selector()(
                 run_id=run_id, assignment_id=assignment_id, session_id=session_id
@@ -123,6 +146,7 @@ class WorkCompletionRequestService:
         assignment_id: str = "",
         session_id: str = "",
     ) -> dict[str, Any]:
+        """Resolve the completion request and apply its outcome."""
         try:
             selected = self.work_selector()(
                 run_id=run_id, assignment_id=assignment_id, session_id=session_id

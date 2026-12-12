@@ -14,11 +14,15 @@ from .models import ProcessDefinitionRef
 class ProcessSummaryCatalogReadPort(Protocol):
     """The definition lookup needed by the summary projection."""
 
-    def resolve_definition(self, process_id: str, /) -> ProcessDefinitionRef: ...
+    def resolve_definition(self, process_id: str, /) -> ProcessDefinitionRef:
+        """Resolve the process definition for the requested identifier."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ProcessSummaryReadService:
+    """Summarize process selection and availability for project context."""
+
     project_root: Path | None = None
     catalog: ProcessSummaryCatalogReadPort | None = field(
         default=None,
@@ -29,6 +33,7 @@ class ProcessSummaryReadService:
     def summary(
         self, snapshot: dict[str, Any], manifest: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Build the process availability summary from the current snapshot."""
         processes_value = snapshot.get("processes")
         processes = processes_value if isinstance(processes_value, dict) else {}
         current_value = processes.get("current")

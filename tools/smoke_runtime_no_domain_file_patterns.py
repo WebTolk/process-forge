@@ -7,6 +7,7 @@ from smoke_domain_neutral_core_helpers import ROOT, load_processforge
 
 
 def main() -> None:
+    """Exercise the focused core hardcode policy against runtime and core resources."""
     load_processforge()
     from processforge_core.maintenance.public_source_checks import PublicSourcePolicy
     from processforge_core.work.context_documents import ContextContractInputs

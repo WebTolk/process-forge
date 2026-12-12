@@ -4,18 +4,18 @@
 from __future__ import annotations
 
 import json
-
+import os
 import sys
 import tempfile
-import os
 from pathlib import Path
 
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -28,6 +28,7 @@ def run_subprocess(
     env: dict[str, str] | None = None,
     timeout: int = DEFAULT_TIMEOUT,
 ) -> CommandResult:
+    """Run the fixture command with the configured output capture."""
     result = run_processforge_command(command, cwd=cwd, env=env, timeout=timeout)
     if result.timed_out:
         print("TIMEOUT: smoke_first_run command exceeded timeout")
@@ -42,6 +43,7 @@ def run_command(
     env: dict[str, str] | None = None,
     expect_success: bool = True,
 ) -> CommandResult:
+    """Run a fixture command and report a failing exit status."""
     command = [sys.executable, str(CLI), *args]
     result = run_subprocess(command, cwd=cwd, env=env)
     if expect_success and result.returncode != 0:
@@ -65,6 +67,7 @@ def run_python(
     env: dict[str, str] | None = None,
     expect_success: bool = True,
 ) -> CommandResult:
+    """Invoke the selected Python interpreter with fixture arguments."""
     command = [sys.executable, str(script), *args]
     result = run_subprocess(command, cwd=cwd, env=env)
     if expect_success and result.returncode != 0:
@@ -79,11 +82,13 @@ def run_python(
 
 
 def assert_file(path: Path) -> None:
+    """Require the expected first-run file to exist."""
     if not path.is_file():
         raise AssertionError(f"missing file: {path}")
 
 
 def assert_no_public_absolute_paths(project: Path) -> None:
+    """Assert no public absolute paths."""
     for path in [
         project / ".pf" / "process-forge.yaml",
         project / "AGENTS.md",
@@ -97,6 +102,7 @@ def assert_no_public_absolute_paths(project: Path) -> None:
 
 
 def main() -> int:
+    """Verify the ProcessForge first-run UX."""
     with tempfile.TemporaryDirectory(prefix="processforge-first-run-") as temp:
         root = Path(temp)
         workplace = root / "pf-workplace"

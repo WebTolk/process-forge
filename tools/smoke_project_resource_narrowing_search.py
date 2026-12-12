@@ -8,24 +8,25 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-
+from processforge_core.project.knowledge_selection import (
+    KnowledgeResourceSelector as _KnowledgeResourceSelector,
+)
+from processforge_core.project.resource_snapshot import (
+    ResourceSnapshotRules as _ResourceSnapshotRules,
+)
+from processforge_core.resources.local_search import maintenance_tick, search
 from processforge_core.resources.snapshot import (
     resource_selection_summary,
     selected_resource,
 )
-from processforge_core.resources.local_search import maintenance_tick, search
-from processforge_core.project.resource_snapshot import (
-    ResourceSnapshotRules as _ResourceSnapshotRules,
-)
-from processforge_core.project.knowledge_selection import (
-    KnowledgeResourceSelector as _KnowledgeResourceSelector,
-)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_pf_module():
+    """Load the PF module used by the scenario."""
     spec = importlib.util.spec_from_file_location(
         "processforge_cli", ROOT / "tools" / "processforge.py"
     )
@@ -40,6 +41,7 @@ PF = load_pf_module()
 
 
 def resource(package: str, version: str, *, kind: str = "source_tree") -> dict:
+    """Build a resource record for the version-selection fixture."""
     return {
         "id": f"{package}:root",
         "resource_id": "root",
@@ -62,6 +64,7 @@ def resource(package: str, version: str, *, kind: str = "source_tree") -> dict:
 
 
 def smoke_project_selects_current_platform_resources() -> None:
+    """Exercise project selects current platform resources."""
     resources = [
         resource("knowledge.platform-core.v5-4-5", "5.4.5"),
         resource("knowledge.platform-core.v6-1-2", "6.1.2"),
@@ -82,6 +85,7 @@ def smoke_project_selects_current_platform_resources() -> None:
 
 
 def smoke_project_does_not_select_all_platform_versions() -> None:
+    """Exercise project does not select all platform versions."""
     resources = [
         resource("knowledge.platform-core.v5-4-5", "5.4.5"),
         resource("knowledge.platform-core.v6-1-1", "6.1.1"),
@@ -99,6 +103,7 @@ def smoke_project_does_not_select_all_platform_versions() -> None:
 
 
 def smoke_platform_version_compatibility_resolution() -> None:
+    """Exercise platform version compatibility resolution."""
     resources = [
         resource("knowledge.platform-core", "6.1.1"),
         resource("knowledge.platform-core", "6.1.2"),
@@ -119,6 +124,7 @@ def smoke_platform_version_compatibility_resolution() -> None:
 
 
 def smoke_explicit_resource_mismatch_stays_unresolved() -> None:
+    """Exercise explicit resource mismatch stays unresolved."""
     resources = [resource("knowledge.platform-core", "6.1.2")]
     constrained, constrained_report = _KnowledgeResourceSelector().select(
         resources,
@@ -157,6 +163,7 @@ def smoke_explicit_resource_mismatch_stays_unresolved() -> None:
 
 
 def smoke_real_project_fulltext_docs_selected() -> None:
+    """Exercise real project fulltext docs selected."""
     with tempfile.TemporaryDirectory(prefix="pf-real-project-resource-") as raw:
         root = Path(raw)
         documentation_root = root / "joomla-6-1-docs"
@@ -211,6 +218,7 @@ def smoke_real_project_fulltext_docs_selected() -> None:
 
 
 def smoke_source_tree_metadata_only() -> None:
+    """Exercise source tree metadata only."""
     with tempfile.TemporaryDirectory(prefix="pf-source-metadata-") as raw:
         root = Path(raw)
         source = root / "source"
@@ -233,14 +241,17 @@ def smoke_source_tree_metadata_only() -> None:
 
 
 def smoke_search_returns_current_platform_source() -> None:
+    """Exercise search returns current platform source."""
     smoke_real_project_fulltext_docs_selected()
 
 
 def smoke_search_historical_versions_hidden() -> None:
+    """Exercise search historical versions hidden."""
     smoke_real_project_fulltext_docs_selected()
 
 
 def smoke_migration_project_can_select_old_and_new_versions() -> None:
+    """Exercise migration project can select old and new versions."""
     resources = [
         resource("knowledge.platform-core.v5-4-5", "5.4.5"),
         resource("knowledge.platform-core.v6-1-2", "6.1.2"),
@@ -266,6 +277,7 @@ def smoke_migration_project_can_select_old_and_new_versions() -> None:
 
 
 def smoke_resource_selection_provenance() -> None:
+    """Exercise resource selection provenance."""
     selected, report = _KnowledgeResourceSelector().select(
         [resource("knowledge.platform-core.v6-1-2", "6.1.2")],
         {
@@ -291,6 +303,7 @@ def smoke_resource_selection_provenance() -> None:
 
 
 def smoke_search_scope_remains_snapshot_bound() -> None:
+    """Exercise search scope remains snapshot bound."""
     current = resource("knowledge.current", "6.1", kind="documentation")
     historical = resource("knowledge.historical", "5.4", kind="documentation")
     snapshot = {
@@ -324,6 +337,7 @@ def smoke_search_scope_remains_snapshot_bound() -> None:
 
 
 def main() -> int:
+    """Verify version-aware resource selection and source search."""
     for check in [
         smoke_project_selects_current_platform_resources,
         smoke_project_does_not_select_all_platform_versions,

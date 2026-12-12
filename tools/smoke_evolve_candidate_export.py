@@ -11,6 +11,7 @@ from evolve_smoke_helpers import init_project, run_pf, write_candidate
 
 
 def main() -> int:
+    """Check sanitized candidate export bundle."""
     with tempfile.TemporaryDirectory(prefix="pf-candidate-export-") as raw:
         base = Path(raw)
         project = base / "project"

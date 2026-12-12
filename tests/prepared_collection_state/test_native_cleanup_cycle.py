@@ -18,6 +18,7 @@ from project_initialization.test_first_worker_preparation import successful
     reason="Native owned backend required",
 )
 def test_collect_governed_stage_advance_then_next_prepare(native_root):
+    """Collect a governed attempt, advance the stage and prepare the next one."""
     cli = str(publish(native_root))
     workplace, project = native_root / "workplace", native_root / "project"
     successful(

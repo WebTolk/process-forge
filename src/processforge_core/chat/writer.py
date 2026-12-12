@@ -18,12 +18,15 @@ from .transcripts import ChatTranscriptReader
 
 
 class ChatTranscriptWriter:
+    """Record durable chat messages with their project and session identity."""
+
     def __init__(
         self,
         *,
         events: ProcessEventRecorder | None = None,
         exports: ChatExportService | None = None,
     ) -> None:
+        """Bind transcript writing to its project event emitter."""
         self.events = events if events is not None else ProcessEventRecorder()
         self.exports = exports if exports is not None else ChatExportService()
 
@@ -47,12 +50,12 @@ class ChatTranscriptWriter:
         message_id: str | None = None,
         event_id: str | None = None,
     ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
+        """Append or replay the selected chat message using its exact identity."""
         workplace, configuration = project_operation_configuration(project_root)
         history = History(project_root, "project", workplace, configuration)
         key = message_id or f"msg_{uuid.uuid4().hex}"
         text, redaction = self.exports.redact_chat_content(content)
-        with history.connection(write=True) as con:
-            assert con is not None
+        with history.write_connection() as con:
             ChatTranscriptReader(project_root).require_imported(session_id)
             database = Path(con.execute("PRAGMA database_list").fetchone()[2])
             path = rel(database, project_root)

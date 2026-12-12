@@ -30,6 +30,7 @@ from processforge_core.authoring.plans import AuthoringPlan, AuthoringWrite
 from processforge_core.common.ids import safe_id
 from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.common.yaml_io import load_yaml_document
+from processforge_core.history.store import History
 from processforge_core.resources.knowledge_batch import (
     KnowledgeAddPlan,
     KnowledgeBatchService,
@@ -80,6 +81,7 @@ class KnowledgeBatchTests(_OwnedFixture):
     """Exercise the callback contract and observable batch behavior."""
 
     def setUp(self) -> None:
+        """Create the authoring package and callbacks for knowledge batch cases."""
         super().setUp()
         self.manifest = self.root / "package.json"
         self.manifest.write_text('{"resources": []}', encoding="utf-8")
@@ -92,6 +94,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         )
 
     def service(self) -> KnowledgeBatchService:
+        """Build the batch service with tracked planning and publication."""
         return KnowledgeBatchService(
             build_plan=self.build,
             preflight_plan=self.preflight,
@@ -100,6 +103,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         )
 
     def run_batch(self, envelope: object, **modes: bool) -> dict[str, Any]:
+        """Run a fixture knowledge batch with the supplied mode selections."""
         return self.service().run(envelope, package_id=PACKAGE_ID, **modes)
 
     def _build(self, record: dict[str, Any]) -> KnowledgeAddPlan:
@@ -137,6 +141,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         return {"state": "committed_audit_complete"}
 
     def test_constructors_are_cold(self) -> None:
+        """Construct batch owners without invoking callbacks or reading files."""
         self.service()
         factory = Mock(side_effect=AssertionError("cold factory"))
         loader = Mock(side_effect=AssertionError("cold loader"))
@@ -152,6 +157,7 @@ class KnowledgeBatchTests(_OwnedFixture):
             callback.assert_not_called()
 
     def test_default_and_explicit_dry_run_have_no_effects(self) -> None:
+        """Keep defaults and explicit dry runs free of filesystem effects."""
         before = self.tree()
         for modes in ({}, {"dry_run": True}):
             with self.subTest(modes=modes):
@@ -167,6 +173,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_core_refuses_mode_conflict_before_callbacks(self) -> None:
+        """Refuse conflicting batch modes before invoking any callback."""
         before = self.tree()
         report = self.run_batch(_batch({"id": "one"}), apply=True, dry_run=True)
         self.assertEqual(report["error"], "knowledge_batch_mode_conflict")
@@ -176,6 +183,7 @@ class KnowledgeBatchTests(_OwnedFixture):
             callback.assert_not_called()
 
     def test_envelope_refusals_precede_every_callback(self) -> None:
+        """Reject invalid envelopes before invoking an authoring callback."""
         invalid: list[object] = [
             None,
             [],
@@ -202,6 +210,7 @@ class KnowledgeBatchTests(_OwnedFixture):
             callback.assert_not_called()
 
     def test_duplicate_explicit_normalized_ids_fail_before_writes(self) -> None:
+        """Refuse normalized duplicate explicit IDs before publication."""
         for records in (
             ({"id": "one"}, {"id": "one"}),
             ({"id": "Guide_A"}, {"id": "guide-a"}),
@@ -213,6 +222,8 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_apply_prepares_against_latest_manifest_and_indexes_once_last(self) -> None:
+        """Prepare items against the current manifest and index once at the end."""
+
         def index(ids: list[str]) -> dict[str, Any]:
             self.events.append("index")
             self.assertEqual(len(json.loads(self.manifest.read_text())["resources"]), 2)
@@ -237,6 +248,8 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.assertFalse(report["indexing"]["workplace_reconciled"])
 
     def test_mixed_validation_commit_failures_keep_order_and_successes(self) -> None:
+        """Keep input order and committed rows across partial batch failures."""
+
         def build(record: dict[str, Any]) -> KnowledgeAddPlan:
             if record["id"] == "invalid":
                 raise SystemExit("FAIL: " + str(self.root / "private"))
@@ -264,6 +277,8 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once_with(["docs.fixture:one", "docs.fixture:two"])
 
     def test_preflight_error_continues_without_executing_failed_row(self) -> None:
+        """Continue processing after preflight refuses a row."""
+
         def preflight(plan: AuthoringPlan) -> None:
             if plan.transaction_id == "broken":
                 raise OSError(str(self.root / "private"))
@@ -280,6 +295,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once_with(["docs.fixture:good"])
 
     def test_all_failed_items_do_not_index(self) -> None:
+        """Keep indexing idle when every batch item fails."""
         self.preflight.side_effect = SystemExit("FAIL: validation refused")
         report = self.run_batch(_batch({"id": "one"}, {"id": "two"}), apply=True)
         self.assertEqual([row["phase"] for row in report["results"]], ["preflight"] * 2)
@@ -288,6 +304,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_derived_repeated_id_executes_both_rows_and_indexes_unique_id(self) -> None:
+        """Execute each occurrence and index a derived resource ID once."""
         report = self.run_batch(
             _batch({"title": "Guide"}, {"title": "Guide"}), apply=True
         )
@@ -299,6 +316,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once_with(["docs.fixture:guide"])
 
     def test_reusing_service_does_not_reuse_previous_selection(self) -> None:
+        """Derive a fresh indexing selection for each reuse of the service."""
         service = self.service()
         first = service.run(_batch({"id": "one"}), package_id=PACKAGE_ID, apply=True)
         self.assertEqual(first["successful_resource_ids"], ["docs.fixture:one"])
@@ -313,6 +331,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once_with(["docs.fixture:two"])
 
     def test_final_index_error_does_not_erase_or_rollback_committed_rows(self) -> None:
+        """Keep committed knowledge rows when the final index action fails."""
         self.index.side_effect = RuntimeError(str(self.root / "private"))
         report = self.run_batch(_batch({"id": "one"}, {"id": "two"}), apply=True)
         self.assertEqual(report["status"], "failed")
@@ -323,6 +342,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once()
 
     def test_failed_or_malformed_index_return_is_separate_failure(self) -> None:
+        """Report an invalid index result separately from authoring outcomes."""
         for result in (
             {},
             None,
@@ -339,6 +359,8 @@ class KnowledgeBatchTests(_OwnedFixture):
                 self.assertNotIn(str(self.root), json.dumps(report))
 
     def test_index_report_drops_private_fields_and_preserves_selection(self) -> None:
+        """Protect the resource selection and sanitize returned index details."""
+
         def index(ids: list[str]) -> dict[str, Any]:
             ids.clear()
             return {
@@ -355,6 +377,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.assertNotIn(str(self.root), json.dumps(report))
 
     def test_incomplete_or_malformed_journal_is_a_failed_item(self) -> None:
+        """Treat a malformed or incomplete authoring journal as an item failure."""
         self.execute.side_effect = None
         journal: object
         for journal in (
@@ -376,6 +399,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_cancellation_propagates_at_all_execution_boundaries(self) -> None:
+        """Propagate cancellation through each authoring and indexing boundary."""
         for callback in (self.build, self.preflight, self.execute, self.index):
             original = callback.side_effect
             for error in (KeyboardInterrupt(), SystemExit(17), SystemExit("cancelled")):
@@ -391,6 +415,7 @@ class KnowledgeBatchTests(_OwnedFixture):
             self.run_batch(_batch({"id": "one"}), apply=True)
 
     def test_missing_package_is_never_created(self) -> None:
+        """Reject an absent package without creating it."""
         prepared = self._build({"id": "one"})
         missing = self.root / "missing-package.yaml"
         self.build.side_effect = None
@@ -404,6 +429,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_callback_mutation_does_not_change_inline_input(self) -> None:
+        """Preserve the inline request when a callback mutates its record."""
         envelope = _batch(
             {
                 "id": "one",
@@ -421,6 +447,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.assertEqual(envelope, before)
 
     def args(self, **overrides: Any) -> argparse.Namespace:
+        """Build CLI arguments scoped to the batch fixture Workplace."""
         values = {
             "workplace": str(self.root),
             "package": PACKAGE_ID,
@@ -433,6 +460,8 @@ class KnowledgeBatchTests(_OwnedFixture):
         return argparse.Namespace(**{**values, **overrides})
 
     def test_cli_emits_one_json_document_despite_native_output(self) -> None:
+        """Emit one JSON report even when native authoring prints diagnostics."""
+
         def execute(plan: AuthoringPlan) -> dict[str, Any]:
             print("PROPOSAL: " + str(self.root / "private"))
             print("legacy detail", file=sys.stderr)
@@ -455,6 +484,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         factory.assert_called_once_with(args)
 
     def test_cli_default_is_read_only_and_reads_yaml_url_record(self) -> None:
+        """Read YAML URL records and keep the default CLI run read-only."""
         args = self.args()
         _write_yaml(
             Path(args.batch_file),
@@ -476,6 +506,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_cli_refuses_conflicting_modes_before_loading_or_factory(self) -> None:
+        """Reject conflicting CLI modes before loading the batch."""
         factory, loader = Mock(), Mock()
         command = KnowledgeBatchCommand(service_factory=factory, load_batch=loader)
         with redirect_stdout(io.StringIO()) as output:
@@ -488,6 +519,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         loader.assert_not_called()
 
     def test_cli_unreadable_file_does_not_construct_service(self) -> None:
+        """Stop before service creation if the batch file cannot be read."""
         factory = Mock()
         loader = Mock(side_effect=OSError(str(self.root / "private")))
         command = KnowledgeBatchCommand(service_factory=factory, load_batch=loader)
@@ -501,6 +533,8 @@ class KnowledgeBatchTests(_OwnedFixture):
         factory.assert_not_called()
 
     def test_cli_nonzero_for_mixed_failure_and_for_final_index_failure(self) -> None:
+        """Return failing CLI status for mixed items or failed final indexing."""
+
         def execute(plan: AuthoringPlan) -> dict[str, Any]:
             if plan.transaction_id == "one":
                 raise RuntimeError("item")
@@ -531,6 +565,7 @@ class KnowledgeBatchTests(_OwnedFixture):
                 self.index.assert_called_once_with(selected)
 
     def test_cli_loader_and_factory_cancellation_propagates(self) -> None:
+        """Propagate cancellation from the batch loader and service factory."""
         for phase in ("load", "factory"):
             for error in (KeyboardInterrupt(), SystemExit(17)):
                 with self.subTest(phase=phase, error=error):
@@ -549,6 +584,7 @@ class KnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_parser_has_required_targets_and_optional_read_only_default(self) -> None:
+        """Require explicit targets and retain a read-only parser default."""
         parser = argparse.ArgumentParser()
         subparsers = parser.add_subparsers(dest="command", required=True)
         execute = Mock()
@@ -581,6 +617,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
     """Use actual native builder/preflight/transactions/audit with fixture data."""
 
     def setUp(self) -> None:
+        """Prepare a local package and distribution for native batch authoring."""
         super().setUp()
         self.distribution = self.root / "distribution"
         self.workplace = self.root / "workplace"
@@ -647,6 +684,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         return module
 
     def service(self) -> KnowledgeBatchService:
+        """Build the batch service through the production CLI composition."""
         args = argparse.Namespace(
             workplace=str(self.workplace), package=PACKAGE_ID, package_root="local"
         )
@@ -660,21 +698,31 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         )
 
     def run_batch(self, envelope: object, **modes: bool) -> dict[str, Any]:
+        """Run the native batch with captured incidental output."""
         with redirect_stdout(io.StringIO()):
             return self.service().run(envelope, package_id=PACKAGE_ID, **modes)
 
-    def journals(self) -> list[Path]:
-        return sorted(
-            (self.workplace / "runtime/authoring-transactions").glob("*/journal.yaml")
-        )
+    def journals(self) -> list[dict[str, Any]]:
+        """Read the latest snapshot of each transaction through the Workplace driver."""
+        with History(self.workplace, "workplace").connection() as con:
+            assert con is not None
+            return [
+                json.loads(record)
+                for (record,) in con.execute(
+                    "SELECT r.record FROM history_authoring_heads h "
+                    "JOIN history_records r ON r.seq=h.seq ORDER BY h.tx"
+                )
+            ]
 
     def private_record(self, resource_id: str) -> dict[str, Any]:
+        """Create a private source document for the requested resource."""
         directory = self.root / "private-docs" / resource_id
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "guide.md").write_text("fixture body", encoding="utf-8")
         return {"id": resource_id, "kind": "documentation", "path": str(directory)}
 
     def test_native_transactions_keep_all_manifest_index_registry_updates(self) -> None:
+        """Publish URL metadata and both private resources without fetching the URL."""
         records = [
             self.private_record("one"),
             self.private_record("two"),
@@ -683,10 +731,12 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
                 "source": {"type": "url", "url": "https://example.invalid/guide"},
             },
         ]
-        with patch.object(
-            self.main, "urlopen", side_effect=AssertionError("network forbidden")
-        ):
+        with patch(
+            "urllib.request.OpenerDirector.open",
+            side_effect=AssertionError("network forbidden"),
+        ) as open_url:
             report = self.run_batch(_batch(*records), apply=True)
+        open_url.assert_not_called()
         self.assertEqual(report["status"], "ok", report)
         manifest = load_yaml_document(self.manifest)
         self.assertEqual(
@@ -701,8 +751,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
             [row["id"] for row in registry["private_resource_paths"]], ["one", "two"]
         )
         self.assertEqual(len(self.journals()), 3)
-        for path in self.journals():
-            journal = load_yaml_document(path)
+        for journal in self.journals():
             self.assertEqual(journal["state"], "committed_audit_complete")
             self.assertTrue(journal["post_commit_completed"])
         self.index.assert_called_once_with(
@@ -711,6 +760,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         self.assertNotIn(str(self.root), json.dumps(report))
 
     def test_native_default_and_dry_run_do_not_create_runtime_or_registry(self) -> None:
+        """Keep native default and dry runs from creating runtime or registry state."""
         record = self.private_record("one")
         before = self.tree()
         for modes in ({}, {"dry_run": True}):
@@ -721,6 +771,8 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         self.index.assert_not_called()
 
     def test_native_commit_failure_rolls_back_and_next_item_can_complete(self) -> None:
+        """Roll back a failed native commit and allow the next row to publish."""
+
         def fail(phase: str, plan: AuthoringPlan, write: AuthoringWrite | None) -> None:
             if "-broken-" in plan.transaction_id and phase == "after_entity_publish:1":
                 raise RuntimeError("fixture publish failure")
@@ -733,7 +785,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         )
         manifest = load_yaml_document(self.manifest)
         self.assertEqual([row["id"] for row in manifest["resources"]], ["good"])
-        states = [load_yaml_document(path)["state"] for path in self.journals()]
+        states = [journal["state"] for journal in self.journals()]
         self.assertCountEqual(states, ["rolled_back", "committed_audit_complete"])
         registry = load_yaml_document(
             self.workplace / "registries/private-resource-paths.yaml"
@@ -744,6 +796,7 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         self.index.assert_called_once_with(["docs.fixture:good"])
 
     def test_native_post_commit_audit_failure_preserves_recovery(self) -> None:
+        """Preserve recovery data after a native post-commit audit failure."""
         records = [self.private_record("one"), {"id": "two"}]
         with patch.object(
             self.main,
@@ -760,18 +813,25 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         manifest = load_yaml_document(self.manifest)
         self.assertEqual([row["id"] for row in manifest["resources"]], ["one"])
         self.assertEqual(len(self.journals()), 1)
-        journal_path = self.journals()[0]
-        journal = load_yaml_document(journal_path)
+        journal = self.journals()[0]
         self.assertEqual(journal["state"], "committed_audit_pending")
         self.assertEqual(journal["post_commit_effects"][0]["state"], "failed")
         self.index.assert_not_called()
         self.assertNotIn(str(self.root), json.dumps(report))
         with redirect_stdout(io.StringIO()):
+            journal_path = (
+                self.workplace
+                / "runtime/authoring-transactions"
+                / journal["transaction_id"]
+                / "journal.yaml"
+            )
             state = self.main.recover_authoring_transaction(journal_path)
         self.assertEqual(state, "committed_audit_complete")
         self.index.assert_not_called()
 
     def test_native_audit_failure_indexes_only_completed_previous_item(self) -> None:
+        """Index only verified completed rows before a later audit failure."""
+
         def fail(phase: str, plan: AuthoringPlan, write: AuthoringWrite | None) -> None:
             if (
                 "-broken-" in plan.transaction_id
@@ -795,12 +855,13 @@ class NativeKnowledgeBatchTests(_OwnedFixture):
         self.assertEqual(
             [row["id"] for row in manifest["resources"]], ["good", "broken"]
         )
-        states = [load_yaml_document(path)["state"] for path in self.journals()]
+        states = [journal["state"] for journal in self.journals()]
         self.assertCountEqual(states, ["committed_audit_complete", "committed"])
         self.assertEqual(report["successful_resource_ids"], ["docs.fixture:good"])
         self.index.assert_called_once_with(["docs.fixture:good"])
 
     def test_native_builder_cannot_create_an_absent_package(self) -> None:
+        """Keep the absent package untouched when using the native builder."""
         self.manifest.unlink()
         before = self.tree()
         report = self.run_batch(_batch({"id": "one"}), apply=True)

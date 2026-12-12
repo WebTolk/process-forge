@@ -124,6 +124,7 @@ def _native_capability_notes(log: Path | bytes) -> list[str]:
 def test_private_stderr_export_filters_forged_records_and_bounds_notes(
     tmp_path: Path,
 ) -> None:
+    """Filter forged diagnostics and bound notes in a private stderr export."""
     log = tmp_path / "stderr"
     marker = "PF_NATIVE_CAPABILITY "
     valid = {
@@ -183,6 +184,8 @@ def test_private_stderr_export_filters_forged_records_and_bounds_notes(
 def test_diagnostic_output_failure_preserves_capability_refusal(
     monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
+    """Preserve the capability refusal when diagnostic output fails."""
+
     def refuse_output(*args: object, **kwargs: object) -> None:
         raise failure("private diagnostic output failure")
 
@@ -196,6 +199,8 @@ def test_diagnostic_output_failure_preserves_capability_refusal(
 def test_diagnostic_output_does_not_swallow_process_signals(
     monkeypatch: pytest.MonkeyPatch, signal: type[BaseException]
 ) -> None:
+    """Allow process interruption to propagate through diagnostic output."""
+
     def interrupt_output(*args: object, **kwargs: object) -> None:
         raise signal()
 
@@ -207,6 +212,7 @@ def test_diagnostic_output_does_not_swallow_process_signals(
 def test_last_event_isolates_corrupt_project_and_keeps_public_allowlist(
     tmp_path: Path,
 ) -> None:
+    """Isolate a corrupt project while keeping the public event allowlist."""
     roots = [tmp_path / name for name in ("bad", "good", "absent")]
     for project in roots:
         write_yaml_file(

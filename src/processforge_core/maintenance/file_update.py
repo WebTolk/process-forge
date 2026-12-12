@@ -187,6 +187,7 @@ class _Failure(Exception):
 
 
 def installer_writer_identity(root: Path, archive_sha256: str) -> dict[str, str]:
+    """Read the native identity of the current Core update writer."""
     from pf_native_control import native_job_session
 
     return {
@@ -974,7 +975,8 @@ def apply_file_update(
                     **pin(read(prefix + "/control/recovery-proof.json", MAX_MANIFEST)),
                 }
                 write_json(journal, progress)
-            assert proof is not None
+            if proof is None:
+                refuse()
             check_legacy_removals(plan["removed"], release_owned, proof["initial"])
             validate_current(proof, plan, frozen)
             for relative in plan["removed"]:

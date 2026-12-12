@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Exercise process owns acceptance while specialization provides capability."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-process-boundary-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

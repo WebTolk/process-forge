@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that specialization definition changes affect project context freshness."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-freshness-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

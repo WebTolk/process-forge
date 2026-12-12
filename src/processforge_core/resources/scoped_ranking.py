@@ -54,6 +54,7 @@ def _index_sizes(db: sqlite3.Connection) -> tuple[int, int]:
 def selected_fts_page(
     db: sqlite3.Connection, query: str, instance_keys: list[str], limit: int, start: int
 ) -> tuple[int, list[Any]]:
+    """Return one ranked page and a hit count restricted to the selected roots."""
     phrase = '"' + query.replace('"', '""') + '"'
     marks = ",".join("?" for _ in instance_keys)
     selection = f"d.root_id IN ({marks})"
@@ -68,8 +69,10 @@ def selected_fts_page(
 
     fields = "d.id, d.resource_id, d.package_id, d.kind, d.relative_path, d.metadata"
     page = "ORDER BY score, d.resource_id, d.relative_path, d.root_id LIMIT ? OFFSET ?"
+    # The selection interpolates only placeholders. Keys are passed as bindings.
     if not db.execute(
-        f"SELECT 1 FROM documents d WHERE NOT ({selection}) LIMIT 1", instance_keys
+        f"SELECT 1 FROM documents d WHERE NOT ({selection}) LIMIT 1",  # nosec B608
+        instance_keys,
     ).fetchone():
         rows = db.execute(
             f"SELECT {fields}, bm25(documents_fts) AS score {matched} {page}",
@@ -79,7 +82,7 @@ def selected_fts_page(
 
     db.create_function("pf_token_count", 1, _token_count, deterministic=True)
     documents, tokens = db.execute(
-        "SELECT count(*), sum(pf_token_count(s.sz)) FROM documents d "
+        "SELECT count(*), sum(pf_token_count(s.sz)) FROM documents d "  # nosec B608
         f"JOIN documents_fts_docsize s ON s.id = d.id WHERE {selection}",
         instance_keys,
     ).fetchone()
@@ -106,8 +109,9 @@ def selected_fts_page(
         )
 
     db.create_function("pf_scoped_rank", 2, scoped_rank, deterministic=True)
+    # Projection and ordering are fixed. Phrase, keys and bounds are bound.
     rows = db.execute(
-        f"SELECT {fields}, pf_scoped_rank(bm25(documents_fts, ?, ?), "
+        f"SELECT {fields}, pf_scoped_rank(bm25(documents_fts, ?, ?), "  # nosec B608
         f"(SELECT sz FROM documents_fts_docsize WHERE id=d.id)) AS score {matched} {page}",
         [_FREQUENCY_WEIGHT, _FREQUENCY_WEIGHT, *args, limit, start],
     ).fetchall()

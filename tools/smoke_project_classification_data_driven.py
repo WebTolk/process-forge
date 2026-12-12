@@ -9,6 +9,7 @@ from smoke_domain_neutral_core_helpers import load_processforge
 
 
 def check_flow_state_markers(pf, root: Path) -> None:
+    """Check flow state markers."""
     project = root / "receipt-project"
     receipt = project / ".pf" / "artifacts" / "delivery" / "package.json"
     receipt.parent.mkdir(parents=True)
@@ -90,10 +91,10 @@ def check_marker_parity(pf, root: Path) -> None:
         marker.parent.mkdir(parents=True)
         marker.write_text("fixture\n", encoding="utf-8")
         flow = project / ".pf"
+        import processforge_core.common.yaml_io as _core_common_yaml_io
         from processforge_core.project.classifier_sources import (
             ProjectClassifierSourceReader,
         )
-        import processforge_core.common.yaml_io as _core_common_yaml_io
 
         _core_common_yaml_io.write_yaml_file(
             flow / "project-classifiers" / "fixture.yaml",
@@ -128,9 +129,6 @@ def check_marker_parity(pf, root: Path) -> None:
         receipt = flow / "artifacts" / "frontend" / "package.json"
         receipt.parent.mkdir(parents=True)
         receipt.write_text("{}\n", encoding="utf-8")
-        from processforge_core.project.classifier_sources import (
-            ProjectClassifierSourceReader,
-        )
         from processforge_core.project.initialization_discovery import (
             ProjectDiscoveryReader,
         )
@@ -163,6 +161,7 @@ def check_marker_parity(pf, root: Path) -> None:
 
 
 def main() -> None:
+    """Verify that project classification changes only with loaded classifier data."""
     pf = load_processforge()
     with tempfile.TemporaryDirectory(prefix="pf-classifier-data-") as tmp:
         root = Path(tmp)

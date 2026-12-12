@@ -1,3 +1,5 @@
+"""Read persisted chat transcripts and their session metadata."""
+
 from __future__ import annotations
 
 import json
@@ -31,19 +33,24 @@ class ChatTranscriptReader:
 
     @property
     def directory(self) -> Path:
+        """Locate the project chat transcript storage directory."""
         return self.project_root / ".pf" / "runtime" / "chat" / "transcripts"
 
     def path(self, session_id: str) -> Path:
+        """Locate the current portable file path for a chat session."""
         return self.directory / f"session-{opaque_identity_digest(session_id)}.ndjson"
 
     def legacy_path(self, session_id: str) -> Path:
+        """Locate the compatibility transcript file for a chat session."""
         return self.directory / f"{safe_id(session_id, 'session')}.ndjson"
 
     def require_imported(self, session_id: str) -> None:
+        """Require migration of legacy transcript input before SQL writes."""
         if self.path(session_id).exists() or self.legacy_path(session_id).exists():
             raise MaintenanceError("history_migration_required")
 
     def messages(self, session_id: str) -> list[dict[str, Any]]:
+        """Read the selected chat session's stored messages."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -57,6 +64,7 @@ class ChatTranscriptReader:
     def assistant_candidates(
         self, session_id: str, turn: str, content: str
     ) -> Iterator[dict[str, Any]]:
+        """Read assistant candidates recorded for the selected chat session."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -92,6 +100,7 @@ class ChatTranscriptReader:
     def page(
         self, session_id: str, roles: set[str], boundary: str, limit: int
     ) -> tuple[list[dict[str, Any]], str | None]:
+        """Return a role-filtered transcript page and its earlier-page cursor."""
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -100,9 +109,10 @@ class ChatTranscriptReader:
                 if roles:
                     condition += " AND role IN (" + ",".join("?" for _ in roles) + ")"
                     params.extend(sorted(roles))
+                # Both statements use fixed predicates and bind all filters.
                 if boundary:
                     match = con.execute(
-                        "SELECT position FROM history_records WHERE "
+                        "SELECT position FROM history_records WHERE "  # nosec B608
                         + condition
                         + " AND item_id=?",
                         (*params, boundary),
@@ -112,7 +122,7 @@ class ChatTranscriptReader:
                     condition += " AND position<?"
                     params.append(match[0])
                 rows = con.execute(
-                    "SELECT record FROM history_records WHERE "
+                    "SELECT record FROM history_records WHERE "  # nosec B608
                     + condition
                     + " ORDER BY position DESC LIMIT ?",
                     (*params, limit + 1),
@@ -135,6 +145,7 @@ class ChatTranscriptReader:
         return page, (page[0]["message_id"] if len(messages) > limit else None)
 
     def validate_rows(self) -> Iterator[tuple[str, Any, str | None]]:
+        """Validate persisted chat records and report structural issues."""
         with self._history().connection() as con:
             if con is not None:
                 if next(self.directory.glob("*.ndjson"), None) is not None:

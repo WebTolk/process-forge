@@ -8,6 +8,8 @@ from typing import Any, Callable, NoReturn
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedResourceSelectionPolicy:
+    """Select eligible prepared resources and reject revoked records."""
+
     matcher: Callable[[], Callable[[dict[str, Any], Any], bool]] = field(
         repr=False, compare=False
     )
@@ -16,6 +18,7 @@ class PreparedResourceSelectionPolicy:
 
     @staticmethod
     def resolved_rows(snapshot: dict[str, Any], group: str) -> list[dict[str, Any]]:
+        """Read the resolved resource rows from a project snapshot."""
         resolved = snapshot.get("resolved")
         if not isinstance(resolved, dict):
             return []
@@ -29,6 +32,7 @@ class PreparedResourceSelectionPolicy:
     def unique_match(
         self, rows: list[dict[str, Any]], requested: Any, reason: str
     ) -> dict[str, Any]:
+        """Require the selected resource reference to resolve unambiguously."""
         try:
             matches = [row for row in rows if self.matcher()(row, requested)]
         except (TypeError, ValueError, AttributeError):
@@ -38,6 +42,7 @@ class PreparedResourceSelectionPolicy:
         return matches[0]
 
     def resource_bindings(self, capsule: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Read the resource bindings retained by the assignment capsule."""
         bindings = capsule.get("resource_bindings")
         if (
             not isinstance(bindings, dict)
@@ -65,6 +70,7 @@ class PreparedResourceSelectionPolicy:
     def current_resource(
         self, current_rows: dict[str, dict[str, Any]], identifier: str
     ) -> dict[str, Any]:
+        """Read the current resource matching the selected pinned identity."""
         row = current_rows.get(identifier)
         if row is None:
             self.fail()("resource_access_revoked")

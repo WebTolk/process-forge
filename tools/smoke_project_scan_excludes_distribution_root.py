@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
+"""Check that project discovery excludes the distribution root."""
+
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 
 from core_boundary_smoke_helpers import write_pf_distribution, write_project
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def main() -> int:
+    """Check that project discovery excludes the distribution root."""
     with tempfile.TemporaryDirectory(prefix="pf-scan-dist-") as raw:
         root = Path(raw) / "agents"
         project = root

@@ -156,6 +156,8 @@ def _prepared_attempt(
 
 @dataclass(frozen=True)
 class CollectionRecoveryRequired:
+    """Identify an attempt that requires collection recovery and give its reason."""
+
     attempt: int
     reason: str
 
@@ -241,6 +243,7 @@ class CollectionRecoveryStore:
     def read(
         self, task: dict[str, Any], state: dict[str, Any], *, run_id: str
     ) -> CollectionRecoveryRequired | None:
+        """Read the captured output for an exact worker attempt."""
         try:
             metadata = self._metadata(task, state, run_id)
             if metadata is None:
@@ -283,6 +286,7 @@ class CollectionRecoveryStore:
         run_id: str,
         error: BaseException,
     ) -> bool:
+        """Record why a worker result still requires collection recovery."""
         reason = collection_refusal_reason(error)
         if reason is None:
             return False
@@ -323,6 +327,8 @@ class CollectionRecoveryStore:
 
 @dataclass(frozen=True)
 class CapturedAttempt:
+    """Identify a captured attempt by its durable receipt."""
+
     attempt: int
     receipt_id: str
 
@@ -372,6 +378,8 @@ _CAPTURE_READ_ERRORS = (
 
 @dataclass(frozen=True)
 class CapturedAttemptReader:
+    """Read capture evidence for a selected worker attempt."""
+
     project_root: Path
 
     def read(

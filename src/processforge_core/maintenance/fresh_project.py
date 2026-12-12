@@ -158,6 +158,7 @@ def _selected(host: StorageMigrationHost, target: StoreTarget) -> dict[str, Any]
 
 
 def owns_target(host: StorageMigrationHost, target: StoreTarget) -> bool:
+    """Check whether the project owns the selected database target."""
     return _selected(host, target) is not None
 
 
@@ -331,8 +332,10 @@ def _domain_identity(
 ) -> tuple[StoreTarget, str]:
     """Initializer implementation; caller holds admission and identity gate."""
     context = host.context
-    assert context.project_root is not None
-    root = ProjectMetadataReader(context.project_root).flow_root()
+    project = context.project_root
+    if project is None:
+        raise MaintenanceError("storage_project_required")
+    root = ProjectMetadataReader(project).flow_root()
     if _selected(host, target) != document:
         raise MaintenanceError("storage_fresh_target_conflict")
     if document["schema_version"] == 2 and target.kind in {"events", "raw"}:
@@ -424,7 +427,8 @@ def initialize_project_storage(
         return False
     with ExecutionAdmission().maintenance(project, workplace):
         document = _receipt(project)
-        assert document is not None
+        if document is None:
+            raise MaintenanceError("storage_fresh_receipt_invalid")
 
         def verify_receipt() -> None:
             if _receipt(project) != document:

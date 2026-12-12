@@ -26,6 +26,7 @@ _JOURNAL_GATE: ContextVar[_GateLease | None] = ContextVar(
 def ordinary_journal_lock(
     path: Path, *, timeout_seconds: float = 30.0, stale_after_seconds: float = 300.0
 ) -> AbstractContextManager[None]:
+    """Use the retained native journal lease or acquire ordinary admission."""
     lease = _JOURNAL_GATE.get()
     if lease is not None and lease.is_current() and lease.key[2] == path:
         return nullcontext()
@@ -62,6 +63,7 @@ def event_ingress_admission(
     *,
     writing: bool = False,
 ) -> Iterator[None]:
+    """Admit native ingress under the project's storage and writer policy."""
     if storage is None:
         with ExecutionAdmission().start(project, workplace):
             yield

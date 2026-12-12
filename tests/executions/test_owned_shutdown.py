@@ -22,7 +22,9 @@ ROOT = Path(__file__).resolve().parents[2]
 BASE_PYTHON = str(getattr(sys, "_base_executable"))
 QA = Path(
     os.environ.get(
-        "OWNED_SHUTDOWN_TEST_ROOT", str(ROOT.parent / "qa/owned-shutdown-tests")
+        "OWNED_SHUTDOWN_TEST_ROOT",
+        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
+        / "owned-shutdown-tests",
     )
 ).resolve()
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
@@ -34,17 +36,20 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows held process ha
 
 @pytest.fixture
 def case_root() -> Path:
+    """Create a unique native test root for controlled owner fixtures."""
     path = QA / uuid.uuid4().hex
     path.mkdir(parents=True)
     return path
 
 
 def put(path: Path, raw: bytes) -> None:
+    """Write fixture bytes after creating their parent directory."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(raw)
 
 
 def save(root: Path, name: str, value: Any) -> None:
+    """Save a formatted JSON receipt under the native test root."""
     (root / name).write_text(json.dumps(value, indent=2, default=str), encoding="utf-8")
 
 
@@ -180,6 +185,7 @@ def policy(case_root: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def test_policy_rechecks_owner_and_process_under_critical_section(policy: Any) -> None:
+    """Recheck the owner and opened process inside the policy lock."""
     policy.invoke()
     assert policy.events == [
         "open",
@@ -199,6 +205,7 @@ def test_policy_rechecks_owner_and_process_under_critical_section(policy: Any) -
 def test_configured_timeout_reaches_authentication_and_termination(
     policy: Any, timeout: float
 ) -> None:
+    """Pass the configured timeout to owner authentication and stop."""
     policy.timeout = timeout
     policy.invoke()
     assert policy.request_options == [{"token": policy.token, "timeout": timeout}]
@@ -209,6 +216,7 @@ def test_configured_timeout_reaches_authentication_and_termination(
 
 @pytest.mark.parametrize("fault", ["no_entry", "unsealed", "no_image", "managed"])
 def test_unqualified_caller_never_opens_a_process(policy: Any, fault: str) -> None:
+    """Refuse an unqualified caller before opening any process."""
     if fault == "no_entry":
         policy.entry = None
     elif fault == "unsealed":
@@ -238,6 +246,7 @@ def test_unqualified_caller_never_opens_a_process(policy: Any, fault: str) -> No
     ],
 )
 def test_unqualified_owner_never_opens_a_process(policy: Any, fault: str) -> None:
+    """Refuse invalid owner state before opening any process."""
     if fault == "boolean_pid":
         policy.state["pid"] = True
     elif fault == "self_pid":
@@ -275,6 +284,7 @@ def test_unqualified_owner_never_opens_a_process(policy: Any, fault: str) -> Non
 def test_revalidation_failure_never_terminates_policy_process(
     policy: Any, fault: str
 ) -> None:
+    """Leave the controlled process running when revalidation fails."""
     if fault in {"first_owner", "last_owner"}:
         target_read = 1 if fault == "first_owner" else 2
 
@@ -306,6 +316,7 @@ def test_revalidation_failure_never_terminates_policy_process(
 def test_real_windows_handle_identity_mismatch_does_not_signal_controlled_child(
     case_root: Path,
 ) -> None:
+    """Keep the controlled Windows child running when handle identity differs."""
     script = case_root / "wait.py"
     script.write_text(
         "import os,sys; print(os.getpid(),flush=True); sys.stdin.readline()\n",
@@ -387,6 +398,7 @@ server.serve_forever()
 def test_actual_external_sealed_force_stops_only_controlled_ready_owner(
     case_root: Path,
 ) -> None:
+    """Terminate only the controlled ready owner through sealed native stop."""
     manager = case_root / "manager"
     payload = {
         path.relative_to(ROOT).as_posix(): native.canonical_release_bytes(

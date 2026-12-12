@@ -7,22 +7,23 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
-from processforge_core.project import initialization
-from processforge_core.project.file_templates import ProjectFileTemplateBuilder
+
 from processforge_core.agent_entry import migration
 from processforge_core.agent_entry.contract import BOM, block_span, load_contract
+from processforge_core.project import initialization
+from processforge_core.project.file_templates import ProjectFileTemplateBuilder
 
+ROOT = Path(__file__).resolve().parents[1]
 
 LEGACY_PREFIX = """# ProcessForge Project Instructions
 
@@ -44,6 +45,7 @@ This project uses ProcessForge.
 
 
 def tree(root: Path) -> dict:
+    """Capture the fixture tree's relative paths, content, and modification times."""
     return {
         p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -52,6 +54,7 @@ def tree(root: Path) -> dict:
 
 
 def assert_tree(root: Path, before: dict):
+    """Assert tree."""
     after = tree(root)
     changes = sorted(
         name
@@ -62,7 +65,9 @@ def assert_tree(root: Path, before: dict):
 
 
 def cli(*args: str, succeeds: bool = True):
-    result = subprocess.run(
+    """Invoke the fixture's command-line entry point."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-B", str(ROOT / "tools/processforge.py"), *args],
         cwd=ROOT,
         capture_output=True,
@@ -81,6 +86,7 @@ def cli(*args: str, succeeds: bool = True):
 
 
 def budget(limit: int):
+    """Exercise initialization at the declared instruction-size budget."""
     return [
         {
             "id": "observed",
@@ -96,6 +102,7 @@ def budget(limit: int):
 
 
 def onboard(project: Path, workplace: Path, *extra: str, succeeds=True):
+    """Onboard the fixture project into the selected workplace."""
     return cli(
         "project-init",
         "--project-root",
@@ -114,6 +121,7 @@ def repair(
     *extra: str,
     succeeds=True,
 ):
+    """Run repair for the fixture project and return the result."""
     return cli(
         "project-init-repair",
         "--project-root",
@@ -128,6 +136,7 @@ def repair(
 
 
 def status(project: Path, workplace: Path):
+    """Read the current status for the fixture operation."""
     return cli(
         "project-init-status",
         "--project-root",
@@ -139,13 +148,17 @@ def status(project: Path, workplace: Path):
 
 
 def assert_contract(project: Path, contract):
+    """Assert contract."""
     for name in migration.TARGETS[:2]:
         raw = (project / name).read_bytes()
-        start, end = block_span(raw, contract)
+        span = block_span(raw, contract)
+        assert span is not None, f"Missing managed entry in {name}"
+        start, end = span
         assert raw[start:end].replace(b"\r\n", b"\n") == contract.raw
 
 
 def mcp(workplace: Path, name: str, arguments: dict):
+    """Invoke the source MCP server with the fixture request."""
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
         {
@@ -155,7 +168,8 @@ def mcp(workplace: Path, name: str, arguments: dict):
             "params": {"name": name, "arguments": arguments},
         },
     ]
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -179,6 +193,7 @@ def mcp(workplace: Path, name: str, arguments: dict):
 
 
 def main():
+    """Verify project initialization and repair through source CLI and stdio MCP."""
     contract = load_contract()
     with tempfile.TemporaryDirectory(prefix="pf-init-entry-") as temporary:
         base = Path(temporary)
@@ -350,11 +365,25 @@ def main():
         assert not (interrupted / ".pf/runtime/events/events.ndjson").exists()
         migration.rollback_entry(interrupted, receipt["transaction"], apply=True)
 
-        if os.name == "nt":
+        if sys.platform == "win32":
+            from processforge_core.common.windows_system import windows_system_directory
+
             link, target = base / "redirected", base / "outside"
             target.mkdir()
-            created = subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            cmd = windows_system_directory() / "cmd.exe"
+            # Keep the temporary parent out of the command interpreter's input.
+            created = subprocess.run(  # nosec B603
+                [
+                    str(cmd),
+                    "/d",
+                    "/v:off",
+                    "/c",
+                    "mklink",
+                    "/J",
+                    "redirected",
+                    "outside",
+                ],
+                cwd=base,
                 capture_output=True,
             )
             assert created.returncode == 0, created.stderr

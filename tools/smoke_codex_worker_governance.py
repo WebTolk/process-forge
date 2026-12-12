@@ -9,14 +9,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import processforge as pf
+from codex_exec_worker import codex_config_args, managed_hook_trust_args, prompt_payload
+
+from processforge_core.runtime.drivers import RuntimeDriverDefinitionPolicy
 from processforge_core.work.worker_assignment import WorkerAssignmentService
 
 _worker_assignment_service = WorkerAssignmentService()
-from processforge_core.runtime.drivers import RuntimeDriverDefinitionPolicy
-from codex_exec_worker import codex_config_args, managed_hook_trust_args, prompt_payload
 
 
 def task(*, writer: bool, code: bool, artifacts: bool) -> dict[str, object]:
+    """Build the governed task used by the worker fixture."""
     return {
         "id": "governed-worker",
         "run_id": "governed-run",
@@ -43,6 +45,7 @@ def task(*, writer: bool, code: bool, artifacts: bool) -> dict[str, object]:
 
 
 def main() -> int:
+    """Verify that assignment-derived Codex sandbox and prepared worker prompts."""
     with tempfile.TemporaryDirectory(prefix="pf-codex-governance-") as raw:
         project = Path(raw)
         (project / ".pf" / "assignments").mkdir(parents=True)
@@ -173,7 +176,10 @@ def main() -> int:
 
         # Prepared Codex uses the fixed wrapper without reading mutable prompt,
         # capsule or workspace-access files, and captures only the final answer.
-        prepared = {"kind": "pf.prepared-input", "input": {"marker": "immutable"}}
+        prepared_payload: dict[str, object] = {
+            "kind": "pf.prepared-input",
+            "input": {"marker": "immutable"},
+        }
         with patch(
             "codex_exec_worker.read_text",
             side_effect=AssertionError("mutable body read"),
@@ -182,7 +188,7 @@ def main() -> int:
                 project / "prompt.md",
                 project / "capsule.yaml",
                 project / "access.json",
-                prepared,
+                prepared_payload,
             )
         assert "Your final response is captured verbatim" in fixed_prompt
         assert (
@@ -192,7 +198,7 @@ def main() -> int:
         assert "## Workspace Access File" not in fixed_prompt
         assert (
             json.loads(fixed_prompt.split("## Prepared Execution Input\n\n", 1)[1])
-            == prepared
+            == prepared_payload
         )
 
         template = pf.load_yaml_document(

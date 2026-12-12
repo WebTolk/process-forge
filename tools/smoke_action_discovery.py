@@ -4,37 +4,43 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
-from copy import deepcopy
 import io
 import json
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404
 import sys
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-import processforge as pf
-from pf_cli.commands.agent_actions import ActionsCommand
-from pf_cli.parsers.agent_actions import ActionsCommandParser
-from pf_runtime import mcp_server
-from pf_runtime.action_catalog import (
+import processforge as pf  # noqa: E402
+from pf_cli.commands.agent_actions import ActionsCommand  # noqa: E402
+from pf_cli.parsers.agent_actions import ActionsCommandParser  # noqa: E402
+from pf_runtime import mcp_server  # noqa: E402
+from pf_runtime.action_catalog import (  # noqa: E402
     catalog_payload,
     cli_descriptors,
     mcp_descriptors,
     work_facts,
 )
-from processforge_core.operations.catalogue import (
+
+from processforge_core.operations.catalogue import (  # noqa: E402
     ActionCatalog,
     ActionDescriptor,
     WorkFacts,
 )
 
+if TYPE_CHECKING:
+    from processforge_core.process_execution import ProcessExecutionService
+
 
 def metadata_parity() -> dict[str, int]:
+    """Compare the catalogue with registered CLI actions and MCP schemas."""
     parser = pf.build_parser()
     rows = {item.action_id: item.detail_payload() for item in cli_descriptors(parser)}
     expected = {}
@@ -93,6 +99,8 @@ def metadata_parity() -> dict[str, int]:
 
 
 def synthetic_parser() -> argparse.ArgumentParser:
+    """Build a parser with handlers that must stay inert during discovery."""
+
     def forbidden(*args, **kwargs):
         raise AssertionError("discovery invoked a handler or converter")
 
@@ -134,6 +142,7 @@ def synthetic_parser() -> argparse.ArgumentParser:
 
 
 def metadata_privacy_and_isolation() -> None:
+    """Hide private defaults and preserve discovery metadata without dispatch."""
     rows = cli_descriptors(synthetic_parser())
     catalogue = ActionCatalog(rows, version="test")
     parent = catalogue.query(operation="describe", action_id="cli:overview")["action"]
@@ -197,6 +206,7 @@ def metadata_privacy_and_isolation() -> None:
 
 
 def requests_and_provenance() -> None:
+    """Validate requests and compare deterministic catalogue provenance."""
     catalogue = ActionCatalog(
         cli_descriptors(synthetic_parser()), version="test-version"
     )
@@ -236,7 +246,7 @@ def requests_and_provenance() -> None:
     def forbidden_parser():
         raise AssertionError("invalid request reached parser construction")
 
-    for patch in (
+    invalid_patches: tuple[dict[str, Any], ...] = (
         {"operation": "execute"},
         {"operation": []},
         {"surface": "shell"},
@@ -248,18 +258,20 @@ def requests_and_provenance() -> None:
         {"offset": False},
         {"query": "q" * 257},
         {"operation": "describe", "action_id": ""},
-    ):
+    )
+    for patch in invalid_patches:
         request = {"operation": "list", **patch}
         assert (
             catalog_payload(forbidden_parser, version="test", **request)["status"]
             == "blocked"
         )
+    unexpected_arguments: dict[str, Any] = {"arbitrary_command": "forbidden"}
     try:
         catalog_payload(
             forbidden_parser,
             operation="list",
             version="test",
-            arbitrary_command="forbidden",
+            **unexpected_arguments,
         )
     except TypeError:
         pass
@@ -289,8 +301,9 @@ def requests_and_provenance() -> None:
 
 
 def exact_cli_work_selection() -> None:
-    calls = []
-    state = {
+    """Read exactly the selected Work and reflect successive state changes."""
+    calls: list[str | dict[str, Any]] = []
+    state: dict[str, Any] = {
         "run": {"id": "r"},
         "assignment": {"id": "a"},
         "context": {"id": "c", "validation": {"status": "valid"}},
@@ -303,10 +316,14 @@ def exact_cli_work_selection() -> None:
             calls.append(selectors)
             return deepcopy(state)
 
+    def require_flow_root(path: Path) -> Path:
+        calls.append("flow")
+        return path
+
     command = ActionsCommand(
         parser_factory=synthetic_parser,
-        execution_factory=lambda *_: Native(),
-        require_flow_root=lambda path: calls.append("flow"),
+        execution_factory=lambda *_: cast("ProcessExecutionService", Native()),
+        require_flow_root=require_flow_root,
         dump_yaml=lambda payload: json.dumps(payload),
         version="test",
     )
@@ -371,6 +388,7 @@ def exact_cli_work_selection() -> None:
 
 
 def isolated_core_and_cli() -> None:
+    """Probe Core and CLI discovery in isolated interpreters."""
     code = """
 import sys
 from pathlib import Path
@@ -382,7 +400,8 @@ assert 'processforge' not in sys.modules
 assert not any(name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: isolated Core')
 """
-    result = subprocess.run(
+    # Run the fixed discovery probe with the current interpreter.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", code],
         cwd=ROOT,
         capture_output=True,
@@ -390,7 +409,8 @@ print('PASS: isolated Core')
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    listed = subprocess.run(
+    # Exercise the checked source CLI with fixed catalogue arguments.
+    listed = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -413,7 +433,8 @@ print('PASS: isolated Core')
     payload = json.loads(listed.stdout)
     assert payload["returned"] == 1
     assert payload["provenance"]["version"] == pf.CORE_PROPERTIES.loaded.version
-    partial = subprocess.run(
+    # Verify the checked CLI refuses the fixture's partial Work selection.
+    partial = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -439,6 +460,7 @@ print('PASS: isolated Core')
 
 
 def main() -> int:
+    """Run the discovery checks and print the verified action counts."""
     counts = metadata_parity()
     metadata_privacy_and_isolation()
     requests_and_provenance()

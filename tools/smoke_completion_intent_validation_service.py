@@ -1,5 +1,16 @@
+"""Check the validation rules for a persisted completion intent."""
+
 from __future__ import annotations
-import argparse, ast, copy, hashlib, json, sys, tempfile, types
+
+import argparse
+import ast
+import copy
+import hashlib
+import json
+import sys
+import tempfile
+import types
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,10 +20,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the retained completion validator's execution class."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +36,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Use the selected execution class with controlled validation reads."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -36,6 +52,7 @@ def fixture(cls, root, **dependencies):
 
 
 def sign(intent):
+    """Refresh the content fingerprint after a fixture mutation."""
     intent["fingerprint"] = module.canonical_fingerprint(
         {k: v for k, v in intent.items() if k != "fingerprint"}
     )
@@ -43,6 +60,7 @@ def sign(intent):
 
 
 def documents(root):
+    """Build matching run, assignment and intent fixture documents."""
     pin = {
         key: key + "-value"
         for key in [
@@ -141,6 +159,8 @@ def documents(root):
 
 
 def dependencies(root, log, with_project=True):
+    """Supply validation callbacks and record their read order."""
+
     def rel(path, base):
         log.append(["rel", path.name])
         return path.relative_to(base).as_posix()
@@ -162,6 +182,7 @@ def dependencies(root, log, with_project=True):
 
 
 def set_path(value, path, replacement):
+    """Replace one nested field in a journal fixture."""
     node = value
     for key in path[:-1]:
         node = node[key]
@@ -169,8 +190,10 @@ def set_path(value, path, replacement):
 
 
 def suite(cls, root):
+    """Check intent identity, ownership, pins and callback failures."""
     rows = []
-    changes = [
+    cases: list[tuple[str, Sequence[str | int] | None, object, str | None]] = [
+        ("valid", None, None, None),
         (
             "run_id",
             ["run_id"],
@@ -318,7 +341,7 @@ def suite(cls, root):
             ("intent", ["process_execution", key]),
             ("final", ["final", "run", "process_execution", key]),
         ]:
-            changes.append(
+            cases.append(
                 (
                     place + "_" + key,
                     path,
@@ -327,7 +350,7 @@ def suite(cls, root):
                 )
             )
     for key in ["summary", "handoff", "task_index", "projection"]:
-        changes.append(
+        cases.append(
             (
                 key + "_path",
                 ["final", key, "path"],
@@ -335,11 +358,11 @@ def suite(cls, root):
                 "journal " + key + " path is invalid",
             )
         )
-    for name, path, replacement, expected in [("valid", None, None, None)] + changes:
+    for name, field_path, replacement, expected in cases:
         run, assignment, intent, journal = documents(root)
-        log = []
-        if path:
-            set_path(intent, path, replacement)
+        log: list[list[str]] = []
+        if field_path:
+            set_path(intent, field_path, replacement)
             sign(intent)
         original = copy.deepcopy((run, assignment, intent))
         svc = fixture(cls, root, **dependencies(root, log))
@@ -441,10 +464,10 @@ def suite(cls, root):
     for name in ["_effective_process", "_run_path"]:
         run, assignment, intent, journal = documents(root)
         deps = dependencies(root, [])
-        error = OSError(name)
+        read_error = OSError(name)
 
         def fail(*a, **kw):
-            raise error
+            raise read_error
 
         deps[name] = fail
         try:
@@ -452,7 +475,7 @@ def suite(cls, root):
                 intent, run, assignment, journal
             )
         except OSError as actual:
-            assert actual is error
+            assert actual is read_error
         else:
             raise AssertionError("required callback failure hidden")
         rows.append({"case": "required_failure_" + name, "error_identity": True})
@@ -470,6 +493,7 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Check the standalone validator's data and infrastructure errors."""
     try:
         from processforge_core.composition import (
             build_completion_intent_validation_service,
@@ -477,7 +501,7 @@ def direct(root):
     except ImportError:
         return
     run, assignment, intent, journal = documents(root)
-    log = []
+    log: list[list[str]] = []
     deps = dependencies(root, log)
     service = build_completion_intent_validation_service(
         project_root=root,
@@ -508,20 +532,23 @@ def direct(root):
             )
             == "journal content is invalid"
         )
-    error = OSError("required")
+    read_error = OSError("required")
 
-    def fail(value):
-        raise error
+    def fail_read(value):
+        raise read_error
 
     try:
-        replace(service, fingerprint=fail).validate(intent, run, assignment, journal)
+        replace(service, fingerprint=fail_read).validate(
+            intent, run, assignment, journal
+        )
     except OSError as actual:
-        assert actual is error
+        assert actual is read_error
     else:
         raise AssertionError("fingerprint infrastructure error hidden")
 
 
 def main():
+    """Run current and optional historical completion validation checks."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

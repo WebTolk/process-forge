@@ -10,15 +10,17 @@ from pathlib import Path
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -34,6 +36,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def init_workplace(root: Path) -> Path:
+    """Initialize the fixture workplace."""
     workplace = root / "workplace"
     answers = root / "workplace.answers.yaml"
     answers.write_text(
@@ -66,6 +69,7 @@ def init_workplace(root: Path) -> Path:
 
 
 def onboard(workplace: Path, name: str, mode: str) -> Path:
+    """Onboard the fixture project into the selected workplace."""
     project = workplace / "projects" / name
     project.mkdir(parents=True)
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -85,6 +89,7 @@ def onboard(workplace: Path, name: str, mode: str) -> Path:
 
 
 def main() -> int:
+    """Verify mixed simple/organized projects in one workplace."""
     with tempfile.TemporaryDirectory(prefix="pf-mixed-workplace-") as temp:
         root = Path(temp)
         workplace = init_workplace(root)

@@ -4,22 +4,22 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import fields
 import hashlib
 import inspect
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
-from textwrap import dedent
-from types import SimpleNamespace
 import unittest
+from dataclasses import fields
+from pathlib import Path
+from textwrap import dedent
+from types import ModuleType, SimpleNamespace
+from typing import cast
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution as execution
 from processforge_core.bootstrap import RuntimeBootstrap
 from processforge_core.composition import (
@@ -30,12 +30,17 @@ from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.project.snapshot import ProjectSnapshotReadService
 from processforge_core.work.context import ContextContractError
 
+ROOT = Path(__file__).resolve().parents[1]
+
 BASELINE = None
 SCRATCH = None
 
 
 class MemorySnapshots:
+    """Supply a project snapshot with repeated resource declarations."""
+
     def __init__(self):
+        """Initialize repeated and unsorted resource declarations for the fixture."""
         self.document = {
             "snapshot": {"id": "memory"},
             "resolved": {"knowledge_resources": ["z", "a", "a"]},
@@ -43,18 +48,22 @@ class MemorySnapshots:
         self.calls = []
 
     def __bool__(self):
+        """Exercise a supplied project snapshot loader whose truth value is false."""
         return False
 
     def load(self, path=None):
+        """Check load for the project snapshot read composition scenario."""
         self.calls.append(("load", path))
         return self.document
 
     def checksum(self, path):
+        """Return the test digest and record the requested path."""
         self.calls.append(("checksum", path))
         return "sha256:memory"
 
 
 def outcome(call):
+    """Capture the fixture result for behavior comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -62,8 +71,14 @@ def outcome(call):
 
 
 class SnapshotTests(unittest.TestCase):
+    """Check project snapshot construction, loading and reference reads."""
+
     def test_construction_and_forwarding_without_io(self):
-        fail = lambda *args: self.fail("Construction must not perform I/O")
+        """Verify construction and forwarding without io."""
+
+        def fail(*args):
+            self.fail("Construction must not perform I/O")
+
         core = SimpleNamespace(load_yaml_document=fail, locate_flow_root=fail)
         reader = build_project_snapshot_read_service(Path("p"))
         self.assertIsInstance(reader, ProjectSnapshotReadService)
@@ -71,8 +86,12 @@ class SnapshotTests(unittest.TestCase):
         old = ProcessExecutionService(Path("p"), None, core)
         direct = ProcessExecutionService(Path("p"), None, core, snapshots=memory)
         built = build_process_execution_service(Path("p"), None, core, snapshots=memory)
+        # Only the Core fixture is needed to compose the execution service.
         boot = RuntimeBootstrap(
-            Path("distribution"), core, None, None
+            Path("distribution"),
+            cast(ModuleType, core),
+            cast(ModuleType, None),
+            cast(ModuleType, None),
         ).process_execution_service(Path("p"), None, snapshots=memory)
         self.assertIs(built.snapshots, memory)
         self.assertIs(boot.snapshots, memory)
@@ -93,6 +112,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIs(direct._snapshot_reader(), memory)
 
     def test_injected_pin_and_resources(self):
+        """Verify injected pin and resources."""
         reader = MemorySnapshots()
         core = SimpleNamespace(locate_flow_root=lambda root: root / ".pf")
         service = ProcessExecutionService(Path("p"), None, core, snapshots=reader)
@@ -116,6 +136,7 @@ class SnapshotTests(unittest.TestCase):
         )
 
     def test_capsule_immutable_guard_before_load_and_capture_injection(self):
+        """Verify capsule immutable guard before load and capture injection."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             reader = MemorySnapshots()
@@ -144,6 +165,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_start_preflight_uses_injection_before_capsule(self):
+        """Verify start preflight uses injection before capsule."""
         reader = MemorySnapshots()
         core = SimpleNamespace(
             now_utc=lambda: "now",
@@ -234,6 +256,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(reader.calls, [("load", None)])
 
     def test_live_reads_and_raw_checksums_equal_size_mtime(self):
+        """Verify live reads and raw checksums equal size mtime."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             path = root / ".pf/contexts/project-context.snapshot.yaml"
@@ -256,14 +279,16 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(reader.load(), {})
 
     def test_default_core_hash_and_single_pin_path(self):
+        """Verify default Core hash and single pin path."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             root = Path(folder)
             path = root / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
             path.write_text("snapshot: {id: s}\n", encoding="utf-8")
-            fail = lambda *a: self.fail(
-                "Default snapshot reader must not call old Core"
-            )
+
+            def fail(*args):
+                self.fail("Default snapshot reader must not call old Core")
+
             core = SimpleNamespace(
                 load_yaml_document=fail, locate_flow_root=fail, sha256_file=fail
             )
@@ -294,6 +319,7 @@ class SnapshotTests(unittest.TestCase):
             )
 
     def test_imports_and_isolated_package_without_cli(self):
+        """Verify imports and isolated package without CLI."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as folder:
             target = Path(folder)
             shutil.copytree(
@@ -319,7 +345,8 @@ class SnapshotTests(unittest.TestCase):
     assert pin['snapshot_checksum'] == 'sha256:' + hashlib.sha256(Path('.pf/contexts/project-context.snapshot.yaml').read_bytes()).hexdigest()
     assert not any(name in sys.modules for name in ('processforge', 'processforge_core._legacy_processforge', 'pf_cli', 'pf_runtime'))
     """
-            result = subprocess.run(
+            # The Python interpreter executes source defined by this fixture.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-I", "-B", "-c", dedent(code)],
                 cwd=target,
                 capture_output=True,
@@ -328,10 +355,11 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_original_method_differential(self):
+        """Verify original method differential."""
         if BASELINE is None:
             self.skipTest("No retained baseline supplied")
-        from processforge_core.documents.reader import YamlDocumentReader
         from processforge_core.common.yaml_io import _parse_simple_yaml
+        from processforge_core.documents.reader import YamlDocumentReader
 
         documents = [
             None,
@@ -393,6 +421,7 @@ class SnapshotTests(unittest.TestCase):
 
 
 def main():
+    """Verify injected snapshot reads and retained-reader behavior parity."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -403,7 +432,8 @@ def main():
         SCRATCH.mkdir(parents=True, exist_ok=True)
     if args.baseline:
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

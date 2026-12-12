@@ -4,14 +4,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime.builtin_provider_adapters import DEFAULT_ADAPTER_REGISTRY
 from pf_runtime.codex_hooks import native_envelope
@@ -19,20 +17,24 @@ from pf_runtime.host import ingest_event
 from pf_runtime.provider_adapters import AdapterPolicy, AdapterRegistry
 from pf_runtime.session_replay import replay_session_raw_records
 from smoke_conversation_completeness import (
-    setup_basic_project,
     events,
     remove_event,
+    setup_basic_project,
     transcript,
 )
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class FixturePolicy(AdapterPolicy):
     """A deliberately explicit, trusted test integration."""
 
     def __init__(self) -> None:
+        """Register the fixture adapter identity."""
         super().__init__("fixture-agent", "fixture-native")
 
     def valid_raw_identity(self, envelope: dict[str, Any]) -> bool:
+        """Require a stable project-scoped native event identifier."""
         return (
             envelope.get("native_id_scope") == "project"
             and envelope.get("native_event_id_stable") is True
@@ -42,6 +44,7 @@ class FixturePolicy(AdapterPolicy):
         )
 
     def validate(self, envelope: dict[str, Any]) -> bool:
+        """Validate the synthetic raw event and its claimed derived fields."""
         raw = envelope.get("raw_payload")
         if not isinstance(raw, dict):
             return False
@@ -77,6 +80,7 @@ class FixturePolicy(AdapterPolicy):
         return True
 
     def allows_message(self, envelope: dict[str, Any], item: dict[str, Any]) -> bool:
+        """Allow delivery only for the fixture's accepted message envelope."""
         raw = envelope.get("raw_payload", {})
         return item.get("content") == raw.get("content") and item.get(
             "session_id"
@@ -84,11 +88,13 @@ class FixturePolicy(AdapterPolicy):
 
 
 def require(condition: bool, message: str) -> None:
+    """Raise a diagnostic assertion when a smoke expectation fails."""
     if not condition:
         raise AssertionError(message)
 
 
 def snapshot(paths: list[Path]) -> dict[str, str]:
+    """Record exact source file digests before running the provider checks."""
     return {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
@@ -102,6 +108,7 @@ def native(
     derived: dict[str, Any] | None = None,
     messages: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
+    """Build a synthetic native hook envelope for the trusted adapter fixture."""
     return {
         "provider": "fixture-agent",
         "adapter": "fixture-native",
@@ -121,6 +128,7 @@ def native(
 def raw_for(
     project: Path, session: str, event_type: str, content: str = ""
 ) -> dict[str, Any]:
+    """Build a raw event for the selected project, session and hook."""
     return {
         "source_session_id": session,
         "source_project_ref": str(project),
@@ -132,6 +140,7 @@ def raw_for(
 def start_envelope(
     project: Path, session: str, event_id: str = "start-1"
 ) -> dict[str, Any]:
+    """Build the fixture session-start envelope."""
     raw = raw_for(project, session, "SessionStart")
     return native(
         project,
@@ -154,6 +163,7 @@ def start_envelope(
 def message_envelope(
     project: Path, session: str, event_id: str, content: str
 ) -> dict[str, Any]:
+    """Build a fixture message envelope with its stable native identifier."""
     raw = raw_for(project, session, "Message", content)
     item = {
         "message_role": "user",
@@ -173,6 +183,7 @@ def message_envelope(
 
 
 def run() -> None:
+    """Check provider registration, identity, replay and collision behavior."""
     host_file = ROOT / "tools" / "pf_runtime" / "host.py"
     kernel_file = ROOT / "tools" / "pf_runtime" / "raw_ingress_kernel.py"
     replay_file = ROOT / "tools" / "pf_runtime" / "session_replay.py"
@@ -279,10 +290,8 @@ def run() -> None:
                 "session_id": "forged-agent-session",
             }
         )
-        require(
-            forged_agent is not None,
-            "Codex SessionStart envelope builder returned no envelope",
-        )
+        if forged_agent is None:
+            raise AssertionError("Codex SessionStart fixture returned no envelope")
         forged_agent["derived_event"]["source"]["agent"] = "spoofed-agent"
         forged_cases.append(("forged Codex source agent", forged_agent))
         forged_payload = native_envelope(
@@ -292,10 +301,8 @@ def run() -> None:
                 "session_id": "forged-payload-session",
             }
         )
-        require(
-            forged_payload is not None,
-            "Codex SessionStart envelope builder returned no envelope",
-        )
+        if forged_payload is None:
+            raise AssertionError("Codex SessionStart fixture returned no envelope")
         forged_payload["derived_event"]["payload"] = {"untrusted": True}
         forged_cases.append(("forged Codex derived payload", forged_payload))
         for label, envelope in forged_cases:
@@ -318,10 +325,8 @@ def run() -> None:
                 "session_id": replay_session,
             }
         )
-        require(
-            codex_start is not None,
-            "Codex SessionStart envelope builder returned no envelope",
-        )
+        if codex_start is None:
+            raise AssertionError("Codex SessionStart fixture returned no envelope")
         start_result = ingest_event(codex_start, workplace, core)
         require(
             start_result.get("routing_status") == "routed",
@@ -344,10 +349,10 @@ def run() -> None:
                     "prompt": f"forged identity {field}",
                 }
             )
-            require(
-                prompt is not None,
-                f"Codex prompt builder returned no envelope for {field}",
-            )
+            if prompt is None:
+                raise AssertionError(
+                    f"Codex prompt fixture returned no envelope for {field}"
+                )
             prompt[field] = value
             result = ingest_event(prompt, workplace, core)
             require(
@@ -375,13 +380,16 @@ def run() -> None:
             f"session replay did not reject all forged Codex identity records: {replay}",
         )
         replay_rows = transcript(project, replay_session)
-        require(
-            not any(
-                row.get("message", {}).get("content", "").startswith("forged identity ")
-                for row in replay_rows
-            ),
-            f"session replay created a chat message from forged Codex identity: {replay_rows}",
-        )
+        for row in replay_rows:
+            content = row.get("message", {}).get("content", "")
+            if not isinstance(content, str):
+                raise AssertionError(
+                    "The replay fixture returned non-text message content"
+                )
+            require(
+                not content.startswith("forged identity "),
+                f"session replay created a chat message from forged Codex identity: {replay_rows}",
+            )
 
         collision_base = message_envelope(
             project, session, "collision-native", "original"
@@ -415,7 +423,7 @@ def run() -> None:
                 "duplicate trusted adapter registration unexpectedly succeeded"
             )
         try:
-            AdapterRegistry((object(),))  # type: ignore[arg-type]
+            AdapterRegistry((cast(AdapterPolicy, object()),))
         except ValueError:
             pass
         else:

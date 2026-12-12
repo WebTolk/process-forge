@@ -51,6 +51,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
     """Use real registries, document readers and freshness comparisons."""
 
     def setUp(self) -> None:
+        """Prepare matching classifier fixtures for the supported layouts."""
         parent = Path(
             os.environ.get(
                 "PF_CONTEXT_PARITY_TEST_ROOT",
@@ -117,6 +118,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
         ).classify_project(self.project, workplace_manifest=self.manifest)
 
     def snapshot(self, distribution: Path) -> dict[str, Any]:
+        """Build a snapshot for the selected distribution layout."""
         return {
             "project_classification": self.classify(distribution),
             "sources": {
@@ -127,6 +129,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
         }
 
     def source_reasons(self, snapshot: dict[str, Any], distribution: Path) -> list[str]:
+        """Read freshness reasons for the given classifier snapshot."""
         return ProjectSnapshotSourceCheckService(
             self.project, distribution_root=distribution
         ).compare(snapshot)
@@ -134,6 +137,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
     def test_active_pack_classification_and_freshness_match_all_layouts(
         self,
     ) -> None:
+        """Keep active pack classification and freshness consistent across layouts."""
         baseline = self.snapshot(self.installed)
         self.assertEqual(
             baseline["project_classification"]["matched_rules"],
@@ -170,12 +174,14 @@ class ClassifierProvenanceTests(unittest.TestCase):
                 self.assertEqual(self.source_reasons(baseline, distribution), [])
 
     def test_project_that_is_distribution_keeps_relative_identity(self) -> None:
+        """Keep classifier identity relative when the project is the distribution."""
         self.make_distribution(self.project)
         self.assertEqual(self.classify(self.project), self.classify(self.installed))
 
     def test_local_custom_and_incomplete_distribution_paths_remain_distinct(
         self,
     ) -> None:
+        """Distinguish local, custom, and incomplete distribution definitions."""
         reader = ProjectClassifierSourceReader(self.nested)
         for relative in (
             ".pf/project-classifiers/fixture.yaml",
@@ -198,6 +204,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
                 self.assertNotEqual(relative, CLASSIFIER_PATH.as_posix())
 
     def test_same_basename_in_distribution_does_not_collapse_paths(self) -> None:
+        """Preserve distinct classifier paths that share a basename."""
         reader = ProjectClassifierSourceReader(self.nested)
         for relative in (
             "custom/fixture.yaml",
@@ -211,6 +218,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
             self.assertNotEqual(relative, CLASSIFIER_PATH.as_posix())
 
     def test_workplace_guard_rejects_enclosing_distribution(self) -> None:
+        """Reject a workplace located inside an enclosing distribution."""
         reader = ProjectClassifierSourceReader(self.nested)
         path = self.workplace / "project-classifiers/fixture.yaml"
         write_text(path, CLASSIFIER_TEXT)
@@ -238,6 +246,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
     def test_changed_rules_still_change_classification_and_fingerprints(
         self,
     ) -> None:
+        """Refresh classifier results and fingerprints when rules change."""
         baseline = self.snapshot(self.installed)
         write_text(
             self.nested / CLASSIFIER_PATH,
@@ -259,6 +268,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
         )
 
     def test_comment_only_change_is_not_hidden_by_equal_classification(self) -> None:
+        """Detect comment-only classifier changes in the source fingerprint."""
         baseline = self.snapshot(self.installed)
         write_text(self.nested / CLASSIFIER_PATH, CLASSIFIER_TEXT + "# changed\n")
         self.assertEqual(self.classify(self.nested), baseline["project_classification"])
@@ -268,6 +278,7 @@ class ClassifierProvenanceTests(unittest.TestCase):
         )
 
     def test_inactive_pack_is_not_loaded_from_nested_source(self) -> None:
+        """Exclude the inactive pack from nested source selection."""
         write_text(
             self.pack_registry,
             f"schema_version: 1\nprocess_packs:\n  - id: {PACK_ID}\n"

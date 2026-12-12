@@ -14,6 +14,7 @@ PROJECT_FLOW_ROOT = ".pf"
 
 
 def declared_workplace_id(manifest: Path) -> str | None:
+    """Read the explicit identifier from a workplace manifest."""
     document = YamlDocumentReader(_parse_simple_yaml).load(manifest)
     section = document.get("workplace")
     owner = section.get("id") if isinstance(section, dict) else document.get("id")
@@ -22,24 +23,30 @@ def declared_workplace_id(manifest: Path) -> str | None:
 
 @dataclass(frozen=True)
 class ProjectMetadataReader:
+    """Read project metadata and resolve its file references."""
+
     project_root: Path
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),
     )
 
     def flow_root(self, *, prefer_pf: bool = True) -> Path:
+        """Locate the project's canonical flow directory."""
         return self.project_root / PROJECT_FLOW_ROOT
 
     def manifest(self) -> dict[str, Any]:
+        """Read the project's ProcessForge manifest."""
         return self.documents.load(self.flow_root() / "process-forge.yaml")
 
     def resolve_reference(self, value: str) -> Path:
+        """Resolve a project metadata path reference."""
         path = Path(value)
         if path.is_absolute():
             return path
         return (self.flow_root() / path).resolve()
 
     def manifest_path_refs(self, key: str) -> list[Path]:
+        """Read the path references declared in a manifest field."""
         data = self.manifest()
         refs = data.get(key) if isinstance(data, dict) else None
         paths: list[Path] = []
@@ -51,6 +58,7 @@ class ProjectMetadataReader:
         return paths
 
     def project_id(self) -> str:
+        """Read the configured project identifier."""
         data = self.manifest()
         project = data.get("project") if isinstance(data, dict) else None
         if isinstance(project, dict) and project.get("id"):
@@ -58,6 +66,7 @@ class ProjectMetadataReader:
         return safe_id(self.project_root.name, "project")
 
     def workplace_manifest(self) -> Path | None:
+        """Resolve the workplace manifest from the project's local metadata."""
         local_config = self.flow_root() / "process-forge.local.yaml"
         if not local_config.is_file():
             return None

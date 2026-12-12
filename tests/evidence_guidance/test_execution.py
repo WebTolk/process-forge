@@ -1,3 +1,5 @@
+"""Exercise evidence guidance and transition failures through CLI and MCP."""
+
 from __future__ import annotations
 
 import copy
@@ -11,6 +13,7 @@ import pytest
 
 @pytest.fixture
 def scoped_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Expose a scoped Work fixture to the MCP calls used by guidance tests."""
     original = support.call_mcp
 
     def call(
@@ -40,6 +43,7 @@ def scoped_work(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_cli_mcp_pinned_guidance_rejections_and_recovery(scoped_work: None) -> None:
+    """Check pinned evidence guidance through CLI and MCP rejection and retry."""
     with support.fixture() as (workplace, project, started):
         current = support.state(workplace, project)
         hints = current["evidence_guidance"]
@@ -135,6 +139,7 @@ def test_transition_only_entry_gate_is_explained_without_inventing_failure(
     monkeypatch: pytest.MonkeyPatch,
     scoped_work: None,
 ) -> None:
+    """Explain an entry gate whose check runs only on transition."""
     process: dict[str, Any] = copy.deepcopy(support.PROCESS)
     process["stages"][1]["entry_gates"] = ["separate-entry"]
     process["gates"].append(
@@ -173,6 +178,7 @@ def test_transition_only_entry_gate_is_explained_without_inventing_failure(
 
 
 def test_unscoped_work_reports_permissions_without_actionable_guidance() -> None:
+    """Report permission state without recommending actions on unscoped Work."""
     with support.fixture() as (workplace, project, _started):
         current = support.state(workplace, project)
         assert current["execution_readiness"]["status"] == "blocked"

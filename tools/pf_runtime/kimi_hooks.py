@@ -27,7 +27,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -70,6 +70,7 @@ SUPPORTED_HOOKS = frozenset(EVENTS) | {"UserPromptSubmit", "Stop", "SubagentStop
 
 
 def runtime_bootstrap() -> Any:
+    """Load Core integration dependencies for the Kimi hooks adapter."""
     global _RUNTIME_BOOTSTRAP
     if _RUNTIME_BOOTSTRAP is None:
         repo_root = Path(__file__).resolve().parents[2]
@@ -125,6 +126,7 @@ def _text(content: Any) -> str:
 
 
 def normalized_event(payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Derive the normalized event for a supported Kimi hook."""
     hook = _event_name(payload)
     mapping = EVENTS.get(hook)
     if not mapping:
@@ -261,6 +263,7 @@ def _delivery_result(body: Any, transport: str) -> dict[str, Any]:
 
 
 def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
+    """Dispatch an admitted Kimi hook through the local integration."""
     from pf_native_control import operation_lease
 
     with operation_lease():
@@ -325,6 +328,7 @@ def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> int:
+    """Read and handle the native Kimi hook input."""
     from pf_native_control import NativeControlError, operation_lease
 
     try:

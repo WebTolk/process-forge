@@ -1,7 +1,17 @@
+"""Check replay of a durable completion intent after interruption."""
+
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import copy
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = next(
     p
@@ -9,10 +19,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the retained execution class for completion replay comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +35,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Configure the execution class with fixture replay callbacks."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -36,6 +51,7 @@ def fixture(cls, root, **dependencies):
 
 
 def intent_data(stage="finish"):
+    """Build a completion intent with the selected terminal stage."""
     return {
         "run_id": "r",
         "assignment_id": "a",
@@ -68,12 +84,16 @@ def intent_data(stage="finish"):
 
 
 class Journal:
+    """Record journal removal and simulate the requested failure."""
+
     def __init__(self, log, failure, error):
+        """Bind the removal trace and the error to raise at the selected step."""
         self.log = log
         self.failure = failure
         self.error = error
 
     def unlink(self, *, missing_ok):
+        """Record removal and optionally raise the configured error."""
         assert missing_ok is True
         self.log.append(["unlink", missing_ok])
         if self.failure == "unlink":
@@ -81,6 +101,7 @@ class Journal:
 
 
 def operations(root, log, failure=None, mutate=False):
+    """Trace replay effects and optionally inject a callback failure."""
     error = OSError("failure-" + str(failure))
     state = {"action": "old", "recovered": False, "nested": {"keep": True}}
 
@@ -138,11 +159,12 @@ def operations(root, log, failure=None, mutate=False):
 
 
 def suite(cls, root):
+    """Check replay ordering, repetition and error propagation."""
     rows = []
     for remove in [False, True]:
         for stage in ["finish", None]:
             for mutate in [False, True]:
-                log = []
+                log: list[list[Any]] = []
                 deps, state, error = operations(root, log, mutate=mutate)
                 svc = fixture(cls, root, **deps)
                 intent = intent_data(stage)
@@ -253,11 +275,12 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Exercise the standalone replay service with explicit dependencies."""
     try:
         from processforge_core.composition import build_completion_intent_replay_service
     except ImportError:
         return
-    log = []
+    log: list[list[Any]] = []
     deps, state, error = operations(root, log)
     service = build_completion_intent_replay_service(
         assignment_path=deps["_assignment_path"],
@@ -279,6 +302,7 @@ def direct(root):
 
 
 def main():
+    """Run current and optional retained completion replay checks."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

@@ -24,6 +24,7 @@ class WorkplaceCommandParser:
         workplace_setup_start: Callable[[argparse.Namespace], int],
         workplace_setup_status: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind workplace setup, coordination, and readiness handlers."""
         self._doctor_workplace = doctor_workplace
         self._first_run = first_run
         self._init_workplace = init_workplace
@@ -41,6 +42,7 @@ class WorkplaceCommandParser:
     def register_setup(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register workplace initialization and setup session commands."""
         init_workplace = add_parser(
             "init-workplace", help="Initialize a ProcessForge workplace layer."
         )
@@ -185,6 +187,7 @@ class WorkplaceCommandParser:
     def register_modes(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register coordination mode and diagnostic commands."""
         doctor_workplace = add_parser(
             "doctor-workplace", help="Validate a ProcessForge workplace layer."
         )
@@ -264,6 +267,7 @@ class WorkplaceCommandParser:
     def register_first_run(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the initial setup and onboarding workflow."""
         first_run = add_parser(
             "first-run",
             help="Convenience command that runs workplace-init and then project-onboard.",

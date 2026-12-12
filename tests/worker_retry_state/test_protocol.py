@@ -24,6 +24,7 @@ from tests.worker_retry_state.test_retry import sql_cli_fixture as sql_cli_fixtu
 
 
 def capture(root: Path, paths: dict[str, Path]) -> dict[str, bytes | None]:
+    """Read the raw observations and selected input bytes for comparison."""
     result = {key: rp.read_raw(root, paths[key]) for key in rp.OBSERVATIONS}
     result["workspace_access"] = rp.read_raw(root, paths["workspace_access"])
     result["prompt"] = rp.read_raw(
@@ -33,6 +34,7 @@ def capture(root: Path, paths: dict[str, Path]) -> dict[str, bytes | None]:
 
 
 def pending(legacy: Any, monkeypatch: pytest.MonkeyPatch) -> rp.Publication:
+    """Leave a retry pending by interrupting publication after intent creation."""
     root, args, paths = legacy
 
     def fail(*a: Any, **k: Any) -> None:
@@ -55,6 +57,7 @@ def test_public_prepare_same_n_after_each_replace(
     slot: str,
     after: bool,
 ) -> None:
+    """Replay prepare at the same attempt after each interrupted replacement."""
     root, args, paths = legacy
     paths["workspace_access"].write_bytes(b'{"old":true}')
     originals = capture(root, paths)
@@ -99,6 +102,7 @@ def test_intent_applied_link_boundaries(
     after: bool,
     name: str,
 ) -> None:
+    """Distinguish intent and applied link failures at durable boundaries."""
     root, args, paths = legacy
     before = capture(root, paths)
     real_link = os.link
@@ -133,6 +137,7 @@ def test_partial_mutable_staging_never_becomes_current(
     monkeypatch: pytest.MonkeyPatch,
     slot: str,
 ) -> None:
+    """Keep incomplete staged writes out of current worker state."""
     root, args, paths = legacy
     real_full = rp._full_write
     before = paths[slot].read_bytes()
@@ -158,6 +163,7 @@ def test_partial_mutable_staging_never_becomes_current(
 
 
 def test_full_prefix_matrix(tmp_path: Path) -> None:
+    """Check each partial publication prefix against the retry decisions."""
     project = tmp_path
     directory = project / ".pf/runtime/agent-runs/run/task/attempts/2"
     directory.mkdir(parents=True)
@@ -231,6 +237,7 @@ def test_damaged_pending_refuses_without_mutation(
     monkeypatch: pytest.MonkeyPatch,
     damage: str,
 ) -> None:
+    """Refuse damaged pending evidence without changing current state."""
     root, args, paths = legacy
     publication = pending(legacy, monkeypatch)
     if damage == "sidecar":
@@ -290,6 +297,7 @@ def test_pending_readers_never_mutate_or_launch(
     monkeypatch: pytest.MonkeyPatch,
     operation: str,
 ) -> None:
+    """Read a pending retry without mutating files or launching a worker."""
     root, args, paths = legacy
     pending(legacy, monkeypatch)
     before = capture(root, paths)
@@ -319,6 +327,7 @@ def test_pending_readers_never_mutate_or_launch(
 def test_cancellation_terminal_priority(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, priority: str
 ) -> None:
+    """Give cancellation and terminal state priority over a pending retry."""
     root, args, paths = legacy
     publication = pending(legacy, monkeypatch)
     if priority == "cancel":
@@ -343,6 +352,7 @@ def test_cancellation_terminal_priority(
 def test_current_authenticity_and_request_drift(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, drift: str
 ) -> None:
+    """Reject replay when the request or current Work identity changes."""
     root, args, paths = legacy
     pending(legacy, monkeypatch)
     if drift == "driver":
@@ -375,6 +385,7 @@ def test_current_authenticity_and_request_drift(
 
 
 def test_applied_history_allows_start_then_retry(legacy: Any) -> None:
+    """Allow a later retry after launch while preserving the applied history."""
     root, args, paths = legacy
     assert core.command_worker_run_prepare(args) == 0
     history = (paths["root"] / "attempts/2" / rp.APPLIED).read_bytes()
@@ -390,6 +401,7 @@ def test_applied_history_allows_start_then_retry(legacy: Any) -> None:
 def test_pending_scratch_exact_binding(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, damage: str
 ) -> None:
+    """Bind pending retry to the exact scratch path and retained input."""
     root, args, paths = legacy
     semantic = prepared_input.semantic_input(root, {}, {}, core)
     namespace = ".pf/tmp/test-retry"
@@ -442,6 +454,7 @@ def test_real_native_retirement_unlink_replays_same_attempt(
     slot: str,
     after: bool,
 ) -> None:
+    """Replay the same attempt after an unlink fails during native retirement."""
     root, args, paths = legacy
     # Real bounded failing child establishes the old ownership and exit evidence.
     # The private mechanism constructs history; ordinary start requires SQL.
@@ -477,6 +490,7 @@ def test_sidecar_failure_has_no_replay_authority(
     name: str,
     after: bool,
 ) -> None:
+    """Withhold replay authority when sidecar publication fails."""
     root, args, paths = legacy
     before = capture(root, paths)
     real_link = os.link
@@ -502,6 +516,7 @@ def test_sidecar_failure_has_no_replay_authority(
 def test_direct_internal_prepare_uses_serialized_recovery(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Route direct prepare through the same serialized retry recovery."""
     root, args, paths = legacy
     pending(legacy, monkeypatch)
     core.prepare_worker_run(root, "task", args.driver)
@@ -511,6 +526,7 @@ def test_direct_internal_prepare_uses_serialized_recovery(
 def test_ambiguous_intent_link_retains_scratch(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Retain scratch when intent link completion is ambiguous."""
     root, args, paths = legacy
     semantic = prepared_input.semantic_input(root, {}, {}, core)
     namespace = ".pf/tmp/test-retry"
@@ -559,6 +575,7 @@ def test_ambiguous_intent_link_retains_scratch(
 def test_scratch_lifetime_transfer_at_intent(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, after_intent: bool
 ) -> None:
+    """Transfer scratch cleanup responsibility at durable intent publication."""
     root, args, paths = legacy
     semantic = prepared_input.semantic_input(root, {}, {}, core)
     namespace = ".pf/tmp/test-retry"
@@ -600,6 +617,7 @@ def test_scratch_lifetime_transfer_at_intent(
 def test_new_attempt_launch_facts_refuse_replay(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
+    """Refuse replay if the new attempt already has launch facts."""
     root, args, paths = legacy
     publication = pending(legacy, monkeypatch)
     path = publication.directory / name
@@ -613,6 +631,7 @@ def test_new_attempt_launch_facts_refuse_replay(
 def test_pending_rechecks_old_native_quiescence(
     legacy: Any, monkeypatch: pytest.MonkeyPatch, probe: bool | None
 ) -> None:
+    """Recheck the old worker's native quiescence before replay."""
     root, args, paths = legacy
     assert core._legacy_worker_run_start(args) == 1
     publication = pending(legacy, monkeypatch)
@@ -626,6 +645,7 @@ def test_pending_rechecks_old_native_quiescence(
 def test_real_work_kind_identity_same_n(
     sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep one attempt identity for a retry backed by real Work records."""
     from processforge_core.executions.composition import ExecutionStorage
 
     root, _, args, _ = sql_cli_fixture
@@ -655,6 +675,7 @@ def test_real_work_kind_identity_same_n(
 def test_revoked_current_access_precedes_effects(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check revoked access before effects from a pending retry."""
     root, args, paths = legacy
     pending(legacy, monkeypatch)
     before = capture(root, paths)
@@ -670,6 +691,7 @@ def test_revoked_current_access_precedes_effects(
 def test_changed_driver_log_path_preserves_old_raw_stream(
     legacy: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve old raw stdout when a changed driver selects a new log path."""
     root, args, paths = legacy
     paths["stdout"].write_bytes(b"old\xff\x00\r\n")
     driver = core.load_yaml_document(Path(args.driver))
@@ -689,6 +711,7 @@ def test_changed_driver_log_path_preserves_old_raw_stream(
 def test_completed_then_retry_has_blank_new_ownership(
     sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch, stop: bool
 ) -> None:
+    """Start a retry after completion without carrying over old ownership."""
     from processforge_core.executions.composition import ExecutionStorage
 
     root, _, args, _ = sql_cli_fixture

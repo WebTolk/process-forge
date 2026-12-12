@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_module(name: str, path: Path):
+    """Load a consumer validation module from the selected fixture file."""
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -46,7 +47,10 @@ def source_fixture(source: Path) -> None:
 
 
 class ConsumerFailures(unittest.TestCase):
+    """Check handling of setup and validation failures in the consumer runner."""
+
     def test_setup_failure_stops_before_validation(self):
+        """Stop the consumer before validation when setup fails."""
         with (
             mock.patch.object(
                 adapter,
@@ -59,6 +63,7 @@ class ConsumerFailures(unittest.TestCase):
             run.assert_not_called()
 
     def test_validation_failure_is_preserved(self):
+        """Preserve the exit result of a failed validation step."""
         with (
             mock.patch.object(
                 adapter, "prepare_consumer", return_value=Path("consumer")
@@ -73,6 +78,8 @@ class ConsumerFailures(unittest.TestCase):
 
 
 class PublicReleaseGates(unittest.TestCase):
+    """Qualify public checks from a source tree and an extracted archive."""
+
     temporary: tempfile.TemporaryDirectory[str]
     base: Path
     source: Path
@@ -81,6 +88,7 @@ class PublicReleaseGates(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        """Prepare the source and archive fixtures once for the class."""
         cls.temporary = tempfile.TemporaryDirectory(prefix="pf-release-gates-")
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.base = Path(cls.temporary.name).resolve()
@@ -153,6 +161,7 @@ class PublicReleaseGates(unittest.TestCase):
 
     @classmethod
     def run_cli(cls, root: Path, *args: str):
+        """Invoke the fixture CLI and verify the outcome."""
         result = subprocess.run(
             [sys.executable, str(root / "bin/pf.py"), *args],
             cwd=cls.base,
@@ -168,6 +177,7 @@ class PublicReleaseGates(unittest.TestCase):
         return result
 
     def test_source_release_package_uses_private_scratch(self) -> None:
+        """Check that source packaging uses its private scratch directory."""
         self.run_cli(
             self.source,
             "release-test",
@@ -191,6 +201,7 @@ class PublicReleaseGates(unittest.TestCase):
         self.assertTrue(archive.with_suffix(".manifest.json").is_file())
 
     def test_source_and_archive_independent_project_gates(self):
+        """Run independent project gates against the source and the archive."""
         for root in (self.source, self.extracted):
             inventory = (root / "checksums/processforge.sha256").read_bytes()
             for check in ("events-validate", "doctor-project"):
@@ -229,13 +240,17 @@ class PublicReleaseGates(unittest.TestCase):
 
 
 class SourceConsumerValidation(unittest.TestCase):
+    """Exercise the real source consumer validators under fixture changes."""
+
     def setUp(self):
+        """Prepare a disposable source consumer for one validation case."""
         temporary = tempfile.TemporaryDirectory(prefix="pf-source-consumer-")
         self.addCleanup(temporary.cleanup)
         self.source = Path(temporary.name).resolve() / "source"
         source_fixture(self.source)
 
     def test_real_validators_reject_corrupt_consumer(self):
+        """Reject deliberately corrupted input with the shipped validators."""
         original = adapter.prepare_consumer
         original_run = adapter.run_step
         for check in ("events-validate", "doctor-project"):

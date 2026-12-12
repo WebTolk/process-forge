@@ -9,14 +9,19 @@ from pf_runtime import monitor
 
 
 class Terminal(io.StringIO):
+    """Provide a fake POSIX terminal with an explicit descriptor."""
+
     def isatty(self) -> bool:
+        """Report terminal semantics for the stream fixture."""
         return True
 
     def fileno(self) -> int:
+        """Return the fixture's POSIX terminal descriptor."""
         return 3
 
 
 def test_cleanup_uses_live_function_and_drain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the live restoration callback and drain pending terminal output."""
     calls: list[tuple[str, int]] = []
     previous: list[object] = [1, 2, 3]
     term = SimpleNamespace(
@@ -24,6 +29,7 @@ def test_cleanup_uses_live_function_and_drain(monkeypatch: pytest.MonkeyPatch) -
         tcsetattr=lambda fd, drain, state: calls.append(("original", drain)),
         TCSADRAIN=2,
     )
+    monkeypatch.setattr(monitor, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(monitor, "os", SimpleNamespace(name="posix", environ={}))
     monkeypatch.setitem(sys.modules, "termios", term)
     monkeypatch.setitem(sys.modules, "tty", SimpleNamespace(setcbreak=lambda fd: None))
@@ -40,6 +46,7 @@ def test_cleanup_uses_live_function_and_drain(monkeypatch: pytest.MonkeyPatch) -
 def test_missing_capability_effect_order(
     monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
+    """Keep terminal effects ordered when a capability is unavailable."""
     calls: list[str] = []
 
     def get_attributes(fd: int) -> list[object]:
@@ -53,6 +60,7 @@ def test_missing_capability_effect_order(
     )
     tty = SimpleNamespace(setcbreak=lambda fd: calls.append("cbreak"))
     delattr(tty if missing == "setcbreak" else term, missing)
+    monkeypatch.setattr(monitor, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(monitor, "os", SimpleNamespace(name="posix", environ={}))
     monkeypatch.setitem(sys.modules, "termios", term)
     monkeypatch.setitem(sys.modules, "tty", tty)

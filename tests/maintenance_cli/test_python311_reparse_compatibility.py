@@ -37,19 +37,23 @@ class MetadataPath:
         entries: Mapping[str, SimpleNamespace | OSError],
         reads: list[str],
     ) -> None:
+        """Store the modeled path, stat entries, and shared read trace."""
         self.name, self.entries, self.reads = name, entries, reads
 
     def __truediv__(self, name: str) -> MetadataPath:
+        """Join one metadata path component and share the fixture's read log."""
         return MetadataPath(self.name + "/" + name, self.entries, self.reads)
 
     @property
     def parents(self) -> tuple[MetadataPath, ...]:
+        """Construct the modeled ancestor path chain."""
         return tuple(
             MetadataPath(str(parent), self.entries, self.reads)
             for parent in PurePosixPath(self.name).parents
         )
 
     def lstat(self) -> SimpleNamespace:
+        """Read metadata from the fixture and record the path inspected."""
         self.reads.append(self.name)
         value = self.entries.get(self.name, SimpleNamespace(st_mode=stat.S_IFDIR))
         if isinstance(value, OSError):
@@ -60,6 +64,7 @@ class MetadataPath:
 def guards(
     entries: Mapping[str, SimpleNamespace | OSError], reads: list[str]
 ) -> tuple[tuple[Callable[[], None], type[Exception], str], ...]:
+    """Create the maintenance path guards around the modeled workplace."""
     workplace = MetadataPath("/workplace", entries, reads)
     accounting = WorkplaceAccounting(
         workplace=cast(Path, workplace),
@@ -77,11 +82,13 @@ class MetadataSafetyTests(unittest.TestCase):
     """Exercise the genuine Core functions with no filesystem-capable inputs."""
 
     def test_guards_accept_a_model_without_the_junction_api(self) -> None:
+        """Support Python 3.11 path objects without dedicated junction detection."""
         self.assertFalse(hasattr(MetadataPath, "is_junction"))
         for guard, _error, _code in guards({}, []):
             guard()
 
     def test_regular_paths_with_and_without_windows_attributes(self) -> None:
+        """Accept ordinary paths with optional Windows metadata fields."""
         for attributes in (None, 0, 0x20):
             info = SimpleNamespace(st_mode=stat.S_IFREG)
             if attributes is not None:
@@ -91,16 +98,19 @@ class MetadataSafetyTests(unittest.TestCase):
                     guard()
 
     def test_every_existing_accounting_location_is_checked(self) -> None:
+        """Inspect every existing accounting location."""
         reads: list[str] = []
         guards({}, reads)[1][0]()
         self.assertEqual(tuple(reads), ACCOUNTING_PATHS)
 
     def test_journal_checks_leaf_and_every_ancestor(self) -> None:
+        """Check the journal leaf and its full ancestor chain."""
         reads: list[str] = []
         guards({}, reads)[0][0]()
         self.assertEqual(reads, [DATABASE, *map(str, PurePosixPath(DATABASE).parents)])
 
     def test_symlinks_are_rejected_at_each_accounting_location(self) -> None:
+        """Refuse symlinks at each accounting location."""
         for path in ACCOUNTING_PATHS:
             entries = {path: SimpleNamespace(st_mode=stat.S_IFLNK)}
             for guard, error, code in guards(entries, []):
@@ -115,6 +125,7 @@ class MetadataSafetyTests(unittest.TestCase):
                         guard()
 
     def test_junction_and_other_reparse_tags_are_rejected(self) -> None:
+        """Refuse junctions and other reparse points."""
         for path in ACCOUNTING_PATHS:
             for tag in (0xA0000003, 0xA000000C, 0x80000000):
                 info = SimpleNamespace(
@@ -135,6 +146,7 @@ class MetadataSafetyTests(unittest.TestCase):
                     guards({path: info}, [])[0][0]()
 
     def test_missing_paths_do_not_block_creation(self) -> None:
+        """Permit creation through expected missing paths."""
         entries = {
             path: FileNotFoundError(errno.ENOENT, "model") for path in ACCOUNTING_PATHS
         }
@@ -142,6 +154,7 @@ class MetadataSafetyTests(unittest.TestCase):
             guard()
 
     def test_missing_leaf_does_not_hide_redirected_parent(self) -> None:
+        """Detect a redirected ancestor when the leaf is missing."""
         entries: dict[str, SimpleNamespace | OSError] = {
             DATABASE: FileNotFoundError(errno.ENOENT, "model"),
             "/workplace/data": SimpleNamespace(
@@ -153,6 +166,7 @@ class MetadataSafetyTests(unittest.TestCase):
                 guard()
 
     def test_metadata_errors_propagate_without_allowing_access(self) -> None:
+        """Propagate metadata read failures and refuse unsafe access."""
         for failure in (
             PermissionError(errno.EACCES, "model"),
             OSError(errno.EIO, "model"),
@@ -192,6 +206,7 @@ class ExistingHelperTests(unittest.TestCase):
     """Check remaining distribution guards without invoking any fixtures."""
 
     def test_redirected_helpers_reject_links_and_reparse_metadata(self) -> None:
+        """Refuse redirected locations reported by link and reparse metadata."""
         for relative in ("tests/core_properties/test_composition.py",):
             helper = redirected_helper(relative)
             for info, expected in (
@@ -209,6 +224,7 @@ class ExistingHelperTests(unittest.TestCase):
                         helper(path)
 
     def test_cleanup_guard_precedes_only_modeled_removal(self) -> None:
+        """Check path safety before applying modeled cleanup."""
         relative = "tests/maintenance_cli/test_journal_maintenance.py"
         tree = ast.parse((ROOT / relative).read_bytes(), filename=relative)
         fixture = next(
@@ -266,6 +282,7 @@ class ExistingHelperTests(unittest.TestCase):
         self.assertEqual(removed, [])
 
     def test_junction_assertion_stays_specific_to_mount_points(self) -> None:
+        """Check junctions using the specific mount-point marker."""
         relative = "tests/maintenance_integration/test_acceptance.py"
         tree = ast.parse((ROOT / relative).read_bytes(), filename=relative)
         function = next(

@@ -49,6 +49,7 @@ SCHEMA = SchemaDefinition(
 
 
 def encode(record: dict[str, Any]) -> str:
+    """Serialize history payloads to stable JSON."""
     return json.dumps(
         record,
         sort_keys=True,
@@ -60,6 +61,8 @@ def encode(record: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class History:
+    """Resolve and transact with the history store for a project or workplace."""
+
     root: Path
     scope: Scope
     workplace: Path | None = None
@@ -68,9 +71,11 @@ class History:
 
     @property
     def directory(self) -> Path:
+        """Locate history storage relative to the selected scope."""
         return self.root / ".pf" if self.scope == "project" else self.root
 
     def database(self, *, write: bool = False) -> Database | None:
+        """Resolve the database owning this project or workplace history."""
         if self.scope == "workplace":
             from ..runtime.host_registry import HostRegistry
 
@@ -172,6 +177,7 @@ class History:
         diagnostic: bool = False,
         caller_transaction: bool = False,
     ) -> Iterator[sqlite3.Connection | None]:
+        """Open ready history or raise if a requested write cannot proceed."""
         admission = ExecutionAdmission()
         gate = (
             admission.project(self.root)
@@ -198,6 +204,16 @@ class History:
                         return
                 yield con
 
+    @contextmanager
+    def write_connection(
+        self, *, migrate: bool = False, diagnostic: bool = False
+    ) -> Iterator[sqlite3.Connection]:
+        """Open a transactional history writer with a required database."""
+        with self.connection(write=True, migrate=migrate, diagnostic=diagnostic) as con:
+            if con is None:
+                raise AssertionError("A history write requires an available store")
+            yield con
+
     def append(
         self,
         kind: str,
@@ -207,8 +223,8 @@ class History:
         item_id: str | None = None,
         diagnostic: bool = False,
     ) -> dict[str, Any]:
-        with self.connection(write=True, diagnostic=diagnostic) as con:
-            assert con is not None
+        """Append a history record using the configured write admission."""
+        with self.write_connection(diagnostic=diagnostic) as con:
             if item_id is not None:
                 existing = self.find(con, kind, stream, item_id)
                 if existing is not None:
@@ -220,6 +236,7 @@ class History:
     def find(
         con: sqlite3.Connection, kind: str, stream: str, item_id: str
     ) -> tuple[int, dict[str, Any]] | None:
+        """Read a record by its history kind, stream, and key."""
         row = con.execute(
             "SELECT position,record FROM history_records WHERE kind=? AND stream=? AND item_id=?",
             (kind, stream, item_id),
@@ -228,6 +245,7 @@ class History:
 
     @staticmethod
     def next_position(con: sqlite3.Connection, kind: str, stream: str) -> int:
+        """Allocate the next ordinal position within a history stream."""
         row = con.execute(
             "SELECT position FROM history_records WHERE kind=? AND stream=? ORDER BY position DESC LIMIT 1",
             (kind, stream),
@@ -245,6 +263,7 @@ class History:
         item_id: str | None = None,
         position: int | None = None,
     ) -> int:
+        """Insert a normalized history record at the selected position."""
         message = record.get("message") if kind == "chat" else None
         role = message.get("role") if isinstance(message, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
@@ -264,10 +283,13 @@ class History:
                 encode(record),
             ),
         )
-        assert row.lastrowid is not None
-        return row.lastrowid
+        sequence = row.lastrowid
+        if sequence is None:
+            raise AssertionError("The history insert did not return its sequence")
+        return sequence
 
     def entries(self, kind: str, stream: str = "") -> Iterator[dict[str, Any]]:
+        """Iterate the recorded entries of the selected history kind."""
         with self.connection() as con:
             if con is not None:
                 for row in con.execute(

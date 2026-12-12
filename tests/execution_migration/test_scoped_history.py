@@ -8,6 +8,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 from pathlib import Path
@@ -24,6 +26,7 @@ from processforge_core.chat.export import ChatExportService
 from processforge_core.chat.transcripts import ChatTranscriptReader
 from processforge_core.chat.writer import ChatTranscriptWriter
 from processforge_core.composition import build_configuration_provider
+from processforge_core.database import DatabaseError
 from processforge_core.history.migration import migrate
 from processforge_core.history.store import History
 from processforge_core.maintenance.contracts import MaintenanceError
@@ -38,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def message(session, key, text, role="assistant", redaction="none"):
+    """Build a synthetic conversation message for migration."""
     return {
         "session_id": session,
         "message_id": key,
@@ -47,6 +51,7 @@ def message(session, key, text, role="assistant", redaction="none"):
 
 
 def seed(path, *records):
+    """Write the fixture's legacy records to the selected source."""
     path.parent.mkdir(parents=True, exist_ok=True)
     data = b"".join(
         (json.dumps(row, ensure_ascii=False) + "\r\n").encode() for row in records
@@ -55,10 +60,53 @@ def seed(path, *records):
     return data
 
 
+def test_workplace_ledger_waits_for_a_short_host_reader(tmp_path):
+    """Allow a concurrent reader to finish without replaying a ledger write."""
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: host-readers}\n", encoding="utf-8"
+    )
+    history = History(workplace, "workplace")
+    history.append("ledger", "", {"session_id": "first"})
+    committing = threading.Event()
+
+    def register():
+        with history.write_connection() as con:
+            history.insert(con, "ledger", "", {"session_id": "parallel-9"})
+            con.set_trace_callback(
+                lambda sql: committing.set() if sql == "COMMIT" else None
+            )
+
+    path = HostRegistry(workplace).path
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as reader,
+    ):
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT COUNT(*) FROM history_records").fetchone() == (1,)
+        # Diagnostic writes keep their short cap and still report real contention.
+        with pytest.raises(DatabaseError, match="database_busy"):
+            history.append("ledger", "", {"session_id": "diagnostic"}, diagnostic=True)
+        writer = pool.submit(register)
+        try:
+            assert committing.wait(5)
+            with pytest.raises(TimeoutError):
+                writer.result(timeout=0.25)
+        finally:
+            reader.rollback()
+        writer.result(timeout=5)
+    assert list(history.entries("ledger")) == [
+        {"session_id": "first"},
+        {"session_id": "parallel-9"},
+    ]
+
+
 @pytest.mark.parametrize("configured", [False, True], ids=["default", "workplace"])
 def test_chat_read_and_write_use_selected_project_main(
     project, monkeypatch, configured
 ):
+    """Use the selected project's main store for chat reads and writes."""
     workplace = project.parent / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(
@@ -152,6 +200,7 @@ def test_chat_read_and_write_use_selected_project_main(
 
 
 def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(project):
+    """Recover message metadata on retry and retain the complete export body."""
     initialize(project)
     history = History(project, "project")
     reader = ChatTranscriptReader(project)
@@ -206,6 +255,7 @@ def test_new_message_retry_recovers_metadata_event_and_exports_entire_body(proje
 
 
 def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project):
+    """Preserve both legacy names, ordering, duplicates and retired bytes."""
     initialize(project)
     history = History(project, "project")
     reader = ChatTranscriptReader(project)
@@ -284,6 +334,7 @@ def test_upgrade_preserves_both_names_order_duplicates_and_retired_bytes(project
 
 
 def test_conflicting_import_rolls_back_without_removing_originals(project):
+    """Roll back a conflicting import while preserving the original files."""
     initialize(project)
     history = History(project, "project")
     reader = ChatTranscriptReader(project)
@@ -309,7 +360,40 @@ def test_conflicting_import_rolls_back_without_removing_originals(project):
     assert reader.messages("late") == [late]
 
 
+def test_detached_runtime_preserves_early_failure_output(tmp_path):
+    """Keep bounded bootstrap diagnostics in SQL even if serve cannot be imported."""
+    import argparse
+    from types import SimpleNamespace
+
+    from pf_runtime.service import command_start
+
+    from processforge_core.history.output import CHUNK, tail
+
+    workplace = tmp_path / "workplace"
+    workplace.mkdir()
+    (workplace / "workplace.yaml").write_text(
+        "workplace: {id: startup-errors}\n", encoding="utf-8"
+    )
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "processforge.py").write_text(
+        "import sys\n"
+        "sys.stdout.buffer.write(b'bootstrap')\n"
+        "sys.stderr.buffer.write(b'x' * 200000 + b'early failure')\n"
+        "raise SystemExit(7)\n",
+        encoding="utf-8",
+    )
+    core = SimpleNamespace(ROOT=tmp_path, resolve_workplace_root=Path)
+    with pytest.raises(SystemExit, match="runtime exited during startup with code 7"):
+        command_start(argparse.Namespace(workplace=str(workplace), timeout=10), core)
+    owner = History(workplace, "workplace")
+    assert tail(owner, "runtime/stdout", CHUNK) == b"bootstrap"
+    error = tail(owner, "runtime/stderr", CHUNK * 2)
+    assert len(error) == CHUNK and error.endswith(b"early failure")
+
+
 def test_binary_runtime_and_worker_output_survives_cutover(project, tmp_path):
+    """Retain binary Runtime and worker output across cutover."""
     import sys
 
     from processforge_core.history.output import archive_attempt, detached_output, tail
@@ -348,6 +432,7 @@ def test_binary_runtime_and_worker_output_survives_cutover(project, tmp_path):
 def test_project_diagnostics_survive_migration_and_use_the_configured_quota(
     project, tmp_path, monkeypatch
 ):
+    """Keep project diagnostics intact and enforce the configured quota."""
     from processforge_core import diagnostics
     from processforge_core.history.diagnostic import DiagnosticSink
 
@@ -388,6 +473,7 @@ def test_project_diagnostics_survive_migration_and_use_the_configured_quota(
 
 
 def test_large_session_paging_uses_scoped_sql_indexes(project):
+    """Page a large session using its scoped SQL indexes."""
     initialize(project)
     history = History(project, "project")
     with history.connection(write=True) as db:
@@ -448,6 +534,7 @@ def _occupy_retirement_during_import(workplace, destination):
 
 @pytest.mark.parametrize("registered", [False, True], ids=["no-host", "legacy-host"])
 def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
+    """Verify and resume the real Workplace Ledger migration."""
     workplace = project.parent / "workplace"
     workplace.mkdir()
     manifest = workplace / "workplace.yaml"
@@ -567,6 +654,7 @@ def test_workplace_ledger_migration_verifies_and_resumes(project, registered):
 
 
 def test_workplace_ledger_resume_after_host_selector_publication(project):
+    """Resume a Ledger upgrade after publishing its host selector."""
     from processforge_core.runtime.execution_admission import ExecutionAdmission
     from processforge_core.runtime_service_state import RuntimeServiceStateWriter
 
@@ -698,6 +786,7 @@ def _workplace_history_command(workplace, action, *options):
 def test_workplace_resume_requires_registry_at_import_checkpoint(
     project, before_retirement, registry_state, backup_fault
 ):
+    """Require the registry at the retained import checkpoint."""
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     workplace = project.parent / "workplace"
@@ -813,6 +902,7 @@ def test_workplace_resume_requires_registry_at_import_checkpoint(
     ],
 )
 def test_workplace_resume_before_history_transaction_commits(project, cut, restore):
+    """Resume before an interrupted history transaction commits."""
     from processforge_core.database import DatabaseError
     from processforge_core.history import migration, registry_checkpoint
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -910,6 +1000,7 @@ def test_workplace_resume_before_history_transaction_commits(project, cut, resto
 
 @pytest.mark.parametrize("published", [2, None])
 def test_workplace_resume_refuses_invalid_registry_publication(project, published):
+    """Refuse resume with an invalid Workplace registry publication."""
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     workplace = project.parent / "workplace"
@@ -928,6 +1019,7 @@ def test_workplace_resume_refuses_invalid_registry_publication(project, publishe
         if published is None:
             db.execute("DELETE FROM host_control WHERE singleton=1")
         else:
+            assert expected is not None
             db.execute(
                 "UPDATE host_control SET published=? WHERE singleton=1", expected
             )
@@ -949,6 +1041,7 @@ def test_workplace_resume_refuses_invalid_registry_publication(project, publishe
 def test_workplace_resume_checks_source_backed_up_before_sql_commit(
     project, change, lose_file_inventory
 ):
+    """Verify the retained source backup before committing SQL changes."""
     from processforge_core.database import DatabaseError
     from processforge_core.history import migration
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -1012,6 +1105,7 @@ def test_workplace_resume_checks_source_backed_up_before_sql_commit(
 def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
     project, has_original
 ):
+    """Require an independent matching copy for an uncommitted legacy host."""
     from processforge_core.history.migration import _backup
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
@@ -1054,7 +1148,7 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
             "--inspect",
         ]
         assert recovery["next_action"]["read_only"] is True
-        assert str(workplace) not in json.dumps(recovery)
+        assert json.dumps(str(workplace))[1:-1] not in json.dumps(recovery)
         assert not (bundle / "registry-checkpoint").exists()
         assert ledger.read_bytes() == original
     incomplete = _workplace_history_command(
@@ -1085,6 +1179,7 @@ def test_legacy_uncommitted_host_needs_an_independent_matching_copy(
 def test_legacy_first_source_copy_requires_the_entire_original_path_mapping(
     project, change
 ):
+    """Require the first copy to preserve the entire original path mapping."""
     from processforge_core.history.migration import _backup
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
@@ -1158,6 +1253,7 @@ def test_legacy_first_source_copy_requires_the_entire_original_path_mapping(
 def test_first_source_receipt_allows_recovery_with_the_exact_host(
     project, existing_host
 ):
+    """Recover through the exact host named by the first source receipt."""
     from processforge_core.history import source_checkpoint
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
@@ -1220,6 +1316,7 @@ def test_first_source_receipt_allows_recovery_with_the_exact_host(
 
 
 def test_complete_legacy_import_upgrades_from_its_own_receipts(project):
+    """Upgrade a complete legacy import using its own retained receipts."""
     from processforge_core.history import registry_checkpoint, source_checkpoint
 
     workplace = project.parent / "workplace"
@@ -1253,6 +1350,7 @@ def test_complete_legacy_import_upgrades_from_its_own_receipts(project):
 
 
 def test_confirmed_empty_legacy_import_keeps_its_checkpoint(project):
+    """Preserve the checkpoint of a confirmed empty legacy import."""
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     workplace = project.parent / "workplace"
@@ -1298,6 +1396,7 @@ def test_confirmed_empty_legacy_import_keeps_its_checkpoint(project):
 
 
 def test_legacy_checkpoint_mismatch_returns_executable_inspection(project):
+    """Expose an actionable inspection for a mismatched legacy checkpoint."""
     from processforge_core.history import registry_checkpoint
     from processforge_core.history.migration import _backup
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -1383,6 +1482,7 @@ def test_legacy_checkpoint_mismatch_returns_executable_inspection(project):
 
 
 def test_legacy_recovery_requires_backups_from_the_same_workplace(project):
+    """Require recovery backups from the selected Workplace."""
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     workplace = project.parent / "workplace"
@@ -1447,6 +1547,7 @@ def test_legacy_recovery_requires_backups_from_the_same_workplace(project):
 def test_workplace_upgrade_preserves_accounting_and_raw_receipts_across_retries(
     project, tmp_path
 ):
+    """Preserve accounting and raw receipt data across repeated upgrades."""
     workplace = tmp_path / "workplace"
     workplace.mkdir()
     (workplace / "workplace.yaml").write_text(

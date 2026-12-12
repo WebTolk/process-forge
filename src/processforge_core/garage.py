@@ -23,6 +23,7 @@ from .resources.snapshot import (
 def diagnostics_from_check(
     check: dict[str, Any], search: dict[str, Any], mode: dict[str, Any] | None = None
 ) -> list[dict[str, Any]]:
+    """Build Garage diagnostics from the project context check result."""
     diagnostics: list[dict[str, Any]] = []
     if check.get("status") not in {"fresh", "fresh_with_updates"}:
         diagnostics.append(
@@ -76,6 +77,7 @@ def diagnostics_from_check(
 
 
 def selected_process_id(project_root: Path, core: Any) -> str:
+    """Read the process selected by project metadata."""
     manifest = core.load_yaml_document(
         core.locate_flow_root(project_root) / "process-forge.yaml"
     )
@@ -84,6 +86,7 @@ def selected_process_id(project_root: Path, core: Any) -> str:
 
 
 def resolve_process(project_root: Path, process_id: str, core: Any) -> dict[str, Any]:
+    """Resolve the selected process or return its scoped diagnostic."""
     try:
         definition = core.resolve_process_definition(project_root, process_id)
         return definition.process
@@ -92,6 +95,7 @@ def resolve_process(project_root: Path, process_id: str, core: Any) -> dict[str,
 
 
 def valid_stages(process: dict[str, Any]) -> list[str]:
+    """List executable process stages for the Garage entry view."""
     return [
         str(item.get("id") or "")
         for item in process.get("stages", [])
@@ -100,6 +104,7 @@ def valid_stages(process: dict[str, Any]) -> list[str]:
 
 
 def stage_obligations(process: dict[str, Any], stage_id: str) -> list[dict[str, Any]]:
+    """Read the obligation declarations for the selected stage."""
     for stage in (
         process.get("stages", []) if isinstance(process.get("stages"), list) else []
     ):
@@ -110,6 +115,7 @@ def stage_obligations(process: dict[str, Any], stage_id: str) -> list[dict[str, 
 
 
 def unique_id(root: Path, seed: str) -> str:
+    """Generate an available identifier based on a Garage Work label."""
     base = "-".join(str(seed or "work").lower().split())[:72].strip("-") or "work"
     candidate = base
     index = 2

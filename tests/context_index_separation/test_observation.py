@@ -175,7 +175,10 @@ class _ObservationCase(unittest.TestCase):
 
 
 class IndexObservationTests(_ObservationCase):
+    """Check physical and durable index observation without mutation."""
+
     def test_construction_and_state_path_are_cold(self) -> None:
+        """Construct the observer and state path without filesystem reads."""
         before = self.tree_state()
         with mock.patch.object(Path, "open", side_effect=AssertionError("I/O")):
             with mock.patch.object(Path, "stat", side_effect=AssertionError("I/O")):
@@ -188,6 +191,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(self.tree_state(), before)
 
     def test_default_empty_catalogue_is_read_only_without_yaml_or_host(self) -> None:
+        """Observe an empty catalog without loading YAML or Host services."""
         before = self.tree_state()
         with self.read_only_operation():
             first = self.observer.observe()
@@ -199,6 +203,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertNotIn("tools.processforge", sys.modules)
 
     def test_missing_index_repeated_observation_creates_nothing(self) -> None:
+        """Read a missing index repeatedly without creating an artifact."""
         before = self.tree_state()
         with self.read_only_operation():
             self.assertEqual(self.observe()["status"], "missing")
@@ -208,6 +213,7 @@ class IndexObservationTests(_ObservationCase):
     def test_fresh_status_uses_metadata_without_reading_documents_or_writing(
         self,
     ) -> None:
+        """Report freshness from metadata without reading document bodies."""
         self.build_fixture()
         before = self.tree_state()
         flags: list[bool] = []
@@ -228,6 +234,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(self.tree_state(), before)
 
     def test_live_catalogue_change_is_stale_without_rebuilding(self) -> None:
+        """Observe a live catalog change as stale without rebuilding."""
         self.build_fixture()
         self.snapshot["snapshot"]["checksum"] = "sha256:fixture-two"
         before = self.tree_state()
@@ -238,6 +245,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(self.tree_state(), before)
 
     def test_unreadable_index_exception_is_safe_and_never_requests_repair(self) -> None:
+        """Report an unreadable index safely without requesting repair."""
         self.build_fixture()
         before = self.tree_state()
         with self.read_only_operation():
@@ -255,6 +263,7 @@ class IndexObservationTests(_ObservationCase):
     def test_content_changes_are_left_for_explicit_fingerprint_verification(
         self,
     ) -> None:
+        """Defer body changes to explicit fingerprint verification."""
         self.build_fixture()
         (self.corpus / "a" / "guide.md").write_text("updated content", encoding="utf-8")
         with self.read_only_operation():
@@ -263,6 +272,7 @@ class IndexObservationTests(_ObservationCase):
     def test_running_and_failed_records_prevent_index_reads_and_false_ready(
         self,
     ) -> None:
+        """Defer index reads while maintenance is running or has failed."""
         for state, status in (("running", "building"), ("failed", "degraded")):
             with self.subTest(state=state):
                 self.durable(
@@ -287,6 +297,7 @@ class IndexObservationTests(_ObservationCase):
                 self.assertEqual(self.tree_state(), before)
 
     def test_invalid_durable_records_are_safe_and_incomplete(self) -> None:
+        """Treat invalid persisted maintenance records as incomplete."""
         path = maintenance_state_path(self.root)
         path.parent.mkdir(parents=True)
         for raw in (b"{bad", b"[]", b'{"status":"unknown"}', b'{"status":{}}', b"\xff"):
@@ -301,6 +312,7 @@ class IndexObservationTests(_ObservationCase):
                 self.assertEqual(path.read_bytes(), raw)
 
     def test_complete_record_allows_physical_observation(self) -> None:
+        """Observe physical index state after a valid completion record."""
         self.build_fixture()
         self.durable("complete", attempt_id="one")
         result = self.observe()
@@ -308,6 +320,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(result["maintenance"], {"status": "complete"})
 
     def test_concurrent_completed_pass_invalidates_preceding_observation(self) -> None:
+        """Invalidate a prior observation when another maintenance pass completes."""
         self.durable("complete", attempt_id="one")
 
         def changed(*, verify_files: bool = False) -> dict[str, Any]:
@@ -320,6 +333,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(result["error"], "search_maintenance_state_changed")
 
     def test_concurrent_running_or_failed_pass_is_visible(self) -> None:
+        """Expose concurrent running or failed maintenance in the result."""
         for state, expected in (("running", "building"), ("failed", "degraded")):
             with self.subTest(state=state):
                 self.durable("complete", attempt_id="before")
@@ -334,6 +348,7 @@ class IndexObservationTests(_ObservationCase):
                     self.assertEqual(self.observe()["status"], expected)
 
     def test_public_diagnostics_drop_paths_and_untrusted_errors(self) -> None:
+        """Keep paths and untrusted error text out of public diagnostics."""
         physical = {
             "status": "degraded",
             "error": "private/fixture/document: failure",
@@ -351,6 +366,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertNotIn("private/fixture", json.dumps(result))
 
     def test_unreadable_index_has_safe_diagnostics(self) -> None:
+        """Return safe public details when opening the index fails."""
         path = index_path(self.root, self.root)
         path.parent.mkdir(parents=True)
         path.write_bytes(b"not a SQLite database")
@@ -361,6 +377,7 @@ class IndexObservationTests(_ObservationCase):
         self.assertEqual(self.tree_state(), before)
 
     def test_durable_running_does_not_wait_for_locked_database(self) -> None:
+        """Read running maintenance state without waiting for the locked index."""
         self.build_fixture()
         self.durable("running")
         db = sqlite3.connect(index_path(self.root, self.root))
@@ -415,7 +432,10 @@ class IndexObservationTests(_ObservationCase):
 
 
 class ResourceSearchObservationTests(_ObservationCase):
+    """Check read-only resource search against a scoped Workplace fixture."""
+
     def setUp(self) -> None:
+        """Build a physical index for read-only observation and query tests."""
         super().setUp()
         self.build_fixture()
         self.selected = copy.deepcopy(self.snapshot)
@@ -437,6 +457,7 @@ class ResourceSearchObservationTests(_ObservationCase):
         )
 
     def test_snapshot_guard_precedes_observation_and_query_validation(self) -> None:
+        """Check snapshot state before observing or validating query input."""
         for state in ("stale", "broken", "missing"):
             with self.subTest(state=state):
                 self.reads.status = state
@@ -454,6 +475,7 @@ class ResourceSearchObservationTests(_ObservationCase):
                 self.assertEqual(self.reads.events, ["check", "check"])
 
     def test_readiness_and_query_preserve_coverage_and_current_filter(self) -> None:
+        """Preserve query coverage and the current catalog filter."""
         before = self.tree_state()
         with self.read_only_operation():
             readiness = self.service.readiness()
@@ -483,6 +505,7 @@ class ResourceSearchObservationTests(_ObservationCase):
     def test_empty_selection_and_metadata_policy_do_not_expose_document_body(
         self,
     ) -> None:
+        """Avoid exposing document bodies for empty or metadata-only selection."""
         self.reads.snapshot["local_search_resources"] = []
         with self.read_only_operation():
             empty = self.service.search(query="needle")
@@ -497,6 +520,7 @@ class ResourceSearchObservationTests(_ObservationCase):
     def test_incomplete_observation_refuses_queries_with_existing_payload_shape(
         self,
     ) -> None:
+        """Refuse search during incomplete observation with the same payload shape."""
         for state, expected in (("running", "building"), ("failed", "degraded")):
             with self.subTest(state=state):
                 self.durable(state)
@@ -519,6 +543,7 @@ class ResourceSearchObservationTests(_ObservationCase):
     def test_query_and_pagination_validation_remain_active_when_unavailable(
         self,
     ) -> None:
+        """Keep query and pagination validation active when search is unavailable."""
         self.durable("running")
         with self.assertRaises(LocalSearchError) as caught:
             self.service.search(query=" ")
@@ -527,6 +552,7 @@ class ResourceSearchObservationTests(_ObservationCase):
             self.service.search(query="needle", limit=-1)
 
     def test_fresh_with_updates_is_accepted_without_maintenance(self) -> None:
+        """Accept fresh index state with updates without starting maintenance."""
         self.reads.status = "fresh_with_updates"
         with self.read_only_operation():
             result = self.service.search(query="needle")

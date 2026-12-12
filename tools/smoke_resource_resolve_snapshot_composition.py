@@ -2,33 +2,36 @@
 """Resource resolve snapshot injection and retained-service compatibility."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import fields
+import copy
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from contextlib import chdir
+from dataclasses import fields
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
+
 from processforge_core import composition, garage
-from processforge_core.resources import access
 from processforge_core.common import request_scope
+from processforge_core.resources import access
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
-import copy
-from contextlib import ExitStack, chdir
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
-from processforge_core import garage
+
 
 RESOURCE_ID = "fixture.knowledge:root"
 DEFAULT_DOCUMENT = {
@@ -54,6 +57,7 @@ DEFAULT_DOCUMENT = {
 
 
 def outcome(call):
+    """Capture a resource resolution result or public error identity."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -71,7 +75,8 @@ def scenario(
     namespace=None,
     document_path=None,
 ):
-    events = []
+    """Trace resource resolution using selected snapshot and resolver fixtures."""
+    events: list[tuple[object, ...]] = []
     document = copy.deepcopy(DEFAULT_DOCUMENT if document is None else document)
 
     def project_id(root):
@@ -149,36 +154,48 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied callbacks to resolve and load the resource snapshot."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
+        """Load the requested document through the injected snapshot resolver."""
         if path is None:
             path, _ = self.paths(Path("p"))
         return self.read(path)
 
     def checksum(self, path):
+        """Fail if the resource resolution port requests a checksum."""
         raise AssertionError("Policy snapshot reads must not hash")
 
 
 class MemorySnapshots:
+    """Provide resource resolution snapshots and record their use."""
+
     def __init__(self, document=None):
+        """Select the policy document and start recording resolution reads."""
         self.document = DEFAULT_DOCUMENT if document is None else document
         self.calls = []
 
     def __bool__(self):
+        """Exercise an injected resource resolution loader whose truth value is false."""
         return False
 
     def load(self, path=None):
+        """Record the path and return the stored resolution snapshot."""
         self.calls.append(path)
         return self.document
 
     def checksum(self, path):
+        """Fail if resource resolution tries to hash the snapshot."""
         raise AssertionError("Resolve must not hash snapshots")
 
 
 class ResolveSnapshotTests(unittest.TestCase):
+    """Check resource resolution policies, results and failure order."""
+
     def test_retained_resolver_and_failure_order(self):
-        options = [
+        """Preserve resource resolution results and failure order."""
+        options: list[dict[str, Any]] = [
             {},
             {"resource_id": None},
             {"resource_id": ""},
@@ -205,6 +222,7 @@ class ResolveSnapshotTests(unittest.TestCase):
                 self.assertEqual([event[0] for event in actual[1]], ["project_id"])
 
     def test_selection_order_aliases_and_raw_values(self):
+        """Preserve selection order, alias matching and raw snapshot values."""
         record = {
             "id": RESOURCE_ID,
             "path": "first",
@@ -264,12 +282,7 @@ class ResolveSnapshotTests(unittest.TestCase):
         )
 
     def test_constructor_factory_without_io(self):
-        fail = lambda *a, **k: self.fail("Assembly must not call Core")
-        core = SimpleNamespace(
-            project_id=fail,
-            project_context_snapshot_paths=fail,
-            load_yaml_document=fail,
-        )
+        """Compose the resolver without I/O and enforce keyword-only injection."""
         memory = MemorySnapshots()
         old = composition.build_resource_resolve_service(Path("p"), Path("w"))
         built = composition.build_resource_resolve_service(
@@ -285,24 +298,20 @@ class ResolveSnapshotTests(unittest.TestCase):
         field = next(item for item in fields(built) if item.name == "snapshots")
         self.assertTrue(field.kw_only)
         self.assertFalse(field.compare or field.repr)
+        constructor: Callable[..., access.ResourceResolveService] = (
+            access.ResourceResolveService
+        )
         with self.assertRaises(TypeError):
-            access.ResourceResolveService(Path("p"), Path("w"), old.reads, memory)
+            constructor(Path("p"), Path("w"), old.reads, memory)
 
     def test_real_yaml_live_reads_and_request_isolation(self):
+        """Observe live resource changes with isolated YAML request scopes."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
             text = "local_search_resources:\n- id: fixture.knowledge:root\n  path: aa\n  application: {marker: aa}\n"
             path.write_text(text, encoding="utf-8")
 
-            def load(*args):
-                self.fail("Default reader must not call the legacy loader or paths")
-
-            core = SimpleNamespace(
-                project_id=lambda root: "fixture",
-                project_context_snapshot_paths=load,
-                load_yaml_document=load,
-            )
             service = composition.build_resource_resolve_service(
                 Path(directory), Path("w")
             )
@@ -339,6 +348,7 @@ class ResolveSnapshotTests(unittest.TestCase):
             self.assertIsNone(request_scope._CURRENT.get())
 
     def test_mcp_guards_precede_factory(self):
+        """Run MCP preflight checks before constructing a resource resolver."""
         sys.path.insert(0, str(ROOT / "tools"))
         from pf_runtime import mcp_server, session_read
 
@@ -420,25 +430,28 @@ class ResolveSnapshotTests(unittest.TestCase):
         self.assertIsNone(request_scope._CURRENT.get())
 
     def test_host_keeps_shared_constructor_payload(self):
+        """Preserve the shared constructor payload across Host composition."""
         sys.path.insert(0, str(ROOT / "tools"))
         from pf_runtime import host as pf_host
 
-        reads = []
+        reads: list[Path] = []
+
+        def load(path: Path) -> dict[str, Any]:
+            reads.append(path)
+            return copy.deepcopy(DEFAULT_DOCUMENT)
+
         core = SimpleNamespace(
             project_id=lambda root: "fixture",
             project_context_snapshot_paths=lambda root: (
                 Path("snapshot.yaml"),
                 Path("snapshot.md"),
             ),
-            load_yaml_document=lambda path: (
-                reads.append(path) or copy.deepcopy(DEFAULT_DOCUMENT)
-            ),
+            load_yaml_document=load,
             resolve_workspace_path_ref=lambda *a, **kw: {
                 "status": "resolved",
                 "path": "fixture-root",
             },
         )
-        factory = composition.build_resource_resolve_service
         injected = FixtureSnapshots(
             core.project_context_snapshot_paths, core.load_yaml_document
         )
@@ -464,9 +477,12 @@ class ResolveSnapshotTests(unittest.TestCase):
                 ),
             ),
         ):
-            call = lambda: pf_host.resolve_payload(
-                Path("w"), core, session="s", resource_id=RESOURCE_ID
-            )
+
+            def call():
+                return pf_host.resolve_payload(
+                    Path("w"), core, session="s", resource_id=RESOURCE_ID
+                )
+
             actual = call()
             self.assertEqual(
                 actual["resource"]["navigation"], "private_runtime_authorized"
@@ -496,6 +512,7 @@ class ResolveSnapshotTests(unittest.TestCase):
             self.assertFalse(reads)
 
     def test_package_without_cli(self):
+        """Run the resource resolver from a package with no CLI."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             shutil.copytree(
@@ -504,7 +521,8 @@ class ResolveSnapshotTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
             code = "from pathlib import Path; from processforge_core.composition import build_resource_resolve_service; assert build_resource_resolve_service(Path('p'),Path('w')).resolve() == {'schema_version':1,'kind':'pf.resolve','scope':'project_context','project':{'id':'p','root':'p'}}"
-            result = subprocess.run(
+            # Check the disposable package with the current interpreter and a controlled script.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", code],
                 cwd=root,
                 capture_output=True,
@@ -523,7 +541,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

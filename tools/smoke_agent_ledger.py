@@ -17,6 +17,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -32,6 +33,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
 
 
 def main() -> int:
+    """Verify agent registration, presence, availability, and lease records."""
     with tempfile.TemporaryDirectory(prefix="pf-agent-ledger-") as temp:
         workplace = Path(temp) / "workplace"
         pf("workplace-init", "--workplace", str(workplace), "--apply")

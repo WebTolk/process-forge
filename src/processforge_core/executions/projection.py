@@ -183,6 +183,7 @@ class ExecutionProjection:
         repository: ExecutionRepository,
         task_lock: Callable[[str, str], AbstractContextManager[object]],
     ) -> None:
+        """Bind execution projections to their authoritative repository."""
         self.repository = repository
         self.task_lock = task_lock
 

@@ -21,6 +21,7 @@ class WorkplaceFileBuilder:
     """Compose existing concrete Core owners for workplace generation."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind workplace file templates to the selected distribution."""
         self.distribution_root = distribution_root
         self.setup_answers = WorkplaceSetupAnswers()
         self.coordination = ProjectCoordinationReader()
@@ -31,6 +32,7 @@ class WorkplaceFileBuilder:
     def build_workplace_files(
         self, root: Path, answers: dict[str, Any]
     ) -> dict[Path, str]:
+        """Build workplace configuration and registration files from the plan."""
         from processforge_core.configuration import PFConfig
 
         defaults = self.setup_answers.workplace_defaults(root, answers)
@@ -130,7 +132,7 @@ class WorkplaceFileBuilder:
                 "shell_is_fallback": bool(
                     policies_answers.get("shell_is_fallback", True)
                 ),
-                "prefer_secret_refs": True,
+                "prefer_secret_refs": True,  # nosec B105
                 "public_exports_must_sanitize_secrets": True,
                 "require_public_cleanliness_check": True,
             },
@@ -219,7 +221,7 @@ class WorkplaceFileBuilder:
             self.profile_packs.official_pack_registry_entries_for_profile(profile)
         )
 
-        agents = f"""# ProcessForge Workplace Layer
+        agents = """# ProcessForge Workplace Layer
 
 This directory is a ProcessForge workplace layer.
 

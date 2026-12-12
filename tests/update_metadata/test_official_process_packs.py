@@ -21,7 +21,10 @@ PROCESS_ID = "example-optional"
 
 
 class OfficialProcessPacks(unittest.TestCase):
+    """Exercise installation and recovery for official process pack updates."""
+
     def setUp(self) -> None:
+        """Prepare a fixture workplace and official pack update source."""
         fixture = self.enterContext(tempfile.TemporaryDirectory(prefix="pf-pack-"))
         self.root = Path(fixture).resolve()
         self.core = self.root / "core"
@@ -58,6 +61,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.destination = self.core / "packs/official/example-optional"
 
     def command(self, *args: Path | str, expected: int = 0) -> str:
+        """Run a pack lifecycle command and check the expected native exit status."""
         result = subprocess.run(
             [sys.executable, str(self.core / "bin/pf.py"), *map(str, args)],
             text=True,
@@ -71,6 +75,7 @@ class OfficialProcessPacks(unittest.TestCase):
         return result.stdout + result.stderr if expected else result.stdout
 
     def publish_release(self, version: str, *, archive_name: str | None = None) -> None:
+        """Publish a fixture release manifest for the selected pack version."""
         document = {
             "schema_version": 1,
             "id": PROCESS_ID,
@@ -150,6 +155,7 @@ class OfficialProcessPacks(unittest.TestCase):
         )
 
     def stage_install(self, *options: str) -> str:
+        """Plan and stage the selected process pack installation."""
         self.command(
             "update", "candidates", "refresh", "--workplace", self.workplace, *options
         )
@@ -171,6 +177,7 @@ class OfficialProcessPacks(unittest.TestCase):
         return candidate
 
     def apply(self, candidate: str) -> None:
+        """Apply the staged update candidate through the fixture CLI."""
         self.command(
             "update",
             "apply",
@@ -182,11 +189,13 @@ class OfficialProcessPacks(unittest.TestCase):
         )
 
     def install(self, *options: str) -> str:
+        """Stage and apply the requested official pack version."""
         candidate = self.stage_install(*options)
         self.apply(candidate)
         return candidate
 
     def installed_version(self) -> str:
+        """Read the installed pack version from the workplace registry."""
         registry = yaml.safe_load(
             (self.workplace / "registries/installed-subjects.yaml").read_bytes()
         )
@@ -196,6 +205,7 @@ class OfficialProcessPacks(unittest.TestCase):
         return subject["version"]
 
     def test_install_update_rollback_and_pinned_work(self) -> None:
+        """Preserve pinned Work through pack installation, update, and rollback."""
         self.publish_release("1.0.0")
         initial = self.install("--install-pack", PACK_ID)
         self.assertEqual(self.installed_version(), "1.0.0")
@@ -282,6 +292,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(state["process"]["version"], "1.0.0")
 
     def test_reinstall_from_legacy_workplace_at_same_version(self) -> None:
+        """Reinstall the same pack version from a legacy workplace layout."""
         self.publish_release("1.0.0")
         previous = self.workplace / "packages" / "example-optional"
         previous.mkdir(parents=True)
@@ -315,7 +326,28 @@ class OfficialProcessPacks(unittest.TestCase):
         restored = yaml.safe_load(registry_path.read_bytes())
         self.assertEqual(restored["subjects"], [legacy])
 
+    def test_staged_update_respects_current_major_version_policy(self) -> None:
+        """Check the current Workplace policy before accepting a staged upgrade."""
+        self.publish_release("1.0.0")
+        self.install("--install-pack", PACK_ID)
+        self.publish_release("2.0.0")
+        candidate = self.stage_install()
+        overrides = self.workplace / "registries/update-site-overrides.yaml"
+        policy = yaml.safe_load(overrides.read_bytes())
+        policy["overrides"] = [{"subject_id": PACK_ID, "allow_major": False}]
+        overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
+
+        selection = ("--workplace", self.workplace, "--candidate", candidate)
+        for action, options in (("verify", ()), ("apply", ("--confirm",))):
+            with self.subTest(action=action):
+                result = self.command(
+                    "update", action, *selection, *options, expected=1
+                )
+                self.assertIn("blocked by allow_major=false", result)
+        self.assertEqual(self.installed_version(), "1.0.0")
+
     def test_interrupted_install_can_be_cancelled_and_retried(self) -> None:
+        """Cancel an interrupted installation and retry the same update."""
         self.publish_release("1.0.0")
         candidate = self.stage_install("--install-pack", PACK_ID)
         backup = self.workplace / "runtime/update/backups" / candidate

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Smoke test for duplicate prevention in pf.work.start."""
 
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
-
 import tempfile
 from pathlib import Path
 
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
+
 
 def main() -> int:
+    """Verify duplicate prevention in pf.work.start."""
     with tempfile.TemporaryDirectory(prefix="pf-duplicate-work-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

@@ -3,18 +3,21 @@
 
 import json
 import os
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from processforge_core import diagnostics as d
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import diagnostics as d
 
 
 def check_max_duration() -> None:
+    """Check diagnostic duration at exact and rounded clock boundaries."""
     # Cover both rounding directions, a whole-second carry and an exact instant.
     for now, expected in (
         (1_700_000_000.0000007, "2023-11-14T22:28:20+00:00"),
@@ -38,9 +41,10 @@ def check_max_duration() -> None:
 
 
 def main():
+    """Check diagnostic configuration plan, apply and locked settings."""
     check_max_duration()
     now = time.time()
-    original = {
+    original: dict[str, Any] = {
         "schema_version": 1,
         "sink": "none",
         "work": {"other": {"profile": "quiet"}},
@@ -58,7 +62,7 @@ def main():
     )
     expired.values["expires_at"] = "2000-01-01T00:00:00Z"
     assert expired.effective()["values"]["profile"] == "normal"
-    rejected = [
+    rejected: list[tuple[dict[str, Any], dict[str, Any]]] = [
         ({"profile": "quiet", "locked": ["profile"]}, {}),
         (
             {"work": {"one": {"profile": "quiet", "locked": ["profile"]}}},
@@ -106,7 +110,10 @@ def main():
             for p in project.rglob("*")
             if p.is_file()
         }
-        result = subprocess.run(maximum, capture_output=True, env=env, timeout=30)
+        # Plan the maximum-duration change for the temporary project.
+        result = subprocess.run(  # nosec B603
+            maximum, capture_output=True, env=env, timeout=30
+        )
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)["action"] == "plan"
         assert before == {
@@ -114,7 +121,8 @@ def main():
             for p in project.rglob("*")
             if p.is_file()
         }
-        result = subprocess.run(
+        # Pass an out-of-range duration to the same fixed CLI command.
+        result = subprocess.run(  # nosec B603
             [*command, "--duration", "901", "--apply"],
             capture_output=True,
             env=env,
@@ -122,7 +130,8 @@ def main():
         )
         assert result.returncode == 1, (result.stdout, result.stderr)
         assert path.read_bytes() == before[".pf/diagnostics.json"]
-        result = subprocess.run(
+        # Apply only the maximum-duration change to the fixture project.
+        result = subprocess.run(  # nosec B603
             [*maximum, "--apply"], capture_output=True, env=env, timeout=30
         )
         assert result.returncode == 0, result.stderr
@@ -139,7 +148,8 @@ def main():
         path.write_text(json.dumps({"profile": "quiet", "locked": ["profile"]}))
         previous = path.read_bytes()
         assert (
-            subprocess.run(
+            # Verify that the fixed apply command refuses the fixture's locked policy.
+            subprocess.run(  # nosec B603
                 [*command, "--apply"], capture_output=True, env=env, timeout=30
             ).returncode
             != 0
@@ -147,7 +157,10 @@ def main():
         assert path.read_bytes() == previous
         path.write_bytes(b" " * 65537)
         assert (
-            subprocess.run(command, capture_output=True, env=env, timeout=30).returncode
+            # Send the base command to the fixture with oversized diagnostic settings.
+            subprocess.run(  # nosec B603
+                command, capture_output=True, env=env, timeout=30
+            ).returncode
             != 0
         )
     print(

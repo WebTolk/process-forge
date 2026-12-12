@@ -21,10 +21,14 @@ def _offset(value: str) -> int:
 
 
 class ActionsCommandParser:
+    """Register the public ProcessForge action catalogue command."""
+
     def __init__(self, *, execute: Callable[[argparse.Namespace], int]) -> None:
+        """Bind the action discovery handler to its parser."""
         self._execute = execute
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the action catalogue request options."""
         actions = add_parser(
             "actions",
             help="Discover supported PF actions without executing them.",

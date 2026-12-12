@@ -183,6 +183,7 @@ def inspect_checkpoints(
 def checkpoint_report(
     host: StorageMigrationHost, effective_config: JsonObject
 ) -> JsonObject:
+    """Read the retained storage migration checkpoint report."""
     rows = inspect_checkpoints(host, effective_config)
     issue = next((row["reason"] for row in rows if "reason" in row), None)
     return {

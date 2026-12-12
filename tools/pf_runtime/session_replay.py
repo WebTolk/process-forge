@@ -55,7 +55,6 @@ def replay_session_raw_records(
     storage_host: StorageMigrationHost | None = None,
 ) -> dict[str, Any]:
     """Replay accepted raw Codex records for one session and one project."""
-
     if not session_id:
         raise ValueError("session_id is required")
     if limit is not None and limit <= 0:
@@ -160,6 +159,7 @@ def replay_session_raw_records(
 def checkpoint_path(
     workplace_root: Path, session_id: str, *, flow_root: Path | None = None
 ) -> Path:
+    """Locate the replay checkpoint for the selected workplace session."""
     root = RawIngressKernel(workplace_root, flow_root=flow_root).root
     return contained_path(
         root, "checkpoints", "session-replay", f"{_safe_session_id(session_id)}.json"

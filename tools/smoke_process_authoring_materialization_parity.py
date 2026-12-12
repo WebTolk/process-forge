@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
@@ -30,6 +30,7 @@ ANSWERS = (
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -45,11 +46,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    """Load the YAML used by the scenario."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return data if isinstance(data, dict) else {}
 
 
 def main() -> int:
+    """Verify that process-authoring materializes behavioral fields."""
     with tempfile.TemporaryDirectory(prefix="pf-authoring-parity-") as temp:
         root = Path(temp)
         project = root / "project"

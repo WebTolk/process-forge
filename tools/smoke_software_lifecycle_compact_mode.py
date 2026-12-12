@@ -5,8 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PROCESS = (
@@ -20,6 +19,7 @@ PROCESS = (
 
 
 def main() -> int:
+    """Validate compact lifecycle and not_applicable policy."""
     data = yaml.safe_load(PROCESS.read_text(encoding="utf-8"))
     metadata = data.get("metadata", {})
     modes = metadata.get("lifecycle_modes", {})

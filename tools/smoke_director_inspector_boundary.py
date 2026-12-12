@@ -19,6 +19,7 @@ CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -34,30 +35,36 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def read_yaml(path: Path) -> dict[str, Any]:
+    """Read the fixture YAML."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
     return data if isinstance(data, dict) else {}
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Read the fixture JSON."""
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     return data if isinstance(data, dict) else {}
 
 
 def lease_files(workplace: Path) -> list[Path]:
+    """List the workplace's persisted lease records."""
     return sorted((workplace / "runtime" / "agent-leases").glob("*.yaml"))
 
 
 def ledger_text(workplace: Path) -> str:
+    """Serialize workplace ledger records for assertions."""
     return json.dumps(workplace_records(workplace, "ledger"))
 
 
 def assert_no_agent_runs(project: Path, message: str) -> None:
+    """Assert no agent runs."""
     agent_runs = project / ".pf" / "runtime" / "agent-runs"
     if agent_runs.exists() and any(agent_runs.rglob("*")):
         raise AssertionError(message)
 
 
 def write_route(project: Path) -> None:
+    """Write the route fixture."""
     (project / ".pf" / "process-routes.yaml").write_text(
         """schema_version: 1
 routes:
@@ -82,6 +89,7 @@ routes:
 
 
 def write_plan(path: Path) -> None:
+    """Write the plan fixture."""
     path.write_text(
         """schema_version: 1
 run:
@@ -124,6 +132,7 @@ integration:
 
 
 def main() -> int:
+    """Verify Director/Ledger/Execution Inspector responsibility boundaries."""
     with tempfile.TemporaryDirectory(prefix="pf-director-inspector-") as temp:
         root = Path(temp)
         workplace = root / "workplace"
@@ -231,13 +240,10 @@ def main() -> int:
         handoff = read_yaml(
             project / ".pf" / "handoffs" / "handoff-boundary" / "handoff.yaml"
         )
-        assigned = (
-            handoff.get("assigned_agent")
-            if isinstance(handoff.get("assigned_agent"), dict)
-            else {}
-        )
+        assigned = handoff.get("assigned_agent")
         if (
             handoff.get("status") != "ready"
+            or not isinstance(assigned, dict)
             or assigned.get("agent_id") != "worker-local"
         ):
             raise AssertionError(

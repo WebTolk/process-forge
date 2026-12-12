@@ -99,6 +99,7 @@ class CanonicalSelectionQueries:
     """Session-bound reader; the binder owns snapshot and host authority."""
 
     def __init__(self, session: SqlSession, *, project_uuid: str) -> None:
+        """Bind Work selection queries to the supplied SQL session."""
         if not callable(getattr(session, "stream", None)):
             raise SelectionError("selection_input_invalid")
         self._project = _text(project_uuid, nonempty=True)
@@ -317,8 +318,9 @@ class CanonicalSelectionQueries:
             counter = "cur_n" if active else "cur_local_n"
             edge_index = "we_cur_mode" if active else "we_cur_local_mode"
             local = "" if active else " AND cur_local=1"
+            # The mode selects literal index and column names. Values are bound.
             for row in self._fetch(
-                f"SELECT * FROM work_run_selection INDEXED BY {outer_index} "
+                f"SELECT * FROM work_run_selection INDEXED BY {outer_index} "  # nosec B608
                 f"WHERE p=? AND cur_run=? AND {counter}>0 "
                 "ORDER BY source_order,r",
                 (self._project, int(active)),
@@ -327,7 +329,7 @@ class CanonicalSelectionQueries:
                 modes = ("never",) if run["run_bootstrap"] else ("never", "run")
                 for mode in modes:
                     for raw in self._fetch(
-                        "SELECT * FROM work_selection_edges "
+                        "SELECT * FROM work_selection_edges "  # nosec B608
                         f"INDEXED BY {edge_index} WHERE p=? AND r=? "
                         f"AND cur_visible=1{local} AND bootstrap_mode=? "
                         "ORDER BY ordinal",
@@ -425,8 +427,10 @@ class CanonicalSelectionQueries:
                     return
             candidates.append(self._candidate(edge, run, model=model))
 
+        # The model selects fixed index and column names for all three queries.
+        # Project, run and the normalized objective are supplied as bindings.
         for raw in self._fetch(
-            "SELECT * FROM work_selection_edges "
+            "SELECT * FROM work_selection_edges "  # nosec B608
             f"INDEXED BY we_{prefix}_objective_local "
             f"WHERE p=? AND {objective_column}=? AND {visible}=1 "
             f"AND {fallback}=0",
@@ -434,7 +438,7 @@ class CanonicalSelectionQueries:
         ):
             collect(raw, self._run_at(raw["r"], cache))
         for raw_run in self._fetch(
-            "SELECT * FROM work_run_selection "
+            "SELECT * FROM work_run_selection "  # nosec B608
             f"INDEXED BY wr_{prefix}_objective_fallback "
             "WHERE p=? AND objective_norm=? "
             f"AND {prefix}_objective_fallback_n>0 "
@@ -444,7 +448,7 @@ class CanonicalSelectionQueries:
             run = self._run(raw_run)
             cache[run["r"]] = run
             for raw in self._fetch(
-                "SELECT * FROM work_selection_edges "
+                "SELECT * FROM work_selection_edges "  # nosec B608
                 f"INDEXED BY we_{prefix}_objective_fallback "
                 f"WHERE p=? AND r=? AND {visible}=1 AND {fallback}=1 "
                 "ORDER BY ordinal",

@@ -181,6 +181,7 @@ def _json(value: Any) -> str:
 
 
 def cli_descriptors(parser: argparse.ArgumentParser) -> tuple[ActionDescriptor, ...]:
+    """Build public action descriptors from the registered CLI parser."""
     descriptors: list[ActionDescriptor] = []
     parser_routes: dict[int, list[str]] = {}
     route_parsers: dict[str, int] = {}
@@ -311,6 +312,7 @@ def cli_descriptors(parser: argparse.ArgumentParser) -> tuple[ActionDescriptor, 
 
 
 def mcp_descriptors() -> tuple[ActionDescriptor, ...]:
+    """Read MCP action descriptors without opening a Runtime service."""
     # Adapter-only lazy import: registry inspection does not bootstrap Runtime.
     from pf_runtime.mcp_server import TOOLS, tool_annotations, tool_schema
 
@@ -351,6 +353,7 @@ def mcp_descriptors() -> tuple[ActionDescriptor, ...]:
 
 
 def work_facts(state: Mapping[str, Any] | None) -> WorkFacts:
+    """Collect portable Work facts for action catalogue filtering."""
     if state is None:
         return WorkFacts()
 
@@ -397,6 +400,7 @@ def catalog_payload(
     offset: int = 0,
     work_state: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Build the action catalogue result for the validated request."""
     try:
         ActionCatalog.validate_request(
             operation=operation,

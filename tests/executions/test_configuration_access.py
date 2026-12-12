@@ -7,6 +7,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 import pytest
@@ -87,6 +88,7 @@ def _native_snapshot(root, configuration=None, *, device_config_path=None):
 def test_native_snapshot_uses_exact_full_pinned_value_without_yaml_reads(
     workspace, monkeypatch
 ):
+    """Read pinned native configuration values without loading live YAML."""
     from processforge_core.runtime.command import load_configuration_snapshot
 
     prepared, _path, document, environ = _native_snapshot(workspace)
@@ -104,6 +106,7 @@ def test_native_snapshot_uses_exact_full_pinned_value_without_yaml_reads(
     "change", ["hash", "path", "identity", "metadata", "size", "unknown_config"]
 )
 def test_native_snapshot_rejects_corrupt_or_ungranted_body(workspace, change):
+    """Refuse a corrupt or unauthorized pinned native configuration body."""
     from hashlib import sha256
 
     from processforge_core.runtime.command import load_configuration_snapshot
@@ -133,6 +136,7 @@ def test_native_snapshot_rejects_corrupt_or_ungranted_body(workspace, change):
 
 
 def test_old_prepared_snapshot_does_not_gain_body_read(workspace, monkeypatch):
+    """Keep old prepared snapshots from acquiring new body-read permission."""
     from processforge_core.runtime.command import load_configuration_snapshot
 
     prepared, _path, document, environ = _native_snapshot(workspace)
@@ -146,6 +150,7 @@ def test_old_prepared_snapshot_does_not_gain_body_read(workspace, monkeypatch):
 def test_native_snapshot_keeps_selected_device_as_nonreading_provenance(
     workspace, monkeypatch
 ):
+    """Preserve the device reference as provenance without reading its file."""
     from processforge_core.runtime.command import load_configuration_snapshot
 
     selected = workspace / "selected-device.yaml"
@@ -221,6 +226,7 @@ def _sql_project(root, current_count=0):
 def test_actual_runtime_count_and_shutdown_share_active_only_route(
     workspace, monkeypatch, current_count
 ):
+    """Share the active-only Runtime route between counting and shutdown."""
     import time
     from types import SimpleNamespace
 
@@ -258,6 +264,7 @@ def test_actual_runtime_count_and_shutdown_share_active_only_route(
 
 
 def test_bound_storage_never_falls_back_to_projection(workspace):
+    """Use bound execution storage without falling back to JSON projection."""
     import time
     from types import SimpleNamespace
 
@@ -279,6 +286,7 @@ def test_bound_storage_never_falls_back_to_projection(workspace):
 
 
 def test_unbound_existing_execution_namespace_refuses(workspace):
+    """Refuse an existing execution namespace with no binding."""
     from processforge_core.executions.composition import select_execution_storage
     from processforge_core.executions.model import ExecutionError
 
@@ -293,6 +301,7 @@ def test_unbound_existing_execution_namespace_refuses(workspace):
 
 @pytest.mark.parametrize("legacy", [False, True])
 def test_real_native_wrapper_new_and_old_prepared_transport(workspace, legacy):
+    """Launch the native wrapper with both old and new prepared transports."""
     import hashlib
     import sys
 
@@ -332,6 +341,7 @@ def test_real_native_wrapper_new_and_old_prepared_transport(workspace, legacy):
 def test_public_facade_reads_bound_sql_and_refuses_json_lifecycle_writes(
     workspace, monkeypatch
 ):
+    """Read bound SQL state and refuse legacy JSON lifecycle writes."""
     import processforge as core
 
     root = workspace / "project"
@@ -349,6 +359,7 @@ def test_public_facade_reads_bound_sql_and_refuses_json_lifecycle_writes(
 
 
 def test_wrapper_rejects_corrupt_snapshot_before_target_popen(workspace, monkeypatch):
+    """Reject a corrupt snapshot before creating the target subprocess."""
     import hashlib
 
     import prepared_executor
@@ -382,6 +393,7 @@ def test_wrapper_rejects_corrupt_snapshot_before_target_popen(workspace, monkeyp
 
 
 def test_runtime_retains_pinned_reload_diagnostics_without_live_config_reads():
+    """Keep Runtime reload diagnostics from the pin without live YAML reads."""
     import threading
 
     from pf_runtime.service import RuntimeProcess
@@ -433,7 +445,10 @@ def _pinned() -> ConfigurationProvider:
 
 
 class RecordingDriver(SQLiteDriver):
+    """Record SQLite connection arguments while using the real driver."""
+
     def __init__(self):
+        """Start an empty trace of SQLite connection requests."""
         self.calls = []
 
     def _connect(self, database, *, timeout=5.0, isolation_level="", uri=False):
@@ -444,6 +459,8 @@ class RecordingDriver(SQLiteDriver):
 
 
 def test_cold_builders_do_not_discover_or_touch_files(workspace, monkeypatch):
+    """Construct cold providers without discovering roots or reading files."""
+
     def denied(*args, **kwargs):
         raise AssertionError("cold construction attempted I/O")
 
@@ -457,12 +474,14 @@ def test_cold_builders_do_not_discover_or_touch_files(workspace, monkeypatch):
     assert provider.project_path == workspace / "project/.pf/configuration.yaml"
     assert provider.workplace_path is None
     assert ProjectConfigurationReader().configuration_provider().project_path is None
-    assert RuntimeBootstrap.configuration_provider(object()).project_path is None
+    cold_runtime = cast(RuntimeBootstrap, object())
+    assert RuntimeBootstrap.configuration_provider(cold_runtime).project_path is None
     assert ProcessEventJournal().driver is None
     assert RawHookJournal().driver is None
 
 
 def test_missing_standalone_reads_create_nothing(workspace):
+    """Return defaults for a missing standalone project without creating it."""
     provider = build_configuration_provider(project_root=workspace / "missing")
     assert provider.current() == PFConfig()
     assert provider.get("database.driver") == "sqlite"
@@ -471,6 +490,7 @@ def test_missing_standalone_reads_create_nothing(workspace):
 
 
 def test_full_precedence_presence_and_request_isolation(workspace, monkeypatch):
+    """Apply configuration precedence and isolate each request snapshot."""
     device = _write(
         workspace / "device.yaml",
         "runtime: {metrics: {interval_seconds: 17}, garage_hooks: true}\nlogging: {events: false, raw_hooks: false}\n",
@@ -522,6 +542,7 @@ def test_full_precedence_presence_and_request_isolation(workspace, monkeypatch):
 
 
 def test_legacy_reader_discovery_is_only_in_explicit_read(workspace, monkeypatch):
+    """Discover legacy configuration only during an explicit read."""
     workplace = workspace / "workplace"
     _write(workplace / "configuration.yaml", "logging: {events: false}\n")
     calls = []
@@ -542,6 +563,7 @@ def test_legacy_reader_discovery_is_only_in_explicit_read(workspace, monkeypatch
 
 
 def test_reader_invalid_and_last_valid_reload(workspace):
+    """Retain the last valid configuration when a live reload is invalid."""
     device = _write(workspace / "device.yaml", "logging: {events: invalid}\n")
     provider = build_configuration_provider(device_config_path=device)
     with pytest.raises(ConfigurationError):
@@ -588,6 +610,7 @@ def _execute(parser, capsys, *args):
 
 
 def test_device_full_crud_and_workplace_payload_compatibility(workspace, capsys):
+    """Exercise device configuration edits and compatible Workplace payloads."""
     device = workspace / "settings/device.yaml"
     parser = _cli(device)
     code, missing = _execute(parser, capsys, "read", "--device")
@@ -656,6 +679,7 @@ def test_device_full_crud_and_workplace_payload_compatibility(workspace, capsys)
 
 
 def test_project_cli_effective_full_provider_and_errors(workspace, capsys):
+    """Use the full effective provider and preserve project CLI errors."""
     device = _write(
         workspace / "device.yaml",
         "runtime: {metrics: {interval_seconds: 17}}\nlogging: {events: false}\n",
@@ -712,6 +736,7 @@ def test_project_cli_effective_full_provider_and_errors(workspace, capsys):
 
 
 def test_journals_native_transport_noncreation_and_rollback(workspace):
+    """Read journal transport without creation and preserve rollback behavior."""
     driver = RecordingDriver()
     path = workspace / "events.sqlite3"
     events = ProcessEventJournal(driver=driver)
@@ -754,6 +779,7 @@ def test_journals_native_transport_noncreation_and_rollback(workspace):
 
 
 def test_accounting_injection_snapshot_and_backup_destination(workspace):
+    """Use the injected accounting snapshot and backup destination."""
     driver = RecordingDriver()
     path = workspace / "accounting.sqlite3"
     repository = SQLiteAccountingRepository(path, busy_timeout_ms=50, driver=driver)
@@ -807,6 +833,7 @@ def _qualified_transport_stores(project, workplace, pinned):
 
 
 def test_full_pinned_consumers_do_not_read_yaml(workspace, monkeypatch):
+    """Use complete pinned values without reading the underlying YAML."""
     from processforge_core.project.configuration_inputs import configuration_operation
 
     pinned = _pinned()
@@ -868,8 +895,10 @@ def test_full_pinned_consumers_do_not_read_yaml(workspace, monkeypatch):
         and RawHookJournal(driver=driver, storage_host=host).count(kernel.database) == 0
     )
     assert list(kernel.records())
-    kernel.finish(receipt.raw_event_id, {"status": "done"})
-    assert kernel.result(receipt.raw_event_id) == {"status": "done"}
+    raw_event_id = receipt.raw_event_id
+    assert raw_event_id is not None
+    kernel.finish(raw_event_id, {"status": "done"})
+    assert kernel.result(raw_event_id) == {"status": "done"}
     assert not list(kernel.records())
     assert kernel.ingest(native).deduplicated
     accounting = WorkplaceAccounting(
@@ -887,13 +916,19 @@ def test_full_pinned_consumers_do_not_read_yaml(workspace, monkeypatch):
 
 
 def test_consistency_provider_uses_verification_driver(workspace, monkeypatch):
+    """Route consistency checks through the injected verification driver."""
     pinned = _pinned()
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     project = workspace / "project"
     _write(project / ".pf/process-forge.yaml", "project: {id: test}\n")
@@ -913,6 +948,7 @@ def test_consistency_provider_uses_verification_driver(workspace, monkeypatch):
 
 
 def test_search_all_native_paths_and_read_noncreation(workspace):
+    """Search native storage paths without creating missing databases."""
     driver = RecordingDriver()
     project = workspace / "project"
     assert local_search.index_status(project, driver=driver)["status"] == "missing"
@@ -959,6 +995,7 @@ def test_search_all_native_paths_and_read_noncreation(workspace):
 
 
 def test_project_cli_reads_each_layer_once(workspace, capsys, monkeypatch):
+    """Read each configuration layer once for one project CLI request."""
     device = workspace / "device.yaml"
     workplace = workspace / "workplace"
     project = workspace / "project"
@@ -986,6 +1023,7 @@ def test_project_cli_reads_each_layer_once(workspace, capsys, monkeypatch):
 
 
 def test_maintenance_uses_pinned_config_and_legacy_transport(workspace, monkeypatch):
+    """Combine pinned maintenance configuration with legacy journal transport."""
     project, workplace = workspace / "project", workspace / "workplace"
     workplace.mkdir()
     _write(
@@ -999,11 +1037,16 @@ def test_maintenance_uses_pinned_config_and_legacy_transport(workspace, monkeypa
     source = legacy.read_bytes()
     pinned = _pinned()
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     monkeypatch.setattr(
         YamlConfigStore,
@@ -1027,23 +1070,31 @@ def test_maintenance_uses_pinned_config_and_legacy_transport(workspace, monkeypa
         call[1:] == (5.0, "", False) if call[0] == "" else call[1:3] == (10.0, None)
         for call in driver.calls
     )
-    assert ProcessEventJournal(driver=driver).get(
+    event = ProcessEventJournal(driver=driver).get(
         legacy.with_suffix(".sqlite3"), "legacy"
-    )["unknown"] == {"kept": True}
+    )
+    assert event is not None
+    assert event["unknown"] == {"kept": True}
 
 
 def test_replay_raw_reader_uses_derived_driver(workspace, monkeypatch):
+    """Read raw replay data through the derived storage driver."""
     from pf_runtime import session_replay
 
     project, workplace = workspace / "project", workspace / "workplace"
     pinned = _pinned()
     _qualified_transport_stores(project, workplace, pinned)
     driver = RecordingDriver()
-    selected = []
+    selected: list[object] = []
+
+    def resolve_driver(config: object = None) -> RecordingDriver:
+        selected.append(config)
+        return driver
+
     monkeypatch.setattr(
         DatabaseFactory,
         "resolve_driver",
-        staticmethod(lambda config=None: selected.append(config) or driver),
+        staticmethod(resolve_driver),
     )
     monkeypatch.setattr(
         YamlConfigStore, "read", lambda store: pytest.fail("replay consumer YAML open")
@@ -1092,6 +1143,7 @@ def test_replay_raw_reader_uses_derived_driver(workspace, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["events", "raw", "accounting", "search"])
 def test_adopted_legacy_access_uses_exact_pin_and_search_keeps_uuid(workspace, kind):
+    """Preserve the adopted configuration pin and search result UUID."""
     from processforge_core.maintenance.backup import SQLiteBackupService
     from processforge_core.maintenance.contracts import (
         MaintenanceError,
@@ -1217,6 +1269,7 @@ def test_adopted_legacy_access_uses_exact_pin_and_search_keeps_uuid(workspace, k
 def test_governed_host_never_loses_write_identity(
     workspace, route, owner, existing, kind
 ):
+    """Keep the governed storage host's write identity across its operations."""
     from contextlib import nullcontext
 
     from processforge_core.composition import build_storage_migration_host
@@ -1269,6 +1322,7 @@ def test_governed_host_never_loses_write_identity(
 
 
 def test_configuration_operation_pins_exact_scope_and_restores(workspace, monkeypatch):
+    """Pin the exact operation scope and restore the previous context."""
     from processforge_core.project.configuration_inputs import configuration_operation
 
     project = workspace / "project"
@@ -1294,6 +1348,7 @@ def test_configuration_operation_pins_exact_scope_and_restores(workspace, monkey
 
 
 def test_selected_project_optional_absence_does_not_open_body(workspace, monkeypatch):
+    """Avoid opening a configuration body for an absent optional project."""
     project = workspace / "project"
     (project / ".pf").mkdir(parents=True)
     workplace = workspace / "workplace"
@@ -1317,6 +1372,7 @@ def test_selected_project_optional_absence_does_not_open_body(workspace, monkeyp
 
 @pytest.mark.parametrize("state", ["captured", "deleted", "absent", "uncaptured"])
 def test_existing_project_configuration_never_falls_back_to_live_body(workspace, state):
+    """Refuse live-body fallback for an existing selected project."""
     import os
     import subprocess
     import sys
@@ -1374,6 +1430,7 @@ print('configuration image verified')
 
 @pytest.mark.parametrize("nested", ["none", "same", "other"])
 def test_configuration_operation_preserves_frozen_error_and_contexts(workspace, nested):
+    """Keep frozen-operation errors and their contexts unchanged."""
     from pf_runtime.session_read import SessionReadError
 
     from processforge_core.project import configuration_inputs as inputs
@@ -1406,6 +1463,7 @@ def test_configuration_operation_preserves_frozen_error_and_contexts(workspace, 
 def test_configuration_operation_restores_context_when_host_build_fails(
     workspace, monkeypatch
 ):
+    """Restore the configuration context if host construction fails."""
     from pf_runtime.session_read import SessionReadError
 
     from processforge_core import composition
@@ -1432,6 +1490,7 @@ def test_configuration_operation_restores_context_when_host_build_fails(
 def test_cli_parsed_updater_apply_alone_bypasses_invocation_scopes(
     workspace, monkeypatch, command
 ):
+    """Restrict the CLI invocation-scope bypass to parsed updater apply."""
     from contextlib import ExitStack
 
     import pf_native_control

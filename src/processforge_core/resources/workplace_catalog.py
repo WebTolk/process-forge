@@ -13,6 +13,7 @@ class WorkplaceCatalogReader(WorkplaceRegistryReader, ResourceIdentityPolicy):
     """Share the existing registry reads and resource rules without bound roots."""
 
     def workspace_registry_specs(self) -> dict[str, tuple[str, str, str]]:
+        """Return the supported workplace registry specifications."""
         return {
             "knowledge_roots": (
                 "knowledge_roots",
@@ -34,6 +35,7 @@ class WorkplaceCatalogReader(WorkplaceRegistryReader, ResourceIdentityPolicy):
     def workplace_registry_entry(
         self, workplace_manifest: Path | None, registry: str, ref_id: str
     ) -> dict[str, Any] | None:
+        """Build the registry entry for a selected workspace resource."""
         spec = self.workspace_registry_specs().get(registry)
         if not spec or not workplace_manifest:
             return None

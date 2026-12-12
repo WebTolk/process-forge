@@ -11,6 +11,7 @@ from update_smoke_helpers import make_update_fixture, require_ok, run_pf
 
 
 def main() -> int:
+    """Exercise local-file update candidate discovery."""
     with tempfile.TemporaryDirectory(prefix="pf-update-candidates-") as raw:
         workplace = Path(raw)
         make_update_fixture(workplace)

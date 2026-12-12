@@ -13,7 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from types import ModuleType
-
+from typing import Never
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_ROOT_PATHS = {
@@ -34,11 +34,13 @@ EXPECTED_ROOT_PATHS = {
 }
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> Never:
+    """Raise a fixture assertion with its diagnostic."""
     raise AssertionError(message)
 
 
 def load_validator(root: Path) -> ModuleType:
+    """Load the shipped checksum validator for the selected source."""
     path = root / "tools" / "validate-process-forge-checksums.py"
     spec = importlib.util.spec_from_file_location(
         "processforge_checksum_validator", path
@@ -51,6 +53,7 @@ def load_validator(root: Path) -> ModuleType:
 
 
 def load_release_module(root: Path) -> ModuleType:
+    """Load the release module from the selected checkout."""
     tools_path = str(root / "tools")
     if tools_path not in sys.path:
         sys.path.insert(0, tools_path)
@@ -67,15 +70,18 @@ def load_release_module(root: Path) -> ModuleType:
 
 
 def write(path: Path, value: str) -> None:
+    """Write a fixture text file and create its parent directories."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value, encoding="utf-8")
 
 
 def inventory_paths(inventory: str) -> list[str]:
+    """Extract the paths listed in the checksum inventory."""
     return [line.split("  ", 1)[1] for line in inventory.splitlines()]
 
 
 def build_fixture(root: Path, *, root_agents: bool) -> None:
+    """Build a minimal source fixture with representative release paths."""
     for relative_path in sorted(EXPECTED_ROOT_PATHS - {"AGENTS.md"}):
         write(root / relative_path, f"fixture for {relative_path}\n")
     if root_agents:
@@ -91,6 +97,7 @@ def build_fixture(root: Path, *, root_agents: bool) -> None:
 
 
 def validate_layout(validator: ModuleType, fixture: Path, *, root_agents: bool) -> None:
+    """Check which fixture paths belong in the checksum inventory."""
     build_fixture(fixture, root_agents=root_agents)
     inventory = validator.build_inventory(fixture)
     paths = inventory_paths(inventory)
@@ -125,6 +132,7 @@ def validate_layout(validator: ModuleType, fixture: Path, *, root_agents: bool) 
 
 
 def validate_private_project_exclusion(validator: ModuleType, fixture: Path) -> None:
+    """Keep private project state outside the public checksum inventory."""
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
     build_fixture(fixture, root_agents=True)
@@ -149,6 +157,7 @@ def validate_private_project_exclusion(validator: ModuleType, fixture: Path) -> 
 
 
 def validate_stale_detection(validator: ModuleType, fixture: Path) -> None:
+    """Detect an inventory invalidated by a source file change."""
     build_fixture(fixture, root_agents=False)
     inventory_path = fixture / "checksums" / "processforge.sha256"
     inventory_path.write_text(validator.build_inventory(fixture), encoding="utf-8")
@@ -168,6 +177,7 @@ def validate_stale_detection(validator: ModuleType, fixture: Path) -> None:
 def validate_line_ending_canonicalization(
     validator: ModuleType, release: ModuleType, fixture: Path
 ) -> None:
+    """Compare checksum results for LF and CRLF source copies."""
     fixture.mkdir(parents=True, exist_ok=True)
     lf = fixture / "lf.md"
     crlf = fixture / "crlf.md"
@@ -187,7 +197,8 @@ def validate_line_ending_canonicalization(
 
 
 def validate_current_release_parity(root: Path, validator: ModuleType) -> None:
-    release = load_release_module(root)
+    """Compare the checkout checksum surface with the release inventory."""
+    load_release_module(root)
     from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
     patterns = ReleaseSourcePolicy().release_ignore_patterns(root)
@@ -215,6 +226,7 @@ def validate_current_release_parity(root: Path, validator: ModuleType) -> None:
 
 
 def main() -> int:
+    """Check the checksum inventory against isolated release fixtures."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."

@@ -18,6 +18,7 @@ class RuntimeDriverCatalogReader:
     """Read the existing driver catalog using a supplied distribution root."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind driver discovery to the installed ProcessForge distribution."""
         self.distribution_root = distribution_root
         self.documents = YamlDocumentReader(_parse_simple_yaml)
         self.definition_policy = RuntimeDriverDefinitionPolicy()
@@ -25,6 +26,7 @@ class RuntimeDriverCatalogReader:
     def registry_paths(
         self, workplace_manifest: Path | None = None, project_root: Path | None = None
     ) -> list[Path]:
+        """List the driver registries applicable to the selected context."""
         paths = [
             self.distribution_root / "templates" / "registries" / "runtime-drivers.yaml"
         ]
@@ -42,6 +44,7 @@ class RuntimeDriverCatalogReader:
         return paths
 
     def entries(self, registry_path: Path) -> list[dict[str, Any]]:
+        """Read driver entries from the selected registry file."""
         if not registry_path.is_file():
             return []
         data = self.documents.load(registry_path)
@@ -51,6 +54,7 @@ class RuntimeDriverCatalogReader:
         return [item for item in entries if isinstance(item, dict)]
 
     def entry_path(self, registry_path: Path, entry: dict[str, Any]) -> Path | None:
+        """Resolve a registered driver entry's definition path."""
         raw = entry.get("path")
         if not raw:
             return None
@@ -65,6 +69,7 @@ class RuntimeDriverCatalogReader:
         return path
 
     def load_path(self, path: Path) -> dict[str, Any]:
+        """Read and validate a runtime driver definition file."""
         if not path.is_file():
             raise SystemExit(f"FAIL: runtime driver not found: {path}")
         data = self.documents.read(path)
@@ -95,6 +100,7 @@ class RuntimeDriverCatalogReader:
         workplace_manifest: Path | None = None,
         project_root: Path | None = None,
     ) -> dict[str, Any]:
+        """Resolve a driver from its registered identity or explicit path."""
         direct = Path(driver_ref).expanduser()
         if direct.suffix in {".yaml", ".yml", ".json"} or direct.is_file():
             if not direct.is_absolute():
@@ -115,10 +121,12 @@ class RuntimeDriverCatalogReader:
         raise SystemExit(f"FAIL: runtime driver not found: {driver_ref}")
 
     def ref_is_direct_path(self, driver_ref: str) -> bool:
+        """Check whether the supplied driver reference identifies a file."""
         direct = Path(driver_ref).expanduser()
         return direct.suffix in {".yaml", ".yml", ".json"} or direct.is_file()
 
     def normalized_ref(self, driver_ref: str, project_root: Path) -> str:
+        """Normalize a runtime driver reference for catalog lookup."""
         direct = Path(driver_ref).expanduser()
         if not direct.is_absolute():
             direct = (project_root / direct).resolve()
@@ -133,6 +141,7 @@ class RuntimeDriverCatalogReader:
         workplace_manifest: Path | None = None,
         project_root: Path | None = None,
     ) -> list[tuple[str, str, str]]:
+        """List the configured runtime driver identities and their origins."""
         found: dict[str, tuple[str, str, str]] = {}
         for registry_path in self.registry_paths(workplace_manifest, project_root):
             source = (

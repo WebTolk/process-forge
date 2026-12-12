@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from uuid import uuid4
@@ -50,6 +52,7 @@ def _definition(namespace: str, statements: tuple[str, ...]) -> SchemaDefinition
 
 @pytest.fixture
 def store_path(request: pytest.FixtureRequest) -> Path:
+    """Create a scoped database path with inherited test permissions."""
     # Match the database foundation fixtures: inherited workspace permissions,
     # not pytest's restrictive mode-0700 directory creation on managed Windows.
     base = request.config.getoption("basetemp")
@@ -264,6 +267,7 @@ def _all(
 
 @pytest.fixture
 def database(store_path: Path) -> Database:
+    """Initialize the Work storage namespaces for schema tests."""
     database = _database(store_path)
     SchemaManager().initialize(database, _SCHEMAS)
     with database.transaction() as session:
@@ -295,6 +299,8 @@ def database(store_path: Path) -> Database:
 def test_descriptor_is_canonical_immutable_and_cold(
     factory, namespace: str, monkeypatch: pytest.MonkeyPatch, store_path: Path
 ) -> None:
+    """Describe the schema canonically without opening a connection."""
+
     def forbidden(*args, **kwargs):
         pytest.fail("descriptor opened a connection")
 
@@ -308,6 +314,7 @@ def test_descriptor_is_canonical_immutable_and_cold(
 
 
 def test_inspection_never_creates_store(store_path: Path) -> None:
+    """Inspect missing state without creating its database."""
     database = _database(store_path)
     assert SchemaManager().inspect(database, _SCHEMAS).state == "missing"
     for context in (database.read, database.transaction):
@@ -321,6 +328,7 @@ def test_inspection_never_creates_store(store_path: Path) -> None:
 def test_explicit_registration_coexists_and_reapply_is_idempotent(
     store_path: Path,
 ) -> None:
+    """Register schema neighbors explicitly and allow idempotent reapplication."""
     database = _database(store_path)
     manager = SchemaManager()
     initial_selection = selection_schema()
@@ -388,6 +396,7 @@ def test_explicit_registration_coexists_and_reapply_is_idempotent(
 def test_namespace_ddl_rollback_on_invalid_constraint_or_foreign_link(
     store_path: Path, bad_statement: str
 ) -> None:
+    """Roll back namespace DDL with an invalid constraint or foreign link."""
     database = _database(store_path)
     manager = SchemaManager()
     manager.initialize(database, (selection_schema(),))
@@ -402,6 +411,7 @@ def test_namespace_ddl_rollback_on_invalid_constraint_or_foreign_link(
 
 
 def test_project_and_store_identity_gate(database: Database) -> None:
+    """Refuse a Work store with a different project or storage identity."""
     for foreign in (
         _database(database.target.path, owner="other"),
         _database(database.target.path, store="b" * 32),
@@ -434,6 +444,7 @@ def test_project_and_store_identity_gate(database: Database) -> None:
 def test_composite_project_links_and_atomic_dml_rollback(
     database: Database, table: str
 ) -> None:
+    """Reject foreign project links and roll back earlier writes atomically."""
     # Keep real valid IDs but replace their project. A second owner must not
     # link them; a preceding operation in the same transaction rolls back too.
     with pytest.raises(DatabaseError, match="database_constraint_failed"):
@@ -456,6 +467,7 @@ def test_composite_project_links_and_atomic_dml_rollback(
 def test_typed_foreign_keys_reject_same_id_wrong_entity_kind(
     database: Database,
 ) -> None:
+    """Reject an ID from the wrong entity kind in a foreign key."""
     invalid_links: list[tuple[str, dict[str, SqlValue]]] = [
         ("work_members", dict(run_id="a", ordinal=1)),
         ("work_bindings", dict(binding_id="b2", run_id="a")),
@@ -471,6 +483,7 @@ def test_typed_foreign_keys_reject_same_id_wrong_entity_kind(
 def test_members_preserve_duplicates_order_and_missing_bodies(
     database: Database,
 ) -> None:
+    """Keep member order and duplicates when assignment bodies are absent."""
     with database.transaction() as session:
         _insert(session, "work_members", ordinal=1)
         _insert(session, "work_members", ordinal=2, assignment_ref="missing")
@@ -492,6 +505,7 @@ def test_members_preserve_duplicates_order_and_missing_bodies(
 
 
 def test_empty_placeholder_orphan_and_import_evidence(database: Database) -> None:
+    """Represent an empty placeholder, orphan and imported evidence faithfully."""
     with database.transaction() as session:
         _insert(session, "work_entities", entity_id="empty-run")
         _insert(
@@ -537,6 +551,7 @@ def test_empty_placeholder_orphan_and_import_evidence(database: Database) -> Non
 
 
 def test_client_keys_use_kind_project_and_null_semantics(database: Database) -> None:
+    """Scope non-null client keys to the project and operation kind."""
     with database.transaction() as session:
         for operation in ("no-key-1", "no-key-2"):
             _insert(
@@ -578,6 +593,7 @@ def test_client_keys_use_kind_project_and_null_semantics(database: Database) -> 
 def test_logical_uniqueness(
     database: Database, table: str, changes: dict[str, SqlValue]
 ) -> None:
+    """Enforce logical uniqueness on the stored Work records."""
     with pytest.raises(DatabaseError, match="database_constraint_failed"):
         with database.transaction() as session:
             _insert(session, table, **changes)
@@ -651,6 +667,7 @@ def test_logical_uniqueness(
 def test_versions_statuses_ordinals_and_counters(
     database: Database, table: str, field: str, value: SqlValue
 ) -> None:
+    """Validate versions, statuses, ordinals and counters at the SQL boundary."""
     with pytest.raises(DatabaseError, match="database_constraint_failed"):
         with database.transaction() as session:
             session.execute(SqlStatement(f"UPDATE {table} SET {field}=?", (value,)))
@@ -680,12 +697,14 @@ def test_versions_statuses_ordinals_and_counters(
 def test_digest_shape(
     database: Database, table: str, field: str, bad_hash: str
 ) -> None:
+    """Reject digests that violate the stored hash format."""
     with pytest.raises(DatabaseError, match="database_constraint_failed"):
         with database.transaction() as session:
             session.execute(SqlStatement(f"UPDATE {table} SET {field}=?", (bad_hash,)))
 
 
 def test_receipt_is_separate_from_mutable_delivery_state(database: Database) -> None:
+    """Keep immutable receipts separate from mutable delivery state."""
     receipt = _all(
         database, "SELECT receipt_version,receipt,receipt_hash FROM work_operations"
     )
@@ -719,6 +738,7 @@ def test_receipt_is_separate_from_mutable_delivery_state(database: Database) -> 
 def test_historical_references_survive_current_revision_change(
     database: Database,
 ) -> None:
+    """Retain historical references when the current revision advances."""
     with database.transaction() as session:
         session.execute(
             SqlStatement(
@@ -762,6 +782,7 @@ def test_historical_references_survive_current_revision_change(
 def test_high_water_history_keyset_and_future_record_versions(
     database: Database,
 ) -> None:
+    """Preserve high-water paging and check historical record versions."""
     with database.transaction() as session:
         for revision in range(2, 6):
             _insert(
@@ -862,6 +883,46 @@ def test_relevant_queries_have_real_index_seeks(
     params: tuple[SqlValue, ...],
     record_property: Callable[[str, object], None],
 ) -> None:
+    """Require real SQL index seeks for the selected request paths."""
+    # Give the planner real selectivity statistics for competing indexes.
+    stats_statement = None
+    expected_rows: list[tuple[SqlValue, ...]] | None = None
+    if index == "work_entity_status":
+        with database.transaction() as session:
+            for number in range(128):
+                _insert(
+                    session,
+                    "work_entities",
+                    entity_id=f"completed-run-{number}",
+                    status_raw="completed",
+                )
+            for number in range(512):
+                _insert(
+                    session,
+                    "work_entities",
+                    entity_id=f"deleted-run-{number}",
+                    deleted=1,
+                )
+        stats_statement = "ANALYZE work_entities"
+        expected_rows = [("r",)]
+    elif index == "work_health_blocking":
+        with database.transaction() as session:
+            for number in range(128):
+                _insert(
+                    session,
+                    "work_health",
+                    issue_id=f"missing-context-{number}",
+                    code="context_missing",
+                )
+            _insert(session, "work_health", issue_id="resolved-issue", state="resolved")
+        stats_statement = "ANALYZE work_health"
+        expected_rows = [("i",)]
+
+    if stats_statement is not None:
+        # Generate statistics for this disposable fixture outside the application session.
+        with closing(sqlite3.connect(database.target.path)) as connection, connection:
+            connection.execute(stats_statement)
+
     assert _all(
         database,
         "SELECT name FROM sqlite_schema WHERE type='index' AND name=?",
@@ -875,10 +936,12 @@ def test_relevant_queries_have_real_index_seeks(
     record_property("query_plan", plan)
     assert index in plan
     assert "SEARCH" in plan and "TEMP B-TREE" not in plan
-    assert _all(database, sql, params)
+    rows = _all(database, sql, params)
+    assert rows and (expected_rows is None or rows == expected_rows)
 
 
 def test_namespace_has_no_lifecycle_side_effects(store_path: Path) -> None:
+    """Initialize Work schemas without executing lifecycle actions."""
     database = _database(store_path)
     SchemaManager().initialize(database, _SCHEMAS)
     for table in (

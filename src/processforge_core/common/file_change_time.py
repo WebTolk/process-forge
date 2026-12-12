@@ -10,6 +10,7 @@ _POSIX_TIMESTAMP_GUARD_NS = 50_000_000
 
 
 def settled_file_change_time(change_time: int, observed_ns: int) -> bool:
+    """Determine whether the native change time can support a cached read."""
     if sys.platform == "win32":
         # FILE_BASIC_INFO.ChangeTime can stay unchanged across in-place edits.
         return False
@@ -46,6 +47,7 @@ if sys.platform == "win32":
     _query_file_info.restype = wintypes.BOOL
 
     def file_change_time(fd: int, info: os.stat_result) -> int | None:
+        """Read native Windows change time for the inspected file."""
         # Windows st_ctime is creation time on supported Python versions.
         basic = _FileBasicInfo()
         if _query_file_info(
@@ -60,4 +62,5 @@ if sys.platform == "win32":
 else:
 
     def file_change_time(fd: int, info: os.stat_result) -> int | None:
+        """Read the POSIX metadata change time in nanoseconds."""
         return info.st_ctime_ns or None

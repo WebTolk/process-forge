@@ -10,19 +10,20 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -38,11 +39,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    """Load the YAML used by the scenario."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return data if isinstance(data, dict) else {}
 
 
 def write_yaml(path: Path, data: dict[str, Any]) -> None:
+    """Write the YAML fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(data, sort_keys=False, allow_unicode=False), encoding="utf-8"
@@ -50,6 +53,7 @@ def write_yaml(path: Path, data: dict[str, Any]) -> None:
 
 
 def bootstrap(root: Path) -> Path:
+    """Create the workplace and project required by the scenario."""
     project = root / "project"
     workplace = root / "workplace"
     project.mkdir(parents=True)
@@ -69,6 +73,7 @@ def bootstrap(root: Path) -> Path:
 
 
 def main() -> int:
+    """Verify strict process definition contract checks."""
     source = load_yaml(ROOT / "processes" / "core" / "process-authoring.yaml")
     with tempfile.TemporaryDirectory(prefix="pf-process-schema-contract-") as temp:
         project = bootstrap(Path(temp))

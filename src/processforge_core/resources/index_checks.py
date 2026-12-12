@@ -11,15 +11,16 @@ from ..common.text import check_with_hint
 from ..common.yaml_io import yaml_error
 from ..project.requirements import PlatformDependencyPreflightService
 from ..work.context_documents import ContextContractInputs
+from .identity import ResourceIdentityPolicy
 from .project_packages import ProjectPackageCatalogReader
 from .records import HEAVY_RESOURCE_KINDS, ResourceRecordService
-from .identity import ResourceIdentityPolicy
 
 
 class KnowledgeResourceIndexService:
     """Observe package resources through concrete Core owners on each operation."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind resource index checks to the configured distribution."""
         self.distribution_root = distribution_root
         self.packages = ProjectPackageCatalogReader(distribution_root)
         self.inputs = ContextContractInputs()
@@ -29,6 +30,7 @@ class KnowledgeResourceIndexService:
     def index_path(
         self, manifest_path: Path, workplace_root: Path, package_id: str
     ) -> Path:
+        """Locate the index document associated with a package manifest."""
         if manifest_path.name == "package.yaml":
             return manifest_path.parent / "indexes" / "resource-index.yaml"
         paths = ResourceIdentityPolicy()
@@ -43,6 +45,7 @@ class KnowledgeResourceIndexService:
     def path_ref_missing(
         self, workplace_root: Path, resource: dict[str, Any]
     ) -> str | None:
+        """Check whether a required resource path reference is missing."""
         path_ref = resource.get("path_ref")
         if not isinstance(path_ref, dict):
             return "missing path_ref"
@@ -82,6 +85,7 @@ class KnowledgeResourceIndexService:
         distribution_root: Path | None,
         workplace_manifest: Path | None,
     ) -> list[Check]:
+        """Report index and manifest findings for project resources."""
         checks: list[Check] = []
         checked = 0
         flow_root = self.inputs.locate_flow_root(project_root)

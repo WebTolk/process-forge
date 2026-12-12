@@ -11,11 +11,15 @@ from processforge_core.work.paths import WorkPaths
 
 
 class WorkSummaryRenderer:
+    """Render summaries and task indexes for project runs."""
+
     def __init__(self) -> None:
+        """Bind the summary renderer to the canonical Work paths."""
         self._work_paths = WorkPaths()
         self._yaml_documents = YamlDocumentReader(fallback=_parse_simple_yaml)
 
     def render_task_index(self, project_root: Path, run: dict[str, Any]) -> str:
+        """Render the run's persisted task index."""
         tasks_value = run.get("tasks")
         tasks = tasks_value if isinstance(tasks_value, list) else []
         lines = [
@@ -38,6 +42,7 @@ class WorkSummaryRenderer:
         return "\n".join(lines) + "\n"
 
     def render_run_summary(self, project_root: Path, run: dict[str, Any]) -> str:
+        """Render the run status and its associated tasks."""
         run_id = str(run.get("id", "run"))
         lines = [
             f"# Run Summary: {run.get('title', run_id)}",

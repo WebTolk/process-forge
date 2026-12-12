@@ -6,29 +6,40 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import os
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge as core
+from garage_search_smoke_support import (
+    register_fixture_resource,
+    run_cli,
+    select_fixture_resource,
+)
+from process_execution_smoke_support import assignment, fixture, run
+from smoke_garage_mode_not_promoted_by_session import call_mcp
+
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.common.values import as_dict, as_list
+from processforge_core.composition import bind_process_events, bind_work_summaries
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+from processforge_core.process_execution import (
+    ProcessExecutionService,
+    canonical_fingerprint,
+)
 from processforge_core.resources.local_search import (
     authorized_coverage,
     build_index,
     index_status,
-)
-from processforge_core.process_execution import (
-    ProcessExecutionService,
-    canonical_fingerprint,
 )
 from processforge_core.work.resource_material import (
     DEFAULT_LIMITS,
@@ -37,24 +48,18 @@ from processforge_core.work.resource_material import (
     capture_material,
 )
 from processforge_core.work.resources import WorkResourceService
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from process_execution_smoke_support import assignment, fixture, run
-from garage_search_smoke_support import (
-    register_fixture_resource,
-    run_cli,
-    select_fixture_resource,
-)
-from smoke_garage_mode_not_promoted_by_session import call_mcp
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def require(ok: bool, detail: Any) -> None:
+    """Raise with the fixture response when a smoke invariant fails."""
     if not ok:
         raise AssertionError(detail)
 
 
 def mcp_raw(workplace: Path, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Preserve transport and tool failures for denied-read assertions."""
     requests = [
         {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
         {
@@ -64,7 +69,8 @@ def mcp_raw(workplace: Path, name: str, arguments: dict[str, Any]) -> dict[str, 
             "params": {"name": name, "arguments": arguments},
         },
     ]
-    result = subprocess.run(
+    # The local MCP server receives the fixture workplace and request data.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             "-B",
@@ -100,6 +106,7 @@ def mcp_raw(workplace: Path, name: str, arguments: dict[str, Any]) -> dict[str, 
 def configure_resource(
     workplace: Path, package_id: str, resource_id: str, policy: dict[str, Any]
 ) -> Path:
+    """Replace the fixture resource's indexing declaration in its package."""
     manifest_path = workplace / "packages" / package_id / "package.yaml"
     document = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     resource = next(
@@ -115,6 +122,7 @@ def configure_resource(
 def configure_legacy_policy(
     workplace: Path, package_id: str, resource_id: str, policy: str
 ) -> Path:
+    """Write the legacy indexing field for compatibility scenarios."""
     manifest_path = workplace / "packages" / package_id / "package.yaml"
     document = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
     resource = next(
@@ -129,6 +137,7 @@ def configure_legacy_policy(
 
 
 def checkin(workplace: Path, project: Path, agent: str, session: str) -> None:
+    """Register a fixture worker and session for a project's resources."""
     run_cli(
         "agent-checkin",
         "--workplace",
@@ -145,13 +154,23 @@ def checkin(workplace: Path, project: Path, agent: str, session: str) -> None:
 
 
 def selectors(
-    project: Path, work: dict[str, Any], *, session: str | None = None
-) -> dict[str, Any]:
+    project: Path, work: Mapping[str, object], *, session: str | None = None
+) -> dict[str, str]:
+    """Extract the exact selectors from the created Work response."""
+    run_id = work["run_id"]
+    assignment_id = work["assignment_id"]
+    context_id = as_dict(work["context"])["id"]
+    if not (
+        isinstance(run_id, str)
+        and isinstance(assignment_id, str)
+        and isinstance(context_id, str)
+    ):
+        raise AssertionError(f"invalid Work selectors: {work}")
     value = {
         "project_root": str(project),
-        "run_id": work["run_id"],
-        "assignment_id": work["assignment_id"],
-        "context_id": work["context"]["id"],
+        "run_id": run_id,
+        "assignment_id": assignment_id,
+        "context_id": context_id,
     }
     if session:
         value["session_id"] = session
@@ -161,6 +180,7 @@ def selectors(
 def read_error(
     service: WorkResourceService, args: dict[str, Any], expected: str, **options: Any
 ) -> dict:
+    """Require a blocked resource read with a specific public reason."""
     result = service.read(**args, **options)
     require(
         result.get("status") == "blocked" and result.get("reason") == expected,
@@ -172,6 +192,7 @@ def read_error(
 def change_capsule(
     project: Path, work: dict[str, Any], edit
 ) -> tuple[bytes, bytes, bytes]:
+    """Edit the fixture's pins and retain the original capsule, assignment and run."""
     flow = project / ".pf"
     cap_path = (
         flow
@@ -206,6 +227,7 @@ def change_capsule(
 def restore_capsule(
     project: Path, work: dict[str, Any], original: tuple[bytes, bytes, bytes]
 ) -> None:
+    """Restore the fixture assignment's saved context capsule."""
     flow = project / ".pf"
     (
         flow
@@ -218,6 +240,7 @@ def restore_capsule(
 
 
 def set_subset(cap: dict, task: dict, run_doc: dict, values: list[str]) -> None:
+    """Apply a resource subset consistently to the fixture's pinned records."""
     definition = cap["process_execution"]["definition"]
     stage = next(item for item in definition["stages"] if item["id"] == task["stage"])
     stage["resource_subset"] = list(values)
@@ -246,6 +269,7 @@ def set_subset(cap: dict, task: dict, run_doc: dict, values: list[str]) -> None:
 
 
 def resource_order_checks() -> None:
+    """Exercise canonical resource order and compatibility with older pins."""
     """Declaration order must not change grants, including older native pins."""
     with fixture() as (workplace, project, _initial):
         declared = []
@@ -289,10 +313,10 @@ def resource_order_checks() -> None:
         cap_path = (
             project
             / ".pf/contexts/assignment-capsules"
-            / f"{work['assignment_id']}.capsule.yaml"
+            / f"{args['assignment_id']}.capsule.yaml"
         )
-        task_path = project / ".pf/assignments" / f"{work['assignment_id']}.yaml"
-        run_path = project / ".pf/runs" / work["run_id"] / "run.yaml"
+        task_path = project / ".pf/assignments" / f"{args['assignment_id']}.yaml"
+        run_path = project / ".pf/runs" / args["run_id"] / "run.yaml"
         cap = yaml.safe_load(cap_path.read_bytes())
         canonical = sorted(declared)
         require(cap["context"]["selected_resource_ids"] == canonical, cap["context"])
@@ -340,7 +364,7 @@ def resource_order_checks() -> None:
                     ProcessEventRecorder(),
                 ),
                 WorkSummaryRenderer(),
-            ).state(run_id=work["run_id"], assignment_id=work["assignment_id"])
+            ).state(run_id=args["run_id"], assignment_id=args["assignment_id"])
             require(state["context"]["validation"]["status"] == "valid", state)
             read()  # Existing native capsules remain byte-identical and usable.
         finally:
@@ -411,6 +435,7 @@ def resource_order_checks() -> None:
 
 
 def legacy_full_text_policy_checks() -> None:
+    """Confirm older full-text declarations still select the expected content."""
     """Legacy full_text declarations stay fulltext through Work materialization."""
     with fixture() as (workplace, project, _initial):
         records = []
@@ -492,6 +517,7 @@ def legacy_full_text_policy_checks() -> None:
 
 
 def main() -> int:
+    """Exercise isolated Work binding and read parity across CLI and MCP fixtures."""
     resource_order_checks()
     legacy_full_text_policy_checks()
     with tempfile.TemporaryDirectory(prefix="pf-work-resource-binding-") as raw:
@@ -572,11 +598,11 @@ def main() -> int:
                 "--workplace",
                 str(workplace),
                 "--run",
-                work_a["run_id"],
+                args_a["run_id"],
                 "--assignment",
-                work_a["assignment_id"],
+                args_a["assignment_id"],
                 "--context-id",
-                work_a["context"]["id"],
+                args_a["context_id"],
                 "--query",
                 "AFulltextNeedle",
                 "--json",
@@ -589,7 +615,8 @@ def main() -> int:
             )
             require(
                 resolve_a.get("status") == "ready"
-                and resolve_a["resource"]["navigation"] == "verified_declared_material",
+                and as_dict(resolve_a["resource"])["navigation"]
+                == "verified_declared_material",
                 resolve_a,
             )
             proof_path = project / ".pf" / "artifacts" / "t02-resource-proof.md"
@@ -597,6 +624,7 @@ def main() -> int:
             proof_path.write_text(
                 "Verified resource read provenance\n", encoding="utf-8"
             )
+            provenance_a = as_list(resolve_a["resource_provenance"])[0]
             evidence = [
                 {
                     "kind": "artifact",
@@ -604,7 +632,7 @@ def main() -> int:
                     "status": "ready",
                     "summary": "A material searched",
                     "path": ".pf/artifacts/t02-resource-proof.md",
-                    "resource_provenance": resolve_a["resource_provenance"][0],
+                    "resource_provenance": provenance_a,
                 },
                 {
                     "kind": "gate",
@@ -636,7 +664,7 @@ def main() -> int:
                     for item in history_evidence
                     if item.get("artifact_id") == "brief"
                 ).get("resource_provenance")
-                == resolve_a["resource_provenance"][0],
+                == provenance_a,
                 history_evidence,
             )
             continued = call_mcp(
@@ -644,7 +672,7 @@ def main() -> int:
             )
             require(
                 continued.get("status") == "ready"
-                and continued["work"]["stage_id"] == "build",
+                and as_dict(continued["work"])["stage_id"] == "build",
                 continued,
             )
             require(
@@ -664,7 +692,7 @@ def main() -> int:
                 },
             )
             require(
-                continued_session.get("work", {}).get("stage_id") == "build",
+                as_dict(continued_session.get("work")).get("stage_id") == "build",
                 continued_session,
             )
             normalize = copy.deepcopy
@@ -673,12 +701,12 @@ def main() -> int:
                 normalize(continued_session),
             )
             for result in (comparable_original, comparable_continued):
-                result.get("work", {}).pop("stage_id", None)
-                for provenance in result.get("resource_provenance", []):
+                as_dict(result.get("work")).pop("stage_id", None)
+                for provenance in as_list(result.get("resource_provenance")):
                     provenance.pop("stage_id", None)
-                for item in result.get("items", []):
+                for item in as_list(result.get("items")):
                     item.get("resource_provenance", {}).pop("stage_id", None)
-                for item in result.get("results", []):
+                for item in as_list(result.get("results")):
                     item.get("resource_provenance", {}).pop("stage_id", None)
             require(
                 comparable_continued == comparable_original,
@@ -686,8 +714,8 @@ def main() -> int:
             )
             wrong_selector = WorkResourceService(project, workplace, core).read(
                 operation="resolve",
-                run_id=work_a["run_id"],
-                assignment_id=work_a["assignment_id"],
+                run_id=args_a["run_id"],
+                assignment_id=args_a["assignment_id"],
                 context_id="wrong-context-id",
                 resource_id=aid,
             )
@@ -697,8 +725,8 @@ def main() -> int:
             missing_selector = WorkResourceService(project, workplace, core).read(
                 operation="resolve",
                 run_id="",
-                assignment_id=work_a["assignment_id"],
-                context_id=work_a["context"]["id"],
+                assignment_id=args_a["assignment_id"],
+                context_id=args_a["context_id"],
                 resource_id=aid,
             )
             require(
@@ -735,12 +763,9 @@ def main() -> int:
                 "pf.work.start",
                 {"project_root": str(project), "objective": "T02 Work B pins A and B"},
             )
-            require(
-                work_b.get("action") == "created_new"
-                and work_b["context"]["id"] != work_a["context"]["id"],
-                work_b,
-            )
+            require(work_b.get("action") == "created_new", work_b)
             args_b = selectors(project, work_b)
+            require(args_b["context_id"] != args_a["context_id"], work_b)
             service = WorkResourceService(project, workplace, core)
             cannot_get_b = read_error(
                 service,
@@ -750,8 +775,7 @@ def main() -> int:
                 resource_id=bid,
             )
             require(
-                cannot_get_b.get("work", {}).get("context_id")
-                == work_a["context"]["id"],
+                cannot_get_b.get("work", {}).get("context_id") == args_a["context_id"],
                 cannot_get_b,
             )
             read_b = service.read(

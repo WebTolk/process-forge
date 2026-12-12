@@ -13,6 +13,7 @@ from processforge_core.work.publication import WorkDocumentPublisher
 
 @pytest.fixture
 def owned_root():
+    """Create a unique temporary root under the configured scratch directory."""
     base = Path(os.environ["PF_TEST_SCRATCH_ROOT"])
     assert base.is_absolute()
     root = base / uuid4().hex
@@ -24,6 +25,7 @@ def owned_root():
 
 
 def test_permission_requires_error_free_snapshot(owned_root):
+    """Require a valid snapshot before retaining an unused file."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     config = TemporaryFilesConfig(retain_unused=True)
     assert (
@@ -40,6 +42,7 @@ def test_permission_requires_error_free_snapshot(owned_root):
 @pytest.mark.parametrize("mode", ["off", "notify"])
 @pytest.mark.parametrize("age", [1, 87600])
 def test_notifications_do_not_authorize_retention(owned_root, mode, age):
+    """Keep notification fields independent from the retention permission."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))
     assert (
         disposal.dispose_owned(resource, config=TemporaryFilesConfig(mode, age)).result
@@ -48,8 +51,10 @@ def test_notifications_do_not_authorize_retention(owned_root, mode, age):
 
 
 def test_actual_publisher_success_and_failure(owned_root, monkeypatch):
+    """Apply cleanup policy to successful and failed document publication."""
     publisher = WorkDocumentPublisher(
-        text_writer=lambda: None, yaml_formatter=lambda: None
+        text_writer=lambda: lambda _path, _text: None,
+        yaml_formatter=lambda: lambda _document: "",
     )
     target = owned_root / "output"
     publisher.write_text(target, "durable")
@@ -68,6 +73,8 @@ def test_actual_publisher_success_and_failure(owned_root, monkeypatch):
 
 
 def test_cleanup_failure_preserves_primary_and_blocks_success(owned_root, monkeypatch):
+    """Preserve the publication error and fail success when cleanup fails."""
+
     def pending(resource, **kwargs):
         return disposal.CleanupReceipt(
             resource.resource_id, "cleanup_pending", error_code=13

@@ -4,6 +4,10 @@
 Полный набор команд агент должен брать из
 [docs/ru/getting-started/agent-prompts.md](docs/ru/getting-started/agent-prompts.md).
 
+Если вы уже работаете с ProcessForge, сначала пройдите [обновление](docs/ru/releases/1.4.0-migration.md).
+Сохраните существующий Workplace и привязки проектов. Первичная настройка
+понадобится при новой установке.
+
 ## Одноразовая настройка машины
 
 Сначала пройдите [установку](docs/ru/getting-started/installation.md) и проверьте

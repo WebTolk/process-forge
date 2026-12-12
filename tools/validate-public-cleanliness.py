@@ -3,12 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import sys
-import argparse
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_DIRS = [
@@ -110,6 +109,7 @@ DOCS_ID_RE = re.compile(r"(?<![A-Za-z0-9_-])(docs\.[A-Za-z0-9][A-Za-z0-9.-]*)")
 
 
 def public_files(root_path: Path) -> list[Path]:
+    """List files within the public release cleanliness scan."""
     files: list[Path] = []
     for name in PUBLIC_ROOT_FILES:
         path = root_path / name
@@ -129,6 +129,7 @@ def public_files(root_path: Path) -> list[Path]:
 
 
 def flow_core_files(root_path: Path) -> list[Path]:
+    """List Flow Core files subject to domain-neutrality checks."""
     files: list[Path] = []
     for dirname in FLOW_CORE_DIRS:
         root = root_path / dirname
@@ -181,6 +182,7 @@ def platform_identifiers(text: str, *, python: bool) -> list[str]:
 
 
 def platform_neutrality_failures(root_path: Path) -> list[str]:
+    """Check source files for platform-specific content outside its owner."""
     failures: list[str] = []
     for path in flow_core_files(root_path):
         rel = path.relative_to(root_path).as_posix()
@@ -197,6 +199,7 @@ def platform_neutrality_failures(root_path: Path) -> list[str]:
 
 
 def runtime_driver_neutrality_failures(root_path: Path) -> list[str]:
+    """Check driver definitions for distribution-specific assumptions."""
     failures: list[str] = []
     checked_roots = [
         root_path / "templates" / "runtime-drivers",
@@ -260,6 +263,7 @@ RUSSIAN_MOJIBAKE_MARKERS = ("Рџ", "РЎ", "РЋ", "Р€", "вЂ", "Гђ", "Г
 
 
 def russian_docs_mojibake_failures(root_path: Path) -> list[str]:
+    """Find damaged character encoding in shipped Russian documentation."""
     failures: list[str] = []
     files = [
         root_path / "README.ru.md",
@@ -283,6 +287,7 @@ def russian_docs_mojibake_failures(root_path: Path) -> list[str]:
 
 
 def validate_releaseignore(root_path: Path) -> list[str]:
+    """Check that release ignore rules cover excluded checkout inputs."""
     failures: list[str] = []
     path = root_path / ".processforge-releaseignore"
     if not path.is_file():
@@ -323,7 +328,6 @@ def validate_releaseignore(root_path: Path) -> list[str]:
 
 def private_path_failures(path: Path, rel: str, text: str) -> list[str]:
     """Detect private paths without treating Python escape syntax as a path."""
-
     if path.suffix.lower() != ".py":
         return [
             f"{rel}: forbidden private/local path pattern {pattern.pattern!r}"
@@ -359,6 +363,7 @@ def private_path_failures(path: Path, rel: str, text: str) -> list[str]:
 
 
 def main() -> int:
+    """Run public distribution cleanliness checks."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default=str(ROOT), help="ProcessForge root path.")
     args = parser.parse_args()

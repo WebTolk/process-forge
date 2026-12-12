@@ -12,7 +12,10 @@ from .metadata import ProjectMetadataReader
 
 
 class ProjectSessionReadService:
+    """Read status and recent files for project sessions."""
+
     def report_status(self, path: Path) -> str:
+        """Read the status recorded in a project report."""
         if not path.is_file():
             return "missing"
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -22,6 +25,7 @@ class ProjectSessionReadService:
     def recent_files(
         self, root: Path, dirname: str, limit: int = 5, *, rel_root: Path | None = None
     ) -> list[str]:
+        """List recent files from the selected session artifact directory."""
         directory = root / dirname
         if not directory.is_dir():
             return []
@@ -33,6 +37,7 @@ class ProjectSessionReadService:
         return [rel(path, rel_root or root) for path in files[:limit]]
 
     def legacy_freshness(self, project_root: Path) -> tuple[str, list[str]]:
+        """Read legacy context freshness while preserving current state."""
         index_path = (
             ProjectMetadataReader(project_root).flow_root()
             / "contexts"

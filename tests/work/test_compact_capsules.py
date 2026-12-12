@@ -11,10 +11,11 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Mapping, MutableMapping
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Iterator
+from typing import Any, Iterator, cast
 
 import pytest
 
@@ -30,6 +31,7 @@ from processforge_core.work.compact_model import (
     MAX_BYTES,
     CapsuleIdentity,
     CompactError,
+    JsonValue,
     ObjectRef,
     VerifiedCapsule,
 )
@@ -40,10 +42,12 @@ from processforge_core.work.compact_objects import (
 
 
 def checksum(raw: bytes) -> str:
+    """Return a checksum in the format used by compact capsule references."""
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 def test_schema_parsed_once_and_cache_deeply_immutable(monkeypatch):
+    """Share one decoded schema across loads and protect its nested definitions."""
     import importlib
 
     original = compact_codec.json.loads
@@ -62,10 +66,15 @@ def test_schema_parsed_once_and_cache_deeply_immutable(monkeypatch):
         load(plan())
     assert count == 1
     assert compact_codec._SEMANTIC_SCHEMA is cached
+    assert isinstance(cached, Mapping)
+    definitions = cached["$defs"]
+    assert isinstance(definitions, Mapping)
+    execution_contract = definitions["execution_contract"]
+    assert isinstance(execution_contract, Mapping)
     with pytest.raises(TypeError):
-        cached["type"] = "null"
+        cast(MutableMapping[str, JsonValue], cached)["type"] = "null"
     with pytest.raises(TypeError):
-        cached["$defs"]["execution_contract"]["type"] = "null"
+        cast(MutableMapping[str, JsonValue], execution_contract)["type"] = "null"
     assert isinstance(cached["required"], tuple)
     assert (
         hashlib.sha256(compact_codec._SEMANTIC_SCHEMA_JSON.encode()).hexdigest()
@@ -74,6 +83,7 @@ def test_schema_parsed_once_and_cache_deeply_immutable(monkeypatch):
 
 
 def test_reuse_real_fsync_preserves_existing_identity_and_bytes(sandbox, monkeypatch):
+    """Preserve exact bytes and file identity on durable object reuse."""
     raw = b"existing durable bytes"
     ref = raw_ref(raw)
     objects = store(sandbox)
@@ -103,6 +113,7 @@ def test_reuse_real_fsync_preserves_existing_identity_and_bytes(sandbox, monkeyp
 
 @pytest.mark.parametrize("failure", ["open", "fsync", "write_grant"])
 def test_reuse_durability_failure_never_clobbers(sandbox, monkeypatch, failure):
+    """Preserve the existing file when durable reuse encounters an error."""
     raw = b"unchanged"
     ref = raw_ref(raw)
     store(sandbox).publish(ref, [raw])
@@ -144,6 +155,7 @@ def test_reuse_durability_failure_never_clobbers(sandbox, monkeypatch, failure):
 
 
 def fingerprint(value: Any) -> str:
+    """Fingerprint a document using an independent canonical JSON formula."""
     # Independent copy of the existing context.fingerprint formula.
     raw = json.dumps(
         value,
@@ -156,6 +168,7 @@ def fingerprint(value: Any) -> str:
 
 
 def identity(assignment: str = "assignment-one") -> CapsuleIdentity:
+    """Create a consistent fixture identity for the selected capsule."""
     return CapsuleIdentity(
         "12345678-1234-5678-9abc-123456789abc",
         "project-one",
@@ -166,6 +179,7 @@ def identity(assignment: str = "assignment-one") -> CapsuleIdentity:
 
 
 def document(selected: CapsuleIdentity) -> dict[str, Any]:
+    """Build the capsule fixture with scoped inputs and pinned documents."""
     scope = {
         "allowed_files": [],
         "allowed_read_files": [],
@@ -175,7 +189,7 @@ def document(selected: CapsuleIdentity) -> dict[str, Any]:
         "ownership": {},
         "non_overlap": {},
     }
-    outputs = {"required_outputs": [], "expected_report": {}}
+    outputs: dict[str, Any] = {"required_outputs": [], "expected_report": {}}
     intent = {
         "objective": "shared",
         "scope": copy.deepcopy(scope),
@@ -274,6 +288,7 @@ def document(selected: CapsuleIdentity) -> dict[str, Any]:
 def plan(
     selected: CapsuleIdentity | None = None, material: tuple[Any, ...] = ()
 ) -> Any:
+    """Pack the fixture capsule for the selected identity."""
     selected = selected or identity()
     return pack_capsule(
         identity=selected, document=document(selected), material=material
@@ -286,6 +301,7 @@ def load(
     selected: CapsuleIdentity | None = None,
     objects: dict[str, bytes] | None = None,
 ) -> VerifiedCapsule:
+    """Load the logical capsule from its envelope and referenced objects."""
     objects = (
         objects
         if objects is not None
@@ -300,6 +316,7 @@ def load(
 
 
 def rewrite_manifest(prepared: Any, mutate: Any) -> tuple[bytes, dict[str, bytes]]:
+    """Mutate a stored manifest and rebuild its envelope references."""
     objects = {ref.digest: raw for ref, raw in prepared.objects}
     envelope = json.loads(prepared.envelope_bytes)
     manifest = json.loads(objects[envelope["manifest"]["digest"]])
@@ -313,7 +330,8 @@ def rewrite_manifest(prepared: Any, mutate: Any) -> tuple[bytes, dict[str, bytes
 
 @pytest.fixture
 def sandbox() -> Iterator[Path]:
-    configured = os.environ.get("PF_COMPACT_TEST_ROOT")
+    """Use a fresh directory within the QA Work's configured scratch root."""
+    configured = os.environ.get("PF_COMPACT_TEST_ROOT", "")
     if not configured:
         pytest.fail("PF_COMPACT_TEST_ROOT must name the QA Work's authorized scratch")
     root = Path(configured)
@@ -324,6 +342,7 @@ def sandbox() -> Iterator[Path]:
 
 
 def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObjectStore:
+    """Construct a store with callable test authorities and synchronization probes."""
     # Test-only injected backends make no claim of real directory durability.
     return ProjectObjectStore(
         root,
@@ -333,13 +352,18 @@ def store(root: Path, *, authorize: Any = None, sync: Any = None) -> ProjectObje
 
 
 def raw_ref(raw: bytes) -> ObjectRef:
+    """Describe arbitrary fixture bytes as a raw compact object."""
     return object_ref(raw, media_type="application/octet-stream", codec="raw.v1")
 
 
 def test_cj1_exact_bytes_and_unicode_order() -> None:
-    raw = canonical_bytes(
-        {"z": [None, True, False, -(2**63), 2**63 - 1], "é": "e\u0301", "a": "é"}
-    )
+    """Keep canonical ordering, UTF-8 spelling, and signed integer bounds exact."""
+    data: dict[str, Any] = {
+        "z": [None, True, False, -(2**63), 2**63 - 1],
+        "é": "e\u0301",
+        "a": "é",
+    }
+    raw = canonical_bytes(data)
     assert (
         raw
         == '{"a":"é","z":[null,true,false,-9223372036854775808,9223372036854775807],"é":"é"}'.encode()
@@ -372,6 +396,7 @@ def test_cj1_exact_bytes_and_unicode_order() -> None:
     ],
 )
 def test_cj1_rejects_ambiguous_and_unsupported_bytes(raw: bytes, code: str) -> None:
+    """Reject ambiguous or unsupported canonical JSON inputs."""
     with pytest.raises(CompactError, match=code):
         decode_canonical(raw)
 
@@ -380,11 +405,13 @@ def test_cj1_rejects_ambiguous_and_unsupported_bytes(raw: bytes, code: str) -> N
     "value", [1.0, float("nan"), 2**63, {1: "bad"}, "\x00", "\udfff"]
 )
 def test_encoder_rejects_without_coercing(value: Any) -> None:
+    """Reject unsupported Python values without converting them."""
     with pytest.raises(CompactError):
         canonical_bytes(value)
 
 
 def test_cj1_depth_and_size_checked_before_json_allocation() -> None:
+    """Enforce canonical JSON nesting and byte limits before decoding."""
     assert canonical_bytes(decode_canonical(b"[" * 64 + b"0" + b"]" * 64))
     with pytest.raises(CompactError, match="nesting_limit"):
         decode_canonical(b"[" * 65 + b"0" + b"]" * 65)
@@ -395,18 +422,28 @@ def test_cj1_depth_and_size_checked_before_json_allocation() -> None:
 
 
 def test_deep_immutable_dtos_detach_mutable_aliases() -> None:
+    """Detach nested mutable JSON inputs when constructing a verified capsule."""
     value = {"x": {"list": [1]}}
     material = [{"nested": ["one"]}]
-    verified = VerifiedCapsule(2, identity(), checksum(b"{}"), value, material)
+    verified = VerifiedCapsule(
+        2,
+        identity(),
+        checksum(b"{}"),
+        cast(Mapping[str, JsonValue], value),
+        cast(tuple[Mapping[str, JsonValue], ...], material),
+    )
     value["x"]["list"].append(2)
     material[0]["nested"].append("two")
-    assert verified.document["x"]["list"] == (1,)
+    nested_document = verified.document["x"]
+    assert isinstance(nested_document, Mapping)
+    assert nested_document["list"] == (1,)
     assert verified.material[0]["nested"] == ("one",)
     with pytest.raises(TypeError):
-        verified.document["x"]["new"] = 1
+        cast(MutableMapping[str, JsonValue], nested_document)["new"] = 1
 
 
 def test_deterministic_roundtrip_shared_bytes_and_distinct_work() -> None:
+    """Share equal object bytes across Work while keeping distinct envelope identities."""
     first, again, other = plan(), plan(), plan(identity("assignment-two"))
     assert first == again
     assert first.envelope_bytes != other.envelope_bytes
@@ -422,16 +459,20 @@ def test_deterministic_roundtrip_shared_bytes_and_distinct_work() -> None:
     assert list(ref.digest for ref, _ in first.objects) == sorted(
         ref.digest for ref, _ in first.objects
     )
-    assert canonical_bytes(load(first).document) == canonical_bytes(
-        document(identity())
-    )
-    assert load(first).document["context"]["a/b"]["~"] == (1, True, None)
-    assert load(first).document["context"]["numeric"]["0"] == "object key"
+    loaded = load(first).document
+    assert canonical_bytes(loaded) == canonical_bytes(document(identity()))
+    context = loaded["context"]
+    assert isinstance(context, Mapping)
+    escaped_path = context["a/b"]
+    numeric_key = context["numeric"]
+    assert isinstance(escaped_path, Mapping) and escaped_path["~"] == (1, True, None)
+    assert isinstance(numeric_key, Mapping) and numeric_key["0"] == "object key"
     with pytest.raises(CompactError, match="identity_mismatch"):
         load(first, selected=identity("assignment-two"))
 
 
 def test_physical_pin_and_identity_fail_before_reference_disclosure() -> None:
+    """Reject physical pin or identity mismatch before disclosing references."""
     prepared = plan()
     calls = []
 
@@ -466,6 +507,7 @@ def test_physical_pin_and_identity_fail_before_reference_disclosure() -> None:
     ],
 )
 def test_envelope_dispatch_fails_closed(key: str, value: Any) -> None:
+    """Refuse unknown or malformed capsule envelope selectors."""
     envelope = json.loads(plan().envelope_bytes)
     envelope[key] = value
     raw = canonical_bytes(envelope)
@@ -479,6 +521,7 @@ def test_envelope_dispatch_fails_closed(key: str, value: Any) -> None:
 
 
 def test_legacy_yaml_is_not_decoded_or_rewritten() -> None:
+    """Preserve the exact bytes of a legacy YAML capsule."""
     raw = b"\xef\xbb\xbfschema_version: 1\r\n"
     original = bytes(raw)
     with pytest.raises(CompactError):
@@ -502,6 +545,7 @@ def test_legacy_yaml_is_not_decoded_or_rewritten() -> None:
     ],
 )
 def test_reference_validation(field: str, value: Any) -> None:
+    """Validate each persisted object reference field."""
     fields = asdict(raw_ref(b"x"))
     fields[field] = value
     with pytest.raises(CompactError):
@@ -527,6 +571,7 @@ def test_reference_validation(field: str, value: Any) -> None:
     ],
 )
 def test_manifest_rejection_before_leaf_reads(mutation: Any, code: str) -> None:
+    """Reject an invalid manifest before reading any referenced leaf."""
     raw, objects = rewrite_manifest(plan(), mutation)
     calls = []
 
@@ -550,6 +595,8 @@ def test_manifest_rejection_before_leaf_reads(mutation: Any, code: str) -> None:
 def test_expansion_ancestor_collisions_before_fragment_fetch(
     targets: list[str],
 ) -> None:
+    """Refuse colliding ancestor paths before fetching fragments."""
+
     def mutate(manifest: Any) -> None:
         ref = manifest["fragments"][0]["object"]
         manifest["fragments"] = sorted(
@@ -568,6 +615,8 @@ def test_expansion_ancestor_collisions_before_fragment_fetch(
 
 
 def test_expansion_budget_prevents_fetch_and_allocation() -> None:
+    """Enforce the expansion budget before fetching or allocating a fragment."""
+
     def mutate(manifest: Any) -> None:
         ref = manifest["fragments"][0]["object"]
         ref["size"] = MAX_BYTES
@@ -591,6 +640,8 @@ def test_expansion_budget_prevents_fetch_and_allocation() -> None:
 
 
 def test_total_closure_budget_is_checked_before_fragment_fetch() -> None:
+    """Enforce the total closure budget before fetching fragment bytes."""
+
     def mutate(manifest: Any) -> None:
         ref = manifest["fragments"][0]["object"]
         ref["size"] = MAX_BYTES - 10
@@ -627,6 +678,7 @@ def test_total_closure_budget_is_checked_before_fragment_fetch() -> None:
 def test_pinned_semantic_schema_rejects_malformed_fields(
     field: str, value: Any
 ) -> None:
+    """Reject malformed fields in a pinned semantic capsule."""
     source = document(identity())
     source[field] = value
     with pytest.raises(CompactError, match="semantic_schema_invalid"):
@@ -634,6 +686,7 @@ def test_pinned_semantic_schema_rejects_malformed_fields(
 
 
 def test_decode_checks_semantic_schema_even_after_storage_rehash() -> None:
+    """Reject semantic schema violations after recomputing storage digests."""
     body = b"true"
     bad_ref = object_ref(
         body, media_type="application/json", codec="pf.context-fragment.v1"
@@ -657,6 +710,8 @@ def test_decode_checks_semantic_schema_even_after_storage_rehash() -> None:
 
 
 def test_same_digest_with_different_reference_metadata_rejected() -> None:
+    """Refuse the same digest when referenced metadata conflicts."""
+
     def mutate(manifest: Any) -> None:
         ref = copy.deepcopy(manifest["fragments"][0]["object"])
         ref["size"] += 1
@@ -673,6 +728,7 @@ def test_same_digest_with_different_reference_metadata_rejected() -> None:
 
 
 def test_corrupt_fragment_and_noncanonical_fragment_rejected() -> None:
+    """Reject corrupt or noncanonical bytes in a referenced fragment."""
     prepared = plan()
     objects = {ref.digest: raw for ref, raw in prepared.objects}
     fragment = next(
@@ -701,6 +757,7 @@ def test_corrupt_fragment_and_noncanonical_fragment_rejected() -> None:
 
 
 def test_recursive_refs_are_not_data_or_resolved() -> None:
+    """Refuse object references nested inside ordinary capsule data."""
     source = document(identity())
     source["extra"] = {"nested": asdict(raw_ref(b"hidden"))}
     with pytest.raises(CompactError, match="recursive_reference"):
@@ -709,6 +766,7 @@ def test_recursive_refs_are_not_data_or_resolved() -> None:
 
 @pytest.mark.parametrize("field", ["contract_checksum", "assignment_intent_checksum"])
 def test_packing_does_not_recompute_or_repair_checksums(field: str) -> None:
+    """Reject invalid supplied checksums without recomputing them."""
     source = document(identity())
     source["execution_contract"][field] = "sha256:" + "0" * 64
     if field != "contract_checksum":
@@ -725,6 +783,7 @@ def test_packing_does_not_recompute_or_repair_checksums(field: str) -> None:
 
 
 def test_metadata_material_never_fetches_hidden_body() -> None:
+    """Read metadata-only material without fetching its hidden body."""
     descriptor = raw_ref(b'{"public_id":"compiler"}')
     material = (
         {
@@ -751,6 +810,8 @@ def test_metadata_material_never_fetches_hidden_body() -> None:
 def test_constructor_has_no_io_or_callback_calls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Validate required capabilities during construction before touching storage."""
+
     def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("construction performed I/O or invoked a capability")
 
@@ -759,15 +820,20 @@ def test_constructor_has_no_io_or_callback_calls(
     monkeypatch.setattr(Path, "mkdir", forbidden)
     monkeypatch.setattr(os, "open", forbidden)
     ProjectObjectStore(root, authorize=forbidden, sync_directory=forbidden)
-    with pytest.raises(CompactError, match="capability_unavailable"):
-        ProjectObjectStore(root, authorize=None, sync_directory=forbidden)
-    with pytest.raises(CompactError, match="capability_unavailable"):
-        ProjectObjectStore(root, authorize=forbidden, sync_directory=None)
+    for missing in ("authorize", "sync_directory"):
+        capabilities: dict[str, Any] = {
+            "authorize": forbidden,
+            "sync_directory": forbidden,
+            missing: None,
+        }
+        with pytest.raises(CompactError, match="capability_unavailable"):
+            ProjectObjectStore(root, **capabilities)
 
 
 def test_exact_authorization_denial_precedes_disclosure(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check exact object authorization before disclosing content."""
     ref = raw_ref(b"private")
     expected = object_relative_path(ref).as_posix()
     calls = []
@@ -798,9 +864,10 @@ def test_exact_authorization_denial_precedes_disclosure(
 
 
 def test_streaming_publication_reuse_and_read_budget(sandbox: Path) -> None:
+    """Reuse a published object and enforce the reader's byte limit."""
     raw = b"portable\x00binary" * 20000
     ref = raw_ref(raw)
-    syncs = []
+    syncs: list[Path] = []
     objects = store(sandbox, sync=syncs.append)
     objects.publish(
         ref, (raw[index : index + 4096] for index in range(0, len(raw), 4096))
@@ -818,6 +885,7 @@ def test_streaming_publication_reuse_and_read_budget(sandbox: Path) -> None:
 
 
 def test_real_store_roundtrip_authorizes_each_reference(sandbox: Path) -> None:
+    """Require authorization for every reference in a native store round trip."""
     prepared = plan()
     calls = []
     allowed = {object_relative_path(ref).as_posix() for ref, _ in prepared.objects}
@@ -851,6 +919,7 @@ def test_real_store_roundtrip_authorizes_each_reference(sandbox: Path) -> None:
 
 
 def test_false_authorization_result_is_not_a_grant(sandbox: Path) -> None:
+    """Require an actual authorization grant before reading an object."""
     objects = store(sandbox, authorize=lambda path, action: False)
     with pytest.raises(CompactError, match="authorization_invalid"):
         objects.publish(raw_ref(b"good"), [b"good"])
@@ -858,6 +927,7 @@ def test_false_authorization_result_is_not_a_grant(sandbox: Path) -> None:
 
 
 def test_existing_object_reuse_requires_read_grant(sandbox: Path) -> None:
+    """Require read permission before reusing a matching stored object."""
     ref = raw_ref(b"same")
     store(sandbox).publish(ref, [b"same"])
 
@@ -871,6 +941,7 @@ def test_existing_object_reuse_requires_read_grant(sandbox: Path) -> None:
 
 
 def test_missing_corrupt_and_conflicting_destination(sandbox: Path) -> None:
+    """Distinguish missing, corrupt and conflicting stored objects."""
     objects = store(sandbox)
     ref = raw_ref(b"good")
     with pytest.raises(CompactError, match="object_missing"):
@@ -898,6 +969,7 @@ def test_missing_corrupt_and_conflicting_destination(sandbox: Path) -> None:
     ],
 )
 def test_bad_stream_never_publishes(sandbox: Path, chunks: Any, code: str) -> None:
+    """Leave the destination unpublished when object stream validation fails."""
     ref = raw_ref(b"good")
     with pytest.raises(CompactError, match=code):
         store(sandbox).publish(ref, chunks)
@@ -909,6 +981,7 @@ def test_bad_stream_never_publishes(sandbox: Path, chunks: Any, code: str) -> No
 def test_link_failure_has_no_fallback_replace(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep a failed link from falling back to replacement."""
     ref = raw_ref(b"good")
 
     def unavailable(*args: Any) -> None:
@@ -923,6 +996,8 @@ def test_link_failure_has_no_fallback_replace(
 def test_file_fsync_failure_never_publishes(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Leave the destination unpublished after an fsync failure."""
+
     def fail(*args: Any) -> None:
         raise OSError("fsync unavailable")
 
@@ -937,6 +1012,7 @@ def test_file_fsync_failure_never_publishes(
 def test_no_clobber_when_destination_appears_during_link(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch, winner: bytes
 ) -> None:
+    """Preserve a destination created by a concurrent publisher."""
     ref = raw_ref(b"good")
     path = sandbox / object_relative_path(ref)
 
@@ -954,6 +1030,8 @@ def test_no_clobber_when_destination_appears_during_link(
 
 
 def test_interrupted_stream_does_not_publish_partial_object(sandbox: Path) -> None:
+    """Leave no partial object when the input stream is interrupted."""
+
     def interrupted() -> Iterator[bytes]:
         yield b"go"
         raise OSError("source interrupted")
@@ -967,6 +1045,7 @@ def test_interrupted_stream_does_not_publish_partial_object(sandbox: Path) -> No
 
 
 def test_directory_sync_failure_leaves_orphan_and_retry_reuses(sandbox: Path) -> None:
+    """Keep the complete orphan after directory sync failure and reuse it."""
     ref = raw_ref(b"orphan")
     path = sandbox / object_relative_path(ref)
 
@@ -983,6 +1062,7 @@ def test_directory_sync_failure_leaves_orphan_and_retry_reuses(sandbox: Path) ->
 
 
 def test_parent_sync_failure_propagates_before_link(sandbox: Path) -> None:
+    """Propagate parent directory sync errors before linking the object."""
     ref = raw_ref(b"good")
 
     def fail(directory: Path) -> None:
@@ -994,6 +1074,7 @@ def test_parent_sync_failure_propagates_before_link(sandbox: Path) -> None:
 
 
 def test_false_directory_sync_result_fails_closed(sandbox: Path) -> None:
+    """Reject a failed directory sync acknowledgement."""
     ref = raw_ref(b"good")
     with pytest.raises(CompactError, match="durability_invalid"):
         store(sandbox, sync=lambda path: False).publish(ref, [b"good"])
@@ -1003,6 +1084,7 @@ def test_false_directory_sync_result_fails_closed(sandbox: Path) -> None:
 def test_simulated_collision_requires_actual_byte_equality(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Compare bytes even when the simulated digest matches."""
     ref = raw_ref(b"good")
     objects = store(sandbox)
     objects.publish(ref, [b"good"])
@@ -1024,6 +1106,7 @@ def test_simulated_collision_requires_actual_byte_equality(
 
 
 def test_symlink_parent_denied_without_following(sandbox: Path) -> None:
+    """Reject a linked parent before opening the object."""
     outside = sandbox / "elsewhere"
     outside.mkdir()
     (sandbox / ".pf").mkdir()
@@ -1040,6 +1123,7 @@ def test_symlink_parent_denied_without_following(sandbox: Path) -> None:
 def test_windows_reparse_attribute_is_rejected_without_following(
     sandbox: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Reject Windows reparse attributes before traversing the path."""
     metadata = sandbox / ".pf"
     metadata.mkdir()
     real_lstat = Path.lstat

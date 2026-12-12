@@ -49,22 +49,32 @@ PROJECT_JOURNALS = SchemaDefinition(
 
 
 def is_project_database(connection: sqlite3.Connection) -> bool:
+    """Check whether a native SQLite connection is a project database."""
     return connection.execute("PRAGMA application_id").fetchone()[0] == _APPLICATION_ID
 
 
 def metadata_key(connection: sqlite3.Connection, domain: str, key: str) -> str:
+    """Scope a metadata key to its domain in a unified project database."""
     return f"{domain}.{key}" if is_project_database(connection) else key
+
+
+def _project_root(context: StorageMigrationContext) -> Path:
+    project = context.project_root
+    if project is None:
+        raise MaintenanceError("storage_project_required")
+    return project
 
 
 def bound_database(
     host: StorageMigrationHost, context: StorageMigrationContext, main: StoreTarget
 ) -> Database | None:
+    """Resolve the authoritative database bound to the project context."""
     from .executions.composition import _fresh_initialization
     from .project.metadata import ProjectMetadataReader
 
-    project = context.project_root
-    if project is None or main.scope != "project":
+    if main.scope != "project":
         raise MaintenanceError("storage_project_required")
+    project = _project_root(context)
     flow = ProjectMetadataReader(project).flow_root()
     path = _safe(flow / "data/execution-storage.json")
     if not path.exists():
@@ -106,6 +116,7 @@ def journal_database(
     *,
     context: StorageMigrationContext | None = None,
 ) -> tuple[Database, str] | None:
+    """Select the database owning the requested project journal."""
     context = context if context is not None else host.context
     selected = next((t for t in context.targets if t.target == path), None)
     if selected is None or selected.scope != "project" or selected.kind != kind:
@@ -113,8 +124,7 @@ def journal_database(
     main = next((t for t in context.targets if t.kind == "main"), None)
     if main is None:
         return None
-    assert context.project_root is not None
-    if not unified_layout(context.project_root):
+    if not unified_layout(_project_root(context)):
         return None
     expected = expected_journal_id(context, selected)
     database = bound_database(host, context, main)
@@ -129,8 +139,7 @@ def creation_journal_id(
     """Return the existing creation receipt's identity for this journal."""
     from .maintenance.fresh_project import _domain, _receipt
 
-    assert context.project_root is not None
-    receipt = _receipt(context.project_root)
+    receipt = _receipt(_project_root(context))
     if receipt is None:
         return None
     if receipt["state"] != "ready":
@@ -149,8 +158,7 @@ def expected_journal_id(context: StorageMigrationContext, target: StoreTarget) -
     created = creation_journal_id(context, target)
     if created is not None:
         return created
-    assert context.project_root is not None
-    flow = ProjectMetadataReader(context.project_root).flow_root()
+    flow = ProjectMetadataReader(_project_root(context)).flow_root()
     plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
     if (
         plan.get("project") != target.owner_id
@@ -169,10 +177,10 @@ def inventory(
     """Expose unified domains to the existing maintenance commands after cutover."""
     from .project.metadata import ProjectMetadataReader
 
-    assert context.project_root is not None
-    if not unified_layout(context.project_root):
+    project = _project_root(context)
+    if not unified_layout(project):
         return []
-    flow = ProjectMetadataReader(context.project_root).flow_root()
+    flow = ProjectMetadataReader(project).flow_root()
     if (
         not (flow / "data/execution-storage.json").is_file()
         or not main.target.is_file()
@@ -218,6 +226,7 @@ def inventory(
 
 
 def require_execution(connection: sqlite3.Connection, database: Database) -> None:
+    """Check that the execution storage domain is initialized."""
     from .executions.schema import EXECUTION_SCHEMA
 
     identity = database.target.identity
@@ -235,6 +244,7 @@ def require_execution(connection: sqlite3.Connection, database: Database) -> Non
 def require_domains(
     connection: sqlite3.Connection, expected: Mapping[str, str] | None = None
 ) -> dict[str, str]:
+    """Require the requested journal domains in a unified database."""
     rows = connection.execute(
         "SELECT kind,store_id FROM project_journal_domains ORDER BY kind"
     ).fetchall()
@@ -271,10 +281,11 @@ def open_journal(
     database: Database,
     *,
     writable: bool,
-    expected: tuple[str, str] | None = None,
+    expected: tuple[str, str] | Mapping[str, str] | None = None,
     migrating: bool = False,
     legacy_path: Path | None = None,
 ) -> Iterator[sqlite3.Connection]:
+    """Open the selected journal with its bound native storage access."""
     mode: Literal["ro", "rw"] = "rw" if writable else "ro"
     driver = SchemaManager._driver(database)
     with driver._admin(database.target, mode=mode, timeout_ms=10000) as db:
@@ -282,9 +293,9 @@ def open_journal(
         state = _status(db, database.target.identity, (PROJECT_JOURNALS,))
         if state.state != "ready":
             raise MaintenanceError("project_journal_migration_required")
-        require_domains(
-            db, {expected[0]: expected[1]} if expected is not None else None
-        )
+        if isinstance(expected, tuple):
+            expected = {expected[0]: expected[1]}
+        require_domains(db, expected)
         if not migrating:
             blocker = journal_import_blocker(db, legacy_path)
             if blocker:
@@ -296,6 +307,7 @@ def open_journal(
 def initialize_fresh_domains(
     host: StorageMigrationHost, ids: dict[str, str], *, create: bool
 ) -> None:
+    """Initialize the journal domains of a newly bound database."""
     context = host.context
     main = next(t for t in context.targets if t.kind == "main")
     db = bound_database(host, context, main)
@@ -343,6 +355,7 @@ def archive_payload(journal: Path, record: str) -> str:
 
 
 def read_payload(journal: Path, value: str) -> str:
+    """Read a stored journal payload and verify its content reference."""
     if not value.startswith("sha256:"):
         return value
     digest = value.removeprefix("sha256:")

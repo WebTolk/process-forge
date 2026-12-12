@@ -7,7 +7,7 @@ import importlib
 import importlib.util
 import json
 import os
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def load_module(module_name: str, path: Path) -> Any:
+    """Load the module used by the scenario."""
     module = sys.modules.get(module_name)
     if module is not None:
         return module
@@ -31,10 +32,12 @@ def load_module(module_name: str, path: Path) -> Any:
 def run_python(
     *args: str, input_text: str | None = None, extra_env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """Invoke the selected Python interpreter with fixture arguments."""
     env = os.environ.copy()
     if extra_env:
         env.update(extra_env)
-    return subprocess.run(
+    # Python receives arguments assembled by the bootstrap fixture.
+    return subprocess.run(  # nosec B603
         [sys.executable, *args],
         cwd=str(REPO_ROOT),
         input=input_text,
@@ -46,6 +49,7 @@ def run_python(
 
 
 def main() -> int:
+    """Exercise the packaged bootstrap seam for direct-script runtime adapters."""
     sys.path.insert(0, str(REPO_ROOT / "src"))
     bootstrap = importlib.import_module("processforge_core")
     assert "processforge" not in sys.modules

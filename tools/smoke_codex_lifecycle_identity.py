@@ -3,21 +3,21 @@
 
 from __future__ import annotations
 
-import json
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 from pf_runtime.codex_hooks import native_envelope, normalized_event, runtime_bootstrap
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str) -> None:
-    result = subprocess.run(
+    """Run the fixture's ProcessForge command and check the expected result."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -31,6 +31,7 @@ def pf(*args: str) -> None:
 
 
 def main() -> int:
+    """Verify Codex SessionStart lifecycle event identity."""
     with tempfile.TemporaryDirectory(prefix="pf-codex-lifecycle-") as directory:
         root = Path(directory)
         workplace = root / "workplace"
@@ -118,6 +119,7 @@ def main() -> int:
 
     # Keep the new mode/lifecycle cases in this existing release-test gate.
     import unittest
+
     from smoke_garage_hook_policy import PolicyTests
 
     result = unittest.TextTestRunner(verbosity=2).run(

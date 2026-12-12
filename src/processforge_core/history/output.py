@@ -7,6 +7,7 @@ import io
 import os
 import sqlite3
 import sys
+import tempfile
 import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
@@ -20,6 +21,7 @@ CHUNK = 64 * 1024
 
 
 def end_offset(con: sqlite3.Connection, stream: str) -> int:
+    """Read the next byte offset for the selected output stream."""
     row = con.execute(
         "SELECT offset+length(data) FROM history_output WHERE stream=? ORDER BY offset DESC LIMIT 1",
         (stream,),
@@ -28,6 +30,7 @@ def end_offset(con: sqlite3.Connection, stream: str) -> int:
 
 
 def append_bytes(con: sqlite3.Connection, stream: str, offset: int, data: bytes) -> int:
+    """Append output bytes in bounded chunks at the recorded offset."""
     for start in range(0, len(data), CHUNK):
         con.execute(
             "INSERT INTO history_output VALUES(?,?,?)",
@@ -37,6 +40,7 @@ def append_bytes(con: sqlite3.Connection, stream: str, offset: int, data: bytes)
 
 
 def tail(history: History, stream: str, limit: int) -> bytes:
+    """Read the requested suffix of an archived output stream."""
     if limit <= 0:
         return b""
     with history.connection() as con:
@@ -90,6 +94,7 @@ def archive_file(
 
 
 def archive_attempt(history: History, run: str, task: str, attempt: int) -> None:
+    """Archive captured output for an exact worker attempt."""
     from ..work.paths import WorkPaths
 
     directory = (
@@ -97,14 +102,14 @@ def archive_attempt(history: History, run: str, task: str, attempt: int) -> None
     )
     files = [_safe(directory / name) for name in ("stdout.log", "stderr.log")]
     if any(path.is_file() for path in files):
-        with history.connection(write=True) as con:
-            assert con is not None
+        with history.write_connection() as con:
             for path in files:
                 if path.is_file():
                     archive_file(con, history, path)
 
 
 def import_worker_outputs(con: sqlite3.Connection, history: History) -> int:
+    """Import existing worker output streams into their history owner."""
     root = _safe(history.directory / "runtime/agent-runs")
     count = 0
     for name in ("stdout.log", "stderr.log"):
@@ -125,8 +130,7 @@ class _Output(io.RawIOBase):
     def write(self, data) -> int:
         value = bytes(data)
         if value:
-            with self.history.connection(write=True) as con:
-                assert con is not None
+            with self.history.write_connection() as con:
                 append_bytes(con, self.stream, end_offset(con, self.stream), value)
         return len(value)
 
@@ -147,6 +151,33 @@ class _TextOutput(io.TextIOBase):
     def close(self) -> None:
         self.buffer.close()
         super().close()
+
+
+@contextmanager
+def startup_output(history: History) -> Iterator[tuple[int, int]]:
+    """Keep the tail of early child failures before detached logging is available."""
+    from ..database import DatabaseError
+
+    # A pipe could fill before the parent observes the early exit. These handles
+    # are private, auto-deleted and never become permanent Runtime log files.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            yield out.fileno(), err.fileno()
+        except SystemExit as failure:
+            try:
+                with history.write_connection(diagnostic=True) as con:
+                    for stream, handle in (
+                        ("runtime/stdout", out),
+                        ("runtime/stderr", err),
+                    ):
+                        size = handle.seek(0, os.SEEK_END)
+                        handle.seek(max(0, size - CHUNK))
+                        data = handle.read(CHUNK)
+                        if data:
+                            append_bytes(con, stream, end_offset(con, stream), data)
+            except (OSError, DatabaseError, MaintenanceError, sqlite3.Error) as error:
+                failure.add_note(f"Startup output unavailable ({type(error).__name__})")
+            raise
 
 
 @contextmanager

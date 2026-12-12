@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that assignment capsule receives specialization and override summaries."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-capsule-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

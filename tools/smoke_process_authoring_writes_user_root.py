@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Verify that process authoring writes generated processes to processes/user."""
     from project_storage_smoke_helpers import (
         create_fixture_flow,
         initialize_fixture_storage,
@@ -36,7 +37,8 @@ def main() -> int:
             str(ROOT / "templates" / "process-authoring-answers.yaml"),
             "--apply",
         ]
-        result = subprocess.run(
+        # The command vector is assembled from the selected CLI and fixture inputs.
+        result = subprocess.run(  # nosec B603
             command, cwd=ROOT, text=True, capture_output=True, timeout=60
         )
         assert result.returncode == 0, result.stdout + result.stderr

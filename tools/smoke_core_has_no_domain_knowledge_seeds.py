@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Smoke that core knowledge seeds are fixture-only and domain-neutral."""
 
-from pathlib import Path
-
 from smoke_domain_neutral_core_helpers import ROOT
 
 
 def main() -> None:
+    """Verify that core knowledge seeds are fixture-only and domain-neutral."""
     seed_root = ROOT / "seeds" / "knowledge-packages"
     forbidden = {
         "docs.php.yaml",

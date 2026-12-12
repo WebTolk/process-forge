@@ -6,32 +6,33 @@ from __future__ import annotations
 import argparse
 import ast
 import copy
-from contextlib import contextmanager
-from dataclasses import dataclass, field
 import json
 import os
-from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
-from types import ModuleType, SimpleNamespace
-from typing import Any, Callable, Protocol
 import unittest
 import uuid
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, Callable, Protocol, cast
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.resources import access
-from processforge_core.resources.snapshot import selected_resource
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core.common import request_scope
 from processforge_core.ports import ProjectSnapshotReadPort
 from processforge_core.project.snapshot import load_snapshot
+from processforge_core.resources import access
+from processforge_core.resources.snapshot import selected_resource
 from processforge_core.work.context_documents import ContextContractInputs
 
-BASELINE = None
+ROOT = Path(__file__).resolve().parents[1]
+
+BASELINE: dict[str, Any] | None = None
 SCRATCH = None
 COMPARISONS = 0
 
@@ -74,6 +75,7 @@ LEGACY_CONSTANTS = {
 
 @contextmanager
 def fixture_directory():
+    """Allocate an isolated directory for the resource resolver fixtures."""
     # Normal inherited Windows ACLs also work in restricted worker sessions.
     base = Path(SCRATCH if SCRATCH is not None else tempfile.gettempdir()).resolve()
     directory = base / ("pf-resolve-" + uuid.uuid4().hex)
@@ -86,6 +88,7 @@ def fixture_directory():
 
 
 def original(directory):
+    """Load the retained resource resolver for comparison."""
     module = ModuleType("retained_resource_resolution")
     sys.modules[module.__name__] = module
     namespace = module.__dict__
@@ -119,7 +122,7 @@ def original(directory):
         ("access.py", {"ResourceResolveService"}),
     ]:
         tree = ast.parse((directory / name).read_text(encoding="utf-8"))
-        nodes = [
+        nodes: list[ast.stmt] = [
             ast.ImportFrom(
                 module="__future__", names=[ast.alias(name="annotations")], level=0
             )
@@ -136,7 +139,8 @@ def original(directory):
             )
             if names & wanted:
                 nodes.append(node)
-        exec(
+        # Load the selected declarations from the requested baseline checkout.
+        exec(  # nosec B102
             compile(
                 ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])),
                 name,
@@ -148,11 +152,13 @@ def original(directory):
 
 
 def write(path, document):
+    """Write resource fixture data to its project-relative path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8")
 
 
 def outcome(call):
+    """Capture the fixture result for behavior comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -160,6 +166,7 @@ def outcome(call):
 
 
 def fixture(root):
+    """Create isolated state for the scenario."""
     project, workplace = root / "Project Test", root / "workplace"
     project.mkdir()
     workplace.mkdir()
@@ -208,6 +215,7 @@ def fixture(root):
 
 
 def refs():
+    """Build the resource references used in resolution comparisons."""
     return [
         {},
         {"registry": "external_resources", "url": "https://example.invalid/doc"},
@@ -240,29 +248,41 @@ def refs():
 
 
 class OriginalReads:
-    def __init__(self, project, workplace):
+    """Adapt the retained resource readers to the current fixture project."""
+
+    def __init__(self, project: Path, workplace: Path) -> None:
+        """Bind the retained readers to the fixture project and Workplace."""
         self.project, self.workplace = project, workplace
-        self.core = SimpleNamespace(**BASELINE)
+        assert BASELINE is not None, "A retained baseline is required"
+        self.baseline: dict[str, Any] = BASELINE
+        self.core = SimpleNamespace(**self.baseline)
 
     def project_id(self):
-        return BASELINE["project_id"](self.project)
+        """Read the project ID through the retained resolver."""
+        return self.baseline["project_id"](self.project)
 
     def read_snapshot(self, snapshots):
+        """Read the fixture snapshot."""
         return load_snapshot(self.project, snapshots=snapshots)
 
     def path_ref_resolver(self):
-        return lambda ref: BASELINE["resolve_garage_path_ref"](
+        """Construct a path reference resolver backed by the retained implementation."""
+        return lambda ref: self.baseline["resolve_garage_path_ref"](
             self.project, ref, self.workplace, self.core
         )
 
 
 class ResolveCoreTests(unittest.TestCase):
+    """Compare Core resource resolution with retained behavior."""
+
     def compare(self, actual, expected):
+        """Assert result parity and count the completed comparison."""
         global COMPARISONS
         self.assertEqual(actual, expected)
         COMPARISONS += 1
 
     def test_retained_facade_manifest_configuration(self):
+        """Verify retained facade manifest configuration."""
         if BASELINE is None:
             self.skipTest("Use --baseline-dir for retained-original comparisons")
         from processforge_core.resources.snapshot import WorkspacePathReferenceReader
@@ -327,6 +347,7 @@ class ResolveCoreTests(unittest.TestCase):
             )
 
     def test_retained_path_algorithms(self):
+        """Verify retained path algorithms."""
         if BASELINE is None:
             self.skipTest("Use --baseline-dir for retained-original comparisons")
         from processforge_core.resources.snapshot import (
@@ -412,6 +433,7 @@ class ResolveCoreTests(unittest.TestCase):
             self.assertEqual(snapshot, before)
 
     def test_retained_payloads(self):
+        """Verify retained payloads."""
         if BASELINE is None:
             self.skipTest("Use --baseline-dir for retained-original comparisons")
         with fixture_directory() as directory:
@@ -443,6 +465,7 @@ class ResolveCoreTests(unittest.TestCase):
                     )
 
     def test_empty_and_denied_do_not_resolve_or_read_snapshot(self):
+        """Verify empty and denied do not resolve or read snapshot."""
         from processforge_core.resources.resolve_read import ResourceResolveReadService
 
         project, workplace = Path("project"), Path("workplace")
@@ -475,6 +498,7 @@ class ResolveCoreTests(unittest.TestCase):
             )
 
     def test_default_constructor_no_io_and_failure_order(self):
+        """Verify default constructor no io and failure order."""
         from processforge_core.resources.resolve_read import ResourceResolveReadService
 
         def fail(*args, **kwargs):
@@ -518,6 +542,8 @@ class ResolveCoreTests(unittest.TestCase):
             )
 
     def test_explicit_falsey_ports_selection_and_metadata(self):
+        """Verify explicit falsey ports selection and metadata."""
+
         class Reads:
             def __bool__(self):
                 return False
@@ -551,7 +577,10 @@ class ResolveCoreTests(unittest.TestCase):
 
         reads, snapshots = Reads(), Snapshots()
         service = access.ResourceResolveService(
-            Path("p"), Path("w"), reads, snapshots=snapshots
+            Path("p"),
+            Path("w"),
+            reads,
+            snapshots=cast(ProjectSnapshotReadPort, snapshots),
         )
         self.assertIs(service.reads, reads)
         self.assertIs(service.snapshots, snapshots)
@@ -561,6 +590,7 @@ class ResolveCoreTests(unittest.TestCase):
         self.assertEqual(result["reference"], {"registry": "tools", "id": "d"})
 
     def test_live_same_metadata_and_request_isolation(self):
+        """Verify live same metadata and request isolation."""
         with fixture_directory() as directory:
             project, workplace = fixture(Path(directory))
             path = project / ".pf/contexts/project-context.snapshot.yaml"
@@ -624,6 +654,7 @@ class ResolveCoreTests(unittest.TestCase):
             self.assertEqual(service.resolve()["project"]["id"], "changed")
 
     def test_real_registry_live_metadata(self):
+        """Verify real registry live metadata."""
         from processforge_core.resources.snapshot import WorkspacePathReferenceReader
 
         with fixture_directory() as directory:
@@ -664,13 +695,15 @@ class ResolveCoreTests(unittest.TestCase):
             self.assertEqual(reader.resolve(ref)["status"], "missing")
 
     def test_copied_core_default_without_cli_host(self):
+        """Resolve resources from an isolated Core and its platform adapters."""
         with fixture_directory() as directory:
             root = Path(directory)
-            shutil.copytree(
-                ROOT / "src/processforge_core",
-                root / "processforge_core",
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
+            for package in ("processforge_core", "processforge_platforms"):
+                shutil.copytree(
+                    ROOT / "src" / package,
+                    root / package,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+                )
             project, workplace = fixture(root)
             write(
                 project / ".pf/contexts/project-context.snapshot.yaml",
@@ -705,7 +738,8 @@ assert WorkspacePathReferenceReader(p, None).resolve({'registry': 'tools', 'id':
 assert WorkspacePathReferenceReader(p, None, workplace_manifest=w / 'workplace.yaml').resolve({'registry': 'tools', 'id': 'descriptor'})['entry']['unknown'] == {'x': 2}
 assert not any(x.startswith(('pf_cli', 'pf_runtime', 'tools.')) or x == 'processforge' for x in sys.modules)
 """
-            result = subprocess.run(
+            # The Python interpreter executes source defined by this fixture.
+            result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-I",
@@ -725,6 +759,7 @@ assert not any(x.startswith(('pf_cli', 'pf_runtime', 'tools.')) or x == 'process
 
 
 def main():
+    """Compare live file-backed resource resolution to the retained baseline."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline-dir", type=Path)

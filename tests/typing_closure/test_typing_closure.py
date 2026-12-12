@@ -1,8 +1,11 @@
 """Behavior boundaries for W70 typing corrections."""
 
+import hashlib
 import io
 import json
 import sys
+from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -17,10 +20,14 @@ from processforge_core.work.worker_assignment import WorkerAssignmentService
 
 
 class Terminal(io.StringIO):
+    """Provide a terminal fixture with terminal methods and a descriptor."""
+
     def isatty(self) -> bool:
+        """Report terminal semantics for the in-memory stream."""
         return True
 
     def fileno(self) -> int:
+        """Return the descriptor used by terminal monitoring fixtures."""
         return 4
 
 
@@ -29,11 +36,13 @@ class Terminal(io.StringIO):
     [(None, "x"), ("x", None), ([], "x"), ("x", {}), (1, False), ("unknown", "x")],
 )
 def test_registry_invalid_identity(provider, adapter):
+    """Reject invalid identity values when reading the registry."""
     registry = AdapterRegistry([AdapterPolicy("p", "a")])
     assert registry.resolve({"provider": provider, "adapter": adapter}) is None
 
 
 def test_registry_exact_policy():
+    """Apply the registry policy to the exact selected identity."""
     policy = AdapterPolicy("p", "a")
     assert (
         AdapterRegistry([policy]).resolve({"provider": "p", "adapter": "a"}) is policy
@@ -45,6 +54,7 @@ def test_registry_exact_policy():
 )
 @pytest.mark.parametrize("include", [False, True])
 def test_export_invalid_and_metadata(body, include):
+    """Validate diagnostic export input while preserving portable metadata."""
     result = ChatExportService().chat_export_messages(
         [{"message": body}], include_content=include
     )[0]["message"]
@@ -58,38 +68,92 @@ def test_export_invalid_and_metadata(body, include):
         )
 
 
-@pytest.mark.parametrize("body", [None, [], {}, {"content_hash": "h", "role": "user"}])
-def test_duplicate_chat_replay_without_append(tmp_path, body):
+@pytest.mark.parametrize(
+    ("body", "valid"),
+    [
+        (None, False),
+        ([], False),
+        ({}, False),
+        ({"content_hash": "h", "role": "user"}, False),
+        ({"content": "original text", "content_hash": "h", "role": "user"}, True),
+    ],
+)
+def test_historical_chat_preserves_the_original_record(
+    tmp_path, monkeypatch, body, valid
+):
+    """Keep the original transcript across rejected imports and duplicate writes."""
     from processforge_core.chat.transcripts import ChatTranscriptReader
+    from processforge_core.composition import build_configuration_provider
+    from processforge_core.history.migration import migrate
+    from processforge_core.history.store import History
+    from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.maintenance.fresh_project import (
+        create_project_storage_root,
+        initialize_project_storage,
+    )
 
-    path = ChatTranscriptReader(tmp_path).path("session")
+    project = tmp_path / "project"
+    project.mkdir()
+    for name in ("XDG_CONFIG_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / "device"))
+    assert create_project_storage_root(project)
+    (project / ".pf/process-forge.yaml").write_text(
+        "project: {id: historical-chat}\n", encoding="utf-8"
+    )
+    configuration = build_configuration_provider(project_root=project)
+    assert initialize_project_storage(project, None, configuration=configuration)
+    history = History(project, "project", configuration=configuration)
+    reader = ChatTranscriptReader(project)
+    path = reader.path("session")
     path.parent.mkdir(parents=True)
     prior = {"session_id": "session", "message_id": "m", "message": body}
-    path.write_text(json.dumps(prior) + "\n", encoding="utf-8")
-    original = path.read_bytes()
+    original = (json.dumps(prior) + "\r\n").encode("utf-8")
+    path.write_bytes(original)
+    if not valid:
+        with pytest.raises(MaintenanceError, match="^history_source_invalid$"):
+            migrate(history, apply=True)
+        assert path.read_bytes() == original
+        return
+
+    assert migrate(history, apply=True)["records"] == 1
+    with history.connection() as connection:
+        assert connection is not None
+        database = Path(connection.execute("PRAGMA database_list").fetchone()[2])
     events = Mock()
     writer = ChatTranscriptWriter(events=events)
-    returned = writer.append_chat_message(
-        tmp_path,
+    append_message = partial(
+        writer.append_chat_message,
+        project,
         session_id="session",
         participant_id="user",
         participant_role="operator",
         message_role="user",
         content="ignored",
         message_id="m",
-        event_id="e",
     )
-    assert returned == (path, prior, {})
-    assert path.read_bytes() == original
+    assert append_message() == (database, prior, {})
+    events.emit_process_event.assert_not_called()
+    assert append_message(event_id="e") == (
+        database,
+        prior,
+        {},
+    )
+    events.emit_process_event.assert_called_once()
+    message = events.emit_process_event.call_args.kwargs["data"]["message"]
+    assert message["content_mode"] == "metadata_only"
+    assert "content" not in message
+    assert reader.messages("session") == [prior]
+    archive = project / ".pf/maintenance/history-v1"
     assert (
-        events.emit_process_event.call_args.kwargs["data"]["message"]["content_mode"]
-        == "metadata_only"
-    )
+        archive / "originals" / hashlib.sha256(original).hexdigest()
+    ).read_bytes() == original
+    assert not path.exists()
     assert not path.with_suffix(path.suffix + ".lock").exists()
 
 
 @pytest.mark.parametrize("report", [None, [], {}, {"artifact": "expected.md"}])
 def test_prompt_expected_report(tmp_path, monkeypatch, report):
+    """Check the prepared startup prompt and its report reference."""
     service = WorkerAssignmentService()
     monkeypatch.setattr(
         service, "load", lambda *args: {"run_id": "run", "expected_report": report}
@@ -103,6 +167,7 @@ def test_prompt_expected_report(tmp_path, monkeypatch, report):
     "interval", [None, True, "10", 0, 61, float("nan"), 1, 10.5, 60]
 )
 def test_metrics_interval_semantics(interval):
+    """Check interval accounting in the Runtime metrics layer."""
     snapshot = {
         "schema_version": 1,
         "instance_id": "instance",
@@ -121,6 +186,7 @@ def test_metrics_interval_semantics(interval):
 
 
 def test_probe_partial_header_and_body(monkeypatch):
+    """Handle a partial monitoring frame header and incomplete body."""
     body = b'{"ready":true}'
     chunks = [
         b"HTTP/1.0 200 OK\r\n",
@@ -139,9 +205,11 @@ def test_probe_partial_header_and_body(monkeypatch):
 
 
 def test_posix_terminal_restores_on_failure(monkeypatch):
+    """Restore POSIX terminal settings after rendering fails."""
     stream = Terminal()
     calls = []
     previous = [1, 2, 3]
+    monkeypatch.setattr(monitor, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(monitor, "os", SimpleNamespace(name="posix", environ={}))
     monkeypatch.setitem(
         sys.modules,
@@ -165,7 +233,9 @@ def test_posix_terminal_restores_on_failure(monkeypatch):
 
 @pytest.mark.parametrize("value", [b"q", b"Q", b"\x1b", b"\x03", b""])
 def test_posix_exit_bytes(monkeypatch, value):
+    """Recognize the expected POSIX exit control bytes."""
     stream = Terminal()
+    monkeypatch.setattr(monitor, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(
         monitor, "os", SimpleNamespace(name="posix", read=lambda *args: value)
     )
@@ -174,7 +244,8 @@ def test_posix_exit_bytes(monkeypatch, value):
 
 
 def test_windows_exit_character(monkeypatch):
-    monkeypatch.setattr(monitor, "os", SimpleNamespace(name="nt"))
+    """Recognize the expected Windows console exit character."""
+    monkeypatch.setattr(monitor, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setitem(
         sys.modules, "msvcrt", SimpleNamespace(kbhit=lambda: True, getwch=lambda: "Q")
     )
@@ -182,6 +253,7 @@ def test_windows_exit_character(monkeypatch):
 
 
 def test_screen_size_changes():
+    """Observe terminal dimensions as the configured screen size changes."""
     stream = io.StringIO()
     screen = monitor.Screen(stream)
     screen.draw(["row"], (20, 10))

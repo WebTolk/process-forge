@@ -1,3 +1,5 @@
+"""Describe catalog context and references to process definitions."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,6 +9,8 @@ from typing import Any
 
 @dataclass(frozen=True)
 class ProcessCatalogContext:
+    """Describe the project, workplace, and distribution for catalog reads."""
+
     project_root: Path
     flow_root: Path
     distribution_root: Path
@@ -17,6 +21,8 @@ class ProcessCatalogContext:
 
 @dataclass
 class ProcessDefinitionRef:
+    """Identify a resolved process definition and its source provenance."""
+
     process_id: str
     path: Path
     process: dict[str, Any]

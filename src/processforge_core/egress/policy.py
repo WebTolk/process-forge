@@ -41,6 +41,7 @@ def _strings(value):
 def decide(
     raw: bytes, declaration: dict, policy: dict, *, clock=time.monotonic, wall=time.time
 ) -> dict:
+    """Evaluate whether the requested egress route and content are permitted."""
     start = clock()
     limits = policy["limits"]
     if len(raw) > limits["unit_bytes"]:

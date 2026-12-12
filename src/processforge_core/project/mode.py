@@ -20,6 +20,8 @@ def required_forge_blocker(
 
 @dataclass(frozen=True)
 class GarageModeService:
+    """Determine Garage mode from the context and selected session."""
+
     project_root: Path
     workplace_root: Path
     snapshots: ProjectSnapshotReadPort = field(kw_only=True, repr=False, compare=False)
@@ -27,6 +29,7 @@ class GarageModeService:
     def status(
         self, *, snapshot: dict[str, Any] | None = None, session_id: str = ""
     ) -> dict[str, Any]:
+        """Report the effective project operating mode and selection."""
         snapshot = snapshot or self.snapshots.load()
         coordination_value = snapshot.get("workplace_coordination")
         coordination = (

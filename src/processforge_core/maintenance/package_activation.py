@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import stat
+import sys
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -55,7 +56,7 @@ def _remove_workspace(path: Path) -> None:
         for folder, _, files in os.walk(path, topdown=True):
             directory = Path(folder)
             directory.chmod(directory.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR)
-            if os.name == "nt":
+            if sys.platform == "win32":
                 for name in files:
                     member = directory / name
                     if (
@@ -110,6 +111,7 @@ class PackageActivation:
     def __init__(
         self, workplace: Path, candidate: str, *, core_root: Path | None = None
     ) -> None:
+        """Initialize the activation record for a validated candidate."""
         if not candidate or safe_id(candidate) != candidate:
             raise ValueError("package_rollback_candidate_id_invalid")
         self.workplace = workplace
@@ -123,6 +125,7 @@ class PackageActivation:
         self.backup = _owned(runtime / "backups" / candidate)
 
     def admit(self, *, rollback: bool) -> None:
+        """Check for interrupted publication affecting the selected workplace."""
         for root, candidate in self._publications():
             _, pending = publication_state(root)
             if pending and not (rollback and pending == candidate):
@@ -190,6 +193,7 @@ class PackageActivation:
         return scratch
 
     def cleanup(self, destination: Path) -> None:
+        """Dispose of the activation scratch owned by the selected destination."""
         scratch = self._scratch(destination)
         if scratch is not None and scratch.exists():
             _remove_workspace(scratch)
@@ -197,6 +201,7 @@ class PackageActivation:
             _remove_workspace(self.work)
 
     def prepare(self, destination: Path, *, rollback: bool = False) -> Path:
+        """Prepare the recorded package activation for the selected destination."""
         destination = _owned(destination)
         runtime = self.work.parent.parent
         if destination.is_relative_to(runtime) or runtime.is_relative_to(destination):
@@ -312,7 +317,7 @@ class PackageActivation:
             destination.is_dir()
             or not present
             or (
-                os.name == "nt"
+                sys.platform == "win32"
                 and destination.stat().st_file_attributes & stat.FILE_ATTRIBUTE_READONLY
             )
         ):

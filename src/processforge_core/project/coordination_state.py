@@ -1,3 +1,5 @@
+"""Resolve project coordination mode and bind its Work executor."""
+
 from __future__ import annotations
 
 import json
@@ -37,6 +39,8 @@ def bind_work_executor(operation: ExitStack, owner: WorkExecutor) -> None:
 
 @dataclass(frozen=True)
 class ProjectCoordinationStateService:
+    """Summarize coordination state from project and session records."""
+
     documents: YamlDocumentReader = field(
         default_factory=lambda: YamlDocumentReader(_parse_simple_yaml),
     )
@@ -48,6 +52,7 @@ class ProjectCoordinationStateService:
     def active_organized_project_sessions(
         self, workplace_root: Path
     ) -> list[dict[str, Any]]:
+        """Find current workplace sessions tied to organized projects."""
         active: list[dict[str, Any]] = []
         presence_root = workplace_root / "runtime" / "agent-presence"
         presence_paths = [
@@ -90,6 +95,7 @@ class ProjectCoordinationStateService:
     def update_workplace_coordination(
         self, workplace_root: Path, updater: Any
     ) -> dict[str, Any]:
+        """Update workplace coordination under its execution admission."""
         from ..runtime.execution_admission import ExecutionAdmission
 
         manifest = workplace_root / "workplace.yaml"
@@ -134,6 +140,7 @@ class ProjectCoordinationStateService:
         content: str,
         coordination: dict[str, Any],
     ) -> dict[str, Any]:
+        """Build the director message with the selected project identity."""
         project_payload = None
         if project_root:
             project_payload = {
@@ -153,6 +160,7 @@ class ProjectCoordinationStateService:
         }
 
     def director_inbox_project_ids(self, workplace_root: Path) -> set[str]:
+        """Collect the project IDs represented in the director inbox."""
         ids: set[str] = set()
         inbox = self.director_office_paths(workplace_root).get("inbox_path")
         if not inbox or not inbox.is_dir():
@@ -165,16 +173,19 @@ class ProjectCoordinationStateService:
         return ids
 
     def normalize_workplace_path(self, path: Path) -> Path:
+        """Normalize a workplace path to the configured workplace root."""
         resolved = path.expanduser().resolve()
         if resolved.name == "workplace.yaml":
             return resolved.parent
         return resolved
 
     def workplace_manifest_path_from_root(self, workplace: Path) -> Path:
+        """Locate the workplace manifest for the selected root."""
         root = self.normalize_workplace_path(workplace)
         return root if root.name == "workplace.yaml" else root / "workplace.yaml"
 
     def resolve_workplace_manifest(self, local_manifest: Path) -> Path | None:
+        """Resolve the workplace manifest from project-local configuration."""
         workplace = local_workplace_manifest_reference(
             local_manifest.read_text(encoding="utf-8", errors="replace")
         )
@@ -187,6 +198,7 @@ class ProjectCoordinationStateService:
     def resolve_project_workplace_manifest(
         self, project_root: Path, explicit_workplace: str | None = None
     ) -> Path | None:
+        """Resolve the workplace manifest using project inputs and CLI overrides."""
         if explicit_workplace:
             candidate = self.workplace_manifest_path_from_root(Path(explicit_workplace))
             return candidate if candidate.is_file() else candidate
@@ -214,6 +226,7 @@ class ProjectCoordinationStateService:
     def director_office_paths(
         self, workplace_root: Path, coordination: dict[str, Any] | None = None
     ) -> dict[str, Path]:
+        """Locate the configured director office directories."""
         cfg = coordination or self.coordination_reader.workplace(
             workplace_root / "workplace.yaml"
         )
@@ -231,6 +244,7 @@ class ProjectCoordinationStateService:
     def director_office_exists(
         self, workplace_root: Path, coordination: dict[str, Any] | None = None
     ) -> bool:
+        """Check that the required director office directories exist."""
         paths = self.director_office_paths(workplace_root, coordination)
         required = [
             "office_path",
@@ -244,6 +258,7 @@ class ProjectCoordinationStateService:
     def effective_project_coordination(
         self, project_root: Path, explicit_workplace: str | None = None
     ) -> dict[str, Any]:
+        """Resolve effective coordination for a project and its workplace."""
         project_cfg = self.coordination_reader.project(project_root)
         workplace_manifest = self.resolve_project_workplace_manifest(
             project_root, explicit_workplace

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import processforge_core.maintenance.release_provenance as release_provenance
 from processforge_core.common.checks import Check, check
 from processforge_core.common.digests import FileDigestReader
 from processforge_core.common.release_identity import (
@@ -17,14 +18,18 @@ from processforge_core.common.release_identity import (
     RELEASE_NAME,
     release_key,
 )
-import processforge_core.maintenance.release_provenance as release_provenance
+from processforge_core.common.values import as_dict
 
 
 class ReleaseManifestPolicy:
+    """Validate public release metadata and check the archive it describes."""
+
     def __init__(self, file_digests: FileDigestReader) -> None:
+        """Store the file digest reader for archive verification."""
         self._file_digests = file_digests
 
     def release_manifest_path_error(self, name: str) -> str | None:
+        """Return the error for an unsafe archive path, or None for a valid path."""
         if not name or "\x00" in name or any(ord(char) < 32 for char in name):
             return "empty, NUL, or control-character archive path"
         normalized = name.replace("\\", "/")
@@ -49,6 +54,7 @@ class ReleaseManifestPolicy:
         archive_path: Path,
         infos: list[zipfile.ZipInfo],
     ) -> list[Check]:
+        """Check release provenance and compare manifest entries with the ZIP."""
         checks: list[Check] = []
         actual_size = archive_path.stat().st_size
         actual_sha = self._file_digests.sha256_file(archive_path)
@@ -109,7 +115,7 @@ class ReleaseManifestPolicy:
             )
         )
 
-        build = data.get("build") if isinstance(data.get("build"), dict) else {}
+        build = as_dict(data.get("build"))
         source_epoch = build.get("source_date_epoch")
         generated_at = build.get("generated_at")
         expected_generated_at = None
@@ -145,7 +151,7 @@ class ReleaseManifestPolicy:
             )
         )
 
-        source = data.get("source") if isinstance(data.get("source"), dict) else {}
+        source = as_dict(data.get("source"))
         checks.append(
             check(
                 "PASS" if source.get("vcs") == "git" else "FAIL",
@@ -177,9 +183,7 @@ class ReleaseManifestPolicy:
             )
         )
 
-        archive_data = (
-            data.get("archive") if isinstance(data.get("archive"), dict) else {}
-        )
+        archive_data = as_dict(data.get("archive"))
         checks.append(
             check(
                 "PASS" if archive_data.get("filename") == archive_path.name else "FAIL",
@@ -260,8 +264,8 @@ class ReleaseManifestPolicy:
                 "release archive physical members are safe regular files",
             )
         )
-        for item in unsafe[:20]:
-            checks.append(check("FAIL", f"unsafe archive member: {item}"))
+        for unsafe_member in unsafe[:20]:
+            checks.append(check("FAIL", f"unsafe archive member: {unsafe_member}"))
 
         checks.append(
             check(
@@ -295,8 +299,8 @@ class ReleaseManifestPolicy:
                 "release manifest file size/hash entries match zip payloads",
             )
         )
-        for item in mismatches[:20]:
-            checks.append(check("FAIL", f"release manifest file mismatch: {item}"))
+        for mismatch in mismatches[:20]:
+            checks.append(check("FAIL", f"release manifest file mismatch: {mismatch}"))
 
         official_packs = data.get("official_packs")
         if isinstance(official_packs, list):

@@ -4,15 +4,13 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.resources.local_search import (
     build_index,
@@ -22,8 +20,11 @@ from processforge_core.resources.local_search import (
     search,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def check(root: Path) -> int:
+    """Check the fixture result against the expected contract."""
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     source_root = root / "source"
@@ -169,6 +170,7 @@ def check(root: Path) -> int:
 
 
 def main() -> int:
+    """Verify search results respect overlapping sources and path authorization."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root",

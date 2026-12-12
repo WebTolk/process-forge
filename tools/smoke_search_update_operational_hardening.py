@@ -16,8 +16,10 @@ for path in (SRC, TOOLS):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-import processforge
-from processforge_core.resources.local_search import (
+# Load the source distribution before importing the search adapters.
+import processforge  # noqa: E402, F401
+
+from processforge_core.resources.local_search import (  # noqa: E402
     index_path,
     index_status,
     maintenance_tick,
@@ -26,6 +28,7 @@ from processforge_core.resources.local_search import (
 
 
 def snapshot(knowledge: Path, template: Path) -> dict:
+    """Capture the fixture state for comparison across operations."""
     return {
         "snapshot": {"id": "operational-smoke", "checksum": "operational-smoke-v1"},
         "local_search_resources": [
@@ -46,17 +49,20 @@ def snapshot(knowledge: Path, template: Path) -> dict:
 
 
 def assert_found(project: Path, workplace: Path, snap: dict, marker: str) -> None:
+    """Assert found."""
     payload = search(project, snap, query=marker, workplace_root=workplace)
     assert payload["results"], marker
     assert payload["search_status"] in {"fresh", "missing", "stale"}
 
 
 def assert_not_found(project: Path, workplace: Path, snap: dict, marker: str) -> None:
+    """Assert not found."""
     payload = search(project, snap, query=marker, workplace_root=workplace)
     assert payload["results"] == [], marker
 
 
 def main() -> int:
+    """Verify search-index maintenance and dirty recovery."""
     with tempfile.TemporaryDirectory(prefix="pf-search-operational-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

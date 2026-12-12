@@ -1,0 +1,12 @@
+exclude_dirs:
+  - .git
+  - .pf
+  - .venv
+  - venv
+  - build
+  - dist
+
+# These scripts use assertions as test expectations.
+assert_used:
+  skips:
+    - "tools/smoke_*.py"

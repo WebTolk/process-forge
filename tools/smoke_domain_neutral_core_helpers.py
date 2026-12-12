@@ -4,11 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 from types import ModuleType
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "pf.py"
@@ -38,6 +37,7 @@ DOMAIN_MARKERS = {
 
 
 def load_processforge() -> ModuleType:
+    """Load the processforge used by the scenario."""
     spec = importlib.util.spec_from_file_location(
         "processforge_domain_neutral_smoke", ROOT / "tools" / "processforge.py"
     )
@@ -50,7 +50,9 @@ def load_processforge() -> ModuleType:
 
 
 def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -66,6 +68,7 @@ def run_pf(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def yaml_ids(value: object) -> list[str]:
+    """Extract IDs from a sequence of YAML records."""
     if not isinstance(value, list):
         return []
     return [
@@ -76,6 +79,7 @@ def yaml_ids(value: object) -> list[str]:
 
 
 def assert_no_domain_ids(values: list[str], label: str) -> None:
+    """Assert no domain IDs."""
     violations = [
         value
         for value in values

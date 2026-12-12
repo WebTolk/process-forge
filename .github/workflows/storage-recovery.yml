@@ -12,7 +12,7 @@ jobs:
   storage:
     name: Storage recovery (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 20 }}
     strategy:
       fail-fast: false
       matrix:
@@ -73,6 +73,7 @@ jobs:
               'tests/execution_migration/test_fresh_project_domains.py',
               'tests/execution_migration/test_project_database.py',
               'tests/execution_migration/test_scoped_history.py',
+              'tests/execution_migration/test_workplace_sqlite_history.py',
               'tests/executions/test_host_registry.py',
               'tests/execution_migration/test_fresh_bootstrap_preflight.py',
               'tests/project_initialization',
@@ -92,11 +93,13 @@ jobs:
                   '--deselect=tests/maintenance_integration/test_acceptance.py::test_windows_junctions_are_refused_by_all_maintenance_operations',
               ]
           report = root / 'storage-recovery-results.xml'
+          # Shared Windows runners can take over 15 minutes for this suite.
+          timeout = 1500 if os.name == 'nt' else 900
           result = subprocess.run([
               sys.executable, '-B', '-m', 'pytest', '-q', '-ra',
               '-p', 'no:cacheprovider', '--basetemp=' + str(scratch / 'pytest'),
               '--junitxml=' + str(report), *selection,
-          ], env=environment, check=False, timeout=900)
+          ], env=environment, check=False, timeout=timeout)
           if report.exists():
               skipped = [case.get('name') for case in ET.parse(report).iter('testcase')
                          if case.find('skipped') is not None]

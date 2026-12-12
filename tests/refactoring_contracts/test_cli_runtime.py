@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -77,6 +78,7 @@ def _server_status(body: dict[str, Any], lifecycle: str) -> dict[str, Any]:
 
 
 def test_launcher_version(contract_distribution: ContractDistribution) -> None:
+    """Report the selected distribution version from the native launcher."""
     version_file = contract_distribution.root / "VERSION"
     version = version_file.read_text(encoding="utf-8").strip()
     for native in (False, True):
@@ -96,6 +98,7 @@ def test_launcher_version(contract_distribution: ContractDistribution) -> None:
 def test_absent_workplace(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Handle a missing workplace through the native CLI."""
     workplace = tmp_path / "absent workplace"
     for native in (False, True):
         options = ("--workplace", workplace, "--json")
@@ -120,6 +123,7 @@ def test_absent_workplace(
 def test_native_refusals(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Check native refusal codes and their output contract."""
     workplace = tmp_path / "invalid configuration"
     workplace.mkdir()
     config = workplace / "configuration.yaml"
@@ -169,6 +173,7 @@ def test_native_refusals(
 def test_nested_distribution_has_no_git_identity(
     contract_distribution: ContractDistribution,
 ) -> None:
+    """Keep a nested distribution distinct from the enclosing checkout identity."""
     with pytest.raises(pytest.UsageError, match="not a checkout root"):
         git_checkout_identity(HARNESS_ROOT / "tests", contract_distribution.environment)
 
@@ -177,6 +182,7 @@ def test_nested_distribution_has_no_git_identity(
     not sys.platform.startswith("linux"), reason="Linux wrapper mode scenario"
 )
 def test_posix_direct_invocation(contract_distribution: ContractDistribution) -> None:
+    """Invoke the POSIX launcher directly using native executable metadata."""
     for entry in ("pf", "pf-server"):
         launcher = contract_distribution.root / "bin" / entry
         assert S_IMODE(launcher.stat().st_mode) == 0o644, launcher
@@ -386,6 +392,7 @@ def _running_server(
 def test_server_lifecycle(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Exercise Runtime start, status, and shutdown from the distribution."""
     distribution = contract_distribution
     workplace = tmp_path / "workplace"
     binding = ("--workplace", workplace)
@@ -403,9 +410,21 @@ def test_server_lifecycle(
         assert runtime["status"] == runtime["health"] == "ready"
         assert runtime["pid"] == pid and runtime["endpoint"] == endpoint
         assert Path(runtime["workplace_root"]) == workplace
-        monitor = _object(
-            _launch(distribution, "pf", True, "server", "status", *binding, "--json")
-        )
+        deadline = time.monotonic() + 30
+        while True:
+            monitor = _object(
+                _launch(
+                    distribution, "pf", True, "server", "status", *binding, "--json"
+                )
+            )
+            observed = monitor.get("runtime")
+            if (
+                not isinstance(observed, dict)
+                or observed.get("lifecycle") != "unknown"
+                or time.monotonic() >= deadline
+            ):
+                break
+            time.sleep(0.2)
         server = _server_status(monitor, "ready")
         assert server["owner_pid"] == pid and server["owner_alive"] is True
 
@@ -423,6 +442,7 @@ def test_server_lifecycle(
 def test_native_response_ownership(
     contract_distribution: ContractDistribution, tmp_path: Path
 ) -> None:
+    """Preserve which entry point owns each native response."""
     distribution = contract_distribution
     workplace = tmp_path / "workplace"
     project = tmp_path / "project"

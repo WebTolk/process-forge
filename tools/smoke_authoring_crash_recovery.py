@@ -7,19 +7,21 @@ import importlib
 import sys
 import tempfile
 from pathlib import Path
-
-import yaml
-
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 
 def load_journal(path: Path) -> dict:
-    return yaml.safe_load(path.read_text(encoding="utf-8"))
+    """Read the persisted snapshot through the authoring journal store."""
+    from processforge_core.authoring.journals import AuthoringJournalStore
+
+    return AuthoringJournalStore().read(path)
 
 
-def crash_after_publish_rolls_back(processforge: object, root: Path) -> None:
+def crash_after_publish_rolls_back(processforge: ModuleType, root: Path) -> None:
+    """Recover a staged authoring plan after simulated process death."""
     from processforge_core.authoring.inputs import AuthoringInputService
     from processforge_core.authoring.plans import AuthoringPlan, AuthoringWrite
 
@@ -69,7 +71,10 @@ def crash_after_publish_rolls_back(processforge: object, root: Path) -> None:
     assert recovered["recovery_errors"] == []
 
 
-def corrupted_backup_requires_manual_recovery(processforge: object, root: Path) -> None:
+def corrupted_backup_requires_manual_recovery(
+    processforge: ModuleType, root: Path
+) -> None:
+    """Require manual recovery when the retained backup is corrupt."""
     from processforge_core.authoring.inputs import AuthoringInputService
     from processforge_core.authoring.plans import AuthoringPlan, AuthoringWrite
 
@@ -108,6 +113,7 @@ def corrupted_backup_requires_manual_recovery(processforge: object, root: Path) 
 
 
 def main() -> int:
+    """Run both durable authoring recovery cases in disposable roots."""
     processforge = importlib.import_module("processforge")
     with tempfile.TemporaryDirectory(prefix="pf-authoring-crash-recovery-") as raw:
         base = Path(raw)

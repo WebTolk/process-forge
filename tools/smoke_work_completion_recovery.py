@@ -2,12 +2,16 @@
 """Exercise interrupted terminal writes and fresh-service recovery in real PF fixtures."""
 
 from __future__ import annotations
-from copy import deepcopy
+
 import json
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
-import yaml
+
 import processforge as core
+import yaml
+from process_execution_smoke_support import fixture, stage_evidence
+
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
@@ -15,15 +19,16 @@ from processforge_core.process_execution import (
     ProcessExecutionService,
     canonical_fingerprint,
 )
-from process_execution_smoke_support import fixture, stage_evidence
 
 
 def require(condition, detail):
+    """Check require for the work completion recovery scenario."""
     if not condition:
         raise AssertionError(detail)
 
 
 def prepare(service, started, project):
+    """Advance the fixture Work to the completion stage."""
     for artifact, gate in [("brief", "prepare-ready"), ("change", "build-ready")]:
         result = service.transition(
             run_id=started["run_id"],
@@ -39,6 +44,7 @@ def prepare(service, started, project):
 
 
 def paths(project, started):
+    """Locate the durable completion records for the fixture Work."""
     rid, aid = started["run_id"], started["assignment_id"]
     root = project / ".pf" / "runs" / rid
     return {
@@ -57,6 +63,7 @@ def paths(project, started):
 
 
 def interrupt(service, started, project, evidence, target, when):
+    """Inject a failure into publication of the completion records."""
     owned = paths(project, started)
     original_text, original_emit, original_unlink = (
         ProcessExecutionService._atomic_text,
@@ -120,6 +127,7 @@ def interrupt(service, started, project, evidence, target, when):
 
 
 def verify_final(project, workplace, started, intent):
+    """Verify final."""
     owned = paths(project, started)
     task = yaml.safe_load(owned["assignment"].read_text(encoding="utf-8"))
     run = yaml.safe_load(owned["run"].read_text(encoding="utf-8"))
@@ -203,6 +211,7 @@ def verify_final(project, workplace, started, intent):
 
 
 def test_failure_matrix():
+    """Verify failure matrix."""
     targets = [
         "run",
         "intent",
@@ -284,6 +293,7 @@ def test_failure_matrix():
 
 
 def test_invalid_intents_fail_closed():
+    """Verify invalid intents fail closed."""
     with fixture() as (workplace, project, started):
         service = bind_work_summaries(
             bind_process_events(
@@ -359,6 +369,7 @@ def test_invalid_intents_fail_closed():
 
 
 def main():
+    """Exercise interrupted terminal writes and fresh-service recovery in real PF fixtures."""
     test_failure_matrix()
     test_invalid_intents_fail_closed()
     print("PASS: recoverable terminal completion")

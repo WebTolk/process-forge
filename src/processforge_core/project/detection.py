@@ -1,3 +1,5 @@
+"""Detect project traits and evaluate the applicable classifiers."""
+
 from __future__ import annotations
 
 import re
@@ -12,6 +14,7 @@ class ProjectDetectionService:
     """Evaluate platform detection rules against current project files."""
 
     def files(self, project_root: Path) -> list[Path]:
+        """Inventory the project files used for platform detection."""
         if not project_root.exists():
             return []
         ignored_dirs = {".git", ".idea", ".serena", "__pycache__", "runtime", "cache"}
@@ -28,6 +31,7 @@ class ProjectDetectionService:
     def group_matches(
         self, values: Any, available: set[str], *, all_required: bool
     ) -> bool:
+        """Check whether the requested group of path patterns matches."""
         patterns = list_value(values)
         if not patterns:
             return False
@@ -38,6 +42,7 @@ class ProjectDetectionService:
         return all(checks) if all_required else any(checks)
 
     def matches(self, contract: dict[str, Any], project_root: Path) -> bool:
+        """Check whether a platform's detection rules match the project."""
         raw_detection = contract.get("detection")
         detection = raw_detection if isinstance(raw_detection, dict) else {}
         if not detection:

@@ -79,6 +79,7 @@ def _relative(value, *, filename=False):
 
 
 def load_profiles(source: Path = SOURCE_ROOT) -> dict:
+    """Load and validate the installed agent entry profiles."""
     try:
         with (source / "templates/agent-entry-profiles.json").open("rb") as stream:
             data = decode_json(stream.read(65537))
@@ -175,6 +176,7 @@ def load_profiles(source: Path = SOURCE_ROOT) -> dict:
 
 
 def observations(value=None) -> dict:
+    """Normalize observed entry facts for profile evaluation."""
     if value is None:
         return {"schema_version": 1}
     keys = (
@@ -269,10 +271,12 @@ def adapter_spec(profile_id: str, route: str) -> dict:
 
 
 def verdict(status, *reasons):
+    """Build the portable profile verdict and its reasons."""
     return {"status": status, "reasons": sorted(set(reasons))}
 
 
 def context_verdict(obs):
+    """Evaluate the profile against project context readiness."""
     ctx = obs.get("context", {})
     reasons = []
     for key, bad, reason in (
@@ -385,13 +389,12 @@ def _budget(profile, obs, inputs, contract, exact):
             cut = raw[:remaining]
             loaded = bool(cut.decode("utf-8", errors="replace").strip())
             full = len(cut) == len(raw) or not raw.decode("utf-8").strip()
-            k_full = bool(loaded and span and len(cut) >= span[1]) if span else None
             if loaded:
                 remaining -= len(cut)
                 offset += len(cut)
             complete_required &= full
             if span:
-                assert k_full is not None
+                k_full = loaded and len(cut) >= span[1]
                 complete_k &= k_full
         elif size is not None:
             offset += size

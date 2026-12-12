@@ -8,32 +8,34 @@ import errno
 import io
 import json
 import os
-from pathlib import Path
 import statistics
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
+from typing import IO, Any
 from unittest.mock import Mock, patch
 
+import processforge as core
 from smoke_hook_sqlite_support import events as stored_events
 from smoke_sql_project import initialize_sql_project
 
-import processforge as core
+from processforge_core import diagnostics as d
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
 from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-from processforge_core import diagnostics as d
 from processforge_core.process_execution import ProcessExecutionService
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def config(**kwargs):
+    """Build diagnostic configuration for the selected fixture limits."""
     if (
         kwargs.get("profile") in {"diagnostic", "trace"}
         or kwargs.get("threshold") == "debug"
@@ -46,6 +48,7 @@ def config(**kwargs):
 
 
 def rejected(fn):
+    """Require the supplied diagnostic operation to raise."""
     try:
         fn()
     except (ValueError, OSError):
@@ -54,8 +57,9 @@ def rejected(fn):
 
 
 def levels_config_privacy(root):
+    """Exercise severity filters and redaction at diagnostic output boundaries."""
     for threshold, number in d.LEVELS.items():
-        records = []
+        records: list[dict[str, Any]] = []
         logger = d.Logger(config(threshold=threshold), sinks=[records.append])
         for level, value in d.LEVELS.items():
             logger.log(level, "Hello {name}", {"name": "reader"})
@@ -139,7 +143,7 @@ def levels_config_privacy(root):
     logger = d.Logger(
         config(profile="trace"), sinks=[records.append, d.stderr_sink, sink]
     )
-    cycle = {}
+    cycle: dict[str, object] = {}
     cycle["self"] = cycle
     with contextlib.redirect_stderr(stderr):
         with d.operation(
@@ -207,8 +211,10 @@ def levels_config_privacy(root):
 
 
 def failure_correlation_journal(root):
+    """Correlate diagnostic sink failure with retained journal activity."""
     workplace, root = root / "journal-workplace", root / "journal-project"
-    subprocess.run(
+    # Initialize only the fixture Workplace through the checked source CLI.
+    subprocess.run(  # nosec B603
         [
             sys.executable,
             str(ROOT / "bin/pf.py"),
@@ -249,7 +255,7 @@ def failure_correlation_journal(root):
         WorkSummaryRenderer(),
     )
     for profile in d.PROFILES:
-        records = []
+        records: list[dict[str, Any]] = []
         logger = d.Logger(config(profile=profile), sinks=[records.append])
         with d.operation(logger, "work", "scenario", request_id=profile):
             service._emit(
@@ -340,6 +346,7 @@ def failure_correlation_journal(root):
 
 
 def protocol(root):
+    """Check hook output and shared CLI and MCP diagnostic behavior."""
     script = f"""import sys;sys.path.insert(0,{str(ROOT / "tools")!r});from pf_runtime import codex_hooks as h
 def fail(payload): raise OSError("token=synthetic-hook-token")
 h.dispatch=fail
@@ -347,7 +354,8 @@ raise SystemExit(h.main())
 """
     for debug in ("0", "1"):
         for hook in ("Stop", "SubagentStop", "SessionStart"):
-            result = subprocess.run(
+            # Feed the fixed hook script a synthetic event through stdin.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", script],
                 cwd=root,
                 input=json.dumps({"hook_event_name": hook}),
@@ -361,7 +369,8 @@ raise SystemExit(h.main())
                 "{}" if hook in {"Stop", "SubagentStop"} else ""
             ), result
             assert "synthetic-hook-token" not in result.stderr
-        result = subprocess.run(
+        # Give the checked hook parser an intentionally malformed fixture event.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", str(ROOT / "tools/pf_runtime/codex_hooks.py")],
             cwd=root,
             input="{bad-json",
@@ -376,7 +385,8 @@ raise SystemExit(h.main())
         json.dumps({"schema_version": 1, "sink": "jsonl", "locked": ["sink"]}),
         encoding="utf-8",
     )
-    locked = subprocess.run(
+    # Run the fixed hook script with the fixture's locked diagnostic policy.
+    locked = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", script],
         cwd=root,
         input=json.dumps({"hook_event_name": "Stop", "cwd": str(root)}),
@@ -406,7 +416,8 @@ raise SystemExit(h.main())
                 time.time() + 600, timezone.utc
             ).isoformat()
         env = {**os.environ, "PF_DIAGNOSTICS": json.dumps(settings)}
-        cli = subprocess.run(
+        # Check context through the source CLI against the fixture project.
+        cli = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -433,7 +444,8 @@ raise SystemExit(h.main())
                 "arguments": {"project_root": str(root), "query": "needle"},
             },
         }
-        wire = subprocess.run(
+        # Send one fixture request to the source MCP backend over stdin.
+        wire = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",
@@ -478,6 +490,7 @@ raise SystemExit(h.main())
 
 
 def storage_export_performance(root):
+    """Measure bounded diagnostic retention, export and write throughput."""
     limits = config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2)
     logger = d.Logger(limits, root=root / ".pf/runtime/diagnostics")
     with _observe_jsonl() as events:
@@ -520,7 +533,7 @@ def storage_export_performance(root):
                 "status": "stale",
                 "reason": "source changed",
                 "path": str(root / "private"),
-                "password": "synthetic-export-secret",
+                "password": "synthetic-export-secret",  # nosec B105
             },
         )
     output = root / "bundle.json"
@@ -622,6 +635,7 @@ def storage_export_performance(root):
 
 
 def multiprocess_storage(root):
+    """Check concurrent diagnostic storage through isolated children."""
     # Nonblocking file-lock contention can use this OSError subtype on POSIX.
     # Exercise it on every host without selecting a different product backend.
     contention = d.Logger(config(), root=root / "contention-control")
@@ -638,7 +652,8 @@ def multiprocess_storage(root):
     target = root / "concurrent-storage"
     script = f"import sys;sys.path[:0]=[{str(ROOT / 'tools')!r},{str(ROOT / 'src')!r}];import smoke_diagnostics as s;s._storage_worker()"
     workers = [
-        subprocess.Popen(
+        # Run the fixed storage worker with a scratch path and fixture label.
+        subprocess.Popen(  # nosec B603
             [sys.executable, "-B", "-c", script, str(target), name],
             cwd=root,
             stdout=subprocess.PIPE,
@@ -669,7 +684,7 @@ def multiprocess_storage(root):
 def lock_admission_controls(root):
     """Deterministic budgets/unwind plus real same-root thread serialization."""
     root.mkdir(parents=True, exist_ok=True)
-    if os.name != "nt":
+    if sys.platform != "win32":
         with patch.object(
             d, "_windows_mutex_api", side_effect=AssertionError("Windows API on POSIX")
         ):
@@ -678,8 +693,8 @@ def lock_admission_controls(root):
         return {"posix_file_lock": "passed", "windows": "not_applicable"}
 
     import ctypes
-    from ctypes import wintypes
     import msvcrt
+    from ctypes import wintypes
 
     native = d._windows_mutex_api()
     assert native.CreateMutexW.restype is wintypes.HANDLE
@@ -855,10 +870,11 @@ def lock_admission_controls(root):
                     "release-failed",
                     "close-failed",
                 }:
-                    assert error.winerror == 5
-                while error is not None:
-                    chain.append(str(error))
-                    error = error.__context__
+                    assert isinstance(error, OSError) and error.winerror == 5
+                cause: BaseException | None = error
+                while cause is not None:
+                    chain.append(str(cause))
+                    cause = cause.__context__
         body_cases = {
             "success",
             "abandoned",
@@ -1031,7 +1047,7 @@ def lock_admission_controls(root):
 
     posix = SimpleNamespace(flock=Mock(), LOCK_EX=1, LOCK_NB=2, LOCK_UN=4)
     with (
-        patch.object(d, "os", SimpleNamespace(name="posix")),
+        patch.object(d, "sys", SimpleNamespace(platform="linux")),
         patch.dict(sys.modules, {"fcntl": posix}),
         patch.object(
             d, "_windows_mutex_api", side_effect=AssertionError("Windows API on POSIX")
@@ -1233,10 +1249,13 @@ def _storage_worker():
 
 def _admission_worker():
     """Isolated peer: real new lock or the original legacy byte-lock algorithm."""
+    if sys.platform != "win32":
+        raise RuntimeError("The admission peer fixture requires Windows")
     target, identity, mode = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
     counts = dict(
         create=0, wait=0, release=0, close=0, timeout=0, abandoned=0, failed=0
     )
+    observe_api: contextlib.AbstractContextManager[object] = contextlib.nullcontext()
     if mode == "legacy":
 
         @contextlib.contextmanager
@@ -1294,20 +1313,21 @@ def _admission_worker():
             ReleaseMutex=call("release", api.ReleaseMutex),
             CloseHandle=call("close", api.CloseHandle),
         )
-        d._windows_mutex_api = lambda: observed_api
+        observe_api = patch.object(d, "_windows_mutex_api", new=lambda: observed_api)
 
-    logger = d.Logger(
-        config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2),
-        root=target,
-    )
-    print("ready", flush=True)
-    assert sys.stdin.readline().strip() == "go"
-    with _observe_jsonl(selected_lock, identity) as events:
-        with d.operation(
-            logger, "mcp", "writer", request_id=identity, session_id=identity
-        ):
-            for i in range(100):
-                logger.info("parallel", {"index": i})
+    with observe_api:
+        logger = d.Logger(
+            config(record_bytes=2048, file_bytes=8192, quota_bytes=16384, files=2),
+            root=target,
+        )
+        print("ready", flush=True)
+        assert sys.stdin.readline().strip() == "go"
+        with _observe_jsonl(selected_lock, identity) as events:
+            with d.operation(
+                logger, "mcp", "writer", request_id=identity, session_id=identity
+            ):
+                for i in range(100):
+                    logger.info("parallel", {"index": i})
     print(
         json.dumps({"health": logger.health, "api": counts, "events": events}),
         flush=True,
@@ -1361,7 +1381,8 @@ def _admission_accounting(receipt, mode, attempts=101):
 
 
 def _admission_intervals(receipts):
-    overlaps, peer_grants, wait_ms = [], [], []
+    overlaps: list[dict[str, Any]] = []
+    peer_grants, wait_ms = [], []
     for a, b in ((receipts[0], receipts[1]), (receipts[1], receipts[0])):
         for event in a["events"]:
             end = event.get("grant", event["done"])
@@ -1384,7 +1405,17 @@ def _admission_intervals(receipts):
     return peer_grants, wait_ms
 
 
+def _worker_pipes(worker: subprocess.Popen[str]) -> tuple[IO[str], IO[str]]:
+    stdin, stdout = worker.stdin, worker.stdout
+    if stdin is None or stdout is None:
+        raise AssertionError(
+            "admission worker requires standard input and output pipes"
+        )
+    return stdin, stdout
+
+
 def windows_parallel_admission(root):
+    """Check that concurrent legacy and native journal writers remain serialized."""
     if os.name != "nt":
         return {"status": "not_applicable"}
     root.mkdir(parents=True, exist_ok=True)
@@ -1397,7 +1428,8 @@ def windows_parallel_admission(root):
         trial.mkdir()
         target = trial / "storage"
         workers = [
-            subprocess.Popen(
+            # Run the fixed worker in one of the tested admission modes.
+            subprocess.Popen(  # nosec B603
                 [sys.executable, "-B", "-c", script, str(target), identity, mode],
                 cwd=trial,
                 stdin=subprocess.PIPE,
@@ -1410,13 +1442,14 @@ def windows_parallel_admission(root):
         receipts = []
         with ThreadPoolExecutor(2) as pool:
             try:
-                ready = [pool.submit(worker.stdout.readline) for worker in workers]
+                pipes = [_worker_pipes(worker) for worker in workers]
+                ready = [pool.submit(stdout.readline) for _, stdout in pipes]
                 assert all(
                     future.result(timeout=15).strip() == "ready" for future in ready
                 )
-                for worker in workers:
-                    worker.stdin.write("go\n")
-                    worker.stdin.flush()
+                for stdin, _ in pipes:
+                    stdin.write("go\n")
+                    stdin.flush()
                 for worker in workers:
                     stdout, stderr = worker.communicate(timeout=30)
                     assert worker.returncode == 0 and not stderr, (stdout, stderr)
@@ -1468,6 +1501,8 @@ def windows_parallel_admission(root):
 
 
 def _admission_owner():
+    if sys.platform != "win32":
+        raise RuntimeError("The admission owner fixture requires Windows")
     import msvcrt
 
     target, mode = Path(sys.argv[1]), sys.argv[2]
@@ -1494,14 +1529,16 @@ def _admission_owner():
 
 
 def windows_owner_recovery(root):
+    """Recover after a controlled Windows diagnostic lock owner exits."""
     if os.name != "nt":
         return {"status": "not_applicable"}
     script = f"import sys;sys.path[:0]=[{str(ROOT / 'tools')!r},{str(ROOT / 'src')!r}];import smoke_diagnostics as s;s._admission_owner()"
-    results = {}
+    results: dict[str, dict[str, object]] = {}
     for mode in ("byte", "mutex"):
         target = root / mode
         target.mkdir(parents=True)
-        worker = subprocess.Popen(
+        # Start the controlled child whose lock ownership the fixture checks.
+        worker = subprocess.Popen(  # nosec B603
             [sys.executable, "-B", "-c", script, str(target), mode],
             cwd=target,
             stdin=subprocess.PIPE,
@@ -1512,27 +1549,33 @@ def windows_owner_recovery(root):
         api, retained = d._windows_mutex_api(), None
         with ThreadPoolExecutor(1) as pool:
             try:
+                stdin, output = _worker_pipes(worker)
                 assert (
-                    pool.submit(worker.stdout.readline).result(timeout=15).strip()
-                    == "ready"
+                    pool.submit(output.readline).result(timeout=15).strip() == "ready"
                 )
                 if mode == "byte":
-                    logger, stderr = d.Logger(config(), root=target), io.StringIO()
-                    with contextlib.redirect_stderr(stderr):
+                    logger, captured_stderr = (
+                        d.Logger(config(), root=target),
+                        io.StringIO(),
+                    )
+                    with contextlib.redirect_stderr(captured_stderr):
                         logger.error("legacy byte held")
                         logger.error("legacy byte still held")
                     assert (
                         logger.health["sink_failures"] == logger.health["dropped"] == 2
                     )
-                    assert stderr.getvalue().count("diagnostic_delivery_failed") == 1
+                    assert (
+                        captured_stderr.getvalue().count("diagnostic_delivery_failed")
+                        == 1
+                    )
                     assert not (target / "diagnostics.jsonl").exists()
                 else:
                     retained = api.CreateMutexW(
                         None, False, d._windows_admission_name(target)
                     )
                     assert retained
-                worker.stdin.write("go\n")
-                worker.stdin.flush()
+                stdin.write("go\n")
+                stdin.flush()
                 stdout, stderr = worker.communicate(timeout=15)
                 assert worker.returncode == 0 and not stdout and not stderr, (
                     stdout,
@@ -1601,6 +1644,7 @@ def windows_owner_recovery(root):
 
 
 def mcp_project_binding(root):
+    """Verify diagnostic output follows the selected project's MCP context."""
     from pf_runtime import mcp_server, session_read
     from smoke_hook_sqlite_support import event_path, history_records
 
@@ -1617,7 +1661,7 @@ def mcp_project_binding(root):
     diagnostic_env.update(
         {
             "PF_DIAGNOSTICS": json.dumps({"profile": "normal", "sink": "jsonl"}),
-            "PF_DIAGNOSTIC_TEST_SECRET": "root",
+            "PF_DIAGNOSTIC_TEST_SECRET": "root",  # nosec B105
         }
     )
     cases = [
@@ -1709,6 +1753,7 @@ def mcp_project_binding(root):
 
 
 def main():
+    """Run diagnostics checks in an isolated project and Workplace."""
     with tempfile.TemporaryDirectory(prefix="pf-diagnostics-") as raw:
         root = Path(raw)
         (root / ".pf").mkdir()

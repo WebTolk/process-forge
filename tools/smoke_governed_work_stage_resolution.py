@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Smoke test that pf.work.start resolves stages from the process definition."""
 
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
-
 import tempfile
 from pathlib import Path
 
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
+
 
 def main() -> int:
+    """Verify that Work starts use the stages declared by the selected process."""
     with tempfile.TemporaryDirectory(prefix="pf-stage-resolution-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
 
 class BindingMaterialCapture(Protocol):
+    """Capture a resource's material when creating a pinned binding."""
+
     def __call__(
         self,
         row: dict[str, Any],
@@ -20,11 +22,15 @@ class BindingMaterialCapture(Protocol):
         reference: dict[str, Any],
         *,
         budget: MaterialBudget,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Read material for a declared resource under the capsule budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ResourceBindingBuilder:
+    """Build capsule resource bindings under declaration and material budgets."""
+
     limits: Callable[[], dict[str, int]] = field(repr=False, compare=False)
     budget: Callable[[], Callable[[], MaterialBudget]] = field(
         repr=False, compare=False
@@ -48,7 +54,6 @@ class ResourceBindingBuilder:
         self, project: Path, workplace: Path | None, selected_ids: list[str]
     ) -> dict[str, Any]:
         """Pin new material only at capsule creation; never migrate a read request."""
-
         result: dict[str, Any] = {
             "schema_version": 1,
             "resources": [],

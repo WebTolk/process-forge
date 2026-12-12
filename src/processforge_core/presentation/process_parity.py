@@ -11,6 +11,8 @@ from processforge_core.common.status import aggregate_status
 
 
 class ProcessParityRenderer:
+    """Render import and parity reports for authored process definitions."""
+
     def import_report(
         self,
         process: dict[str, Any],
@@ -19,6 +21,7 @@ class ProcessParityRenderer:
         project_root: Path,
         unsupported: list[dict[str, str]],
     ) -> str:
+        """Render the original process import and its unsupported fields."""
         status = "WARN" if unsupported else "PASS"
         lines = [
             f"# Process Authoring Import: {process.get('id', process_path.stem)}",
@@ -61,6 +64,7 @@ class ProcessParityRenderer:
         unsupported: list[dict[str, str]],
         logic_checks: list[Check],
     ) -> str:
+        """Render parity findings for source and authored definitions."""
         lines = [
             f"# Process Parity: {process_id}",
             "",
@@ -157,6 +161,7 @@ class ProcessParityRenderer:
         return "\n".join(lines) + "\n"
 
     def index(self, rows: list[dict[str, Any]], title: str) -> str:
+        """Render an index of the selected parity results."""
         result = aggregate_status([str(item.get("result", "")) for item in rows])
         counts = {
             status: sum(1 for item in rows if item.get("result") == status)

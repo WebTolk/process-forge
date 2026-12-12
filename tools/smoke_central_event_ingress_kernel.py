@@ -5,11 +5,10 @@ from __future__ import annotations
 
 import json
 import multiprocessing
-import shutil
 import socket
+import sys
 import tempfile
 import time
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,17 +16,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pf_runtime.raw_ingress_kernel import (
     NativeAgentEvent,
+    PathContainmentError,
     RawIngressError,
     RawIngressKernel,
     contained_path,
     recover_stale_lock,
 )
 
-
 FIXED_TIME = datetime(2026, 8, 15, 12, tzinfo=timezone.utc)
 
 
 def submit(root: str, number: int) -> None:
+    """Submit a native event to the raw ingress kernel."""
     kernel = RawIngressKernel(root)
     receipt = kernel.ingest(
         NativeAgentEvent(
@@ -44,6 +44,7 @@ def submit(root: str, number: int) -> None:
 
 
 def check() -> None:
+    """Check the fixture result against the expected contract."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         kernel = RawIngressKernel(root, max_payload_bytes=128)
@@ -86,7 +87,14 @@ def check() -> None:
         assert recovered.accepted and recovered.deduplicated
 
         try:
-            kernel.ingest(NativeAgentEvent("x", "a", "t", {1: "bad"}), FIXED_TIME)
+            # Non-string keys exercise rejection at the raw ingress boundary.
+            invalid_event = NativeAgentEvent(
+                "x",
+                "a",
+                "t",
+                {1: "bad"},  # type: ignore[dict-item]
+            )
+            kernel.ingest(invalid_event, FIXED_TIME)
         except RawIngressError:
             pass
         else:
@@ -101,7 +109,7 @@ def check() -> None:
             raise AssertionError("oversized payload was accepted")
         try:
             contained_path(root, "..", "escape")
-        except Exception:
+        except PathContainmentError:
             pass
         else:
             raise AssertionError("path traversal was accepted")

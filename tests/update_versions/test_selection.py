@@ -38,6 +38,7 @@ from processforge_core.resources.versioning import ResourceVersionPolicy  # noqa
 def test_selects_only_newer_precedence(
     available: str, installed: str | None, expected: bool
 ) -> None:
+    """Select candidates with precedence above the installed version."""
     record: dict[str, Any] = {"version": available, "download_url": "unchanged"}
     selected, warnings = UpdateVersionSelectionPolicy().select([record], installed)
     assert (selected is record) is expected
@@ -45,6 +46,7 @@ def test_selects_only_newer_precedence(
 
 
 def test_greatest_precedence_is_independent_of_manifest_order() -> None:
+    """Select the greatest version regardless of manifest order."""
     records = [
         {"version": "1.3.0"},
         {"version": "1.3.0-alpha2"},
@@ -58,6 +60,7 @@ def test_greatest_precedence_is_independent_of_manifest_order() -> None:
 
 
 def test_semver_precedence_sequence() -> None:
+    """Check the order of SemVer prereleases and final releases."""
     sequence = [
         "1.0.0-alpha",
         "1.0.0-alpha.1",
@@ -76,12 +79,14 @@ def test_semver_precedence_sequence() -> None:
 
 
 def test_resource_constraints_keep_their_own_version_rules() -> None:
+    """Preserve resource version equivalence for prerelease labels."""
     resources = ResourceVersionPolicy()
     assert resources.key("1.3.0-alpha1") == resources.key("1.3.0-alpha2")
     assert resources.is_newer("1.3.0", "1.3.0-alpha1") == (False, None)
 
 
 def test_channel_filter_still_precedes_version_selection() -> None:
+    """Apply channel admission before comparing release versions."""
     policy = UpdateVersionSelectionPolicy()
     manifest: dict[str, Any] = {
         "subjects": [
@@ -129,6 +134,7 @@ def test_select_admissible_applies_policy_to_newer_releases(
     expected_version: str | None,
     expected_conflict: str | None,
 ) -> None:
+    """Apply major-version policy to otherwise newer releases."""
     records = [{"version": "2.0.0"}, {"version": "1.1.0"}]
     selected, warnings, conflict = UpdateVersionSelectionPolicy().select_admissible(
         records, "1.0.0", pin_version=pin_version, allow_major=allow_major
@@ -140,6 +146,7 @@ def test_select_admissible_applies_policy_to_newer_releases(
 
 @pytest.mark.parametrize("installed", ["1.0.0", "1.0.0-rc.1+build.1"])
 def test_major_policy_uses_the_same_prerelease_key_as_selection(installed: str) -> None:
+    """Use the same prerelease ordering for major policy and selection."""
     major = {"version": "2.0.0-rc.1+build.7"}
     minor = {"version": "1.1.0-rc.2+build.3"}
     policy = UpdateVersionSelectionPolicy()
@@ -156,6 +163,7 @@ def test_major_policy_uses_the_same_prerelease_key_as_selection(installed: str) 
 
 
 def test_select_admissible_reports_no_conflict_without_newer_releases() -> None:
+    """Report no policy conflict when the feed has no newer versions."""
     records = [{"version": "1.0.0+other"}, {"version": "0.9.0"}]
     assert UpdateVersionSelectionPolicy().select_admissible(
         records, "1.0.0", pin_version="2.0.0", allow_major=False
@@ -163,6 +171,7 @@ def test_select_admissible_reports_no_conflict_without_newer_releases() -> None:
 
 
 def test_select_admissible_allows_any_major_without_installed_version() -> None:
+    """Allow a first installation across major versions."""
     record = {"version": "2.0.0"}
     assert UpdateVersionSelectionPolicy().select_admissible(
         [record], None, allow_major=False
@@ -191,6 +200,7 @@ def test_select_admissible_allows_any_major_without_installed_version() -> None:
     ],
 )
 def test_rejects_non_semver_on_first_install_and_updates(version: str) -> None:
+    """Reject invalid SemVer during installation and update selection."""
     policy = UpdateVersionSelectionPolicy()
     for installed in (None, "1.0.0"):
         for allow_major in (False, True):
@@ -203,6 +213,7 @@ def test_rejects_non_semver_on_first_install_and_updates(version: str) -> None:
 
 
 def test_invalid_installed_and_pin_each_block_selection() -> None:
+    """Reject selection when the installed version or pin is invalid."""
     policy = UpdateVersionSelectionPolicy()
     records = [{"version": "2.0.0"}, {"version": "release-b"}]
     for allow_major in (False, True):
@@ -215,6 +226,7 @@ def test_invalid_installed_and_pin_each_block_selection() -> None:
 
 
 def test_literal_build_pin_and_unbounded_numeric_order() -> None:
+    """Honor a literal build pin and unbounded numeric ordering."""
     policy = UpdateVersionSelectionPolicy()
     records = [{"version": "1.2.3-01a+001"}, {"version": "1.2.3-01a+002"}]
     assert policy.select_admissible(records, "1.0.0", pin_version="1.2.3-01a+001") == (
@@ -227,6 +239,7 @@ def test_literal_build_pin_and_unbounded_numeric_order() -> None:
 
 
 def test_select_admissible_keeps_last_record_with_equal_precedence() -> None:
+    """Favor the last manifest record when precedence is equal."""
     first = {"version": "1.1.0+first", "download_url": "https://example.test/first"}
     last = {"version": "1.1.0+last", "download_url": "https://example.test/last"}
     records = [first, last]
@@ -257,6 +270,7 @@ def test_select_admissible_keeps_last_record_with_equal_precedence() -> None:
     ],
 )
 def test_release_schemas_agree_with_core(version: str, valid: bool) -> None:
+    """Keep schema validation and Core SemVer selection consistent."""
     root = Path(__file__).resolve().parents[2] / "schemas"
     paths = {
         "release-manifest": ("properties", "version"),

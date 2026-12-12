@@ -84,6 +84,7 @@ raise SystemExit(entry["main"](arguments))
 
 
 def arguments(project: Path, workplace: Path, operation: str) -> list[str]:
+    """Build the exact command arguments for the selected migration action."""
     return [
         "--project-root",
         str(project),
@@ -98,6 +99,7 @@ def arguments(project: Path, workplace: Path, operation: str) -> list[str]:
 
 
 def migrate(args: list[str], expected: int = 0) -> dict[str, Any]:
+    """Invoke migration and read the public response."""
     result = subprocess.run(
         [sys.executable, "-B", str(MIGRATOR), *args],
         cwd=SOURCE,
@@ -111,6 +113,7 @@ def migrate(args: list[str], expected: int = 0) -> dict[str, Any]:
 
 
 def interrupt_backup(args: list[str]) -> None:
+    """Interrupt the fixture process at the backup boundary."""
     child = subprocess.run(
         [sys.executable, "-B", "-c", INTERRUPT_BACKUP_COPY, str(MIGRATOR), *args],
         cwd=SOURCE,
@@ -126,6 +129,7 @@ def interrupt_backup(args: list[str]) -> None:
 def held_migration(
     args: list[str], root: Path, phase: str
 ) -> Iterator[tuple[subprocess.Popen[str], Path]]:
+    """Hold migration at the selected phase until the fixture releases it."""
     held, release = root / f"{phase}.held", root / f"{phase}.release"
     with subprocess.Popen(
         [
@@ -160,6 +164,7 @@ def held_migration(
 
 
 def slot(project: Path) -> dict[str, Any]:
+    """Read the project's selected storage publication slot."""
     pin = json.loads((project / ".pf/data/storage-identities.json").read_bytes())
     return next(row for row in pin["slots"] if row["kind"] == "events")
 
@@ -167,6 +172,7 @@ def slot(project: Path) -> dict[str, Any]:
 def request_event(
     endpoint: str, token: str, project: Path, event_id: str, value: int
 ) -> tuple[int, dict[str, object]]:
+    """Submit a synthetic event to the isolated Runtime endpoint."""
     return http_json(
         "POST",
         endpoint + "/event",
@@ -191,6 +197,7 @@ def confirm_event(
     event_id: str,
     value: int,
 ) -> dict[str, Any]:
+    """Submit and verify an accepted synthetic event."""
     status, response = request_event(endpoint, token, project, event_id, value)
     assert status == 200 and response.get("event_id") == event_id, response
     assert response.get("duplicate") is False, response
@@ -218,6 +225,7 @@ def append_stream(
     stop: threading.Event,
     observed: Queue[ConfirmedEvent],
 ) -> None:
+    """Populate fixture history through the real event journal."""
     journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
     number = 0
     while not stop.is_set():
@@ -237,6 +245,7 @@ def await_events(
     after: float = 0.0,
     count: int = 3,
 ) -> None:
+    """Wait until the expected events are visible in the fixture."""
     deadline = time.monotonic() + 30.0
     try:
         while count:
@@ -257,6 +266,7 @@ def await_events(
 def assert_sibling_visible(
     endpoint: str, token: str, instance: object, sibling: Path, workplace: Path
 ) -> None:
+    """Check that Runtime status still exposes the sibling project."""
     status, view = http_json("GET", endpoint + "/status", token=token, timeout=15.0)
     assert status == 200 and view["instance_id"] == instance
     summary = view["last_event"]
@@ -270,6 +280,7 @@ def assert_sibling_visible(
 
 
 def onboard(project: Path, workplace: Path) -> None:
+    """Onboard the disposable project through its source CLI."""
     runtime.pf(
         "project-onboard",
         "--project-root",
@@ -286,6 +297,7 @@ def onboard(project: Path, workplace: Path) -> None:
 def test_event_coexists_with_wal_reader_and_waits_outside_workplace_for_exclusive_lock(
     tmp_path, monkeypatch, busy_resource
 ):
+    """Keep WAL reads live while waiting for exclusive admission outside it."""
     from pf_runtime import host
 
     from processforge_core.database import SQLiteDriver
@@ -390,6 +402,7 @@ def test_event_coexists_with_wal_reader_and_waits_outside_workplace_for_exclusiv
 def test_event_admission_preserves_request_error_during_snapshot_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep the request error when snapshot cleanup also fails."""
     from processforge_core.database import DatabaseError
     from processforge_core.maintenance import event_ingress
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
@@ -442,6 +455,7 @@ def test_event_admission_preserves_request_error_during_snapshot_cleanup(
 
 
 def test_project_migration_preserves_running_runtime_and_sibling_work(tmp_path: Path):
+    """Preserve a running Runtime and sibling Work across project migration."""
     project, sibling = tmp_path / "legacy-a", tmp_path / "fresh-b"
     workplace = tmp_path / "workplace"
     project.mkdir()
@@ -745,6 +759,7 @@ def test_project_migration_preserves_running_runtime_and_sibling_work(tmp_path: 
 def check_context(
     project: Path, workplace: Path, *, expected: int = 0
 ) -> dict[str, Any]:
+    """Read the disposable project's current context through its CLI."""
     result = runtime.pf(
         "project-context-check",
         "--project-root",
@@ -759,6 +774,7 @@ def check_context(
 
 
 def test_stale_project_context_preserves_fresh_sibling_work(tmp_path: Path) -> None:
+    """Keep a fresh sibling's Work visible when one context is stale."""
     project, sibling = tmp_path / "project-a", tmp_path / "project-b"
     workplace = tmp_path / "workplace"
     runtime.pf("workplace-init", "--workplace", str(workplace), "--apply")
@@ -891,6 +907,7 @@ def test_stale_project_context_preserves_fresh_sibling_work(tmp_path: Path) -> N
 
 
 def test_exited_runtime_cannot_supply_live_owner_identity():
+    """Reject ownership evidence from a Runtime process that has exited."""
     with subprocess.Popen([sys.executable, "-B", "-c", "pass"]) as child:
         if sys.platform.startswith("linux"):
             proc = Path(f"/proc/{child.pid}/stat")

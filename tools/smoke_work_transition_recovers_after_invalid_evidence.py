@@ -14,6 +14,7 @@ from smoke_garage_mode_not_promoted_by_session import call_mcp
 
 
 def main() -> int:
+    """Verify that a Work transition recovers after rejected evidence."""
     with fixture() as (workplace, project, started):
         rejected = call_mcp(
             workplace,

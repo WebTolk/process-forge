@@ -12,9 +12,12 @@ from .resource_material import LEGACY_INDEX_POLICIES, LEGACY_POLICY_CANONICAL
 
 @dataclass(frozen=True, kw_only=True)
 class ResourceDeclarationPolicy:
+    """Validate resource declarations and their listed identifiers."""
+
     error: Callable[[], Callable[[str], Exception]] = field(repr=False, compare=False)
 
     def identifiers(self, value: Any, reason: str) -> list[str]:
+        """Validate and return declared resource identifiers."""
         if not isinstance(value, list) or any(
             not isinstance(item, str) or not item for item in value
         ):
@@ -25,6 +28,7 @@ class ResourceDeclarationPolicy:
 
     @staticmethod
     def declared_policy(row: dict[str, Any]) -> dict[str, Any]:
+        """Read the resource policy from supported declaration fields."""
         if isinstance(row.get("indexing"), dict):
             return {"indexing": copy.deepcopy(row["indexing"])}
         legacy = str(row.get("index_policy") or "").strip().casefold()
@@ -64,6 +68,7 @@ class ResourceDeclarationPolicy:
         return rows
 
     def portable_reference(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Build the portable reference for a declared resource."""
         reference = row.get("path_ref")
         if not isinstance(reference, dict) or not reference:
             raise self.error()("resource_reference_unverifiable")

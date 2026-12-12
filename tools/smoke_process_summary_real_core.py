@@ -8,15 +8,17 @@ import copy
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import textwrap
 import time
 import unittest
-from unittest.mock import patch
 import uuid
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 parser = argparse.ArgumentParser()
 parser.add_argument(
@@ -28,16 +30,18 @@ parser.add_argument("--baseline", action="store_true")
 OPTIONS, UNITTEST_ARGS = parser.parse_known_args()
 ROOT = OPTIONS.project_root.resolve()
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.process_catalog import summary as summary_module
-from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService
-from processforge_core.process_catalog.models import ProcessDefinitionRef
+from processforge_core.process_catalog import summary as summary_module  # noqa: E402
+from processforge_core.process_catalog.catalog_read import ProcessCatalogReadService  # noqa: E402
+from processforge_core.process_catalog.models import ProcessDefinitionRef  # noqa: E402
 
-ORIGINAL = None
+ORIGINAL: Callable[..., Any] | None = None
 if OPTIONS.reference:
     spec = importlib.util.spec_from_file_location(
         "processforge_core.process_catalog._summary_reference",
         OPTIONS.reference.resolve(),
     )
+    if spec is None or spec.loader is None:
+        parser.error("--reference requires a readable Python module")
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -60,23 +64,15 @@ PARITY_COUNT = 0
 
 
 def reader(root=None, catalog=None):
+    """Build the current summary reader or the explicit baseline reader."""
     if OPTIONS.baseline:
-        resolver = (
-            None
-            if root is None
-            else lambda: (
-                lambda supplied_root, process_id: (
-                    catalog
-                    if catalog is not None
-                    else ProcessCatalogReadService(supplied_root)
-                ).resolve_definition(process_id)
-            )
-        )
-        return ORIGINAL(project_root=root, definition_resolver=resolver)
+        return reference(root, catalog)
     return summary_module.ProcessSummaryReadService(project_root=root, catalog=catalog)
 
 
 def reference(root=None, catalog=None):
+    """Build the loaded historical summary reader for the requested project."""
+    assert ORIGINAL is not None, "A reference reader must be loaded"
     resolver = (
         None
         if root is None
@@ -92,6 +88,7 @@ def reference(root=None, catalog=None):
 
 
 def snapshot(allowed, default="chosen"):
+    """Construct a synthetic snapshot with allowed and default processes."""
     return {
         "processes": {
             "current": {"id": "current", "stages": [{}, {}]},
@@ -101,6 +98,7 @@ def snapshot(allowed, default="chosen"):
 
 
 def definition(root, identifier, **fields):
+    """Write a process definition inside the disposable project."""
     path = root / ".pf/processes/custom" / (identifier + ".yaml")
     path.parent.mkdir(parents=True, exist_ok=True)
     # JSON is YAML and exercises the actual shared document/parser owner.
@@ -115,15 +113,20 @@ def definition(root, identifier, **fields):
 
 
 class Port:
+    """Provide a definition lookup port that records candidate order."""
+
     def __init__(self, value=None, error=None):
+        """Set the returned definition or configure a lookup failure."""
         self.value = value or {}
         self.error = error
         self.calls = []
 
     def __bool__(self):
+        """Exercise a supplied process definition resolver whose truth value is false."""
         return False
 
     def resolve_definition(self, process_id):
+        """Record the definition identifier and return the configured result."""
         self.calls.append(process_id)
         if self.error:
             raise self.error
@@ -139,11 +142,15 @@ class Port:
 
 
 class SummaryConformance(unittest.TestCase):
+    """Exercise the real Core summary service and optional reference reader."""
+
     def setUp(self):
+        """Create a separate summary project for the current case."""
         self.root = RUN_ROOT / self._testMethodName
         self.root.mkdir()
 
     def compare(self, snap, manifest=None, root=None, catalog=None):
+        """Compare the current summary against the optional loaded reference."""
         global PARITY_COUNT
         actual = reader(root, catalog).summary(
             copy.deepcopy(snap), copy.deepcopy(manifest)
@@ -157,6 +164,7 @@ class SummaryConformance(unittest.TestCase):
         return actual
 
     def test_file_backed_enrichment_order_and_supplied_inputs(self):
+        """Preserve file enrichment order and supplied selection data."""
         definition(
             self.root,
             "alpha",
@@ -186,6 +194,7 @@ class SummaryConformance(unittest.TestCase):
         self.assertEqual(snap, before)
 
     def test_shape_manifest_and_snapshot_precedence_corpus(self):
+        """Compare manifest and snapshot precedence for valid and malformed shapes."""
         manifests = [
             None,
             {},
@@ -194,7 +203,7 @@ class SummaryConformance(unittest.TestCase):
             {"processes": {"allowed": [], "default": "chosen"}},
             {"processes": {"allowed": [{"id": "alpha"}, None, 0, "beta"]}},
         ]
-        values = [
+        values: list[object] = [
             None,
             [],
             "",
@@ -226,6 +235,7 @@ class SummaryConformance(unittest.TestCase):
         self.assertEqual(result["default"], "")
 
     def test_root_none_never_constructs_or_calls_catalog(self):
+        """Keep catalogue construction inactive when the project root is absent."""
         port = Port(error=AssertionError("root None must not read"))
         if OPTIONS.baseline:
             result = self.compare(snapshot(["alpha"]), root=None, catalog=port)
@@ -242,12 +252,14 @@ class SummaryConformance(unittest.TestCase):
         )
 
     def test_falsey_port_and_value_fallbacks(self):
-        for content in [
+        """Preserve a falsey lookup port and normalize descriptive fields."""
+        cases: list[dict[str, object]] = [
             {"name": 0, "purpose": False, "description": 31},
             {"name": ["label"], "purpose": {"x": 1}},
             {},
             {"name": "Title", "purpose": "Purpose", "description": "unused"},
-        ]:
+        ]
+        for content in cases:
             port = Port(content)
             result = self.compare(
                 snapshot(["alpha", "beta", "alpha"]), root=self.root, catalog=port
@@ -262,6 +274,7 @@ class SummaryConformance(unittest.TestCase):
             )
 
     def test_only_existing_exceptions_are_swallowed_per_candidate(self):
+        """Check which per-candidate lookup errors are handled by the reader."""
         for error in [OSError("unavailable"), ValueError("bad"), SystemExit("missing")]:
             port = Port(error=error)
             result = self.compare(
@@ -277,6 +290,7 @@ class SummaryConformance(unittest.TestCase):
                     reference(self.root, Port(error=error)).summary(snapshot(["alpha"]))
 
     def test_real_missing_malformed_and_non_mapping_definitions(self):
+        """Handle missing, malformed and non-mapping process definition files."""
         path = definition(self.root, "broken")
         for raw in [b"bad: [unterminated", b"null", b"[]", b"\xff"]:
             path.write_bytes(raw)
@@ -290,6 +304,7 @@ class SummaryConformance(unittest.TestCase):
             )
 
     def test_live_create_delete_same_size_same_mtime_and_caller_isolation(self):
+        """Observe live file changes and isolate data returned to callers."""
         service = reader(self.root)
         snap = snapshot(["live"])
         self.assertEqual(service.summary(snap)["allowed"][0]["title"], "live")
@@ -308,6 +323,7 @@ class SummaryConformance(unittest.TestCase):
         self.assertEqual(service.summary(snap)["allowed"][0]["title"], "live")
 
     def test_project_isolation_and_five_live_operations(self):
+        """Keep summaries isolated across projects and successive file operations."""
         other = self.root / "other"
         definition(self.root, "shared", name="First")
         definition(other, "shared", name="Other")
@@ -329,6 +345,7 @@ class SummaryConformance(unittest.TestCase):
         "baseline callback source; concrete default proof after extraction",
     )
     def test_default_copied_core_without_monolith_or_transport(self):
+        """Run the copied Core without the monolith or transport packages."""
         copy_root = self.root / "copy"
         shutil.copytree(
             ROOT / "src/processforge_core",
@@ -358,7 +375,8 @@ class SummaryConformance(unittest.TestCase):
             assert not any(name == 'processforge' or name.startswith(('tools.', 'pf_runtime')) for name in sys.modules)
             print('COPIED_CORE_DEFAULT_PASS')
         """)
-        result = subprocess.run(
+        # Check the disposable package with the current interpreter and a controlled script.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-I",
@@ -382,6 +400,7 @@ class SummaryConformance(unittest.TestCase):
 
     @unittest.skipIf(OPTIONS.baseline, "source boundary is target of extraction")
     def test_source_has_no_deferred_callback(self):
+        """Verify the default summary source has no deferred facade callback."""
         source = (ROOT / "src/processforge_core/process_catalog/summary.py").read_text(
             encoding="utf-8"
         )

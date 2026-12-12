@@ -84,9 +84,32 @@ def _ensure_execution_storage_ready(
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise MaintenanceError("project_identity_required")
         raise MaintenanceError("storage_migration_required")
-    from ..project_journals import open_journal, unified_layout
+    from ..project_journals import unified_layout
 
     if unified_layout(project_root):
-        with open_journal(route.repository.database, writable=False):
+        from ..composition import build_storage_migration_host
+        from ..project_journals import expected_journal_id, open_journal
+
+        context = build_storage_migration_host(
+            project_root=project_root,
+            workplace_root=workplace_root,
+            device_config_path=None,
+            configuration=pinned,
+            _allow_fresh_repair=False,
+        ).context
+        journals = {
+            target.kind: target
+            for target in context.targets
+            if target.scope == "project" and target.kind in {"events", "raw"}
+        }
+        with open_journal(
+            route.repository.database,
+            writable=False,
+            expected={
+                kind: expected_journal_id(context, target)
+                for kind, target in journals.items()
+            },
+            legacy_path=journals["events"].target.with_suffix(".ndjson"),
+        ):
             pass
     return None, pinned

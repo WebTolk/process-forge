@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that ProcessForge development requires an explicit project type."""
+
 from __future__ import annotations
 
 import argparse
@@ -12,6 +14,7 @@ from processforge import command_doctor_project
 
 
 def doctor_output(project: Path) -> tuple[int, str]:
+    """Capture the doctor output for the explicit project-type scenario."""
     stream = io.StringIO()
     with contextlib.redirect_stdout(stream):
         status = command_doctor_project(argparse.Namespace(project_root=str(project)))
@@ -19,6 +22,7 @@ def doctor_output(project: Path) -> tuple[int, str]:
 
 
 def main() -> int:
+    """Check that ProcessForge development requires an explicit project type."""
     with tempfile.TemporaryDirectory(prefix="pf-core-type-") as raw:
         generic = write_pf_distribution(Path(raw) / "generic")
         write_project(generic, project_type="software-project")

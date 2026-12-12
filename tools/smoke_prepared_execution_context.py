@@ -13,7 +13,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from types import FunctionType
-from typing import Any, Iterator
+from typing import Any, Iterator, Never
 from unittest.mock import patch
 
 sys.path.insert(0, str((ROOT := Path(__file__).resolve().parents[1]) / "tools"))
@@ -59,11 +59,13 @@ def setup_basic_project(
 
 
 def require(condition: bool, detail: Any) -> None:
+    """Check require for the prepared execution context scenario."""
     if not condition:
         raise AssertionError(detail)
 
 
 def call(project: Path, task: str, operation: str, **options: Any) -> tuple[int, str]:
+    """Record or invoke the requested fixture operation."""
     values = {
         "project_root": str(project),
         "task": task,
@@ -146,6 +148,7 @@ def create_task(
     tools: list[str] | None = None,
     process: str = "task-batch-execution",
 ) -> None:
+    """Create the fixture task."""
     args = [
         "task-create",
         "--project-root",
@@ -177,12 +180,14 @@ def create_task(
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Read the fixture JSON."""
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def prepared_paths(
     project: Path, task: str
 ) -> tuple[dict[str, Path], dict[str, Any], dict[str, Any]]:
+    """Locate the prepared execution files for the fixture assignment."""
     _worker_assignment_service.load(project, task)
     from processforge_core.work.paths import WorkPaths
 
@@ -195,6 +200,7 @@ def prepared_paths(
 
 
 def schema_check(document: dict[str, Any]) -> None:
+    """Validate the prepared execution payload against its schema."""
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8-sig"))
     from processforge_core.maintenance.schema_checks import UpdateSchemaChecks
 
@@ -210,6 +216,7 @@ def schema_check(document: dict[str, Any]) -> None:
 
 
 def make_shell_driver(project: Path) -> Path:
+    """Create the shell driver fixture."""
     driver = copy.deepcopy(
         RuntimeDriverDefinitionPolicy().default_documents()["generic-shell"]
     )
@@ -241,6 +248,7 @@ def make_shell_driver(project: Path) -> Path:
 
 
 def event_rows(project: Path, workplace: Path) -> list[dict[str, Any]]:
+    """Read persisted process events for the fixture."""
     from processforge_core.project.configuration_inputs import configuration_operation
     from processforge_core.work.consistency import RunTaskInputReader
 
@@ -252,6 +260,7 @@ def event_rows(project: Path, workplace: Path) -> list[dict[str, Any]]:
 def mutate_resource_indexing(
     workplace: Path, package: str, resource_id: str, mode: str
 ) -> Path:
+    """Change the fixture indexing policy during the bounded read scenario."""
     import yaml
 
     path = workplace / "packages" / package / "package.yaml"
@@ -283,6 +292,7 @@ def mutate_resource_indexing(
 
 
 def bounded_snapshot_reads(temp_root: Path) -> None:
+    """Verify that preparation respects bounded snapshot read grants."""
     from unittest.mock import patch
 
     import yaml
@@ -554,7 +564,7 @@ def explicit_tool_grants(temp_root: Path) -> None:
             "tool execution heartbeat incomplete",
         )
 
-    def fail(reason: str) -> None:
+    def fail(reason: str) -> Never:
         raise ValueError(reason)
 
     reader = PreparedRegistryResourceReader(
@@ -766,6 +776,7 @@ def explicit_tool_grants(temp_root: Path) -> None:
 
 
 def main() -> int:
+    """Verify focused behavioral coverage for bounded prepared worker input and collection."""
     with tempfile.TemporaryDirectory(prefix="pf-prepared-context-") as raw_root:
         temp_root = Path(raw_root)
         bounded_snapshot_reads(temp_root)

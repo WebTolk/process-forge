@@ -44,6 +44,7 @@ class ConfigurationResolver:
     """
 
     def __init__(self, *, max_entries: int = 128):
+        """Initialize a bounded cache of source snapshots."""
         if max_entries < 2:
             raise ValueError("configuration_cache_too_small")
         self.max_entries = max_entries
@@ -134,11 +135,14 @@ class ConfigurationResolver:
                 if workplace_path is None
                 else self._read(Path(workplace_path), PFConfig, refresh=refresh)
             )
-            assert isinstance(device.config, PFConfig)
-            assert isinstance(project.config, ProjectPFConfig)
+            if not isinstance(device.config, PFConfig):
+                raise InvalidConfiguration("configuration_model_required")
+            if not isinstance(project.config, ProjectPFConfig):
+                raise InvalidConfiguration("configuration_project_model_required")
             config = device.config
             if workplace is not None:
-                assert isinstance(workplace.config, PFConfig)
+                if not isinstance(workplace.config, PFConfig):
+                    raise InvalidConfiguration("configuration_model_required")
                 config = config.overlay(
                     workplace.config, explicit_keys=workplace.explicit_keys
                 )
@@ -182,6 +186,7 @@ class ConfigurationProvider:
         context_overrides: ProjectPFConfig | None = None,
         resolver: ConfigurationResolver | None = None,
     ):
+        """Bind the selected source paths and project context overrides."""
         if (
             context_overrides is not None
             and type(context_overrides) is not ProjectPFConfig
@@ -210,7 +215,8 @@ class ConfigurationProvider:
         """Read the bound sources or return the same pinned object without I/O."""
         if self._pinned is not None:
             return self._pinned
-        assert self._resolver is not None
+        if self._resolver is None:
+            raise AssertionError("An unpinned provider must have a resolver")
         return self._resolver.resolve(
             self.device_path,
             self.project_path,

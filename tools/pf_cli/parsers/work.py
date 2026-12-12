@@ -18,6 +18,7 @@ class WorkCommandParser:
         work_state: Callable[[argparse.Namespace], int],
         work_transition: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind Work lifecycle and resource command handlers."""
         self._work_cancel = work_cancel
         self._work_resource_read = work_resource_read
         self._work_start = work_start
@@ -27,6 +28,7 @@ class WorkCommandParser:
     def register_start(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register Work startup arguments and scope options."""
         work_start = add_parser(
             "work-start", help="Start or continue declarative governed work."
         )
@@ -55,6 +57,7 @@ class WorkCommandParser:
     def register_state_resources_transition_cancel(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register state, transition, cancellation, and resource commands."""
         work_state = add_parser(
             "work-state", help="Read current declarative governed work state."
         )

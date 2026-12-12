@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Check the documented Garage opt-in and organized workplace hook setup."""
     checks = {
         "docs/concepts/project-init.md": (
             "`organized`",

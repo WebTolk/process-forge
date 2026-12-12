@@ -8,17 +8,11 @@ extracted distribution without repository-private evidence.
 
 from __future__ import annotations
 
-from pathlib import Path
 from copy import deepcopy
 from unittest.mock import patch
 
-import yaml
 import processforge as core
-from processforge_core.agents.process_events import ProcessEventRecorder
-from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-
-from processforge_core.process_execution import ProcessExecutionService
+import yaml
 from process_execution_smoke_support import (
     PROCESS,
     assignment,
@@ -29,35 +23,47 @@ from process_execution_smoke_support import (
     transition,
 )
 
+from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.composition import bind_process_events, bind_work_summaries
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
+from processforge_core.process_execution import ProcessExecutionService
+
 
 def require(condition: bool, payload: object) -> None:
+    """Check require for the work evidence freshness scenario."""
     if not condition:
         raise AssertionError(payload)
 
 
 def evidence(*items: dict[str, str]) -> list[dict[str, str]]:
+    """Build the evidence payload for the fixture operation."""
     return list(items)
 
 
 def artifact(identifier: str, status: str = "ready", **extra: str) -> dict[str, str]:
+    """Build an artifact evidence record for the given ID and status."""
     return {"kind": "artifact", "artifact_id": identifier, "status": status, **extra}
 
 
 def input_evidence(
     identifier: str, status: str = "ready", **extra: str
 ) -> dict[str, str]:
+    """Build an input evidence record for the given ID and status."""
     return {"kind": "input", "input_id": identifier, "status": status, **extra}
 
 
 def gate(identifier: str, status: str = "passed", **extra: str) -> dict[str, str]:
+    """Build a gate evidence record for the given ID and status."""
     return {"kind": "gate", "gate_id": identifier, "status": status, **extra}
 
 
 def build_evidence(*extra: dict[str, str]) -> list[dict[str, str]]:
+    """Supply default build evidence alongside any additional records."""
     return evidence(artifact("change"), gate("build-ready"), *extra)
 
 
 def test_latest_failure_and_alias_recovery() -> None:
+    """Verify latest failure and alias recovery."""
     with fixture() as (workplace, project, started):
         first = transition(workplace, project, "brief", "prepare-ready")
         require(first.get("action") == "stage_transitioned", first)
@@ -137,6 +143,7 @@ def test_latest_failure_and_alias_recovery() -> None:
 
 
 def test_reentry_requires_current_outputs() -> None:
+    """Verify reentry requires current outputs."""
     with fixture() as (workplace, project, _started):
         require(
             transition(workplace, project, "brief", "prepare-ready").get(
@@ -161,6 +168,7 @@ def test_reentry_requires_current_outputs() -> None:
 
 
 def test_saved_file_changed_and_resubmitted() -> None:
+    """Verify saved file changed and resubmitted."""
     with fixture() as (workplace, project, _started):
         saved = project / "brief.md"
         saved.write_text("brief-v1", encoding="utf-8")
@@ -237,6 +245,7 @@ def test_saved_file_changed_and_resubmitted() -> None:
 
 
 def test_only_dependencies_are_freshness_checked() -> None:
+    """Verify only dependencies are freshness checked."""
     with fixture() as (workplace, project, _started):
         brief = project / "brief.md"
         obsolete = project / "obsolete.md"
@@ -269,6 +278,7 @@ def test_only_dependencies_are_freshness_checked() -> None:
 
 
 def test_saved_gate_and_completion_freshness() -> None:
+    """Verify saved gate and completion freshness."""
     with (
         patch.dict(PROCESS, {"run_completion": {"gates": ["prepare-ready"]}}),
         fixture() as (workplace, project, started),
@@ -314,6 +324,7 @@ def test_saved_gate_and_completion_freshness() -> None:
 
 
 def test_missing_digest_and_unsafe_path_are_explicit_and_read_only() -> None:
+    """Verify missing digest and unsafe path are explicit and read only."""
     with fixture() as (workplace, project, started):
         require(
             transition(workplace, project, "brief", "prepare-ready").get(
@@ -376,6 +387,7 @@ def test_missing_digest_and_unsafe_path_are_explicit_and_read_only() -> None:
 
 
 def test_normal_completion() -> None:
+    """Verify normal completion."""
     with fixture() as (workplace, project, _started):
         require(
             transition(workplace, project, "brief", "prepare-ready").get(
@@ -397,7 +409,9 @@ def test_normal_completion() -> None:
 
 
 def test_distinct_required_evidence_ids() -> None:
+    """Verify distinct required evidence IDs."""
     stages = deepcopy(PROCESS["stages"])
+    assert isinstance(stages, list) and isinstance(stages[0], dict)
     stages[0]["required_evidence"] = ["check-a", "check-b"]
     with (
         patch.dict(PROCESS, {"stages": stages}),
@@ -421,6 +435,7 @@ def test_distinct_required_evidence_ids() -> None:
 
 
 def main() -> int:
+    """Verify latest evidence selection and saved-file freshness."""
     test_latest_failure_and_alias_recovery()
     test_reentry_requires_current_outputs()
     test_saved_file_changed_and_resubmitted()

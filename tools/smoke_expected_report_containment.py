@@ -25,6 +25,7 @@ _worker_assignment_service = WorkerAssignmentService()
 
 
 def main(*, require_symlink: bool = False) -> int:
+    """Reject report escapes before real worker collection or host file reads."""
     with tempfile.TemporaryDirectory(prefix="pf-report-containment-") as raw:
         root = Path(raw)
         _, project, _, run_id, task_id, attempt, valid_report = setup_worker_project(

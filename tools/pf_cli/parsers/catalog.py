@@ -21,6 +21,7 @@ class ProcessCatalogCommandParser:
         process_layout_migrate: Callable[[argparse.Namespace], int],
         process_list: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind process catalog inspection and diagnostics handlers."""
         self._builtin_process_catalog_doctor = builtin_process_catalog_doctor
         self._pack_activate = pack_activate
         self._pack_list = pack_list
@@ -31,6 +32,7 @@ class ProcessCatalogCommandParser:
         self._process_list = process_list
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register catalog discovery, process checks, and pack operations."""
         process_doctor = add_parser(
             "process-doctor",
             help="Validate a process definition and its generated companion files.",

@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 
 
 class WorkMaterialCapture(Protocol):
+    """Capture material for an authorized Work resource record."""
+
     def __call__(
         self,
         row: dict[str, Any],
@@ -24,11 +26,15 @@ class WorkMaterialCapture(Protocol):
         *,
         include_content: bool,
         budget: MaterialBudget,
-    ) -> tuple[dict[str, Any], list[dict[str, Any]]]: ...
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Capture approved resource material under the Work budget."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkMaterialReadService:
+    """Read material through the selected Work resource declarations and grant limits."""
+
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     workplace_root: Callable[[], Path | None] = field(repr=False, compare=False)
     declarations: Callable[[], ResourceDeclarationPolicy] = field(
@@ -56,6 +62,7 @@ class WorkMaterialReadService:
         rows: dict[str, dict[str, Any]],
         identity: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Read the authorized resource material for the selected Work."""
         # Authorization and metadata checks for the whole requested set precede any material read.
         for binding in bindings:
             identifier = binding["id"]

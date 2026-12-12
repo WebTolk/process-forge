@@ -11,15 +11,17 @@ from pathlib import Path
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -35,6 +37,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 90) -> CommandResult:
 
 
 def make_project(root: Path) -> tuple[Path, Path]:
+    """Create the project used by the smoke scenario."""
     workplace = root / "workplace"
     project = root / "project"
     project.mkdir()
@@ -54,6 +57,7 @@ def make_project(root: Path) -> tuple[Path, Path]:
 
 
 def main() -> int:
+    """Verify process routes and formal handoff packages."""
     with tempfile.TemporaryDirectory(prefix="pf-handoff-") as temp:
         workplace, project = make_project(Path(temp))
         (project / ".pf" / "process-routes.yaml").write_text(

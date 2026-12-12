@@ -19,6 +19,7 @@ class PlatformDocumentBuilder:
         contract: dict[str, Any],
         root_id: str,
     ) -> list[tuple[Path, bytes, str | None]]:
+        """Build the platform authoring documents from validated values."""
         title = values["title"]
         contract_id = values["contract_id"]
         documents: list[tuple[Path, bytes, str | None]] = [
@@ -151,6 +152,7 @@ class PlatformDocumentBuilder:
         return documents
 
     def platform_contract_from_values(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Build a platform contract mapping from the normalized values."""
         return {
             "schema_version": 1,
             "id": values["contract_id"],

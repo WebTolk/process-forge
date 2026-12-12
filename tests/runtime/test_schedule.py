@@ -19,6 +19,7 @@ from processforge_core.work.consistency import RunTaskInputReader
 
 
 def test_schedule_is_per_scope_and_starts_period_after_completion() -> None:
+    """Track each schedule separately and count its period from completion."""
     now = [100.0]
     schedule = RuntimeSchedule(clock=lambda: now[0])
     assert all(type(period) is int for period in schedule.periods().values())
@@ -40,11 +41,13 @@ def test_schedule_is_per_scope_and_starts_period_after_completion() -> None:
 
 @pytest.mark.parametrize("period", [0, -1, float("inf"), float("nan")])
 def test_schedule_refuses_unbounded_cadence(period: float) -> None:
+    """Reject an unbounded scheduler cadence."""
     with pytest.raises(ValueError):
         RuntimeSchedule(periods={"job": period})
 
 
 def test_cache_shares_policy_within_the_existing_memory_limit() -> None:
+    """Share the scheduler policy cache within its established memory limit."""
     loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
     cache = YamlParseCache(max_bytes=50000, max_entry_bytes=50000)
     policy = cache.policy(loader, yaml.load)
@@ -73,6 +76,7 @@ def test_cache_shares_policy_within_the_existing_memory_limit() -> None:
 def test_active_tasks_match_legacy_and_skip_full_terminal_documents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Match legacy active-task selection while skipping terminal bodies."""
     assignments = tmp_path / ".pf/assignments"
     assignments.mkdir(parents=True)
     cases: list[dict[str, Any]] = [
@@ -120,6 +124,7 @@ def test_active_tasks_match_legacy_and_skip_full_terminal_documents(
 def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Follow Core schedule periods and retain faults until that job recovers."""
     now = [0.0]
     roots = [tmp_path / "first", tmp_path / "second"]
     runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
@@ -188,6 +193,7 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
 def test_host_skips_optional_jobs_without_skipping_routing_admission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Keep routing admission active when the host disables optional jobs."""
     # The existing admission regressions exercise the default path; this checks
     # that cadence flags only skip observational work, not publication guards.
     import pf_native_control

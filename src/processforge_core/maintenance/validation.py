@@ -1,3 +1,5 @@
+"""Validate update documents against their schema and source contracts."""
+
 from __future__ import annotations
 
 import re
@@ -5,9 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from ..common.checks import Check, check
+from ..common.values import as_dict
 from .schema_checks import UpdateSchemaChecks
 from .source_contracts import UpdateSourceContractPolicy
-
 
 SHA256_HEX_RE = re.compile(r"^[A-Fa-f0-9]{64}$")
 
@@ -16,10 +18,12 @@ class UpdateDocumentValidationService:
     """Validate existing update document semantics through concrete Core owners."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind the schemas and update-source rules for document validation."""
         self.schema_checks = UpdateSchemaChecks(distribution_root)
         self.source_contracts = UpdateSourceContractPolicy()
 
     def site_overrides(self, data: dict[str, Any], path: Path) -> list[Check]:
+        """Validate override shape and environment references for each site."""
         checks: list[Check] = []
         if not data:
             return [check("FAIL", f"{path} missing or invalid")]
@@ -65,11 +69,7 @@ class UpdateDocumentValidationService:
                     )
                 )
             self.source_contracts.append_env_checks(checks, item, label)
-            preserved = (
-                item.get("preserved_local")
-                if isinstance(item.get("preserved_local"), dict)
-                else {}
-            )
+            preserved = as_dict(item.get("preserved_local"))
             self.source_contracts.append_env_checks(
                 checks, preserved, f"{label}.preserved_local"
             )
@@ -78,13 +78,14 @@ class UpdateDocumentValidationService:
         return checks
 
     def normalized_manifest(self, data: dict[str, Any], path: Path) -> list[Check]:
+        """Check release manifest schema, product identity and artifact fields."""
         checks: list[Check] = []
         self.schema_checks.append(
             checks, data, "normalized-update-manifest.schema.json", str(path)
         )
         if data.get("schema_version") != 1:
             checks.append(check("FAIL", f"{path} schema_version must be 1"))
-        product = data.get("product") if isinstance(data.get("product"), dict) else {}
+        product = as_dict(data.get("product"))
         if not product.get("id"):
             checks.append(check("FAIL", f"{path} product.id missing"))
         subjects = data.get("subjects")

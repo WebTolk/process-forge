@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
 import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Protocol
 
@@ -13,10 +13,23 @@ class FileReplacementError(OSError):
 
 
 class FileSecurity(Protocol):
-    def descriptor(self, path: Path) -> bytes | None: ...
-    def fingerprint(self, path: Path) -> str: ...
-    def restore(self, path: Path, descriptor: bytes) -> None: ...
-    def replace(self, target: Path, staged: Path, mode: int) -> None: ...
+    """Describe the metadata and replacement operations used by installers."""
+
+    def descriptor(self, path: Path) -> bytes | None:
+        """Read the native descriptor when the platform provides one."""
+        ...
+
+    def fingerprint(self, path: Path) -> str:
+        """Identify the file security metadata used for restoration checks."""
+        ...
+
+    def restore(self, path: Path, descriptor: bytes) -> None:
+        """Restore the supplied native security metadata to the file."""
+        ...
+
+    def replace(self, target: Path, staged: Path, mode: int) -> None:
+        """Activate the staged file and preserve the required metadata."""
+        ...
 
 
 @lru_cache(maxsize=2)
@@ -34,4 +47,5 @@ def file_security_for(platform: str) -> FileSecurity:
 
 
 def native_file_security() -> FileSecurity:
+    """Select the file security adapter for the current host platform."""
     return file_security_for(os.name)

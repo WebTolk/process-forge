@@ -230,6 +230,8 @@ def _text_findings(
 
 @dataclass(frozen=True)
 class ArtifactAuthoringService:
+    """Review known artifacts using bounded, project-scoped evidence reads."""
+
     project_root: Path | Callable[[], Path]
     resolve_path: Callable[[str], Path | None]
 
@@ -279,6 +281,7 @@ class ArtifactAuthoringService:
     def review(
         self, evidence: dict[str, Any], path: Path | None
     ) -> dict[str, Any] | None:
+        """Evaluate the submitted artifact and return its advisory findings."""
         applicable = str(evidence.get("status") or "") == "not_applicable"
         if path is None and not applicable and "authoring" not in evidence:
             return None

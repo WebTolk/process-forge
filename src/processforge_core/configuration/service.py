@@ -10,47 +10,55 @@ from .storage import ConfigSnapshot, ConfigStore
 
 
 class ConfigService:
+    """Read and change a stored configuration with revision checks."""
+
     def __init__(
         self, store: ConfigStore, *, defaults: PFConfig | ProjectPFConfig | None = None
     ):
+        """Bind configuration operations to the selected stores and defaults."""
         self._store = store
         self._defaults = defaults if defaults is not None else PFConfig()
 
     def read(self) -> ConfigSnapshot:
+        """Return the configuration, revision and explicitly stored keys."""
         return self._store.read()
 
     def create(
         self, config: PFConfig | ProjectPFConfig | None = None
     ) -> ConfigSnapshot:
+        """Store the supplied configuration or defaults at an unused path."""
         return self._store.write(
             config if config is not None else self._defaults, expected_revision=None
         )
 
-    def _existing(self, expected_revision: str | None) -> ConfigSnapshot:
+    def _existing(self, expected_revision: str | None) -> tuple[ConfigSnapshot, str]:
         current = self.read()
-        if not current.exists:
+        revision = current.revision
+        if revision is None:
             raise ConfigurationConflict("configuration_missing")
-        if expected_revision is not None and expected_revision != current.revision:
+        if expected_revision is not None and expected_revision != revision:
             raise ConfigurationConflict("configuration_revision_conflict")
-        return current
+        return current, revision
 
     def update(
         self, changes: dict[str, Any], *, expected_revision: str | None = None
     ) -> ConfigSnapshot:
-        current = self._existing(expected_revision)
+        """Apply changes only to the currently persisted revision."""
+        current, revision = self._existing(expected_revision)
         return self._store.write(
-            current.config.with_changes(changes), expected_revision=current.revision
+            current.config.with_changes(changes), expected_revision=revision
         )
 
     def reset(
         self, key: str, *, expected_revision: str | None = None
     ) -> ConfigSnapshot:
+        """Restore the configured default or clear the optional driver override."""
         return self.update(
             {key: None if key == "database.driver" else self._defaults.get(key)},
             expected_revision=expected_revision,
         )
 
     def delete(self, *, expected_revision: str | None = None) -> ConfigSnapshot:
-        current = self._existing(expected_revision)
-        assert current.revision is not None
-        return self._store.delete(expected_revision=current.revision)
+        """Delete the stored configuration if its revision still matches."""
+        _, revision = self._existing(expected_revision)
+        return self._store.delete(expected_revision=revision)

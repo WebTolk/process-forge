@@ -59,7 +59,10 @@ PROCESS_AUTHORING_SUPPORTED_TOP_LEVEL = {
 
 
 class ProcessSemanticPolicy:
+    """Read supported process semantics and compare authored definitions."""
+
     def unsupported_fields(self, process: dict[str, Any]) -> list[dict[str, str]]:
+        """Report process fields outside the supported authoring projection."""
         unsupported: list[dict[str, str]] = []
         for key in sorted(process.keys()):
             if key not in PROCESS_AUTHORING_SUPPORTED_TOP_LEVEL:
@@ -78,6 +81,7 @@ class ProcessSemanticPolicy:
         project_root: Path,
         unsupported: list[dict[str, str]],
     ) -> dict[str, Any]:
+        """Build the normalized semantic index of a process definition."""
         return {
             "schema_version": 1,
             "source": {
@@ -102,6 +106,7 @@ class ProcessSemanticPolicy:
         }
 
     def describe(self, process: dict[str, Any]) -> dict[str, Any]:
+        """Summarize the process objects and semantics used in review."""
         return {
             "id": safe_id(str(process.get("id", "")), "process"),
             "title": str(process.get("name") or ""),
@@ -153,6 +158,7 @@ class ProcessSemanticPolicy:
     def compare(
         self, source: dict[str, Any], candidate: dict[str, Any]
     ) -> tuple[str, list[dict[str, str]]]:
+        """Compare source and authored definitions by normalized semantics."""
         source_sem = self.describe(source)
         candidate_sem = self.describe(candidate)
         diffs: list[dict[str, str]] = []
@@ -192,9 +198,11 @@ class ProcessSemanticPolicy:
         return status, diffs
 
     def strings(self, values: Any) -> list[str]:
+        """Normalize and sort a collection of string values."""
         return sorted(set(string_list(values)))
 
     def events(self, process: dict[str, Any]) -> list[str]:
+        """Collect process hook event declarations."""
         hooks_value = process.get("hooks")
         hooks = hooks_value if isinstance(hooks_value, dict) else {}
         emits_value = hooks.get("emit")
@@ -208,6 +216,7 @@ class ProcessSemanticPolicy:
         )
 
     def objects(self, items: Any, keys: list[str]) -> dict[str, dict[str, Any]]:
+        """Index the supported objects in the selected process definition."""
         result: dict[str, dict[str, Any]] = {}
         for item in as_list(items):
             if not isinstance(item, dict):

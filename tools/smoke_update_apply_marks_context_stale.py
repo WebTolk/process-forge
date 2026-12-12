@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that applying an update marks affected project snapshots stale."""
+
 from __future__ import annotations
 
 import tempfile
@@ -14,6 +16,7 @@ from update_smoke_helpers import (
 
 
 def main() -> int:
+    """Check that applying an update marks affected project snapshots stale."""
     with tempfile.TemporaryDirectory(prefix="pf-update-context-stale-") as raw:
         workplace = Path(raw)
         make_update_fixture(workplace)

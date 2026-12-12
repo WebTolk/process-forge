@@ -5,13 +5,12 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
@@ -20,7 +19,9 @@ PF = ROOT / "bin" / "pf.py"
 def run_pf(
     *args: str, cwd: Path | None = None, expect: int = 0, timeout: int = 180
 ) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Run the source ProcessForge CLI with isolated evolution fixture inputs."""
+    # Pass fixture arguments to the checked source CLI.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=str(cwd or ROOT),
         text=True,
@@ -37,11 +38,13 @@ def run_pf(
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    """Read a fixture YAML document and return its mapping."""
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return data if isinstance(data, dict) else {}
 
 
 def write_yaml(path: Path, data: dict[str, Any]) -> None:
+    """Write a YAML document within the isolated evolution fixture."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
@@ -49,6 +52,7 @@ def write_yaml(path: Path, data: dict[str, Any]) -> None:
 
 
 def init_project(project: Path, workplace: Path) -> None:
+    """Initialize a project for evolution and reuse scenarios."""
     project.mkdir(parents=True, exist_ok=True)
     (project / "README.md").write_text("# Evolve smoke project\n", encoding="utf-8")
     run_pf("workplace-init", "--workplace", str(workplace), "--apply")
@@ -65,6 +69,7 @@ def init_project(project: Path, workplace: Path) -> None:
 
 
 def candidate_data(candidate_id: str = "kc-docs-example-rule") -> dict[str, Any]:
+    """Build a candidate record that targets the selected package."""
     return {
         "schema_version": 1,
         "kind": "processforge.knowledge_candidate",
@@ -168,6 +173,7 @@ def candidate_data(candidate_id: str = "kc-docs-example-rule") -> dict[str, Any]
 
 
 def write_candidate(path: Path, candidate_id: str = "kc-docs-example-rule") -> Path:
+    """Write a candidate record to the fixture inbox."""
     write_yaml(path, candidate_data(candidate_id))
     return path
 
@@ -175,6 +181,7 @@ def write_candidate(path: Path, candidate_id: str = "kc-docs-example-rule") -> P
 def write_installed_subject(
     workplace: Path, package_id: str, install_path: str
 ) -> None:
+    """Write installed subject metadata for an update fixture."""
     write_yaml(
         workplace / "registries" / "installed-subjects.yaml",
         {
@@ -194,6 +201,7 @@ def write_installed_subject(
 
 
 def copy_package_to_workplace(hub: Path, workplace: Path, package_id: str) -> None:
+    """Copy the fixture package into the selected workplace."""
     target = workplace / "packages" / package_id
     if target.exists():
         shutil.rmtree(target)
@@ -201,4 +209,5 @@ def copy_package_to_workplace(hub: Path, workplace: Path, package_id: str) -> No
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Read a JSON result emitted by the fixture CLI."""
     return json.loads(path.read_text(encoding="utf-8"))

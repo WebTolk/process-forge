@@ -15,6 +15,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Exercise explicit context-resolve specialization output."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-context-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

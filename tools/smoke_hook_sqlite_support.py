@@ -15,6 +15,7 @@ from typing import Any
 
 
 def journal_path(project: Path, legacy: str) -> Path:
+    """Resolve the current bound journal database or its legacy location."""
     flow = Path(project) / ".pf"
     binding = flow / "data/execution-storage.json"
     if binding.is_file():
@@ -29,10 +30,12 @@ def journal_path(project: Path, legacy: str) -> Path:
 
 
 def event_path(project: Path) -> Path:
+    """Resolve the fixture database for project process events."""
     return journal_path(project, "runtime/events/events.sqlite3")
 
 
 def events(project: Path) -> list[Any]:
+    """Read event records in the fixture project."""
     path = event_path(project)
     if not path.is_file():
         return []
@@ -46,6 +49,7 @@ def events(project: Path) -> list[Any]:
 
 
 def history_records(database: Path, kind: str, stream: str | None = None) -> list[Any]:
+    """Read persisted history records by kind and optional stream."""
     with closing(
         sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)
     ) as sql:
@@ -53,16 +57,24 @@ def history_records(database: Path, kind: str, stream: str | None = None) -> lis
             "SELECT 1 FROM sqlite_schema WHERE name='history_records'"
         ).fetchone():
             return []
+        # The optional filter is a literal and both input values are bound.
         rows = sql.execute(
-            "SELECT record FROM history_records WHERE kind=?"
+            "SELECT stream,record FROM history_records WHERE kind=?"  # nosec B608
             + (" AND stream=?" if stream is not None else "")
             + " ORDER BY seq",
             (kind, stream) if stream is not None else (kind,),
         )
-        return [json.loads(row[0]) for row in rows]
+        records = []
+        for actual_stream, body in rows:
+            record = json.loads(body)
+            if kind == "chat" and record.get("session_id") != actual_stream:
+                raise AssertionError("Chat session differs from its stored stream")
+            records.append(record)
+        return records
 
 
 def workplace_records(workplace: Path, kind: str) -> list[Any]:
+    """Read shared history rows from the fixture's Workplace database."""
     return history_records(workplace / "runtime/pf-runtime-host/registry.sqlite3", kind)
 
 
@@ -99,14 +111,16 @@ def authoring_fingerprint(
                         predicate = " WHERE kind!='authoring_transaction'"
                     elif name == "sqlite_sequence":
                         predicate = " WHERE name!='history_records'"
+                # Quote introspected identifiers and append only literal filters.
                 quoted = '"' + name.replace('"', '""') + '"'
-                for row in sql.execute("SELECT * FROM " + quoted + predicate):
+                for row in sql.execute("SELECT * FROM " + quoted + predicate):  # nosec B608
                     digest.update(repr(row).encode())
         result[key] = digest.hexdigest()
     return result
 
 
 def remove_event(project: Path, event_id: str) -> None:
+    """Remove a fixture event and its admission marker to model an interrupted write."""
     path = event_path(project)
     with closing(
         sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)
@@ -131,6 +145,7 @@ def remove_event(project: Path, event_id: str) -> None:
 
 
 def raw_records(project: Path) -> list[Any]:
+    """Read the fixture's persisted raw hook records."""
     path = journal_path(project, "runtime/agent-events/hooks.sqlite3")
     if not path.is_file():
         return []

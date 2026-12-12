@@ -2,23 +2,31 @@
 """Retained evidence collection rules and compatible facade callbacks."""
 
 from __future__ import annotations
-import argparse
-import os
-from pathlib import Path
-import shutil, subprocess, sys, tempfile, unittest
-from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-BASELINE = None
-SCRATCH = None
+import argparse
 import copy
+import os
+import shutil
+import subprocess  # nosec B404
+import sys
+import tempfile
+import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution
+from processforge_core.evidence.collection import EvidenceCollectionPolicy
+
+ROOT = Path(__file__).resolve().parents[1]
+BASELINE = None
+SCRATCH = None
 
 
 def outcome(call):
+    """Record the returned value or exception for comparison."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -26,6 +34,7 @@ def outcome(call):
 
 
 def cases():
+    """Build evidence cases including malformed and historical inputs."""
     record = {
         "kind": "artifact",
         "artifact_id": "report",
@@ -83,7 +92,7 @@ def cases():
             [{"kind": "artifact", "artifact_id": 0, "id": "fallback"}],
         ),
     ]
-    for existing, incoming in [
+    merge_cases: list[tuple[object, object]] = [
         (None, []),
         ({}, [record]),
         ([None, "bad", record], []),
@@ -94,21 +103,23 @@ def cases():
         ),
         ([record], [record, {"kind": "artifact", "id": "report", "status": "failed"}]),
         ([record], [42]),
-    ]:
+    ]
+    for existing, incoming in merge_cases:
         result.append(("_merge_evidence", [existing, incoming]))
     return result
 
 
 def run_case(service_type, method, args):
+    """Invoke one evidence policy method on a fresh service fixture."""
     service = service_type(Path("p"), Path("w"), SimpleNamespace())
     return outcome(lambda: getattr(service, method)(*copy.deepcopy(args)))
 
 
-from processforge_core.evidence.collection import EvidenceCollectionPolicy
-
-
 class CollectionTests(unittest.TestCase):
+    """Check evidence collection against policy and optional retained behavior."""
+
     def test_retained_algorithms(self):
+        """Compare retained evidence algorithms with their expected outcomes."""
         for method, args in cases():
             actual = run_case(process_execution.ProcessExecutionService, method, args)
             if BASELINE:
@@ -119,6 +130,7 @@ class CollectionTests(unittest.TestCase):
                 )
 
     def test_alias_replacement_and_history_order(self):
+        """Replace aliases while preserving the collected history order."""
         policy = EvidenceCollectionPolicy()
         old = {"kind": "artifact", "artifact_id": "report", "status": "ready"}
         incoming = {"kind": "input", "input_id": "report", "status": "rejected"}
@@ -140,9 +152,18 @@ class CollectionTests(unittest.TestCase):
         )
 
     def test_copy_and_incoming_reference_contract(self):
+        """Check copies of existing entries and references to incoming entries."""
         policy = EvidenceCollectionPolicy()
-        old = {"kind": "artifact", "id": "old", "unknown": {"items": [1]}}
-        incoming = {"kind": "gate", "id": "new", "unknown": {"items": [2]}}
+        old: dict[str, Any] = {
+            "kind": "artifact",
+            "id": "old",
+            "unknown": {"items": [1]},
+        }
+        incoming: dict[str, Any] = {
+            "kind": "gate",
+            "id": "new",
+            "unknown": {"items": [2]},
+        }
         current = policy.current({"stage_execution": {"evidence": [old]}})
         current[0]["unknown"]["items"].append(3)
         self.assertEqual(old["unknown"]["items"], [1])
@@ -154,24 +175,32 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(incoming["unknown"]["items"], [2, 4])
 
     def test_facade_subclass_dispatch(self):
+        """Check that current and historical facade callbacks dispatch in order."""
         results = []
         constructors = [process_execution.ProcessExecutionService]
         if BASELINE:
             constructors.insert(0, BASELINE["ProcessExecutionService"])
         for base in constructors:
-            events = []
+            events: list[str | tuple[str, str]] = []
             sentinel = {"id": "custom", "unknown": [1]}
 
-            class Override(base):
-                def _current_evidence(self, assignment):
-                    events.append("current")
-                    return [sentinel]
+            def current_evidence(self, assignment):
+                events.append("current")
+                return [sentinel]
 
-                def _evidence_merge_identity(self, item):
-                    events.append(("identity", item["id"]))
-                    return ("custom", item["id"])
+            def merge_identity(self, item):
+                events.append(("identity", item["id"]))
+                return ("custom", item["id"])
 
-            service = Override(Path("p"), Path("w"), SimpleNamespace())
+            override_type = type(
+                "Override",
+                (base,),
+                {
+                    "_current_evidence": current_evidence,
+                    "_evidence_merge_identity": merge_identity,
+                },
+            )
+            service = override_type(Path("p"), Path("w"), SimpleNamespace())
             accumulated = service._accumulated_evidence({"stage_history": []})
             self.assertIs(accumulated[0], sentinel)
             incoming = {"id": "same", "status": "negative"}
@@ -186,6 +215,7 @@ class CollectionTests(unittest.TestCase):
         )
 
     def test_callback_failure_and_no_io(self):
+        """Preserve callback failures and check that collection performs no I/O."""
         policy = EvidenceCollectionPolicy()
         failure = ValueError("callback-failure")
 
@@ -204,6 +234,7 @@ class CollectionTests(unittest.TestCase):
             self.assertIs(caught.exception, failure)
 
     def test_package_without_cli(self):
+        """Import the copied Core evidence policy without the CLI."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             shutil.copytree(
@@ -212,7 +243,8 @@ class CollectionTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
             code = "import sys; from processforge_core.evidence.collection import EvidenceCollectionPolicy; p=EvidenceCollectionPolicy(); assert p.current({})==[]; assert 'processforge' not in sys.modules"
-            result = subprocess.run(
+            # Run the fixed import probe in the copied Core package.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", code],
                 cwd=root,
                 capture_output=True,
@@ -223,6 +255,7 @@ class CollectionTests(unittest.TestCase):
 
 
 def main():
+    """Run evidence collection checks with an optional historical baseline."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -230,7 +263,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(vars(process_execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

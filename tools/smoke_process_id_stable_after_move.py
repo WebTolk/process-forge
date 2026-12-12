@@ -13,6 +13,7 @@ from processforge import resolve_process_definition  # noqa: E402
 
 
 def main() -> int:
+    """Verify that a neutral process id remains stable in the core layout."""
     resolved = resolve_process_definition(ROOT, "task-batch-execution")
     assert resolved.process_id == "task-batch-execution"
     assert resolved.process.get("id") == "task-batch-execution"

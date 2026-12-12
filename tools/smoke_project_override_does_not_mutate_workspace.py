@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that project overrides do not mutate workspace resources or other projects."""
     with tempfile.TemporaryDirectory(prefix="pf-overrides-isolation-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

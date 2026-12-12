@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check that project process references follow the current layout."""
+
 from __future__ import annotations
 
 import re
@@ -21,6 +23,7 @@ PROCESS_REF = re.compile(
 
 
 def iter_files() -> list[Path]:
+    """Yield files covered by the scenario."""
     files: list[Path] = []
     for item in ACTIVE_ROOTS:
         path = ROOT / item
@@ -40,6 +43,7 @@ def iter_files() -> list[Path]:
 
 
 def main() -> int:
+    """Check that project process references follow the current layout."""
     offenders: list[str] = []
     for path in iter_files():
         text = path.read_text(encoding="utf-8", errors="replace")

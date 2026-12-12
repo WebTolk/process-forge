@@ -19,6 +19,7 @@ from tests.executions.test_repository import isolated_path as isolated_path
 
 @pytest.fixture
 def legacy(sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Create a legacy file-backed worker execution for compatibility tests."""
     root, _, args, driver_path = sql_cli_fixture
     monkeypatch.setattr(
         core, "_execution_storage", lambda *a, **k: ExecutionStorage("legacy")
@@ -39,6 +40,7 @@ def legacy(sql_cli_fixture: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 @pytest.mark.skipif(os.name != "nt", reason="native Windows Job proof")
 @pytest.mark.parametrize("stop", [False, True])
 def test_real_failed_prepare_observe_start_or_stop(legacy: Any, stop: bool) -> None:
+    """Check observation, start and stop after an interrupted prepare."""
     root, args, paths = legacy
     # Construct historical ownership through the private compatibility route.
     assert core._legacy_worker_run_start(args) == 1
@@ -80,6 +82,7 @@ def test_real_failed_prepare_observe_start_or_stop(legacy: Any, stop: bool) -> N
 def test_live_or_unknown_retirement_preserves_all(
     legacy: Any, monkeypatch: Any, probe: Any
 ) -> None:
+    """Preserve retained files while native retirement is live or unknown."""
     root, _, paths = legacy
     state = core.load_agent_run_state(root, "run", "task")
     state.update(status="starting", started_at="2026-11-05T00:00:00Z")
@@ -95,6 +98,7 @@ def test_live_or_unknown_retirement_preserves_all(
 
 
 def test_command_attempt_mismatch_is_closed(legacy: Any) -> None:
+    """Reject command state whose attempt differs from the current attempt."""
     root, _, paths = legacy
     command = core.json_read(paths["command"])
     command["attempt"] = 999
@@ -104,6 +108,7 @@ def test_command_attempt_mismatch_is_closed(legacy: Any) -> None:
 
 
 def test_starting_without_facts_fails_start_and_stop(legacy: Any, capsys: Any) -> None:
+    """Refuse start and stop while a starting worker lacks launch facts."""
     root, args, paths = legacy
     state = core.load_agent_run_state(root, "run", "task")
     state.update(status="starting", pid=None)
@@ -120,6 +125,7 @@ def test_starting_without_facts_fails_start_and_stop(legacy: Any, capsys: Any) -
     reason="Native owned process proof",
 )
 def test_retained_old_process_reaped_and_single_launch(legacy: Any) -> None:
+    """Reap the retained child and launch its retry exactly once."""
     from pf_native_control import spawn_owned
 
     root, args, paths = legacy
@@ -160,6 +166,7 @@ def test_retained_old_process_reaped_and_single_launch(legacy: Any) -> None:
 )
 @pytest.mark.parametrize("fault", ["foreign", "live", "same-pid-wrong-birth"])
 def test_real_live_and_foreign_facts_cannot_retire(legacy: Any, fault: str) -> None:
+    """Refuse retirement of live or foreign native ownership."""
     from pf_native_control import spawn_owned
 
     root, _, paths = legacy
@@ -192,6 +199,7 @@ def test_real_live_and_foreign_facts_cannot_retire(legacy: Any, fault: str) -> N
 
 
 def test_archive_conflict_preserves_current(legacy: Any) -> None:
+    """Keep current worker state unchanged after an archive conflict."""
     root, _, paths = legacy
     state = core.load_agent_run_state(root, "run", "task")
     archive = (root / state["prepared_input"]["path"]).with_name(
@@ -209,6 +217,7 @@ def test_archive_conflict_preserves_current(legacy: Any) -> None:
 def test_interrupted_resume_has_facts_and_supported_stop(
     legacy: Any, monkeypatch: Any
 ) -> None:
+    """Resume an interrupted start with launch facts and a usable stop command."""
     import pf_native_control as native
 
     root, args, _ = legacy

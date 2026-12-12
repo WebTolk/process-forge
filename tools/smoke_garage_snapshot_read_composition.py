@@ -4,37 +4,45 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
 import copy
-from dataclasses import fields
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import fields
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
+
 from processforge_core import composition, garage
 from processforge_core.common import request_scope
-from processforge_core.project import mode, reports, snapshot
+from processforge_core.documents.reader import YamlDocumentReader
 from processforge_core.process_catalog import summary
-from processforge_core.work import boundary_advisory
-from processforge_core.project.snapshot import ProjectSnapshotReadService
+from processforge_core.project import mode, reports, snapshot
 from processforge_core.project.metadata import ProjectMetadataReader
+from processforge_core.project.snapshot import ProjectSnapshotReadService
+from processforge_core.work import boundary_advisory
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
 
 
 class Core:
+    """Supply Garage snapshot paths and controllable read outcomes."""
+
     def __init__(self, document=None, *, paths=None, path_error=None, load_error=None):
+        """Configure snapshot paths, content and optional path or load errors."""
         self.document = document
         self.paths = (
             paths if paths is not None else (Path("snapshot.yaml"), Path("snapshot.md"))
@@ -43,12 +51,14 @@ class Core:
         self.calls = []
 
     def project_context_snapshot_paths(self, root):
+        """Record the requested root and return the configured snapshot paths."""
         self.calls.append(("path", root))
         if self.path_error:
             raise self.path_error("path-error")
         return self.paths
 
     def load_yaml_document(self, path):
+        """Record the document path and return or raise the configured result."""
         self.calls.append(("load", path))
         if self.load_error:
             raise self.load_error("load-error")
@@ -59,39 +69,50 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Record policy reads using the supplied path and load callbacks."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
+        """Read an explicitly supplied snapshot or resolve its default path."""
         if path is None:
             path, _ = self.paths(Path("p"))
         return self.read(path)
 
     def checksum(self, path):
+        """Fail when a Garage snapshot projection tries to compute a checksum."""
         raise AssertionError("Policy snapshot reads must not hash")
 
 
 class MemorySnapshots:
+    """Provide an injected Garage snapshot with retained extra fields."""
+
     def __init__(self):
+        """Start with a trace-free snapshot containing an unknown field."""
         self.calls = []
         self.document = {"snapshot": {"id": "memory"}, "unknown": ["retained"]}
 
     def __bool__(self):
+        """Exercise a supplied Garage snapshot loader whose truth value is false."""
         return False
 
     def load(self, path=None):
+        """Record the requested path and return the stored snapshot."""
         self.calls.append(("load", path))
         return self.document
 
     def checksum(self, path):
+        """Reject checksum calls on the injected Garage snapshot reader."""
         raise AssertionError("Garage snapshot reads must not hash")
 
 
 def old_load(root, core):
+    """Read the snapshot through the retained facade call sequence."""
     path, _markdown = core.project_context_snapshot_paths(root)
     return core.load_yaml_document(path)
 
 
 def outcome(fn):
+    """Capture the return or the exception class and arguments."""
     try:
         return ("return", fn())
     except (Exception, SystemExit) as exc:
@@ -99,7 +120,10 @@ def outcome(fn):
 
 
 class GarageSnapshotTests(unittest.TestCase):
+    """Check snapshot reading and injected dependencies in Garage."""
+
     def test_no_io_constructor_and_falsey_injection(self):
+        """Keep construction free of I/O and preserve a falsey injected reader."""
         core = Core()
         reader = composition.build_project_context_snapshot_read_service(Path("p"))
         self.assertIsInstance(reader, ProjectSnapshotReadService)
@@ -121,13 +145,12 @@ class GarageSnapshotTests(unittest.TestCase):
         )
         self.assertEqual(memory.calls, [("load", None)] * 2)
         self.assertFalse(core.calls)
+        constructor: Callable[..., object] = composition.build_project_context_service
         with self.assertRaises(TypeError):
-            composition.build_project_context_service(
-                Path("p"), Path("w"), core, memory
-            )
+            constructor(Path("p"), Path("w"), core, memory)
 
     def test_default_parity_return_identity_and_errors(self):
-        from processforge_core.documents.reader import YamlDocumentReader
+        """Compare live default snapshot reads with the retained implementation."""
         from processforge_core.common.yaml_io import _parse_simple_yaml
 
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
@@ -142,8 +165,11 @@ class GarageSnapshotTests(unittest.TestCase):
                 ),
                 load_yaml_document=loader.load,
             )
-            fail = lambda *a: self.fail("Default snapshot read must be owned by Core")
-            core = SimpleNamespace(
+
+            def fail(*args):
+                self.fail("Default snapshot read must be owned by Core")
+
+            unused_core = SimpleNamespace(
                 project_context_snapshot_paths=fail, load_yaml_document=fail
             )
             for raw in (
@@ -163,7 +189,7 @@ class GarageSnapshotTests(unittest.TestCase):
                 expected = old_load(root, old_core)
                 self.assertEqual(snapshot.load_snapshot(root), expected)
                 service = composition.build_project_context_service(
-                    root, Path("w"), core
+                    root, Path("w"), unused_core
                 )
                 self.assertEqual(service.snapshot(), expected)
                 if "unknown" in expected:
@@ -188,6 +214,7 @@ class GarageSnapshotTests(unittest.TestCase):
             )
 
     def test_live_path_changes_and_deferred_hash(self):
+        """Follow changed snapshot paths and defer hashing until requested."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             path = root / ".pf/contexts/project-context.snapshot.yaml"
@@ -206,6 +233,7 @@ class GarageSnapshotTests(unittest.TestCase):
                 self.assertEqual(reader.load(), {"value": "a"})
 
     def test_read_after_write_same_size_mtime_and_request_isolation(self):
+        """Read same-size updates with restored times in independent requests."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
@@ -241,6 +269,7 @@ class GarageSnapshotTests(unittest.TestCase):
             self.assertIsNone(request_scope._CURRENT.get())
 
     def test_runtime_snapshot_uses_injected_document(self):
+        """Resolve runtime search roots using the exact injected snapshot."""
         memory = MemorySnapshots()
         core = Core()
         service = composition.build_project_context_service(
@@ -256,7 +285,10 @@ class GarageSnapshotTests(unittest.TestCase):
         self.assertFalse(core.calls)
 
     def test_context_payload_broken_branch_and_scope_cleanup(self):
-        constructors = [composition.build_project_context_service]
+        """Preserve broken-context behavior and clean up its read scope."""
+        constructors: list[Callable[..., Any]] = [
+            composition.build_project_context_service
+        ]
         if BASELINE:
             constructors.insert(0, BASELINE["ProjectContextService"])
         for broken in [False, True]:
@@ -272,17 +304,18 @@ class GarageSnapshotTests(unittest.TestCase):
                             return {"project": {"id": "p"}, "unknown": ["kept"]}
                         return snapshot_load(path)
 
-                    metadata = ProjectMetadataReader(
-                        Path("p"), SimpleNamespace(load=load)
+                    documents = cast(YamlDocumentReader, SimpleNamespace(load=load))
+                    metadata = ProjectMetadataReader(Path("p"), documents)
+                    core.__dict__.update(
+                        project_id=lambda root: metadata.project_id(),
+                        locate_flow_root=lambda root: metadata.flow_root(),
+                        load_yaml_document=load,
+                        project_context_check_result=lambda *args, **kwargs: {
+                            "broken": broken,
+                            "status": "broken" if broken else "fresh",
+                            "snapshot_id": "s",
+                        },
                     )
-                    core.project_id = lambda root: metadata.project_id()
-                    core.locate_flow_root = lambda root: metadata.flow_root()
-                    core.load_yaml_document = load
-                    core.project_context_check_result = lambda *a, **k: {
-                        "broken": broken,
-                        "status": "broken" if broken else "fresh",
-                        "snapshot_id": "s",
-                    }
                     seen = []
 
                     def readiness(*, snapshot, check):
@@ -304,26 +337,35 @@ class GarageSnapshotTests(unittest.TestCase):
                         },
                         "diagnostics_from_check": lambda *a: [],
                     }
-                    process_result = lambda snapshot, manifest, **k: {
-                        "snapshot": snapshot,
-                        "manifest": manifest,
-                    }
-                    process_service = lambda *a, **k: SimpleNamespace(
-                        summary=process_result
-                    )
-                    boundary_result = lambda *a: {"id": "continued"}
-                    boundary_service = lambda *a, **k: SimpleNamespace(
-                        read=boundary_result
-                    )
-                    mode_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {
-                            "mode": "garage",
-                            "session": {"id": k["session_id"]},
-                        }
-                    )
-                    report_service = lambda *a, **k: SimpleNamespace(
-                        status=lambda **k: {"status": "same", "document": k["snapshot"]}
-                    )
+
+                    def process_result(snapshot, manifest, **kwargs):
+                        return {"snapshot": snapshot, "manifest": manifest}
+
+                    def process_service(*args, **kwargs):
+                        return SimpleNamespace(summary=process_result)
+
+                    def boundary_result(*args):
+                        return {"id": "continued"}
+
+                    def boundary_service(*args, **kwargs):
+                        return SimpleNamespace(read=boundary_result)
+
+                    def mode_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "mode": "garage",
+                                "session": {"id": kwargs["session_id"]},
+                            }
+                        )
+
+                    def report_service(*args, **kwargs):
+                        return SimpleNamespace(
+                            status=lambda **kwargs: {
+                                "status": "same",
+                                "document": kwargs["snapshot"],
+                            }
+                        )
+
                     with ExitStack() as stack:
                         stack.enter_context(
                             patch.object(
@@ -381,7 +423,7 @@ class GarageSnapshotTests(unittest.TestCase):
                                     },
                                 )
                             )
-                        options = {
+                        options: dict[str, Any] = {
                             "snapshots": FixtureSnapshots(
                                 core.project_context_snapshot_paths,
                                 core.load_yaml_document,
@@ -418,6 +460,7 @@ class GarageSnapshotTests(unittest.TestCase):
                     )
 
     def test_mcp_factory_after_guards_and_existing_projection(self):
+        """Apply MCP preflight guards before composing the context service."""
         sys.path.insert(0, str(ROOT / "tools"))
         from pf_runtime import mcp_server, session_read
 
@@ -509,6 +552,7 @@ class GarageSnapshotTests(unittest.TestCase):
         self.assertIsNone(request_scope._CURRENT.get())
 
     def test_package_without_cli(self):
+        """Run the Garage snapshot service without installed CLI modules."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             shutil.copytree(
@@ -520,7 +564,8 @@ class GarageSnapshotTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_text("value: 1\n", encoding="utf-8")
             code = "import sys; from pathlib import Path; sys.path.insert(0,str(Path.cwd())); from processforge_core.composition import build_project_context_service; assert build_project_context_service(Path.cwd(),Path('w'),object()).snapshot()=={'value':1}; assert 'processforge_core._legacy_processforge' not in sys.modules"
-            result = subprocess.run(
+            # Check the disposable package with the current interpreter and a controlled script.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-I", "-B", "-c", code],
                 cwd=root,
                 capture_output=True,
@@ -530,6 +575,7 @@ class GarageSnapshotTests(unittest.TestCase):
 
 
 def main():
+    """Run Garage snapshot tests with optional retained-source comparisons."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -537,7 +583,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

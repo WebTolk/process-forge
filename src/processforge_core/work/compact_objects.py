@@ -86,6 +86,7 @@ class ProjectObjectStore:
         authorize: Callable[[str, Literal["read", "write_artifact"]], None],
         sync_directory: Callable[[Path], None],
     ) -> None:
+        """Bind the immutable object store to its validated project root."""
         root = Path(project_root)
         if not root.is_absolute() or root.drive.startswith(("\\\\?\\", "\\\\.\\")):
             raise CompactError("unsafe_project_root")

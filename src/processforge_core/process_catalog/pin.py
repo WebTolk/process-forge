@@ -13,6 +13,8 @@ from ..ports import ProjectSnapshotReadPort
 
 @dataclass(frozen=True, kw_only=True)
 class ProcessPinReadService:
+    """Read process pins from the selected project's context."""
+
     project_root: Path = field(repr=False, compare=False)
     flow_root: Callable[[], Path] = field(repr=False, compare=False)
     snapshots: Callable[[], ProjectSnapshotReadPort] = field(repr=False, compare=False)
@@ -28,6 +30,7 @@ class ProcessPinReadService:
         selected_resource_ids: list[str],
         allowed_processes: list[str],
     ) -> dict[str, Any]:
+        """Read the process definition pin and its snapshot provenance."""
         snapshot_path = self.flow_root() / "contexts" / "project-context.snapshot.yaml"
         snapshot = self.snapshots().load(snapshot_path)
         meta_value = snapshot.get("snapshot")
@@ -56,6 +59,7 @@ class ProcessPinReadService:
         }
 
     def selected_resource_ids(self) -> list[str]:
+        """Read resource identifiers selected by the current snapshot."""
         snapshot = self.snapshots().load()
         resolved_value = snapshot.get("resolved")
         resolved = resolved_value if isinstance(resolved_value, dict) else {}

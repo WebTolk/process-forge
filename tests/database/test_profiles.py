@@ -24,6 +24,7 @@ tmp_path = isolated_path
 
 
 def section(scope="project", profile_id="main"):
+    """Build a SQLite profile fixture with one default for its scope."""
     return {
         "profiles": {
             profile_id: {"scope": scope, "driver": "sqlite", "path": "data/pf.sqlite3"}
@@ -34,6 +35,7 @@ def section(scope="project", profile_id="main"):
 
 @pytest.mark.parametrize("model", [PFConfig, ProjectPFConfig])
 def test_absent_serialization_and_strict_old_keys(model):
+    """Round-trip configuration without introducing an absent database section."""
     config = model.from_dict({})
     assert "database" not in config.to_dict()
     assert model.from_dict(config.to_dict()) == config
@@ -52,20 +54,35 @@ def test_absent_serialization_and_strict_old_keys(model):
 
 
 class MemoryStore:
-    def __init__(self, config):
+    """Implement the configuration store contract for tests without files."""
+
+    def __init__(self, config: PFConfig | ProjectPFConfig) -> None:
+        """Snapshot the fixture's initial configuration."""
         self.snapshot = ConfigSnapshot(config, "0")
 
-    def read(self):
+    def read(self) -> ConfigSnapshot:
+        """Return the current immutable revision."""
         return self.snapshot
 
-    def write(self, config, *, expected_revision):
+    def write(
+        self, config: PFConfig | ProjectPFConfig, *, expected_revision: str | None
+    ) -> ConfigSnapshot:
+        """Replace the current configuration when its revision matches."""
         assert expected_revision == self.snapshot.revision
-        self.snapshot = ConfigSnapshot(config, str(int(expected_revision) + 1))
+        revision = 0 if expected_revision is None else int(expected_revision) + 1
+        self.snapshot = ConfigSnapshot(config, str(revision))
+        return self.snapshot
+
+    def delete(self, *, expected_revision: str) -> ConfigSnapshot:
+        """Clear the matching configuration and preserve its scope model."""
+        assert expected_revision == self.snapshot.revision
+        self.snapshot = ConfigSnapshot(type(self.snapshot.config)(), None)
         return self.snapshot
 
 
 @pytest.mark.parametrize("model", [PFConfig, ProjectPFConfig])
 def test_old_get_update_reset_service(model):
+    """Preserve legacy value access and default reset in both scopes."""
     service = ConfigService(MemoryStore(model()), defaults=model())
     assert "database" not in service.read().config.to_dict()
     updated = service.update({"logging.events": False})
@@ -77,6 +94,7 @@ def test_old_get_update_reset_service(model):
 
 @pytest.mark.parametrize("model", [PFConfig, ProjectPFConfig])
 def test_profiles_roundtrip_immutable(model):
+    """Round-trip profile data and reject mutation of parsed profile mappings."""
     payload = section()
     config = model.from_dict({"database": payload})
     assert model.from_dict(config.to_dict()) == config
@@ -108,12 +126,14 @@ def test_profiles_roundtrip_immutable(model):
     ],
 )
 def test_unsafe_paths(path):
+    """Reject database paths that violate the profile's relative path contract."""
     with pytest.raises(InvalidConfiguration, match="database_profile_invalid"):
         DatabaseProfile("project", "sqlite", path)
 
 
 @pytest.mark.parametrize("timeout", [True, -1, 30001, 1.5, "10"])
 def test_timeout_validation(timeout):
+    """Reject database timeouts outside the supported numeric range."""
     with pytest.raises(InvalidConfiguration):
         DatabaseProfile("project", "sqlite", "data/x", timeout)
 
@@ -153,16 +173,20 @@ def test_timeout_validation(timeout):
     ],
 )
 def test_invalid_section(payload):
+    """Reject invalid fields and incompatible defaults in a database section."""
     with pytest.raises(InvalidConfiguration):
         PFConfig.from_dict({"database": payload})
 
 
 def test_inheritance_collision_and_workplace_escalation():
+    """Keep distinct scoped profiles and reject collisions and scope escalation."""
     workplace = PFConfig.from_dict({"database": section("workplace", "work")})
     project = ProjectPFConfig.from_dict({"database": section("project", "proj")})
     effective = workplace.for_project(project)
-    assert set(effective.database.profiles) == {"work", "proj"}
-    assert effective.database.defaults == {
+    database = effective.database
+    assert database is not None
+    assert set(database.profiles) == {"work", "proj"}
+    assert database.defaults == {
         "workplace_main": "work",
         "project_main": "proj",
     }
@@ -176,6 +200,7 @@ def test_inheritance_collision_and_workplace_escalation():
 
 
 def test_cold_factory_pins_target_across_reload(tmp_path):
+    """Keep the authorized target bound across a profile reload."""
     config = DatabaseConfig.from_dict(section())
     target = DatabaseTarget(
         tmp_path / "data" / "pf.sqlite3", DatabaseIdentity("a" * 32, "project", "p")
@@ -189,6 +214,7 @@ def test_cold_factory_pins_target_across_reload(tmp_path):
 
 
 def test_old_default_payloads_exact():
+    """Preserve the exact default serialized values for both config models."""
     assert PFConfig().to_dict() == {
         "runtime": {
             "metrics": {"interval_seconds": 10.0},
@@ -217,6 +243,7 @@ def test_old_default_payloads_exact():
 
 
 def test_real_config_reload_retains_pinned_binding_and_invalid_snapshot(tmp_path):
+    """Retain the pinned binding through a valid or invalid configuration reload."""
     path = tmp_path / "project.yaml"
     path.write_text(json.dumps({"database": section()}), encoding="utf-8")
     resolver = ConfigurationResolver()
@@ -232,9 +259,11 @@ def test_real_config_reload_retains_pinned_binding_and_invalid_snapshot(tmp_path
     os.replace(staged, path)
     second = resolver.resolve(None, path)
     assert not second.errors
-    assert second.config.database.profiles["main"].path == "other/pf.sqlite3"
+    current, previous = second.config.database, first.config.database
+    assert current is not None and previous is not None
+    assert current.profiles["main"].path == "other/pf.sqlite3"
     assert binding.target == target
-    assert first.config.database.profiles["main"].path == "data/pf.sqlite3"
+    assert previous.profiles["main"].path == "data/pf.sqlite3"
     staged.write_text(json.dumps({"database": {"unknown": 1}}), encoding="utf-8")
     os.replace(staged, path)
     invalid = resolver.resolve(None, path)

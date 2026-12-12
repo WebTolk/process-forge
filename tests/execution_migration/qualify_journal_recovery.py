@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 
 def copy_database(source: Path, destination: Path) -> None:
+    """Copy the SQLite contents through the backup API."""
     with (
         closing(sqlite3.connect(source)) as src,
         closing(sqlite3.connect(destination)) as dst,
@@ -20,6 +21,7 @@ def copy_database(source: Path, destination: Path) -> None:
 
 
 def produce(scenario: str, root: Path) -> None:
+    """Prepare a released journal and its backup for one recovery case."""
     from processforge_core.maintenance.journals import JournalMaintenanceService
     from processforge_core.process_event_journal import ProcessEventJournal
 
@@ -104,6 +106,7 @@ def produce(scenario: str, root: Path) -> None:
 
 
 def read_current(database: Path) -> None:
+    """Verify that the current assignment still exposes its live failure."""
     from processforge_core.process_event_journal import ProcessEventJournal
 
     journal = ProcessEventJournal()

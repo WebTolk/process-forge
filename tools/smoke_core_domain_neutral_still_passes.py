@@ -3,10 +3,9 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1]
 SMOKES = [
@@ -27,8 +26,10 @@ SMOKES = [
 
 
 def main() -> None:
+    """Run the existing regression scenarios for a domain-neutral Core."""
     for filename in SMOKES:
-        result = subprocess.run(
+        # Only filenames enumerated by the regression suite are run.
+        result = subprocess.run(  # nosec B603
             [sys.executable, str(ROOT / "tools" / filename)],
             cwd=ROOT,
             text=True,

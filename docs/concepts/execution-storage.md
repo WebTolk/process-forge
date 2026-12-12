@@ -214,6 +214,10 @@ journal and migration evidence for recovery.
 The offline procedure below covers shared Workplace stores, execution storage
 and historical NDJSON imports.
 
+For an existing installation, use the [operator's decision table](../releases/1.4.0-migration.md#4-check-existing-data)
+to distinguish project database consolidation, execution storage migration and
+the two history owners. Use the existing project's enrollment throughout.
+
 ## Explicit migration and update responsibility
 
 New projects use SQL immediately. Existing projects with legacy journals refuse

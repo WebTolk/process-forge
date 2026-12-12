@@ -40,6 +40,7 @@ STAGE_PROJECTION_CACHE: dict[str, tuple[tuple[Any, ...], set[Path]]] = {}
 
 
 def event_journal(project_root: Path, workplace_root: Path | None = None):
+    """Read the event journal associated with the selected project."""
     from processforge_core.agents.process_events import ProcessEventRecorder
 
     return ProcessEventRecorder().event_journal_for_project(
@@ -48,14 +49,17 @@ def event_journal(project_root: Path, workplace_root: Path | None = None):
 
 
 def state_lock() -> threading.RLock:
+    """Return the lock that serializes changes to host projections."""
     return STATE_LOCK
 
 
 def state_path(workplace_root: Path) -> Path:
+    """Locate the Runtime host's workplace state document."""
     return workplace_root / "runtime" / "pf-runtime-host" / "state.json"
 
 
 def projection_path(project_root: Path, core: Any) -> Path:
+    """Locate the Runtime host's projection for the current project."""
     return (
         core.locate_flow_root(project_root)
         / "artifacts"
@@ -65,6 +69,7 @@ def projection_path(project_root: Path, core: Any) -> Path:
 
 
 def stage_obligations_path(project_root: Path, core: Any) -> Path:
+    """Locate the derived stage-obligations record for the project."""
     return (
         core.locate_flow_root(project_root)
         / "artifacts"
@@ -74,6 +79,7 @@ def stage_obligations_path(project_root: Path, core: Any) -> Path:
 
 
 def content_hash(payload: Any) -> str:
+    """Hash a payload using a stable JSON representation."""
     encoded = json.dumps(
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
@@ -83,6 +89,7 @@ def content_hash(payload: Any) -> str:
 def output_fact(
     project_root: Path, output: dict[str, Any], core: Any
 ) -> dict[str, Any]:
+    """Build a readiness fact for the declared output."""
     output_id = str(output.get("id") or "output")
     from processforge_core.work.outputs import WorkOutputPolicy
 
@@ -111,6 +118,7 @@ def output_fact(
 
 
 def journal_events(project_root: Path, core: Any) -> list[dict[str, Any]]:
+    """Read the project events used to derive Runtime host state."""
     from processforge_core.work.consistency import RunTaskInputReader
 
     path, _outbox = RunTaskInputReader().event_runtime_paths(project_root)
@@ -298,6 +306,7 @@ def declared_stage_obligations(
 def required_outputs_for_task(
     project_root: Path, task: dict[str, Any], core: Any
 ) -> list[dict[str, Any]]:
+    """Read the outputs required by the task's context."""
     from processforge_core.work.context_documents import ContextContractInputs
 
     required = [
@@ -323,6 +332,7 @@ def required_outputs_for_task(
 def obligation_base(
     item: dict[str, Any], required: list[dict[str, Any]], core: Any
 ) -> dict[str, Any]:
+    """Build common identifiers for a declared stage obligation."""
     task = item["task"]
     obligation = item["obligation"]
     return {
@@ -341,6 +351,7 @@ def obligation_base(
 def build_required_output_readiness(
     item: dict[str, Any], project_root: Path, core: Any
 ) -> dict[str, Any]:
+    """Evaluate the task's required outputs against recorded evidence."""
     task = item["task"]
     required = required_outputs_for_task(project_root, task, core)
     statuses = {str(output.get("status") or "") for output in required}
@@ -366,6 +377,7 @@ def build_required_output_readiness(
 def declared_verification_event(
     project_root: Path, task_id: str, verification: dict[str, Any], core: Any
 ) -> dict[str, Any] | None:
+    """Find the event carrying the latest declared verification result."""
     passed_event = str(verification.get("passed_event") or "")
     failed_event = str(verification.get("failed_event") or "")
     from processforge_core.work.consistency import RunTaskInputReader
@@ -380,6 +392,7 @@ def declared_verification_event(
 def build_verification_state(
     item: dict[str, Any], project_root: Path, core: Any
 ) -> dict[str, Any]:
+    """Build verification state for the task's stage obligation."""
     task = item["task"]
     obligation = item["obligation"]
     verification = (
@@ -449,6 +462,7 @@ PROJECTOR_BUILDERS = {
 def stage_obligation_rows(
     project_root: Path, core: Any, *, dependencies: set[Path] | None = None
 ) -> list[dict[str, Any]]:
+    """Build the required output and verification rows for the project."""
     rows: list[dict[str, Any]] = []
     for item in declared_stage_obligations(
         project_root, core, dependencies=dependencies
@@ -460,6 +474,7 @@ def stage_obligation_rows(
 
 
 def rebuild_stage_obligations(project_root: Path, core: Any) -> Path:
+    """Rebuild the stage-obligations projection from current project state."""
     key = str(project_root.resolve())
     STAGE_PROJECTION_CACHE.pop(key, None)
     rows = stage_obligation_rows(project_root, core)
@@ -573,6 +588,7 @@ def refresh_stage_obligations(project_root: Path, core: Any) -> Path:
 
 
 def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
+    """Read and validate the published stage-obligations projection."""
     path = stage_obligations_path(project_root, core)
     if not path.is_file():
         return {
@@ -652,18 +668,21 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """Load JSON when the state document is present."""
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write the Runtime host state through its verified store."""
     from processforge_core.runtime_service_state import RuntimeServiceStateWriter
 
     RuntimeServiceStateWriter().write(path, payload)
 
 
 def call_quiet(func: Any, args: argparse.Namespace) -> int:
+    """Run a Core callable using a private command output stream."""
     from processforge_core.operations.result import CommandOutput
 
     args._command_output = CommandOutput(None)
@@ -671,6 +690,7 @@ def call_quiet(func: Any, args: argparse.Namespace) -> int:
 
 
 def host_registry(workplace_root: Path):
+    """Open the registry for the selected workplace host."""
     from processforge_core.runtime.host_registry import HostRegistry
 
     return HostRegistry(workplace_root)
@@ -679,6 +699,7 @@ def host_registry(workplace_root: Path):
 def load_state(
     workplace_root: Path, *, sessions: bool = False, prepare: bool = False
 ) -> dict[str, Any]:
+    """Read host state from the registry and prepare it when requested."""
     registry = host_registry(workplace_root)
     if prepare:
         registry.ensure()
@@ -694,6 +715,7 @@ def load_state(
 
 
 def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
+    """Persist rebuilt host state with its timestamp and Core identity."""
     from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -711,6 +733,7 @@ def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
 
 
 def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
+    """Check whether the project journal contains a selected event."""
     from processforge_core.work.consistency import RunTaskInputReader
 
     return event_journal(project_root).contains(
@@ -719,6 +742,7 @@ def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
 
 
 def stable_event_id(payload: dict[str, Any]) -> str:
+    """Reuse a supplied event ID or derive one from stable event fields."""
     raw = payload.get("event_id") or payload.get("id")
     if raw:
         text = str(raw)
@@ -734,12 +758,14 @@ def stable_event_id(payload: dict[str, Any]) -> str:
 def resolve_workplace(
     args: argparse.Namespace, project_root: Path | None, core: Any
 ) -> Path:
+    """Resolve the workplace for the selected host command and project."""
     return core.resolve_workplace_root(
         getattr(args, "workplace", None), project_root=project_root
     )
 
 
 def resolve_project(project_ref: str, core: Any) -> Path:
+    """Resolve and validate the project path supplied to the Runtime host."""
     project_root = Path(project_ref).expanduser().resolve()
     from processforge_core.work.consistency import RunTaskInputReader
 
@@ -748,6 +774,7 @@ def resolve_project(project_ref: str, core: Any) -> Path:
 
 
 def route_project(project_ref: str, workplace_root: Path, core: Any) -> dict[str, Any]:
+    """Resolve a project and read the metadata used for event routing."""
     project_root = resolve_project(project_ref, core)
     manifest = core.locate_flow_root(project_root) / "process-forge.yaml"
     if not manifest.is_file():
@@ -774,6 +801,7 @@ def route_project(project_ref: str, workplace_root: Path, core: Any) -> dict[str
 
 
 def hook_configuration(project_root: Path, workplace_root: Path, core: Any):
+    """Read the hook admission configuration for the selected project."""
     from processforge_core.agents.hook_admission import collect_hooks
     from processforge_core.project.configuration_inputs import (
         project_configuration_reader,
@@ -795,6 +823,7 @@ def hook_configuration(project_root: Path, workplace_root: Path, core: Any):
 
 
 def ignored_hook() -> dict[str, Any]:
+    """Build the result returned when an incoming hook is ignored."""
     return {
         "status": "ignored",
         "reason": "garage_hooks_disabled",
@@ -834,6 +863,7 @@ def registration_admission(
 
 
 def remember_project(state: dict[str, Any], handle: dict[str, Any]) -> None:
+    """Record the project in the host's workplace registry."""
     from processforge_core.executions.model import ExecutionError
 
     for item in state.get("projects", []):
@@ -918,6 +948,7 @@ def remember_session(
     agent_id: str,
     core: Any,
 ) -> None:
+    """Record a session and its associated project in host state."""
     if not session_id:
         return
     sessions = state.setdefault("sessions", {})
@@ -944,6 +975,7 @@ def ledger_session(session_id: str, workplace_root: Path, core: Any) -> dict[str
 
 
 def load_input(args: argparse.Namespace) -> dict[str, Any]:
+    """Decode event input from the given file or standard input."""
     value = getattr(args, "input", None)
     if not value or value == "-":
         text = input()
@@ -958,6 +990,7 @@ def load_input(args: argparse.Namespace) -> dict[str, Any]:
 def normalize_event(
     raw: dict[str, Any], project_root: Path, core: Any
 ) -> dict[str, Any]:
+    """Normalize the event type and payload fields for host ingestion."""
     event_type = str(raw.get("event_type") or raw.get("type") or "")
     if not event_type:
         raise SystemExit("FAIL: runtime event input missing event_type")
@@ -1011,6 +1044,7 @@ def ledger_from_event(
     handle: dict[str, Any],
     core: Any,
 ) -> None:
+    """Map a host event to the applicable agent ledger operation."""
     event_type = str(raw.get("event_type") or raw.get("type") or "")
     source = raw["source"] if isinstance(raw.get("source"), dict) else {}
     agent_id = str(
@@ -1070,6 +1104,7 @@ def ledger_from_event(
 
 
 def rebuild_projection(project_root: Path, core: Any) -> Path:
+    """Rebuild the host projection for the selected project under the lock."""
     with state_lock():
         import processforge_core.common.clock as _core_common_clock
         from processforge_core.work.consistency import RunTaskInputReader
@@ -1114,6 +1149,7 @@ def rebuild_projection(project_root: Path, core: Any) -> Path:
 
 
 def command_init(args: argparse.Namespace, core: Any) -> int:
+    """Initialize host registration for the selected projects."""
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -1132,6 +1168,7 @@ def command_init(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_event(args: argparse.Namespace, core: Any) -> int:
+    """Read and ingest a Runtime host event from the CLI."""
     raw = load_input(args)
     workplace_root = (
         resolve_workplace(args, None, core)
@@ -1278,7 +1315,6 @@ def _runtime_native_envelope(
     raw: dict[str, Any], project_ref: str | None
 ) -> dict[str, Any]:
     """Wrap legacy normalized Runtime input without changing its derived ID."""
-
     source = raw["source"] if isinstance(raw.get("source"), dict) else {}
     return {
         "provider": "processforge",
@@ -1959,6 +1995,7 @@ def ingest_event(
     project_ref: str | None = None,
     registry: AdapterRegistry = DEFAULT_ADAPTER_REGISTRY,
 ) -> dict[str, Any]:
+    """Validate and process an event against its project and session scope."""
     from contextlib import ExitStack
 
     from pf_native_control import current_entry
@@ -2038,7 +2075,6 @@ def _ingest_event(
     ``derived_event``.  The Host remains provider-neutral: it only validates
     project scope and executes the existing normalized-event behavior.
     """
-
     envelope, malformed = _ingress_envelope(raw, project_ref)
     source_project_ref = str(envelope.get("source_project_ref") or project_ref or "")
     if not source_project_ref:
@@ -2354,6 +2390,7 @@ def _ingest_event(
 
 
 def command_status(args: argparse.Namespace, core: Any) -> int:
+    """Report Runtime host state for the requested projects."""
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -2373,6 +2410,7 @@ def command_status(args: argparse.Namespace, core: Any) -> int:
 def status_payload(
     workplace_root: Path, project_roots: list[Path], core: Any
 ) -> dict[str, Any]:
+    """Collect workplace and project host status under admission."""
     with registration_admission(workplace_root, project_roots), state_lock():
         state = load_state(workplace_root, prepare=True)
         for project_root in project_roots:
@@ -2401,6 +2439,7 @@ def status_payload(
 def project_for_session(
     args: argparse.Namespace, workplace_root: Path, core: Any
 ) -> Path:
+    """Resolve the project for an explicit selector or registered session."""
     session_id = getattr(args, "session", None)
     if getattr(args, "project_root", None):
         return resolve_project(getattr(args, "project_root"), core)
@@ -2419,6 +2458,7 @@ def project_for_session(
 
 
 def command_project_state(args: argparse.Namespace, core: Any) -> int:
+    """Report the selected project's state through the host CLI."""
     workplace_root = resolve_workplace(args, None, core)
     payload = project_state_payload(
         workplace_root,
@@ -2443,6 +2483,7 @@ def project_state_payload(
     session: str | None = None,
     project_root_ref: str | None = None,
 ) -> dict[str, Any]:
+    """Build the project state response for the caller's session."""
     project_root = project_for_session(
         argparse.Namespace(session=session, project_root=project_root_ref),
         workplace_root,
@@ -2525,6 +2566,7 @@ def active_execution_records(project_root: Path, core: Any) -> list[dict[str, An
 
 
 def command_work_state(args: argparse.Namespace, core: Any) -> int:
+    """Report the selected Work through the host CLI."""
     workplace_root = resolve_workplace(args, None, core)
     payload = work_state_payload(
         workplace_root,
@@ -2549,6 +2591,7 @@ def work_state_payload(
     session: str | None = None,
     project_root_ref: str | None = None,
 ) -> dict[str, Any]:
+    """Read the requested Work and its related host state."""
     from processforge_core.agents.presence import AgentPresenceReader
     from processforge_core.composition import build_process_execution_service
 
@@ -2676,6 +2719,7 @@ def work_state_payload(
 
 
 def command_resolve(args: argparse.Namespace, core: Any) -> int:
+    """Resolve a resource through the host CLI."""
     workplace_root = resolve_workplace(args, None, core)
     payload = resolve_payload(
         workplace_root,
@@ -2701,6 +2745,7 @@ def resolve_payload(
     project_root_ref: str | None = None,
     resource_id: str | None = None,
 ) -> dict[str, Any]:
+    """Resolve a resource under the caller's selected project scope."""
     from processforge_core.composition import build_resource_resolve_service
 
     project_root = project_for_session(
@@ -2723,6 +2768,7 @@ def resolve_payload(
 
 
 def workplace_state_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
+    """Build workplace host status from registrations and agent presence."""
     core.update_stale_agent_presence(workplace_root)
     from processforge_core.agents.presence import AgentPresenceReader
 
@@ -2745,6 +2791,7 @@ def workplace_state_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
 
 
 def command_tick(args: argparse.Namespace, core: Any) -> int:
+    """Process a host tick for the selected projects."""
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -2789,6 +2836,7 @@ def tick_payload(
     lease_ttl: int = 3600,
     inspector_observations: InspectorObservations | None = None,
 ) -> tuple[dict[str, Any], int]:
+    """Run one tick of pending host work and produce its results."""
     from contextlib import ExitStack
 
     from pf_native_control import current_entry
@@ -2903,6 +2951,7 @@ def tick_payload(
 
 
 def command_rebuild_projections(args: argparse.Namespace, core: Any) -> int:
+    """Rebuild the host projections for the selected projects."""
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -2931,6 +2980,7 @@ def command_rebuild_projections(args: argparse.Namespace, core: Any) -> int:
 
 
 def command_projection_doctor(args: argparse.Namespace, core: Any) -> int:
+    """Check the recorded host projections for the selected projects."""
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]

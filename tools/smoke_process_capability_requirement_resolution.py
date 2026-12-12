@@ -19,6 +19,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that process capability requirements are matched against resource profiles."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-capability-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

@@ -22,6 +22,7 @@ class ProjectSnapshotSourceCheckService:
     )
 
     def compare(self, snapshot: dict[str, Any]) -> list[str]:
+        """Compare context source records with the current project inputs."""
         reasons: list[str] = []
         recorded_sources = {}
         sources = (

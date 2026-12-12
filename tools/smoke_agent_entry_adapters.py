@@ -5,14 +5,17 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
-import os
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from processforge_core.agent_entry.adapters import (
+    adapter_guide,
+    apply_adapter,
+    plan_adapter,
+)
 from processforge_core.agent_entry.contract import (
     BOM,
     EntryError,
@@ -20,17 +23,16 @@ from processforge_core.agent_entry.contract import (
     encoded,
     load_contract,
 )
-from processforge_core.agent_entry.adapters import (
-    adapter_guide,
-    apply_adapter,
-    plan_adapter,
-)
 from processforge_core.agent_entry.migration import manifest, pending, rollback_entry
 from processforge_core.agent_entry.profiles import adapter_spec, load_profiles
+
+ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
     "schema_check", ROOT / "tools/validate-process-forge-schemas.py"
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the fixture module")
 validator = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(validator)
 SCHEMA = json.loads(
@@ -41,6 +43,7 @@ COUNT = 0
 
 
 def check(value):
+    """Check the fixture result against the expected contract."""
     global COUNT
     errors = validator.validate_instance(value, SCHEMA, SCHEMA, "$")
     assert not errors, errors
@@ -50,6 +53,7 @@ def check(value):
 
 
 def fixture(base):
+    """Create isolated state for the scenario."""
     root = base / "project"
     (root / ".pf").mkdir(parents=True)
     (root / "sub/deep").mkdir(parents=True)
@@ -60,6 +64,7 @@ def fixture(base):
 
 
 def tree(root):
+    """Capture the fixture tree's relative paths, content, and modification times."""
     return {
         p.relative_to(root).as_posix(): (digest(p.read_bytes()), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -68,6 +73,7 @@ def tree(root):
 
 
 def blocked(reason, function):
+    """Assert that the adapter blocks the operation with the expected reason."""
     try:
         function()
     except EntryError as exc:
@@ -77,12 +83,14 @@ def blocked(reason, function):
 
 
 def plan(root, profile="P-CLAUDE", **kwargs):
+    """Produce a native-import plan for the selected adapter profile."""
     return check(
         plan_adapter(root, profile_id=profile, route="native-import", **kwargs)
     )
 
 
 def policy(limit, **changes):
+    """Construct the fixture's policy with the requested overrides."""
     value = dict(
         id="fixture",
         unit="utf8_bytes",
@@ -98,6 +106,7 @@ def policy(limit, **changes):
 
 
 def main():
+    """Verify that entry adapters plan and apply fixture changes transactionally."""
     with tempfile.TemporaryDirectory(prefix="pf-entry-adapters-") as tmp:
         base = Path(tmp)
         for profile, filename, reference in [
@@ -359,7 +368,8 @@ def main():
         before = tree(root)
 
         def cli(*args):
-            out = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            out = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",

@@ -10,10 +10,14 @@ from .plans import AuthoringPlan
 
 
 class AuthoringInputService:
+    """Resolve authoring inputs and select the requested apply mode."""
+
     def __init__(self) -> None:
+        """Initialize the project and document readers used during authoring."""
         self.inputs = ContextContractInputs()
 
     def mode(self, args: argparse.Namespace) -> str:
+        """Resolve the requested authoring mode from CLI flags."""
         apply = bool(getattr(args, "apply", False))
         dry_run = bool(getattr(args, "dry_run", False))
         if apply == dry_run:
@@ -23,12 +27,15 @@ class AuthoringInputService:
         return "dry_run"
 
     def transaction_root(self, plan: AuthoringPlan) -> Path:
+        """Locate the selected plan's transaction directory."""
         return plan.runtime_root / "authoring-transactions" / plan.transaction_id
 
     def journal_path(self, plan: AuthoringPlan) -> Path:
+        """Locate the journal for an authoring plan."""
         return self.transaction_root(plan) / "journal.yaml"
 
     def incomplete_journals(self, runtime_root: Path) -> list[Path]:
+        """Find authoring journals with an unfinished transaction."""
         from .journals import owner
 
         root = runtime_root / "authoring-transactions"
@@ -51,6 +58,7 @@ class AuthoringInputService:
         return incomplete
 
     def parent_types(self, destination: Path) -> None:
+        """Validate destination and parent types before authoring writes."""
         if destination.exists() and destination.is_dir():
             raise SystemExit(
                 f"FAIL: authoring destination is a directory: {destination}"
@@ -68,6 +76,7 @@ class AuthoringInputService:
             )
 
     def parent_chain(self, path: Path) -> list[Path]:
+        """List the missing parents needed to publish an authoring destination."""
         chain: list[Path] = []
         parent = path.parent
         while not parent.exists():

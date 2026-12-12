@@ -5,8 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PROCESS = (
@@ -53,6 +52,7 @@ REQUIRED_ARTIFACTS = {
 
 
 def main() -> int:
+    """Validate software lifecycle artifact declarations."""
     data = yaml.safe_load(PROCESS.read_text(encoding="utf-8"))
     definitions = {item["id"]: item for item in data["artifact_definitions"]}
     assert REQUIRED_ARTIFACTS <= set(definitions), sorted(

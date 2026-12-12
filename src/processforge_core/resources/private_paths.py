@@ -11,10 +11,12 @@ class PrivateResourcePathWriter:
     """Publish a private resource path through the existing registry writer."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind the private path writer to the project and workplace readers."""
         self.distribution_root = distribution_root
         self.registry = WorkplaceRegistryWriter(distribution_root)
 
     def ensure(self, workplace_root: Path, resource_id: str, raw_path: str) -> Path:
+        """Ensure the workplace's private path registry includes the entry."""
         target = workplace_root / "registries" / "private-resource-paths.yaml"
         entry = {
             "id": resource_id,

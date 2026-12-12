@@ -12,6 +12,7 @@ from processforge_core.common.yaml_io import write_yaml_file
 
 @pytest.fixture
 def project_logger(tmp_path, monkeypatch):
+    """Capture records from a project logger for admission checks."""
     records: list[dict[str, object]] = []
     monkeypatch.setattr(
         "processforge_core.history.diagnostic.DiagnosticSink",
@@ -34,6 +35,7 @@ def project_logger(tmp_path, monkeypatch):
 
 
 def test_admitted_operation_keeps_normal_records_after_trace_budget(project_logger):
+    """Keep normal diagnostics after the admission trace budget is exhausted."""
     logger, records = project_logger
     with diagnostics.operation(logger, "cli", "work", defer_project_writes=True):
         assert logger.debug("past detail budget") is None
@@ -66,6 +68,7 @@ def test_admitted_operation_keeps_normal_records_after_trace_budget(project_logg
 def test_forge_client_respects_core_write_decision(
     tmp_path, monkeypatch, project_logger, response, project_writable
 ):
+    """Honor Core's project diagnostic write decision in the Forge client."""
     logger, records = project_logger
     monkeypatch.setattr(
         "pf_runtime.mcp_bridge.runtime_tool_result",
@@ -82,6 +85,7 @@ def test_forge_client_respects_core_write_decision(
 def test_forge_start_after_project_rebind_discards_cli_diagnostics(
     tmp_path, monkeypatch, project_logger
 ):
+    """Discard CLI diagnostics when Forge start resolves a different project."""
     from pf_runtime import host, mcp_bridge, mcp_server
 
     logger, records = project_logger

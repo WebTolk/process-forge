@@ -111,6 +111,7 @@ class ProcessEventJournal:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ) -> None:
+        """Bind the journal to the selected SQLite driver and storage host."""
         self.driver = driver
         self.storage_host = storage_host
 
@@ -123,6 +124,7 @@ class ProcessEventJournal:
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
     ):
+        """Open the project journal using the requested native access mode."""
         return database(
             path,
             application_id=APPLICATION_ID,
@@ -143,6 +145,7 @@ class ProcessEventJournal:
         record: bool = True,
         queue_dispatch: bool = False,
     ) -> bool:
+        """Append one event and report whether it was newly recorded."""
         return bool(
             self.append_many(
                 path,
@@ -163,6 +166,7 @@ class ProcessEventJournal:
         migrating: bool = False,
         queue_dispatch: bool = False,
     ) -> int:
+        """Append a batch and its pending dispatch effects in one transaction."""
         with self.connection(
             path,
             writable=True,
@@ -413,6 +417,7 @@ class ProcessEventJournal:
     def pending_dispatch(
         self, path: Path, *, event_id: str | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
+        """Read a bounded batch of pending event dispatches."""
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("journal_limit_invalid")
         try:
@@ -429,6 +434,7 @@ class ProcessEventJournal:
             return []
 
     def complete_dispatch(self, path: Path, event_id: str) -> None:
+        """Record the disposition of a selected pending dispatch."""
         with self.connection(
             path, writable=True, driver=self.driver, storage_host=self.storage_host
         ) as connection:
@@ -492,6 +498,7 @@ class ProcessEventJournal:
         return [row[1] for row in rows]
 
     def contains(self, path: Path, event_id: str, *, event_id_value=None) -> bool:
+        """Check whether an event with the selected identifier exists."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -506,6 +513,7 @@ class ProcessEventJournal:
             return False
 
     def get(self, path: Path, event_id: str) -> dict[str, Any] | None:
+        """Read the event with the supplied identifier."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -518,6 +526,7 @@ class ProcessEventJournal:
             return None
 
     def latest(self, path: Path) -> dict[str, Any] | None:
+        """Read the latest matching event from the project journal."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -530,6 +539,7 @@ class ProcessEventJournal:
             return None
 
     def count(self, path: Path) -> int:
+        """Count persisted events for the requested selection."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -539,6 +549,7 @@ class ProcessEventJournal:
             return 0
 
     def verification_revision(self, path: Path) -> int:
+        """Read the journal revision that anchors event verification."""
         try:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
@@ -552,6 +563,7 @@ class ProcessEventJournal:
     def latest_assignment_event(
         self, path: Path, assignment_id: str, event_types: set[str]
     ) -> dict[str, Any] | None:
+        """Prefer the latest native admission and fall back to imported history."""
         from .project_journals import metadata_key
 
         if not event_types:
@@ -573,10 +585,12 @@ class ProcessEventJournal:
                         else "journal.seq DESC"
                     )
                     candidates = []
+                    # Interpolated identifiers and ordering are fixed by the schema.
+                    # Assignment, event types and metadata prefix are bound.
                     for table in ("events", "verification_state"):
                         for column in ("assignment_id", "subject"):
                             row = connection.execute(
-                                f"SELECT origin.value, journal.seq, journal.record FROM {table} AS journal "
+                                f"SELECT origin.value, journal.seq, journal.record FROM {table} AS journal "  # nosec B608
                                 "LEFT JOIN journal_metadata AS origin ON origin.key = ? || journal.seq "
                                 f"WHERE journal.{column} = ? AND journal.event_type IN ({placeholders}) "
                                 f"AND origin.key {source} ORDER BY {order} LIMIT 1",
@@ -601,6 +615,7 @@ class ProcessEventJournal:
         run_id: str | None = None,
         event_type: str | None = None,
     ) -> list[tuple[int, dict[str, Any]]]:
+        """Read a cursor-based page of project journal records."""
         if (
             type(after) is not int
             or after < 0
@@ -622,8 +637,9 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
+                # Each filter clause uses a fixed journal column and a binding.
                 rows = connection.execute(
-                    "SELECT seq, record FROM events WHERE "
+                    "SELECT seq, record FROM events WHERE "  # nosec B608
                     + " AND ".join(clauses)
                     + " ORDER BY seq LIMIT ?",
                     (*values, limit),
@@ -658,6 +674,7 @@ class ProcessEventJournal:
             after = rows[-1][0]
 
     def finish_migration(self, path: Path) -> None:
+        """Finalize migration of the journal's legacy records."""
         with self.connection(
             path,
             writable=True,

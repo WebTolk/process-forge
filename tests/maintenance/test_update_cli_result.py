@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[2]
 QA = Path(
     os.environ.get(
         "PF_UPDATE_CLI_TEST_ROOT",
-        str(ROOT.parents[0] / "exit-qa" / "execution_regression"),
+        Path(os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp"))
+        / "update-cli-tests",
     )
 ).absolute()
 
@@ -39,6 +40,7 @@ def cli(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 
 def arguments(*, workplace: bool = True) -> argparse.Namespace:
+    """Construct the CLI arguments for the fixture update."""
     return argparse.Namespace(
         core_root=str(QA / "handler-target"),
         archive=str(QA / "handler-incoming.zip"),
@@ -49,6 +51,7 @@ def arguments(*, workplace: bool = True) -> argparse.Namespace:
 
 
 def assert_service_call(service: Mock, args: argparse.Namespace) -> None:
+    """Verify that the handler forwarded the exact update options."""
     service.assert_called_once_with(
         Path(args.core_root).resolve(),
         Path(args.archive).resolve(),
@@ -73,6 +76,7 @@ def test_file_only_with_workplace_succeeds_without_doctor(
     baseline: str | None,
     require_managed_writer: bool,
 ) -> None:
+    """Keep a file-only Workplace update independent of the doctor."""
     payload = {
         "status": "applied",
         "maintenance_mode": "file_only",
@@ -108,6 +112,7 @@ def test_managed_doctor_result_and_exact_mode_selection(
     doctor_status: str,
     expected: int,
 ) -> None:
+    """Verify managed doctor results and the exact selected mode."""
     payload: dict[str, Any] = {
         "status": "applied",
         "post_update_doctor": {"status": doctor_status},
@@ -127,6 +132,7 @@ def test_managed_doctor_result_and_exact_mode_selection(
 def test_without_workplace_preserves_success_without_doctor(
     cli: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Preserve a successful update that has no Workplace."""
     payload = {"status": "applied"}
     service = Mock(return_value=payload)
     monkeypatch.setattr("processforge_core.maintenance.update.apply_update", service)
@@ -143,6 +149,7 @@ def test_update_refusal_remains_nonzero_without_retry(
     capsys: pytest.CaptureFixture[str],
     code: str,
 ) -> None:
+    """Return failure for a refused update without retrying."""
     from processforge_core.maintenance.update import CoreUpdateError
 
     service = Mock(side_effect=CoreUpdateError(code, "controlled service refusal"))

@@ -53,6 +53,7 @@ class ProjectSnapshotResolvedComparison:
     ) -> tuple[
         list[str], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]
     ]:
+        """Compare resolved context elements and collect freshness reasons."""
         reasons: list[str] = []
         stale_resources: list[dict[str, Any]] = []
         updates_available: list[dict[str, Any]] = []

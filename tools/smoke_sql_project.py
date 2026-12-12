@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import runpy
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 from pathlib import Path
 
@@ -38,7 +38,8 @@ def initialize_sql_project(project: Path, workplace: Path) -> None:
     if (project / ".pf").exists():
         raise AssertionError("SQL fixture project already exists")
     distribution = publish_fixture(project.parent / "sql-initializer")
-    result = subprocess.run(
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [
             sys.executable,
             str(distribution / "bin/pf.py"),

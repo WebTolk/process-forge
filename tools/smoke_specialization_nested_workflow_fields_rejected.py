@@ -9,7 +9,6 @@ import json
 
 from specialization_smoke_helpers import ROOT, specialization_doc
 
-
 SCHEMA = json.loads(
     (ROOT / "schemas" / "specialization.schema.json").read_text(encoding="utf-8")
 )
@@ -22,12 +21,14 @@ SPEC.loader.exec_module(VALIDATOR)
 
 
 def expect_invalid(document: dict, label: str) -> None:
+    """Require the expected invalid result."""
     errors = VALIDATOR.validate_instance(document, SCHEMA, SCHEMA, "$")
     if not errors:
         raise AssertionError(f"{label} was accepted")
 
 
 def main() -> None:
+    """Verify that specialization schema rejects workflow fields in nested objects."""
     valid = specialization_doc(
         "fixture.specialization.a", provides_capabilities=["fixture.capability.a"]
     )

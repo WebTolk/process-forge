@@ -1,3 +1,5 @@
+"""Resolve process selection, stage obligations and execution fingerprints."""
+
 from __future__ import annotations
 
 import contextlib
@@ -196,6 +198,7 @@ def project_specialization_selection(
 
 
 def canonical_fingerprint(value: Any) -> str:
+    """Compute the canonical fingerprint of a structured JSON value."""
     encoded = json.dumps(
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
@@ -203,6 +206,7 @@ def canonical_fingerprint(value: Any) -> str:
 
 
 def executable_stages(process: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the process stages eligible for execution."""
     raw_stages = process.get("stages")
     stages = raw_stages if isinstance(raw_stages, list) else []
     return [
@@ -215,6 +219,7 @@ def executable_stages(process: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def initial_stage_id(process: dict[str, Any]) -> str:
+    """Select the initial executable stage of a process."""
     stages = executable_stages(process)
     stage_ids = [str(item["id"]) for item in stages]
     declared = str(process.get("initial_stage") or "").strip()
@@ -226,6 +231,7 @@ def initial_stage_id(process: dict[str, Any]) -> str:
 
 
 def normalized_outcomes(process: dict[str, Any], stage_id: str) -> list[dict[str, Any]]:
+    """Normalize outcomes and their destinations for the selected stage."""
     stages = executable_stages(process)
     index = next(
         (
@@ -276,6 +282,8 @@ def normalized_outcomes(process: dict[str, Any], stage_id: str) -> list[dict[str
 
 @dataclass(frozen=True)
 class ProcessExecutionService:
+    """Execute Work transitions using governed project state and admission."""
+
     project_root: Path
     workplace_root: Path | None
     core: Any
@@ -336,6 +344,7 @@ class ProcessExecutionService:
         security: dict | None = None,
         scope_intent: dict | None = None,
     ) -> dict[str, Any]:
+        """Start a Work under the project's write admission."""
         with self._work_write_admission() as blocker:
             if blocker is not None:
                 return blocker
@@ -752,6 +761,7 @@ class ProcessExecutionService:
         session_id: str = "",
         context_id: str = "",
     ) -> dict[str, Any]:
+        """Read the state of the selected Work."""
         from . import diagnostics
 
         logger = self.observer if self.observer is not None else diagnostics.current()
@@ -920,6 +930,7 @@ class ProcessExecutionService:
     def allowed_transitions(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
+        """Report transitions allowed by the selected Work state."""
         state = self.state(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )
@@ -946,6 +957,7 @@ class ProcessExecutionService:
         context_id: str = "",
         _completion_only: bool = False,
     ) -> dict[str, Any]:
+        """Apply an outcome to the selected Work under write admission."""
         with self._work_write_admission() as blocker:
             if blocker is not None:
                 return blocker
@@ -1257,6 +1269,7 @@ class ProcessExecutionService:
     def can_complete(
         self, *, run_id: str = "", assignment_id: str = "", session_id: str = ""
     ) -> dict[str, Any]:
+        """Read readiness for completing the selected Work."""
         return self._completion_request_service().can_complete(
             run_id=run_id, assignment_id=assignment_id, session_id=session_id
         )
@@ -1271,6 +1284,7 @@ class ProcessExecutionService:
         assignment_id: str = "",
         session_id: str = "",
     ) -> dict[str, Any]:
+        """Submit the completion request for the selected Work."""
         return self._completion_request_service().complete(
             outcome=outcome,
             evidence=evidence,

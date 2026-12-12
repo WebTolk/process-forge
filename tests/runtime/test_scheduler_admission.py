@@ -28,6 +28,7 @@ _ROUTE_PROJECT = host.route_project
 
 @pytest.fixture
 def runtime_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Build a test Runtime context with disposable projects and event records."""
     project, workplace = tmp_path / "project", tmp_path / "workplace"
     (project / ".pf").mkdir(parents=True)
     workplace.mkdir()
@@ -89,6 +90,7 @@ def runtime_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def independent_admission(project: Path, workplace: Path) -> None:
+    """Observe the Workplace guard through a separate process."""
     source = Path(__file__).resolve().parents[2]
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -122,6 +124,7 @@ with ExecutionAdmission().start(Path(sys.argv[1]),Path(sys.argv[2]),deadline=tim
 def test_slow_observation_does_not_block_independent_admission(
     runtime_context: Any, monkeypatch: pytest.MonkeyPatch, slow_phase: str
 ) -> None:
+    """Allow independent admission while a scheduler observation is slow."""
     project, workplace, core, events = runtime_context
 
     def slow_callback(*args: object) -> Any:
@@ -150,6 +153,7 @@ def test_slow_observation_does_not_block_independent_admission(
 def test_stopping_prevents_later_tick_commits(
     runtime_context: Any, monkeypatch: pytest.MonkeyPatch, stop_phase: str
 ) -> None:
+    """Prevent later scheduler writes once Runtime starts stopping."""
     project, workplace, core, events = runtime_context
 
     def stop() -> None:
@@ -184,6 +188,7 @@ def test_stopping_prevents_later_tick_commits(
 def test_presence_expiration_revalidates_actor_before_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
+    """Recheck the observed actor before committing presence expiration."""
     workplace = tmp_path / "workplace"
     presence = {
         "agent_id": "actor",
@@ -232,6 +237,7 @@ def test_presence_expiration_revalidates_actor_before_commit(
 def test_director_commit_honors_stopping_before_mutation(
     tmp_path: Path,
 ) -> None:
+    """Honor stopping before the director mutates state."""
     workplace = tmp_path / "workplace"
     service = workplace / "runtime/pf-runtime/service.json"
     service.parent.mkdir(parents=True)
@@ -246,6 +252,7 @@ def test_director_commit_honors_stopping_before_mutation(
 def test_director_scans_without_admission_and_revalidates_selected_commit(
     runtime_context: Any, monkeypatch: pytest.MonkeyPatch, change: str, session_id: str
 ) -> None:
+    """Scan outside admission and revalidate the selected commit under it."""
     project, workplace, _stub, _events = runtime_context
     handoff_path = project / ".pf/handoffs/handoff/handoff.yaml"
     handoff = {"id": "handoff", "status": "waiting_for_agent", "to": {}}
@@ -267,7 +274,9 @@ def test_director_scans_without_admission_and_revalidates_selected_commit(
     grant_command = core.command_agent_lease_grant
 
     def broad_lookup(*_args: object) -> dict[str, Any]:
-        pytest.fail("Director reintroduced an unbounded presence lookup during commit")
+        raise AssertionError(
+            "Director reintroduced an unbounded presence lookup during commit"
+        )
 
     monkeypatch.setattr(core, "read_agent_presence", broad_lookup)
 
@@ -323,6 +332,7 @@ def test_director_scans_without_admission_and_revalidates_selected_commit(
 def test_expired_lease_renewal_is_not_overwritten(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve a lease renewed after the scheduler selected it for expiration."""
     workplace, project = tmp_path / "workplace", tmp_path / "project"
     path = (
         core._agent_workplace_registry.workplace_agent_leases_dir(workplace)
@@ -346,6 +356,7 @@ def test_expired_lease_renewal_is_not_overwritten(
 def test_director_rechecks_live_project_mode_after_selection(
     runtime_context: Any, monkeypatch: pytest.MonkeyPatch, automatic: bool
 ) -> None:
+    """Recheck current project mode before committing the selected director job."""
     project, workplace, _stub, _events = runtime_context
     manifest = project / ".pf/process-forge.yaml"
     document = {
@@ -406,6 +417,7 @@ def test_director_rechecks_live_project_mode_after_selection(
 
 @pytest.fixture
 def legacy_observation(runtime_context: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Build a legacy worker observation and collect lifecycle events."""
     project, workplace, _stub, _events = runtime_context
     monkeypatch.setattr(
         core,
@@ -448,6 +460,7 @@ def legacy_observation(runtime_context: Any, monkeypatch: pytest.MonkeyPatch) ->
 def test_delayed_legacy_observation_preserves_new_live_attempt(
     legacy_observation: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Preserve a new live attempt when a delayed legacy observation returns."""
     project, _workplace, task, driver, paths, state, emitted = legacy_observation
     key = core._core_runtime_observation_inputs.worker_process_key(
         project, "run", "worker"
@@ -522,6 +535,7 @@ def test_delayed_legacy_observation_preserves_new_live_attempt(
 def test_legacy_observation_reuses_admitted_lifecycle_without_deadlock(
     legacy_observation: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Reuse the admitted lifecycle path without acquiring the guard twice."""
     project, _workplace, task, driver, _paths, state, _emitted = legacy_observation
     monkeypatch.setattr(core, "_legacy_tree_probe", lambda *_args, **_kwargs: True)
 
@@ -543,6 +557,7 @@ def test_legacy_observation_reuses_admitted_lifecycle_without_deadlock(
 def test_legacy_observation_checks_stopping_before_any_commit(
     legacy_observation: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Check the stopping flag before committing a legacy observation."""
     project, workplace, task, driver, paths, state, emitted = legacy_observation
     core._core_common_yaml_io.write_yaml_file(
         workplace / "workplace.yaml", {"id": "fixture-workplace"}

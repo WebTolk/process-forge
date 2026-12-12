@@ -6,9 +6,9 @@ module neither imports transports nor reads a project, registry or parser.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import hashlib
 import json
+from dataclasses import asdict, dataclass
 from typing import Any, Iterable, Literal
 
 
@@ -24,7 +24,10 @@ def _fingerprint(value: Any) -> str:
 
 
 class CatalogRequestError(ValueError):
+    """Report a portable catalogue request reason."""
+
     def __init__(self, reason: str):
+        """Initialize the request error with its stable reason."""
         super().__init__(reason)
         self.reason = reason
 
@@ -42,6 +45,8 @@ class WorkFacts:
 
 @dataclass(frozen=True)
 class ActionDescriptor:
+    """Describe a public ProcessForge action and its request contract."""
+
     action_id: str
     surface: Literal["cli", "mcp"]
     name: str
@@ -56,6 +61,7 @@ class ActionDescriptor:
     native_validation: tuple[str, ...] = ()
 
     def summary_payload(self) -> dict[str, Any]:
+        """Build the compact catalogue record for an action."""
         return {
             "action_id": self.action_id,
             "surface": self.surface,
@@ -77,6 +83,7 @@ class ActionDescriptor:
         }
 
     def detail_payload(self) -> dict[str, Any]:
+        """Build the detailed catalogue record for an action."""
         return {
             **self.summary_payload(),
             "contract": json.loads(self.contract_json),
@@ -95,6 +102,7 @@ class ActionCatalog:
         version: str,
         sources: Iterable[str] = ("supplied_descriptors",),
     ):
+        """Index the selected action descriptors by their public identity."""
         self._descriptors = tuple(sorted(descriptors, key=lambda item: item.action_id))
         self._by_id = {item.action_id: item for item in self._descriptors}
         if len(self._by_id) != len(self._descriptors):
@@ -129,6 +137,7 @@ class ActionCatalog:
         limit: int = 25,
         offset: int = 0,
     ) -> None:
+        """Validate catalogue operation and selector arguments."""
         if not isinstance(operation, str) or operation not in {"list", "describe"}:
             raise CatalogRequestError("unsupported_catalog_operation")
         if (
@@ -157,6 +166,7 @@ class ActionCatalog:
         offset: int = 0,
         work: WorkFacts | None = None,
     ) -> dict[str, Any]:
+        """List or describe public actions matching the request."""
         self.validate_request(
             operation=operation,
             action_id=action_id,

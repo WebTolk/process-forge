@@ -21,6 +21,7 @@ class ProjectContextCommandParser:
         project_context_mark_stale: Callable[[argparse.Namespace], int],
         project_context_refresh: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind context snapshot, resolution, and capsule command handlers."""
         self._assignment_capsule = assignment_capsule
         self._capsule_doctor = capsule_doctor
         self._context_compile = context_compile
@@ -33,6 +34,7 @@ class ProjectContextCommandParser:
     def register_snapshot_capsule(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register context snapshot and capsule lifecycle commands."""
         project_context_refresh = add_parser(
             "project-context-refresh", help="Refresh the project context snapshot."
         )
@@ -154,6 +156,7 @@ class ProjectContextCommandParser:
     def register_resolution(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register context resolution and execution context compilation."""
         context_resolve = add_parser(
             "context-resolve",
             help="Read the project snapshot or resolve explicit platform/process/specialization resources without writing context files.",

@@ -1,5 +1,13 @@
+"""Check that rejected transitions preserve the current Work state."""
+
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,10 +17,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the historical Work rejection implementation for comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +33,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Configure the execution class with controlled state reads."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -36,6 +49,7 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Check recoverable rejection codes and unchanged state values."""
     rows = []
     codes = [
         "invalid_evidence",
@@ -44,7 +58,7 @@ def suite(cls, root):
         "outcome_not_allowed",
         "invalid_process_definition",
     ]
-    for blocker in [
+    blocker_cases: list[object] = [
         None,
         [],
         True,
@@ -53,15 +67,18 @@ def suite(cls, root):
         {"code": 0},
         {"code": "permission_denied"},
         {"code": "unknown"},
-    ] + [{"code": code, "unknown": {"keep": True}} for code in codes]:
+    ]
+    blocker_cases.extend({"code": code, "unknown": {"keep": True}} for code in codes)
+    for blocker in blocker_cases:
         result = cls._is_recoverable_transition_rejection(blocker)
         assert result == (isinstance(blocker, dict) and blocker.get("code") in codes)
         rows.append({"blocker": blocker, "recoverable": result})
-    for run, assignment in [
+    selections: list[tuple[dict[str, object], dict[str, object]]] = [
         ({"id": "r"}, {"id": "a"}),
         ({"id": 0}, {"id": None}),
         ({"id": 17}, {"id": 9}),
-    ]:
+    ]
+    for run, assignment in selections:
         log = []
         nested = {"unknown": ["keep"]}
         original = {
@@ -118,14 +135,18 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Check the standalone policy with a traced state callback."""
     try:
         from processforge_core.composition import build_transition_rejection_policy
     except ImportError:
         return
-    calls = []
-    service = build_transition_rejection_policy(
-        state=lambda **kw: calls.append(kw) or {"unknown": "keep"}
-    )
+    calls: list[dict[str, str]] = []
+
+    def state(**selectors: str) -> dict[str, str]:
+        calls.append(selectors)
+        return {"unknown": "keep"}
+
+    service = build_transition_rejection_policy(state=state)
     assert service.is_recoverable({"code": "invalid_evidence"})
     result = service.rejected(
         run={"id": "r"},
@@ -145,6 +166,7 @@ def direct(root):
 
 
 def main():
+    """Run the transition checks and compare an optional retained source."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

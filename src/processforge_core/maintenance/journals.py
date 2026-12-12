@@ -451,7 +451,8 @@ def _previous_import_chain(
                                 boundary.path, boundary.signature, driver
                             )
                         )
-                    assert source is not None
+                    if source is None:
+                        raise MaintenanceError("migration_legacy_receipt_required")
                     if not _live_tail_proven(
                         source, receipt, snapshot.sequence if snapshot else 0, count
                     ):
@@ -487,12 +488,14 @@ def _consistent_import_steps(
     seen = set(first_imports)
     for path in first_imports:
         step = verified[path]
-        assert step is not None
+        if step is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
         live.append((0, step[0].before))
     while pending:
         path = pending.popleft()
         step = verified[path]
-        assert step is not None
+        if step is None:
+            raise MaintenanceError("migration_legacy_receipt_required")
         steps.append(step)
         receipt = step[0]
         if receipt.before < receipt.after:
@@ -546,6 +549,9 @@ class JournalMaintenanceService:
         Args:
             backup: Verified SQLite backup owner; defaults to SQLiteBackupService.
             scan: Legacy scan/quarantine owner; defaults to JournalScanService.
+            configuration: Project configuration provider for journal storage.
+            driver: SQLite driver for opening the selected journal store.
+            storage_host: Admission and offline-safety service for a bound migration.
         """
         self.storage_host = storage_host
         self.configuration = configuration
@@ -755,7 +761,8 @@ class JournalMaintenanceService:
                     barriers[-1] = (owner, path, destinations[physical[path]])
                     with transaction(connection):
                         if owner is events:
-                            assert operation is not None
+                            if operation is None:
+                                raise MaintenanceError("migration_evidence_required")
                             self._restore_previous_import_order(
                                 connection,
                                 flow,
@@ -1008,7 +1015,8 @@ class JournalMaintenanceService:
             # A 1.3.x batch may already be committed without an origin marker.
             raise MaintenanceError("migration_legacy_receipt_required")
         if manifest is not None and legacy_import_order_pending(connection, manifest):
-            assert self._backup is not None
+            if self._backup is None:
+                raise AssertionError("A journal import requires the backup service")
             history_count = int(
                 metadata(connection, "history_count", domain="events") or 0
             )
@@ -1046,7 +1054,8 @@ class JournalMaintenanceService:
         operation: Path | None,
         report: JsonObject,
     ) -> dict[Path, tuple[int, int] | None]:
-        assert self._backup is not None
+        if self._backup is None:
+            raise AssertionError("A journal import requires the backup service")
         if operation is None:
             raise MaintenanceError("migration_evidence_required")
         (operation / "backups").mkdir()
@@ -1101,7 +1110,8 @@ class JournalMaintenanceService:
         sources: list[JournalSource],
         report: JsonObject,
     ) -> None:
-        assert self._scan is not None
+        if self._scan is None:
+            raise AssertionError("A journal import requires the source scan service")
         actual_flow, actual_sources = self._scan.discover(project, workplace)
         if actual_flow != flow or actual_sources != sources:
             raise MaintenanceError("migration_source_changed")

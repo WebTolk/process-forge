@@ -3,43 +3,43 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
-import http.client
-from io import StringIO
 import json
 import os
-import signal
 import shutil
-import subprocess
+import signal
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from threading import Barrier
 from typing import Any
 
+# Capture before raw_ingress_kernel imports Core.
+import processforge  # noqa: E402, F401
+import smoke_worker_run_shell as worker
+from pf_runtime import host
+from pf_runtime.loopback_http import LoopbackHttpClient, loopback_endpoint_url
+from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
 
-# Capture before raw_ingress_kernel imports Core.
-import processforge  # noqa: E402, F401
-from pf_runtime import host
-from pf_runtime.raw_ingress_kernel import _strip_windows_extended_prefix
-import smoke_worker_run_shell as worker
-
+from processforge_core.common.windows_system import windows_system_directory
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -55,16 +55,26 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def runtime_dir(workplace: Path) -> Path:
+    """Locate the runtime state directory for the fixture workplace."""
     return workplace / "runtime" / "pf-runtime"
 
 
 def service_state(workplace: Path) -> dict[str, object]:
+    """Read the runtime service state recorded by the fixture."""
     return json.loads(
         (runtime_dir(workplace) / "service.json").read_text(encoding="utf-8")
     )
 
 
+def _runtime_pid(workplace: Path) -> int:
+    pid = service_state(workplace)["pid"]
+    if type(pid) is not int or pid <= 0:
+        raise AssertionError("The fixture Runtime must publish a positive PID")
+    return pid
+
+
 def token(workplace: Path) -> str:
+    """Read the local runtime token used by the fixture client."""
     return str(
         json.loads((runtime_dir(workplace) / "token.json").read_text(encoding="utf-8"))[
             "token"
@@ -79,34 +89,35 @@ def http_json(
     bearer: str | None = None,
     payload: dict[str, object] | bytes | None = None,
 ) -> tuple[int, dict[str, object]]:
+    """Send a request to the fixture Runtime over its loopback endpoint."""
     if isinstance(payload, bytes):
         body = payload
     else:
         body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=body if method != "GET" else None, method=method
-    )
-    request.add_header("Content-Type", "application/json")
+    headers = {"Content-Type": "application/json"}
     if bearer:
-        request.add_header("Authorization", f"Bearer {bearer}")
+        headers["Authorization"] = f"Bearer {bearer}"
+    status, content = LoopbackHttpClient().request(
+        method,
+        url,
+        headers=headers,
+        body=body if method != "GET" else None,
+        timeout=5.0,
+    )
+    if status < 400:
+        text = content.decode("utf-8")
+        return status, json.loads(text) if text.strip() else {}
+    text = content.decode("utf-8", errors="replace")
     try:
-        with urllib.request.urlopen(request, timeout=5.0) as response:
-            text = response.read().decode("utf-8")
-            return response.status, json.loads(text) if text.strip() else {}
-    except urllib.error.HTTPError as exc:
-        try:
-            text = exc.read().decode("utf-8", errors="replace")
-        except OSError:
-            return exc.code, {"error": "connection closed while reading error response"}
-        try:
-            return exc.code, json.loads(text) if text.strip() else {}
-        except json.JSONDecodeError:
-            return exc.code, {"error": text}
+        return status, json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError:
+        return status, {"error": text}
 
 
 def check_concurrent_registrations(
     endpoint: str, bearer: str, project_a: Path, project_b: Path
 ) -> None:
+    """Check concurrent registrations."""
     projects = [project_a, project_b] * 6
 
     def register(item: tuple[int, Path]) -> float:
@@ -346,25 +357,30 @@ def declared_oversized_request(
     Windows, where a client still streaming megabytes can receive WSAECONNABORTED
     while the server is already returning the rejection.
     """
-    parsed = urllib.parse.urlsplit(endpoint)
-    connection = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5.0)
-    try:
-        connection.putrequest("POST", "/event")
-        connection.putheader("Authorization", f"Bearer {bearer}")
-        connection.putheader("Content-Type", "application/json")
-        connection.putheader("Content-Length", str(1024 * 1024 + 1))
-        connection.endheaders()
-        response = connection.getresponse()
-        text = response.read().decode("utf-8", errors="replace")
-        return response.status, json.loads(text) if text.strip() else {}
-    finally:
-        connection.close()
+    status, content = LoopbackHttpClient().request(
+        "POST",
+        loopback_endpoint_url(endpoint, "/event"),
+        headers={
+            "Authorization": f"Bearer {bearer}",
+            "Content-Type": "application/json",
+            "Content-Length": str(1024 * 1024 + 1),
+        },
+        body=None,
+        timeout=5.0,
+    )
+    text = content.decode("utf-8", errors="replace")
+    return status, json.loads(text) if text.strip() else {}
 
 
 def kill_pid(pid: int) -> None:
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
+    """Stop the fixture Runtime and wait for its process to leave."""
+    if sys.platform == "win32":
+        windows_directory = windows_system_directory()
+        taskkill = windows_directory / "taskkill.exe"
+        tasklist = windows_directory / "tasklist.exe"
+        # The Windows utility receives the fixture child's numeric PID.
+        subprocess.run(  # nosec B603
+            [str(taskkill), "/PID", str(pid), "/T", "/F"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -373,9 +389,10 @@ def kill_pid(pid: int) -> None:
         os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + 5.0
     while time.monotonic() < deadline:
-        if os.name == "nt":
-            probe = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}"],
+        if sys.platform == "win32":
+            # The Windows utility receives the fixture child's numeric PID filter.
+            probe = subprocess.run(  # nosec B603
+                [str(tasklist), "/FI", f"PID eq {pid}"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -392,6 +409,7 @@ def kill_pid(pid: int) -> None:
 
 
 def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
+    """Create the project used by the smoke scenario."""
     project = root / name
     project.mkdir()
     (project / "README.md").write_text(f"# {name}\n", encoding="utf-8")
@@ -419,6 +437,7 @@ def make_project(root: Path, name: str, workplace: Path, mode: str) -> Path:
 
 
 def write_event(path: Path, payload: dict[str, object]) -> Path:
+    """Write the event fixture."""
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -426,6 +445,7 @@ def write_event(path: Path, payload: dict[str, object]) -> Path:
 
 
 def start_runtime(workplace: Path) -> dict[str, object]:
+    """Start the fixture runtime and return its reported state."""
     return json.loads(
         pf(
             "runtime",
@@ -440,10 +460,12 @@ def start_runtime(workplace: Path) -> dict[str, object]:
 
 
 def stop_runtime(workplace: Path) -> None:
+    """Stop the running fixture runtime."""
     pf("runtime", "stop", "--workplace", str(workplace), timeout=30)
 
 
 def check_doctor_versions(workplace: Path, client_root: Path) -> None:
+    """Check doctor versions."""
     from contextlib import redirect_stdout
     from io import StringIO
     from unittest.mock import patch
@@ -474,6 +496,7 @@ def check_doctor_versions(workplace: Path, client_root: Path) -> None:
 
 
 def assert_runtime_ready(workplace: Path) -> dict[str, object]:
+    """Assert runtime ready."""
     status = json.loads(
         pf("runtime", "status", "--workplace", str(workplace), "--json").stdout
     )
@@ -483,8 +506,10 @@ def assert_runtime_ready(workplace: Path) -> dict[str, object]:
 
 
 def pid_liveness_checks() -> None:
+    """Verify native child-process liveness and PID handling."""
     from types import SimpleNamespace
     from unittest.mock import patch
+
     import processforge as core
 
     missing = (
@@ -508,7 +533,14 @@ def pid_liveness_checks() -> None:
         (b'"agent.exe","4321","Console","1","70 K"\r\n', True, "exact ASCII PID"),
         (b"", False, "empty result"),
     ]
-    with patch.object(core.os, "name", "nt"):
+    system_directory = ROOT / ".pf" / "system-directory-fixture"
+    with (
+        patch.object(core.os, "name", "nt"),
+        patch(
+            "processforge_core.runtime.observation_inputs.windows_system_directory",
+            return_value=system_directory,
+        ),
+    ):
         for output, expected, label in cases:
             with patch.object(
                 core.subprocess,
@@ -525,7 +557,14 @@ def pid_liveness_checks() -> None:
                 ):
                     raise AssertionError(f"PID liveness mismatch: {label}")
                 argv = probe.call_args.args[0]
-                if argv != ["tasklist", "/FI", "PID eq 4321", "/FO", "CSV", "/NH"]:
+                if argv != [
+                    str(system_directory / "tasklist.exe"),
+                    "/FI",
+                    "PID eq 4321",
+                    "/FO",
+                    "CSV",
+                    "/NH",
+                ]:
                     raise AssertionError(f"PID filter missing: {argv}")
                 if probe.call_args.kwargs.get("text"):
                     raise AssertionError(
@@ -556,7 +595,8 @@ def pid_liveness_checks() -> None:
             WorkerObservationInputService,
         )
 
-        with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
+        # The Python interpreter executes source defined by this fixture.
+        with subprocess.Popen([sys.executable, "-c", "pass"]) as child:  # nosec B603
             os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
             if WorkerObservationInputService().process_pid_running(child.pid):
                 raise AssertionError(
@@ -567,6 +607,7 @@ def pid_liveness_checks() -> None:
 
 @contextmanager
 def smoke_workspace():
+    """Exercise workspace."""
     parent = Path(tempfile.gettempdir()).resolve()
     root = Path(tempfile.mkdtemp(prefix="pf-long-lived-runtime-", dir=parent))
     try:
@@ -585,6 +626,7 @@ def smoke_workspace():
 
 
 def main() -> int:
+    """Verify the long-lived local PF Runtime process."""
     pid_liveness_checks()
     # public-cleanliness: allow-private-path-fixture
     extended_drive = r"\\?\C:\fixture\runtime"
@@ -825,7 +867,8 @@ def main() -> int:
             worker_attempted = True
             worker.start_task(worker_task, project_a, driver=driver)
             worker.wait_status(project_a, worker_task, "running")
-            if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
+            active_workers = assert_runtime_ready(workplace).get("active_workers")
+            if type(active_workers) is not int or active_workers < 1:
                 raise AssertionError(
                     "runtime status did not report active worker state"
                 )
@@ -872,7 +915,8 @@ def main() -> int:
 
             stale_root = runtime_dir(workplace)
             stale_root.mkdir(parents=True, exist_ok=True)
-            starting = subprocess.Popen(
+            # The Python interpreter executes source defined by this fixture.
+            starting = subprocess.Popen(  # nosec B603
                 [sys.executable, "-c", "import time; time.sleep(30)"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -963,7 +1007,8 @@ def main() -> int:
 
             stop_runtime(workplace)
             runtime_started = False
-            pid_reused = subprocess.Popen(
+            # The Python interpreter executes source defined by this fixture.
+            pid_reused = subprocess.Popen(  # nosec B603
                 [sys.executable, "-c", "import time; time.sleep(30)"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
@@ -1018,7 +1063,7 @@ def main() -> int:
                     f"runtime did not recover after unverifiable owner exited: {recovered}"
                 )
 
-            pid = int(service_state(workplace)["pid"])
+            pid = _runtime_pid(workplace)
             kill_pid(pid)
             runtime_started = False
             restarted = start_runtime(workplace)
@@ -1027,7 +1072,8 @@ def main() -> int:
                 raise AssertionError(
                     f"runtime did not restart after crash: {restarted}"
                 )
-            if int(assert_runtime_ready(workplace).get("active_workers") or 0) < 1:
+            active_workers = assert_runtime_ready(workplace).get("active_workers")
+            if type(active_workers) is not int or active_workers < 1:
                 raise AssertionError(
                     "active worker state was lost across runtime crash/restart"
                 )

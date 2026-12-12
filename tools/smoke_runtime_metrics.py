@@ -2,39 +2,45 @@
 """Real record semantics, budget/invalid truth and publisher/viewer contract."""
 
 from __future__ import annotations
+
 import copy
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
-import time
 import threading
-from unittest.mock import patch
+import time
 from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import processforge as core
+from pf_runtime import monitor, service
+
 import processforge_core.runtime.metrics as metrics
-from pf_runtime import service, monitor
 from processforge_core.configuration import ConfigService, ConfigurationError, PFConfig
 from processforge_core.configuration.yaml_store import YamlConfigStore
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def put(path, value):
+    """Create parent directories and write a fixture JSON record."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding="utf-8")
 
 
 def main():
+    """Verify runtime metric records, budget handling, and publication."""
     with tempfile.TemporaryDirectory(prefix="pf-metrics-") as temp:
         base = Path(temp)
         wp, project = base / "workplace", base / "project"
         now = datetime.now(timezone.utc).timestamp()
-        stamp = lambda seconds: datetime.fromtimestamp(
-            now + seconds, timezone.utc
-        ).isoformat()
+
+        def stamp(seconds):
+            return datetime.fromtimestamp(now + seconds, timezone.utc).isoformat()
+
         presence = dict(
             agent_id="test",
             session_id="opaque/private",
@@ -283,22 +289,21 @@ def main():
                         {"runtime.metrics.interval_seconds": period}
                     )
                 )
-            runtime.stop_event = OneCycle()
+            one_cycle = OneCycle()
             with (
+                patch.object(runtime, "stop_event", one_cycle),
                 patch.object(service.time, "monotonic", side_effect=[0, elapsed]),
                 patch.object(
                     metrics,
                     "registered_projects",
                     return_value=([], metrics.registrations({}), True),
                 ),
-                patch.object(runtime, "publish_metrics") as publish,
+                patch.object(runtime, "publish_metrics") as publish_mock,
                 patch.object(runtime, "save"),
             ):
                 runtime.metrics_loop()
-                assert publish.call_count == 1
-            assert runtime.stop_event.delay == (
-                period - elapsed if elapsed < period else period
-            )
+                assert publish_mock.call_count == 1
+            assert one_cycle.delay == (period - elapsed if elapsed < period else period)
             sample = metrics.collect(
                 wp,
                 [],

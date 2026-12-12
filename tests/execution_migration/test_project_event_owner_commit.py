@@ -17,6 +17,7 @@ import processforge as cli
 
 from processforge_core.configuration import ConfigurationProvider, PFConfig
 from processforge_core.configuration.device import DeviceConfigurationSource
+from processforge_core.executions.composition import select_execution_storage
 from processforge_core.maintenance import fresh_project, project_event_owner
 from processforge_core.maintenance.backup import SQLiteBackupService
 from processforge_core.maintenance.contracts import MaintenanceError, StoreTarget
@@ -28,6 +29,7 @@ from processforge_core.maintenance.project_event_owner import (
 from processforge_core.maintenance.storage_migration import add_store_identity
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.project.metadata import ProjectMetadataReader
+from processforge_core.project_journals import open_journal
 from processforge_core.runtime.execution_admission import registry_file_lock
 
 OWNER = "fixture-owner"
@@ -47,7 +49,10 @@ class BindingPublished(Exception):
 
 
 class BootstrapBindingTests(unittest.TestCase):
+    """Check bootstrap binding when forced onboarding is requested."""
+
     def test_force_allows_only_the_unbound_inert_template(self) -> None:
+        """Allow force only for an unbound, unchanged inert template."""
         scratch = self.enterContext(tempfile.TemporaryDirectory())
         root = Path(scratch).resolve()
         project = root / "project"
@@ -73,7 +78,10 @@ class BootstrapBindingTests(unittest.TestCase):
 
 
 class ProjectEventOwnerTests(unittest.TestCase):
+    """Verify project-event ownership at the guarded commit boundary."""
+
     def setUp(self) -> None:
+        """Prepare the fixture's isolated project, database and owner files."""
         scratch = self.enterContext(tempfile.TemporaryDirectory())
         self.scratch = Path(scratch).resolve()
         self.project = self.scratch / "project"
@@ -95,9 +103,6 @@ class ProjectEventOwnerTests(unittest.TestCase):
         self.public.write_text(f"project:\n  id: {OWNER}\n", encoding="utf-8")
         self.local.write_text(
             json.dumps({"workplace": {"manifest": str(self.first)}}), encoding="utf-8"
-        )
-        fresh_project.initialize_project_storage(
-            self.project, self.first.parent, configuration=self.configuration
         )
         self.db = self.flow / RELATIVE_DB
         self.guard = project_event_binding_path(self.project)
@@ -122,25 +127,44 @@ class ProjectEventOwnerTests(unittest.TestCase):
         )
 
     def workplace(self, name: str) -> Path:
+        """Return the fixture manifest path for the requested Workplace."""
         path = self.scratch / name / "workplace.yaml"
         path.parent.mkdir()
         path.write_text(f"workplace:\n  id: {name}\n", encoding="utf-8")
         return path
 
+    def initialize_storage(self) -> None:
+        """Initialize the storage described by the fixture's current receipt."""
+        self.assertTrue(
+            fresh_project.initialize_project_storage(
+                self.project, self.first.parent, configuration=self.configuration
+            )
+        )
+
     def use_legacy_event_store(self) -> None:
-        (self.flow / fresh_project.RECEIPT).unlink()
-        (self.flow / "data/storage-identities.json").unlink()
+        """Enroll the project with the released, separately owned event journal."""
+        # Version 1 enrolled executions and events separately. Keep its ready
+        # execution database while replacing its event store with an unbound one.
+        receipt = self.flow / fresh_project.RECEIPT
+        pending = json.loads(receipt.read_bytes())
+        pending["schema_version"] = 1
+        receipt.write_text(json.dumps(pending), encoding="utf-8")
+        self.initialize_storage()
+        receipt.unlink()
+        (self.flow / "data/storage-identities.json").unlink(missing_ok=True)
         legacy = self.scratch / "legacy-events.sqlite3"
         self.assertEqual(ProcessEventJournal().append_many(legacy, [EVENT]), 1)
         legacy.replace(self.db)
 
     def after_publication(self, project: Path, event: str, **kwargs: object) -> None:
+        """Verify the fixture state immediately after identity publication."""
         self.assertEqual(project, self.project)
         self.assertEqual(event, "project.onboarding.started")
         with registry_file_lock(self.guard, timeout_seconds=WAIT_SECONDS):
             raise BindingPublished
 
     def onboard(self, workplace: Path, *, owner: str = OWNER) -> None:
+        """Onboard the fixture with its selected Workplace and answers."""
         answers = self.scratch / "answers.json"
         answers.write_text(json.dumps({"project": {"id": owner}}), encoding="utf-8")
         arguments = argparse.Namespace(
@@ -157,9 +181,11 @@ class ProjectEventOwnerTests(unittest.TestCase):
             cli.command_init_project(arguments)
 
     def target(self) -> StoreTarget:
+        """Build the exact event store target for the selected owner."""
         return StoreTarget("events", self.db, RELATIVE_DB, "project", OWNER)
 
     def assert_tables(self, present: bool) -> None:
+        """Check the persisted table inventory using a read-only connection."""
         with closing(sqlite3.connect(self.db.as_uri() + "?mode=ro", uri=True)) as db:
             tables = db.execute(
                 "SELECT name FROM sqlite_schema WHERE name IN "
@@ -177,6 +203,8 @@ class ProjectEventOwnerTests(unittest.TestCase):
             self.assertEqual(json.loads(encoded), EVENT)
 
     def observe_contention(self, event: threading.Event) -> None:
+        """Observe contention at the selected native lock boundary."""
+
         def observed_lock(path: Path):
             self.assertEqual(path, self.guard)
             return registry_file_lock(
@@ -190,6 +218,7 @@ class ProjectEventOwnerTests(unittest.TestCase):
         )
 
     def test_writer_wins_before_guarded_commit_and_identity_rolls_back(self) -> None:
+        """Roll the identity back if another writer wins before guarded commit."""
         self.use_legacy_event_store()
         selection = read_project_event_binding(self.project)
         backup = SQLiteBackupService()
@@ -245,6 +274,7 @@ class ProjectEventOwnerTests(unittest.TestCase):
         self.assertEqual(backup.verify(bundle), verified)
 
     def test_writer_contends_until_native_commit(self) -> None:
+        """Keep a competing writer waiting through native commit."""
         self.use_legacy_event_store()
         selection = read_project_event_binding(self.project)
         contended = threading.Event()
@@ -284,6 +314,7 @@ class ProjectEventOwnerTests(unittest.TestCase):
                 require_project_event_binding(selection)
 
     def test_project_mode_reads_manifest_after_other_writer(self) -> None:
+        """Read project mode from the manifest updated by the winning writer."""
         self.use_legacy_event_store()
         before_write = threading.Event()
         finish_write = threading.Event()
@@ -341,6 +372,8 @@ class ProjectEventOwnerTests(unittest.TestCase):
     def test_receipt_backed_writer_refuses_reenrollment_without_manifest_change(
         self,
     ) -> None:
+        """Refuse reenrollment from a writer holding an existing receipt."""
+        self.initialize_storage()
         old_files = self.public.read_bytes(), self.local.read_bytes()
         with self.assertRaisesRegex(
             MaintenanceError, "^storage_fresh_target_conflict$"
@@ -351,7 +384,18 @@ class ProjectEventOwnerTests(unittest.TestCase):
     def test_repair_restores_local_manifest_and_preserves_public_candidate(
         self,
     ) -> None:
-        selected = read_project_event_binding(self.project)
+        """Restore the local manifest and preserve the public candidate."""
+        self.initialize_storage()
+        metadata = ProjectMetadataReader(self.project)
+        selected = metadata.workplace_manifest()
+        self.assertEqual(selected, self.first)
+        receipt = self.flow / fresh_project.RECEIPT
+        receipt_bytes = receipt.read_bytes()
+        event_id = next(
+            domain["store_id"]
+            for domain in json.loads(receipt_bytes)["domains"]
+            if domain["kind"] == "events"
+        )
         public_bytes = self.public.read_bytes()
         self.local.unlink()
         args = argparse.Namespace(
@@ -363,11 +407,22 @@ class ProjectEventOwnerTests(unittest.TestCase):
         )
         with self.assertRaises(BindingPublished):
             cli.command_project_init_repair(args)
-        self.assertEqual(read_project_event_binding(self.project), selected)
+        self.assertEqual(metadata.workplace_manifest(), selected)
+        self.assertEqual(receipt.read_bytes(), receipt_bytes)
+        store = select_execution_storage(
+            self.project, self.first.parent, configuration=self.configuration
+        ).repository
+        assert store is not None
+        with open_journal(
+            store.database, writable=False, expected=("events", event_id)
+        ):
+            pass
         self.assertEqual(self.public.read_bytes(), public_bytes)
         self.assertTrue(self.public.with_suffix(".yaml.candidate").is_file())
 
     def test_binding_resolves_alias_and_refuses_missing_enrollment(self) -> None:
+        """Resolve a binding alias and refuse a missing enrollment."""
+        self.use_legacy_event_store()
         self.local.write_text(
             "workplace:\n  manifest: ../workplace-one/workplace.yaml\n",
             encoding="utf-8",

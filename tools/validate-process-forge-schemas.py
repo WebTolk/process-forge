@@ -13,6 +13,7 @@ from typing import Any
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_EVENT_MIGRATION_DESCRIPTOR = "project-event-migration-v2.json"
+PROJECT_EVENT_RUNTIME_DESCRIPTOR = "project-event-migration-v3.json"
 
 REQUIRED_FILES = [
     "AGENTS.md",
@@ -28,6 +29,7 @@ REQUIRED_FILES = [
     "VERSION",
     "requirements.txt",
     "checksums/processforge.sha256",
+    f"schemas/{PROJECT_EVENT_RUNTIME_DESCRIPTOR}",
     "docs/concepts/file-first-processes.md",
     "docs/concepts/workplace-layer.md",
     "docs/concepts/project-flow-layer.md",
@@ -664,21 +666,25 @@ PACKAGE_REQUIRED_KEYS = ["schema_version", "id", "name", "version", "kind", "sco
 
 
 def fail(message: str) -> None:
+    """Print a validation diagnostic and exit with failure."""
     print(f"FAIL: {message}")
     raise SystemExit(1)
 
 
 def read_text(path: Path) -> str:
+    """Read a shipped schema or template as UTF-8."""
     return path.read_text(encoding="utf-8")
 
 
 def has_yaml_key(text: str, key: str) -> bool:
+    """Check for a top-level key in the supplied YAML-like text."""
     return re.search(rf"(?m)^{re.escape(key)}\s*:", text) is not None
 
 
 def load_yaml(path: Path) -> Any:
+    """Load a public YAML document with the schema validator's safe loader."""
     try:
-        import yaml  # type: ignore
+        import yaml
     except ModuleNotFoundError as exc:
         raise RuntimeError(
             "PyYAML is required for schema validation of YAML files"
@@ -688,11 +694,13 @@ def load_yaml(path: Path) -> Any:
 
 
 def load_schema(root: Path, name: str) -> dict[str, Any]:
+    """Load a named schema from the distribution."""
     path = root / "schemas" / name
     return json.loads(read_text(path))
 
 
 def schema_type_matches(value: Any, expected: str) -> bool:
+    """Check whether a value has the supported JSON Schema type."""
     if expected == "object":
         return isinstance(value, dict)
     if expected == "array":
@@ -711,6 +719,7 @@ def schema_type_matches(value: Any, expected: str) -> bool:
 
 
 def resolve_ref(schema: dict[str, Any], ref: str) -> dict[str, Any]:
+    """Resolve an internal schema reference in the root document."""
     if not ref.startswith("#/"):
         raise ValueError(f"unsupported external ref {ref}")
     node: Any = schema
@@ -724,6 +733,7 @@ def resolve_ref(schema: dict[str, Any], ref: str) -> dict[str, Any]:
 def validate_instance(
     value: Any, node: dict[str, Any], root_schema: dict[str, Any], path: str
 ) -> list[str]:
+    """Check a value against the supported schema rules recursively."""
     errors: list[str] = []
     if "$ref" in node:
         return validate_instance(
@@ -846,18 +856,21 @@ def validate_instance(
 
 
 def validate_against_schema(data: Any, schema: dict[str, Any], label: str) -> None:
+    """Validate a document and report paths with schema violations."""
     errors = validate_instance(data, schema, schema, "$")
     if errors:
         fail(f"{label} failed schema validation: " + "; ".join(errors[:8]))
 
 
 def validate_required_files(root: Path) -> None:
+    """Require each schema and template that the distribution ships."""
     missing = [path for path in REQUIRED_FILES if not (root / path).is_file()]
     if missing:
         fail("missing required files: " + ", ".join(missing))
 
 
 def process_definition_files(root: Path) -> list[Path]:
+    """Enumerate the shipped process definition YAML files."""
     process_root = root / "processes"
     files: list[Path] = []
     for subdir in ["core", "user", "custom"]:
@@ -933,6 +946,24 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
             "src/processforge_core/runtime_service_state.py",
             "src/processforge_platforms/linux_process_identity.py",
         ]
+    elif path.name == PROJECT_EVENT_RUNTIME_DESCRIPTOR:
+        # Version 3 binds the Windows runtime implementation. It keeps the
+        # published migration ID and leaves existing plans and receipts valid.
+        predecessor = root / "schemas" / PROJECT_EVENT_MIGRATION_DESCRIPTOR
+        expected = {
+            "migration_id": "r02-project-events-v2",
+            "descriptor_version": 3,
+            "min_reader_capability": "storage-identity-v1",
+            "min_writer_capability": "storage-identity-v1",
+            "legacy_descriptor_checksum": "sha256:"
+            + hashlib.sha256(predecessor.read_bytes()).hexdigest(),
+        }
+        paths = [
+            "src/processforge_core/runtime/__init__.py",
+            "src/processforge_core/runtime/execution_admission.py",
+            "src/processforge_core/runtime/windows_admission.py",
+            "src/processforge_core/common/windows_system.py",
+        ]
     else:
         expected = {
             "migration_id": "r02-storage-v1",
@@ -1000,27 +1031,31 @@ def validate_migration_descriptor(root: Path, path: Path, data: object) -> None:
 
 
 def validate_json_schemas(root: Path) -> None:
+    """Check shipped schemas for valid JSON and unique object keys."""
+
     def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         data = dict(pairs)
         if len(data) != len(pairs):
             raise ValueError("duplicate object key")
         return data
 
+    project_event_descriptors = {
+        PROJECT_EVENT_MIGRATION_DESCRIPTOR,
+        PROJECT_EVENT_RUNTIME_DESCRIPTOR,
+    }
+    migration_descriptors = project_event_descriptors | {
+        "execution-migration-v1.json",
+        "storage-migration-v1.json",
+    }
     for path in sorted((root / "schemas").glob("*.json")):
         strict_keys = (
-            unique_json_object
-            if path.name == PROJECT_EVENT_MIGRATION_DESCRIPTOR
-            else None
+            unique_json_object if path.name in project_event_descriptors else None
         )
         try:
             data = json.loads(read_text(path), object_pairs_hook=strict_keys)
         except ValueError as exc:
             fail(f"{path.relative_to(root)} is invalid JSON: {exc}")
-        if path.name in {
-            "execution-migration-v1.json",
-            PROJECT_EVENT_MIGRATION_DESCRIPTOR,
-            "storage-migration-v1.json",
-        }:
+        if path.name in migration_descriptors:
             validate_migration_descriptor(root, path, data)
             continue
         for key in ("$schema", "title", "type"):
@@ -1029,6 +1064,7 @@ def validate_json_schemas(root: Path) -> None:
 
 
 def validate_yaml_like_files(root: Path) -> None:
+    """Check required keys in shipped YAML-like template files."""
     manifest = read_text(root / "templates" / "process-forge.yaml")
     for key in ("schema_version", "process_forge", "project", "paths", "policies"):
         if not has_yaml_key(manifest, key):
@@ -1052,6 +1088,7 @@ def validate_yaml_like_files(root: Path) -> None:
 
 
 def validate_yaml_schema_files(root: Path) -> None:
+    """Validate shipped YAML inputs against their declared schemas."""
     # Validate shipped consumer inputs, never the maintainer's private project state.
     manifest_template = root / "templates" / "process-forge.yaml"
     mappings: list[tuple[Path, str]] = [
@@ -1352,6 +1389,7 @@ def validate_yaml_schema_files(root: Path) -> None:
 
 
 def validate_json_templates(root: Path) -> None:
+    """Validate each shipped JSON template against its matching schema."""
     mappings = [
         ("processforge-event-template.json", "event-envelope.schema.json"),
         (
@@ -1370,6 +1408,7 @@ def validate_json_templates(root: Path) -> None:
 
 
 def validate_runtime_json_payloads(root: Path) -> None:
+    """Validate the Runtime's published JSON contract payloads."""
     mappings = [
         (
             root / "templates" / "runtime" / "update",
@@ -1389,6 +1428,7 @@ def validate_runtime_json_payloads(root: Path) -> None:
 
 
 def main() -> int:
+    """Run the distribution schema validation commands."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--root", default=str(DEFAULT_ROOT), help="ProcessForge root path."

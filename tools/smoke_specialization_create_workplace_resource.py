@@ -10,6 +10,7 @@ from specialization_smoke_helpers import require_ok, run_pf, write_workspace
 
 
 def main() -> None:
+    """Exercise specialization-create writes under the workplace."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-create-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

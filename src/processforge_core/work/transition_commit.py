@@ -11,6 +11,8 @@ from typing import Any
 
 @dataclass(frozen=True, kw_only=True)
 class WorkTransitionCommitService:
+    """Commit an authorized stage transition and update the run and assignment."""
+
     now_utc: Callable[[], str] = field(repr=False, compare=False)
     set_run_task_status: Callable[[dict[str, Any], str, str], Any] = field(
         repr=False, compare=False
@@ -48,6 +50,7 @@ class WorkTransitionCommitService:
         notes: str,
         session_id: str,
     ) -> dict[str, Any]:
+        """Commit the prepared stage transition while holding write admission."""
         # Admission and the enclosing run lock remain with the caller.
         now = self.now_utc()
         stored_history = assignment.get("stage_history")

@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Smoke test for session-bound pf.work.start telemetry linkage."""
 
-from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
-
 import tempfile
 from pathlib import Path
 
 import yaml
+from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 
 
 def main() -> int:
+    """Verify session-bound pf.work.start telemetry linkage."""
     with tempfile.TemporaryDirectory(prefix="pf-work-start-session-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

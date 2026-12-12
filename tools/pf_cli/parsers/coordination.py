@@ -19,6 +19,7 @@ class DirectorCommandParser:
         director_inbox_submit: Callable[[argparse.Namespace], int],
         error_route: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the CLI handlers for director case intake and scheduling."""
         self._agent_director_run = agent_director_run
         self._agent_director_status = agent_director_status
         self._agent_director_tick = agent_director_tick
@@ -29,6 +30,7 @@ class DirectorCommandParser:
     def register_inbox(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register commands for director inbox and case operations."""
         director_inbox_submit = add_parser(
             "director-inbox-submit",
             help="Submit a file-only message to the workplace Director inbox.",
@@ -110,6 +112,7 @@ class DirectorCommandParser:
     def register_scheduling(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the director scheduling and status commands."""
         agent_director_tick = add_parser(
             "agent-director-tick", help="Run one Agent Director scheduling tick."
         )
@@ -186,6 +189,7 @@ class OrchestrationCommandParser:
         orchestrator_plan_validate: Callable[[argparse.Namespace], int],
         worker_launch_prompt_create: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the orchestration stage and worker prompt handlers."""
         self._orchestrator_plan_apply = orchestrator_plan_apply
         self._orchestrator_plan_create = orchestrator_plan_create
         self._orchestrator_plan_status = orchestrator_plan_status
@@ -195,6 +199,7 @@ class OrchestrationCommandParser:
     def register_plan_prompt(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register plan authoring, validation, and worker prompt CLI commands."""
         orchestrator_plan = add_parser(
             "orchestrator-plan",
             help="Create, validate, apply, or inspect a multi-agent orchestration plan.",
@@ -403,6 +408,7 @@ class OrchestrationCommandParser:
     def register_shell_aliases(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the shell CLI aliases for orchestration plan operations."""
         for alias_name, func, help_text in [
             (
                 "orchestrator-shell-plan-create",
@@ -486,6 +492,7 @@ class HandoffCommandParser:
         process_route_list: Callable[[argparse.Namespace], int],
         process_route_validate: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind process route and handoff lifecycle handlers."""
         self._handoff_accept = handoff_accept
         self._handoff_create = handoff_create
         self._handoff_doctor = handoff_doctor
@@ -499,6 +506,7 @@ class HandoffCommandParser:
         self._process_route_validate = process_route_validate
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register commands for process routes and handoffs."""
         process_route_list = add_parser(
             "process-route-list", help="List process route map entries."
         )

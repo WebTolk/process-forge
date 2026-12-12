@@ -1,5 +1,14 @@
+"""Check Work boundary guidance without changing execution permissions."""
+
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import copy
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,10 +18,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the selected historical advisory implementation for comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +34,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Supply fixture routes and document reads to the execution service."""
     svc = cls(root, None, SimpleNamespace())
     for key, value in dependencies.items():
         object.__setattr__(svc, key, value)
@@ -36,24 +50,30 @@ def fixture(cls, root, **dependencies):
 
 
 class RoutePath:
+    """Model a route file and record its lookup operations."""
+
     name = "process-routes.yaml"
 
     def __init__(self, exists, log):
+        """Configure whether the routing document exists and where to log checks."""
         self.available = exists
         self.log = log
 
     def __truediv__(self, name):
+        """Accept the process routing document name in the fixture path join."""
         assert name == "process-routes.yaml"
         return self
 
     def exists(self):
+        """Record the lookup and return the configured route availability."""
         self.log.append("exists")
         return self.available
 
 
 def suite(cls, root):
+    """Check boundary guidance, optional routes and live document reads."""
     rows = []
-    runs = [
+    runs: list[dict[str, object]] = [
         {
             "process": "current",
             "process_execution": {
@@ -78,7 +98,7 @@ def suite(cls, root):
     for run in runs:
         for transitions in declarations:
             for exists in [False, True]:
-                log = []
+                log: list[str] = []
                 route = RoutePath(exists, log)
                 routes = {
                     "routes": [
@@ -194,13 +214,13 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Check an advisory that has transition declarations and no routes file."""
     try:
         from processforge_core.composition import build_work_boundary_advisory_service
     except ImportError:
         return
-    path = RoutePath(False, [])
     service = build_work_boundary_advisory_service(
-        flow_root=lambda: path,
+        flow_root=lambda: root / "missing-flow",
         stable_ids=module._stable_ids,
         load_document=lambda path: (_ for _ in ()).throw(AssertionError("unused")),
     )
@@ -215,6 +235,7 @@ def direct(root):
 
 
 def main():
+    """Run boundary guidance checks with an optional retained baseline."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

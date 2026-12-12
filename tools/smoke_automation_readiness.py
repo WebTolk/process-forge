@@ -1,18 +1,27 @@
 """Characterize existing automation projectors and live assignment-event selection."""
 
 from __future__ import annotations
-import argparse, ast, json, sys, tempfile, types
+
+import argparse
+import ast
+import json
+import sys
+import tempfile
+import types
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution as module
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.sqlite_storage import JournalError
 
+ROOT = Path(__file__).resolve().parents[1]
 
-def retained(path):
+
+def retained(path: Path):
+    """Load the selected historical automation readiness implementation."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._automation_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -24,11 +33,16 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def suite(cls, root):
+    """Check readiness projections and selection of current journal events."""
+
     def service(core):
         kwargs = {}
         if "output_checks" in cls.__dataclass_fields__:
@@ -46,7 +60,7 @@ def suite(cls, root):
 
     (root / "events.sqlite3").unlink(missing_ok=True)
     assignment = {"id": "task"}
-    rows = []
+    rows: list[object] = []
 
     class LazyCore:
         @property
@@ -87,7 +101,7 @@ def suite(cls, root):
     ]:
         core = SimpleNamespace(
             required_output_checks=lambda *a: [
-                SimpleNamespace(level=l, message=l) for l in levels
+                SimpleNamespace(level=level, message=level) for level in levels
             ]
         )
         r = project({"automation_bindings": [binding]}, core)
@@ -124,28 +138,27 @@ def suite(cls, root):
     events = root / "events.sqlite3"
     svc = service(SimpleNamespace(event_runtime_paths=lambda *a: (events, None)))
     assert svc._latest_assignment_event("task", {"passed"}) is None
-    for index, (data, expected) in enumerate(
-        [
-            ([{"event_type": "passed", "assignment": {"id": "task"}}], "passed"),
-            (
-                [
-                    {"event_type": "failed", "subject": "task"},
-                    {"event_type": "passed", "subject": "other"},
-                ],
-                "failed",
-            ),
-            (
-                [
-                    {
-                        "event_type": "passed",
-                        "subject": "task",
-                        "data": {"verification_fingerprint": "fp"},
-                    }
-                ],
-                "passed",
-            ),
-        ]
-    ):
+    event_groups: list[tuple[list[dict[str, Any]], str]] = [
+        ([{"event_type": "passed", "assignment": {"id": "task"}}], "passed"),
+        (
+            [
+                {"event_type": "failed", "subject": "task"},
+                {"event_type": "passed", "subject": "other"},
+            ],
+            "failed",
+        ),
+        (
+            [
+                {
+                    "event_type": "passed",
+                    "subject": "task",
+                    "data": {"verification_fingerprint": "fp"},
+                }
+            ],
+            "passed",
+        ),
+    ]
+    for index, (data, expected) in enumerate(event_groups):
         for number, event in enumerate(data):
             ProcessEventJournal().append(
                 events, dict(event, event_id=f"evt_{index}_{number}"), record=index != 2
@@ -176,6 +189,7 @@ def suite(cls, root):
 
 
 def main():
+    """Run automation checks and verify that injected callbacks are frozen."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)
@@ -206,8 +220,9 @@ def main():
             )
             assert fake.states({}, {}, {}) == []
             assert fake.latest_assignment_event("x", set()) is None
+            output_checks_field = "has_output_checks"
             try:
-                fake.has_output_checks = True
+                setattr(fake, output_checks_field, lambda: True)
             except FrozenInstanceError:
                 pass
             else:

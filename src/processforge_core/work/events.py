@@ -9,6 +9,8 @@ from typing import Any, Protocol
 
 
 class ProcessEventEmitter(Protocol):
+    """Emit a process lifecycle event for a selected project and Work."""
+
     def __call__(
         self,
         project_root: Path,
@@ -23,11 +25,15 @@ class ProcessEventEmitter(Protocol):
         payload: dict[str, Any],
         correlation_id: str,
         event_id: str | None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Publish the selected Work event and its correlation identifiers."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkEventPublisher:
+    """Publish Work event details through the configured project emitter."""
+
     project_root: Path
     has_emitter: Callable[[], bool] = field(repr=False, compare=False)
     emitter: Callable[[], ProcessEventEmitter] = field(repr=False, compare=False)
@@ -45,6 +51,7 @@ class WorkEventPublisher:
         blockers: list[dict[str, Any]] | None = None,
         event_id: str | None = None,
     ) -> None:
+        """Emit the Work event with its assignment and stage context."""
         if not self.has_emitter():
             return
         self.emitter()(

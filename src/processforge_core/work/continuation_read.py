@@ -10,6 +10,8 @@ from typing import Any, Callable
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationRecordReader:
+    """Read bounded continuation records from their resolved project paths."""
+
     path_resolver: Callable[[], Callable[[str], Path]] = field(
         repr=False, compare=False
     )
@@ -28,11 +30,13 @@ class ContinuationRecordReader:
     )
 
     def record_path(self, continuation_id: str) -> Path:
+        """Resolve the retained record path for the selected continuation."""
         return self.path_resolver()(
             ".pf/continuations/" + self.selector()(continuation_id) + ".yaml"
         )
 
     def selection_path(self, session_id: str) -> Path:
+        """Locate the continuation selection record owned by a session."""
         if not isinstance(session_id, str) or not session_id or len(session_id) > 256:
             raise self.error()("invalid_session")
         return self.path_resolver()(
@@ -42,6 +46,7 @@ class ContinuationRecordReader:
         )
 
     def load(self, path: Path) -> dict:
+        """Read the continuation record when its path is present."""
         if not path.exists():
             raise self.error()("continuation_not_found")
         data = self.yaml_loader()(
@@ -52,6 +57,7 @@ class ContinuationRecordReader:
         return data
 
     def writer_check(self, binding: dict) -> None:
+        """Report writer availability for the selected continuation context."""
         from ..database import DatabaseError
         from ..executions.composition import select_execution_storage
         from ..executions.model import ExecutionError

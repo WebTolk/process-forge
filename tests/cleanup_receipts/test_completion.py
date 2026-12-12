@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import sys
 from contextlib import contextmanager
 from ctypes import wintypes
 from dataclasses import asdict, replace
@@ -20,12 +21,14 @@ from processforge_core.maintenance import temporary_disposal as disposal
 
 @pytest.fixture
 def root() -> Path:
+    """Create a unique scratch directory for cleanup receipt fixtures."""
     path = Path(os.environ["PF_TEST_SCRATCH_ROOT"]) / uuid4().hex
     path.mkdir(parents=True)
     return path
 
 
 def record(root: Path, name: str, receipt: disposal.CleanupReceipt) -> None:
+    """Record a receipt with fixture paths redacted."""
     text = json.dumps(asdict(receipt), indent=2).replace(
         str(root).replace("\\", "\\\\"), "<fixture>"
     )
@@ -34,6 +37,9 @@ def record(root: Path, name: str, receipt: disposal.CleanupReceipt) -> None:
 
 @contextmanager
 def held_directory(path: Path, access: int, sharing: int) -> Iterator[None]:
+    """Hold a Windows directory handle with the requested sharing flags."""
+    if sys.platform != "win32":
+        raise RuntimeError("The directory handle fixture requires Windows")
     kernel: Any = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateFileW.argtypes = [
         wintypes.LPCWSTR,
@@ -60,6 +66,7 @@ def held_directory(path: Path, access: int, sharing: int) -> Iterator[None]:
 def test_real_ancestry_failure_before_walk(
     root: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    """Report a real ancestry failure before entering the cleanup walker."""
     boundary = root / "boundary"
     boundary.mkdir()
     resource = (
@@ -72,7 +79,7 @@ def test_real_ancestry_failure_before_walk(
     marker.write_bytes(b"evidence")
 
     def unexpected(*args: Any, **kwargs: Any) -> disposal.CleanupReceipt:
-        pytest.fail("directory walker entered despite blocked ancestry")
+        raise AssertionError("directory walker entered despite blocked ancestry")
 
     with monkeypatch.context() as patch:
         patch.setattr(disposal, "_dispose_directory", unexpected)
@@ -96,6 +103,7 @@ def test_real_ancestry_failure_before_walk(
 @pytest.mark.skipif(os.name != "nt", reason="real Windows sharing boundary")
 @pytest.mark.parametrize("progress", [False, True])
 def test_real_walker_counts_current_pass(root: Path, progress: bool) -> None:
+    """Count only the entries visited in the current cleanup pass."""
     resource = disposal.release_owned(disposal.create_owned_directory(root))
     if progress:
         (resource.path / "payload").write_bytes(b"data")
@@ -125,6 +133,7 @@ def test_real_walker_counts_current_pass(root: Path, progress: bool) -> None:
 def test_injected_ancestry_oserror_preserves_fields(
     root: Path, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
+    """Preserve cleanup receipt fields when ancestry lookup raises an OS error."""
     resource = disposal.release_owned(
         disposal.create_owned_directory(root)
         if kind == "directory"
@@ -153,6 +162,7 @@ def test_injected_ancestry_oserror_preserves_fields(
 
 @pytest.mark.parametrize("kind", ["file", "directory"])
 def test_other_receipts_and_refusals_unchanged(root: Path, kind: str) -> None:
+    """Preserve the other cleanup receipts and refusal reasons."""
     resource = (
         disposal.create_owned_directory(root)
         if kind == "directory"

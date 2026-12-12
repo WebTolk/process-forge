@@ -141,6 +141,7 @@ class SubjectMetadataBackup:
         payload_kind: Literal["file", "tree"] | None = None,
         package_publication: bool = False,
     ) -> SubjectMetadataBackup:
+        """Capture the installed record and payload inputs for update rollback."""
         subject = candidate.get("subject", {})
         before = copy.deepcopy(_selected(_read(registry), subject))
         after = _postimage(before, candidate, installed_path_value)
@@ -169,6 +170,7 @@ class SubjectMetadataBackup:
         candidate: dict[str, Any],
         install_path: Path | None,
     ) -> SubjectMetadataBackup:
+        """Load the recorded update metadata preimage."""
         if not path.is_file():
             raise ValueError("package_metadata_preimage_missing")
         data = _read(path)
@@ -213,23 +215,28 @@ class SubjectMetadataBackup:
 
     @property
     def install_path(self) -> Path:
+        """Return the installation path recorded by the update transaction."""
         return Path(self.data["install_path"])
 
     @property
     def previous_version(self) -> object:
+        """Read the version saved in the selected original registry record."""
         before = self.data["before"]
         return before.get("version") if before is not None else None
 
     def phase(self, value: str) -> None:
+        """Persist the metadata phase of the current update transaction."""
         self.data["phase"] = value
         _write(self.path, self.data)
 
     def original_is_installed(self) -> bool:
+        """Check whether the original installed registry state is still present."""
         return (
             _selected(_read(self.registry), self.data["subject"]) == self.data["before"]
         )
 
     def publish(self) -> None:
+        """Publish the selected update metadata under registry admission."""
         _replace(
             self.registry,
             self.data["subject"],
@@ -239,6 +246,7 @@ class SubjectMetadataBackup:
         self.phase("applied")
 
     def restore(self) -> None:
+        """Restore the original metadata recorded before the update."""
         _replace(
             self.registry,
             self.data["subject"],

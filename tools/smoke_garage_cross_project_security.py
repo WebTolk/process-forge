@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "tools" / "processforge.py"
@@ -21,14 +22,16 @@ def call_mcp(
     arguments: dict[str, object],
     *,
     expect_error: bool = False,
-) -> dict[str, object]:
+) -> dict[str, Any]:
+    """Invoke the fixture MCP server and decode its expected response object."""
     request = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {"name": name, "arguments": arguments},
     }
-    result = subprocess.run(
+    # Send the fixture request over stdin to the checked source server.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(MCP), "--workplace", str(workplace)],
         cwd=ROOT,
         check=False,
@@ -47,16 +50,16 @@ def call_mcp(
         json.loads(line) for line in result.stdout.splitlines() if line.strip()
     ][-1]
     text = response["result"]["content"][0]["text"]
-    if response["result"].get("isError"):
-        if expect_error:
-            return json.loads(text)
+    if bool(response["result"].get("isError")) != expect_error:
         raise AssertionError(text)
-    if expect_error:
-        raise AssertionError(text)
-    return json.loads(text)
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        raise AssertionError("Expected a JSON object in the MCP response")
+    return payload
 
 
 def main() -> int:
+    """Verify project-bound resource visibility in an isolated Workplace."""
     from garage_search_smoke_support import (
         empty_fixture_authorization,
         register_fixture_resource,

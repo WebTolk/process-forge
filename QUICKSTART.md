@@ -4,6 +4,10 @@ This quickstart is for people. Copy one prompt into your AI agent. The agent
 should use the complete command runbook in
 [docs/getting-started/agent-prompts.md](docs/getting-started/agent-prompts.md).
 
+Already using ProcessForge? Follow the [upgrade guide](docs/releases/1.4.0-migration.md)
+before returning to these prompts. Keep the existing Workplace and project
+bindings. A fresh setup is for a new installation.
+
 ## One-time workstation setup
 
 First follow the [installation guide](docs/getting-started/installation.md)

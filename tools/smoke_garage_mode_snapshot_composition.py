@@ -2,34 +2,39 @@
 """Garage mode snapshot injection and retained-body behavior checks."""
 
 from __future__ import annotations
+
 import argparse
-from dataclasses import MISSING, fields
+import copy
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
+from contextlib import ExitStack
+from dataclasses import MISSING, fields
+from pathlib import Path
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import composition, garage
 from processforge_core.common import request_scope
+from processforge_core.process_catalog import summary
 from processforge_core.project import mode, reports
 from processforge_core.project.metadata import ProjectMetadataReader
-from processforge_core.process_catalog import summary
 from processforge_core.work import boundary_advisory
+
+if TYPE_CHECKING:
+    from processforge_core.documents.reader import YamlDocumentReader
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
-import copy
-from contextlib import ExitStack
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
-from processforge_core import garage
+
 
 UNSET = object()
 DEFAULT_DOCUMENT = {
@@ -39,6 +44,7 @@ DEFAULT_DOCUMENT = {
 
 
 def outcome(call):
+    """Capture a returned result or its public exception identity."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -55,6 +61,7 @@ def scenario(
     snapshots=None,
     document_path=None,
 ):
+    """Trace Garage mode projection using controlled snapshot inputs."""
     events = []
     document = copy.deepcopy(DEFAULT_DOCUMENT if document is UNSET else document)
 
@@ -104,6 +111,7 @@ def context_scenario(
     error="",
     mode_fallback=True,
 ):
+    """Exercise context consumers with a controlled mode and snapshot source."""
     events = []
     document = copy.deepcopy(DEFAULT_DOCUMENT if document is UNSET else document)
 
@@ -115,7 +123,8 @@ def context_scenario(
             return copy.deepcopy(document)
         return {"project": {"id": "fixture"}, "manifest": "retained"}
 
-    metadata = ProjectMetadataReader(Path("p"), SimpleNamespace(load=load))
+    documents = cast("YamlDocumentReader", SimpleNamespace(load=load))
+    metadata = ProjectMetadataReader(Path("p"), documents)
     core = SimpleNamespace(
         project_id=lambda root: metadata.project_id(),
         locate_flow_root=lambda root: metadata.flow_root(),
@@ -138,13 +147,22 @@ def context_scenario(
         "CurrentWorkService": lambda *a: SimpleNamespace(summary=lambda: {}),
         "resource_selection_summary": lambda *a: {"selection": "same"},
     }
-    report_service = lambda *a, **k: SimpleNamespace(
-        status=lambda **kw: {"status": "ok"}
-    )
-    process_result = lambda *a, **kw: {"process": "same"}
-    process_service = lambda *a, **k: SimpleNamespace(summary=process_result)
-    boundary_result = lambda *a: None
-    boundary_service = lambda *a, **k: SimpleNamespace(read=boundary_result)
+
+    def report_service(*args, **kwargs):
+        return SimpleNamespace(status=lambda **kwargs: {"status": "ok"})
+
+    def process_result(*args, **kwargs):
+        return {"process": "same"}
+
+    def process_service(*args, **kwargs):
+        return SimpleNamespace(summary=process_result)
+
+    def boundary_result(*args):
+        return None
+
+    def boundary_service(*args, **kwargs):
+        return SimpleNamespace(read=boundary_result)
+
     with ExitStack() as stack:
         stack.enter_context(
             patch.object(
@@ -220,36 +238,48 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied path resolver and loader for policy reads."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
+        """Load one snapshot through the injected path resolver."""
         if path is None:
             path, _ = self.paths(Path("p"))
         return self.read(path)
 
     def checksum(self, path):
+        """Fail if a Garage mode projection tries to hash its snapshot."""
         raise AssertionError("Policy snapshot reads must not hash")
 
 
 class MemorySnapshots:
+    """Supply an in-memory Garage snapshot and record the reads."""
+
     def __init__(self, document=None):
+        """Retain the chosen policy document and start an empty access trace."""
         self.document = DEFAULT_DOCUMENT if document is None else document
         self.calls = []
 
     def __bool__(self):
+        """Exercise an injected Garage context dependency whose truth value is false."""
         return False
 
     def load(self, path=None):
+        """Record the request and return the supplied policy document."""
         self.calls.append(path)
         return self.document
 
     def checksum(self, path):
+        """Fail if mode composition requests a snapshot checksum."""
         raise AssertionError("Mode must not hash snapshots")
 
 
 class ModeSnapshotTests(unittest.TestCase):
+    """Check Garage mode selection against snapshot and session inputs."""
+
     def test_retained_mode_policy_and_errors(self):
-        options = [
+        """Compare mode projections across supported document shapes and failures."""
+        options: list[dict[str, Any]] = [
             {},
             {"session_id": "s"},
             {"supplied": {}},
@@ -306,6 +336,7 @@ class ModeSnapshotTests(unittest.TestCase):
         )
 
     def test_falsey_injection_and_supplied_snapshot_semantics(self):
+        """Keep a falsey injected port and honor an explicitly supplied snapshot."""
         memory = MemorySnapshots(
             {
                 "workplace_coordination": {
@@ -338,6 +369,7 @@ class ModeSnapshotTests(unittest.TestCase):
         self.assertEqual(result[1]["mode"], "garage")
 
     def test_retained_director_availability_distinguishes_absence_from_false(self):
+        """Distinguish unknown director availability from confirmed absence."""
         for availability, blocked in ((None, False), (False, True), (True, False)):
             coordination = {
                 "effective_mode": "organized",
@@ -353,7 +385,11 @@ class ModeSnapshotTests(unittest.TestCase):
             self.assertEqual(bool(result[1]["blockers"]), blocked)
 
     def test_constructor_factory_no_io_and_default_substitution(self):
-        fail = lambda *a, **k: self.fail("Factory must not call Core")
+        """Verify no-I/O composition and the injected default factory path."""
+
+        def fail(*args, **kwargs):
+            self.fail("Factory must not call Core")
+
         core = SimpleNamespace(
             project_context_snapshot_paths=fail, load_yaml_document=fail
         )
@@ -371,9 +407,15 @@ class ModeSnapshotTests(unittest.TestCase):
         self.assertTrue(field.kw_only)
         self.assertFalse(field.compare or field.repr)
         self.assertIs(field.default, MISSING)
+        constructor: Callable[..., mode.GarageModeService] = mode.GarageModeService
         with self.assertRaises(TypeError):
-            mode.GarageModeService(Path("p"), Path("w"), memory)
-        calls = []
+            constructor(Path("p"), Path("w"), memory)
+        calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+        def substitute(*args: object, **kwargs: object) -> str:
+            calls.append((args, kwargs))
+            return "substitute"
+
         with (
             patch.object(
                 composition,
@@ -383,7 +425,7 @@ class ModeSnapshotTests(unittest.TestCase):
             patch.object(
                 mode,
                 "GarageModeService",
-                side_effect=lambda *a, **k: calls.append((a, k)) or "substitute",
+                side_effect=substitute,
             ),
         ):
             self.assertEqual(
@@ -394,13 +436,15 @@ class ModeSnapshotTests(unittest.TestCase):
         self.assertEqual(calls, [((Path("p"), Path("w")), {"snapshots": memory})])
 
     def test_context_consumer_retained_payload_and_fallback(self):
-        for config in [
+        """Preserve the retained context projection and mode fallback."""
+        options: list[dict[str, Any]] = [
             {},
             {"document": {}},
             {"broken": True},
             {"broken": True, "error": "load"},
             {"document": {"workplace_coordination": {"effective_mode": "organized"}}},
-        ]:
+        ]
+        for config in options:
             actual = context_scenario(
                 composition.build_project_context_service, **config
             )
@@ -440,6 +484,7 @@ class ModeSnapshotTests(unittest.TestCase):
         )
 
     def test_real_yaml_live_reads_and_scope_isolation(self):
+        """Observe live YAML changes in separate request scopes."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
@@ -484,6 +529,7 @@ class ModeSnapshotTests(unittest.TestCase):
             self.assertIsNone(request_scope._CURRENT.get())
 
     def test_context_calls_factory_with_legacy_arguments(self):
+        """Keep the legacy arguments at the context-to-mode factory boundary."""
         factory = composition.build_garage_mode_service
         calls = []
 
@@ -503,6 +549,7 @@ class ModeSnapshotTests(unittest.TestCase):
         self.assertFalse(calls[0][1])
 
     def test_package_without_cli(self):
+        """Run Garage mode against an installed-shaped package without CLI modules."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             shutil.copytree(
@@ -511,7 +558,8 @@ class ModeSnapshotTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
             code = "from pathlib import Path; from processforge_core.composition import build_garage_mode_service; from types import SimpleNamespace; assert build_garage_mode_service(Path('p'),Path('w'),SimpleNamespace()).status(snapshot={'unknown':True})['mode'] == 'garage'"
-            result = subprocess.run(
+            # Check the disposable package with the current interpreter and a controlled script.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", code],
                 cwd=root,
                 capture_output=True,
@@ -522,6 +570,7 @@ class ModeSnapshotTests(unittest.TestCase):
 
 
 def main():
+    """Run Garage mode checks with an optional historical implementation."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -530,14 +579,16 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),
             BASELINE,
         )
         if args.context_baseline:
-            exec(
+            # Load the context source selected with --context-baseline.
+            exec(  # nosec B102
                 compile(
                     args.context_baseline.read_text(encoding="utf-8"),
                     str(args.context_baseline),

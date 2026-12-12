@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import fnmatch
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 from processforge_core.common.checks import Check, check
@@ -17,11 +17,15 @@ RUSSIAN_MOJIBAKE_MARKERS = ("Рџ", "РЎ", "РЋ", "Р€", "вЂ", "Гђ", "Г
 
 
 class PublicSourcePolicy:
+    """Audit public source and archive text with the distribution's policies."""
+
     def __init__(self, distribution_root: Path, inputs: ContextContractInputs) -> None:
+        """Bind public source validation to the installed distribution."""
         self._distribution_root = distribution_root
         self._inputs = inputs
 
     def core_hardcode_violations(self, root: Path) -> list[str]:
+        """Find platform or project hardcodes prohibited by Core policy."""
         policy = self._inputs.documents.policy(
             "core-hardcode-policy.yaml", root, distribution_root=self._distribution_root
         )
@@ -77,7 +81,7 @@ class PublicSourcePolicy:
                     re.IGNORECASE if bool(entry.get("case_insensitive", False)) else 0
                 )
                 try:
-                    matched = re.search(str(raw_pattern), text, flags)
+                    matched = re.search(str(raw_pattern), text, flags) is not None
                 except re.error:
                     matched = str(raw_pattern) in text
                 if matched:
@@ -87,6 +91,7 @@ class PublicSourcePolicy:
     def public_support_policy_violations(
         self, archive_path: str, text: str, policy: dict[str, Any]
     ) -> list[str]:
+        """Report prohibited support references in an archive path and its text."""
         violations: list[str] = []
         group = archive_path.split("/", 1)[0]
         for entry in policy_entries(policy, "blocked_public_surface_patterns"):
@@ -103,7 +108,7 @@ class PublicSourcePolicy:
                 continue
             flags = re.IGNORECASE if entry.get("case_insensitive", True) else 0
             try:
-                matched = re.search(str(raw_pattern), text, flags)
+                matched = re.search(str(raw_pattern), text, flags) is not None
             except re.error:
                 matched = (
                     str(raw_pattern).lower() in text.lower()
@@ -117,6 +122,7 @@ class PublicSourcePolicy:
         return violations
 
     def russian_documentation_files(self, root: Path) -> list[Path]:
+        """List the shipped Russian documentation files under validation."""
         files = [root / "README.ru.md", root / "QUICKSTART.ru.md"]
         ru_root = root / "docs" / "ru"
         if ru_root.is_dir():
@@ -126,6 +132,7 @@ class PublicSourcePolicy:
         )
 
     def russian_mojibake_checks(self, root: Path) -> list[Check]:
+        """Check shipped Russian documentation for invalid character encoding."""
         checks: list[Check] = []
         failures: list[str] = []
         for path in self.russian_documentation_files(root):

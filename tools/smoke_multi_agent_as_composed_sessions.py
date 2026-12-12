@@ -11,15 +11,17 @@ from pathlib import Path
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -35,6 +37,7 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def rows(stdout: str) -> list[dict[str, object]]:
+    """Read the scenario's recorded rows."""
     data = json.loads(stdout)
     if isinstance(data, list):
         return [item for item in data if isinstance(item, dict)]
@@ -44,6 +47,7 @@ def rows(stdout: str) -> list[dict[str, object]]:
 
 
 def write_plan(path: Path) -> None:
+    """Write the plan fixture."""
     path.write_text(
         """schema_version: 1
 run:
@@ -101,6 +105,7 @@ integration:
 
 
 def main() -> int:
+    """Verify that multi-agent orchestration composes separate agent sessions."""
     with tempfile.TemporaryDirectory(prefix="pf-multi-agent-sessions-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

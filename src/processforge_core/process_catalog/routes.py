@@ -15,10 +15,12 @@ class ProcessRouteService:
     """Own route lookup and validation using current document reads."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind route configuration to the project route reader."""
         self.routes = ProcessRouteDocumentReader()
         self.schema_checks = UpdateSchemaChecks(distribution_root)
 
     def by_id(self, project_root: Path, route_id: str) -> dict[str, Any]:
+        """Find a declared process route by normalized identifier."""
         route_id = safe_id(route_id, "route")
         routes = self.routes.read(project_root).get("routes", [])
         for route in routes if isinstance(routes, list) else []:
@@ -27,6 +29,7 @@ class ProcessRouteService:
         raise SystemExit(f"FAIL: process route not found: {route_id}")
 
     def validate(self, project_root: Path) -> list[Check]:
+        """Validate the project's process route declarations."""
         data = self.routes.read(project_root)
         routes_value = data.get("routes")
         routes = routes_value if isinstance(routes_value, list) else []
@@ -73,6 +76,7 @@ class ProcessRouteService:
         return checks
 
     def required_role(self, route: dict[str, Any]) -> str:
+        """Read the optional agent role required by a route."""
         requires_value = route.get("requires_agent")
         requires = requires_value if isinstance(requires_value, dict) else {}
         return str(requires.get("role") or "")

@@ -2,22 +2,21 @@
 
 from __future__ import annotations
 
-import copy
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
-
-
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 
 class ResolvedDefinitionView(Protocol):
+    """Expose the process metadata needed for selection candidates."""
+
     process: dict[str, Any]
 
 
 @dataclass(frozen=True, kw_only=True)
 class ProcessSelectionService:
+    """Choose a process or describe the choices allowed by project policy."""
+
     project_root: Path = field(repr=False, compare=False)
     stable_ids: Callable[[Any], list[str]] = field(repr=False, compare=False)
     resolve_definition: Callable[[Path, str], ResolvedDefinitionView] = field(
@@ -29,6 +28,7 @@ class ProcessSelectionService:
     def select(
         self, selection: dict[str, Any], requested: str
     ) -> tuple[str, dict[str, Any]]:
+        """Return a process ID, a blocked result, or `process_choice_required`."""
         allowed = self.stable_ids(selection.get("allowed"))
         if requested:
             if requested not in allowed:
@@ -61,6 +61,7 @@ class ProcessSelectionService:
     def process_candidates(
         self, process_ids: list[str], *, default: str = ""
     ) -> list[dict[str, Any]]:
+        """Describe each candidate and mark the default for the caller."""
         candidates: list[dict[str, Any]] = []
         for process_id in process_ids:
             try:

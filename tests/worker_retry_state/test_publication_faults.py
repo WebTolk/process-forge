@@ -19,17 +19,20 @@ from processforge_core.prepared.retry_publication import publish_raw_once
 
 @pytest.fixture
 def destination(tmp_path: Path) -> Path:
+    """Create the parent path for a sample archived worker record."""
     target = tmp_path / ".pf/runtime/agent-runs/run/task/attempts/1/archive.json"
     target.parent.mkdir(parents=True)
     return target
 
 
 def project(destination: Path) -> Path:
+    """Locate the project that owns the archived worker record."""
     return destination.parents[7]
 
 
 @pytest.mark.parametrize("raw", [b"", b"x" * 945, b"\xff\x00\xfe\r\n" * 189])
 def test_exact_replay_and_conflict(destination: Path, raw: bytes) -> None:
+    """Keep repeated publication idempotent and reject different bytes."""
     publish_raw_once(project(destination), destination, raw)
     identity = destination.stat().st_ino
     publish_raw_once(project(destination), destination, raw)
@@ -45,6 +48,7 @@ def test_exact_replay_and_conflict(destination: Path, raw: bytes) -> None:
 def test_real_short_write(
     destination: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
+    """Write all bytes even when the file reports a short write."""
     original_open = Path.open
     raw = b"\xff\x00\xfe\r\n" * 189
     assert len(raw) == 945
@@ -102,6 +106,7 @@ def test_real_short_write(
 def test_link_failure(
     destination: Path, monkeypatch: pytest.MonkeyPatch, committed: bool
 ) -> None:
+    """Handle a failed publication link without exposing incomplete bytes."""
     real_link = os.link
 
     def link(source: Any, target: Any) -> None:
@@ -119,6 +124,8 @@ def test_link_failure(
 
 
 def test_fsync_failure(destination: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report an fsync failure before raw bytes become visible."""
+
     def fail(descriptor: int) -> None:
         raise OSError("injected fsync")
 
@@ -133,6 +140,7 @@ def test_fsync_failure(destination: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_old_poison_is_preserved(destination: Path) -> None:
+    """Keep an existing conflicting archive byte-for-byte unchanged."""
     destination.write_bytes(b"x" * 17)
     with pytest.raises(ExecutionError, match="execution_identity_conflict"):
         publish_raw_once(project(destination), destination, b"x" * 945)

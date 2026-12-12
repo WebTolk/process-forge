@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import time
 import uuid
 from contextlib import ExitStack, contextmanager
@@ -49,6 +50,8 @@ def _linked(info) -> bool:
 
 def _windows_handle_identity(handle: int) -> tuple[int, int]:
     """Use Python's identity format for the exact pinned Windows object."""
+    if sys.platform != "win32":
+        raise OSError("identity_handle_unavailable")
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -105,7 +108,7 @@ def _directory(
     OPEN_REPARSE_POINT makes the handle check cover junctions as well as links.
     Owned disposal binds the opened object to its recorded identity before yield.
     """
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
         from ctypes import wintypes
 
@@ -452,6 +455,7 @@ def observation_age(project_root: Path) -> float | None:
 
 
 def failed_observation(config: TemporaryFilesConfig) -> dict:
+    """Report a failed observation with its timestamp and configuration."""
     report = _base(config, time.time())
     report.update(state="error", reasons=["observation_failed"])
     return report

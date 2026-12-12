@@ -3,52 +3,72 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
-from dataclasses import replace
 import json
 import os
-from pathlib import Path
 import stat
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
-from processforge_core.configuration import PFConfig, TemporaryFilesConfig
-from processforge_core.maintenance import temporary_files as temporary
-from processforge_core.garage import diagnostics_from_check
-from processforge_core.agent_entry.contract import load_contract, block_span
-from pf_runtime import host, service
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import processforge as core
+from pf_runtime import host, service
+
+from processforge_core.agent_entry.contract import block_span, load_contract
+from processforge_core.configuration import PFConfig, TemporaryFilesConfig
+from processforge_core.garage import diagnostics_from_check
+from processforge_core.maintenance import temporary_files as temporary
 from processforge_core.project.configuration_inputs import ProjectConfigurationReader
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def fixture(base, name):
+    """Create isolated state for the scenario."""
     root = base / name
     (root / ".pf/tmp").mkdir(parents=True)
     return root
 
 
 def old_file(path, now, age=7200):
+    """Write a scratch file and set its age for the observation fixture."""
     path.write_bytes(b"retained scratch")
     os.utime(path, (now - age, now - age))
 
 
 def publish(root, report):
+    """Publish the fixture maintenance report and return its path."""
     temporary.write_report(root, report, atomic_writer=service.write_json_atomic)
     return root / ".pf/runtime/maintenance/temporary-files.json"
 
 
 @contextmanager
 def directory_link(path, target):
+    """Create and remove a single directory link in the test fixture."""
     if os.name == "nt":
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(path), str(target)], capture_output=True
+        from processforge_core.common.windows_system import windows_system_directory
+
+        cmd = windows_system_directory() / "cmd.exe"
+        relative = path.relative_to(target.parent)
+        if target.name != "outside" or relative.as_posix() not in {
+            "observation/.pf/tmp/redirect",
+            "observation/.pf/tmp",
+            "observation/.pf",
+        }:
+            raise ValueError("Unexpected junction fixture path")
+        # Only the fixed relative fixture names pass through cmd.exe.
+        result = subprocess.run(  # nosec B603
+            [str(cmd), "/d", "/v:off", "/c", "mklink", "/J", str(relative), "outside"],
+            cwd=target.parent,
+            capture_output=True,
         )
         assert result.returncode == 0, "native junction fixture unavailable"
     else:
@@ -60,6 +80,7 @@ def directory_link(path, target):
 
 
 def observation_checks(base):
+    """Exercise age thresholds and scratch traversal boundaries."""
     root = fixture(base, "observation")
     now, config = time.time(), TemporaryFilesConfig(max_age_hours=1)
     old_file(root / ".pf/tmp/at-threshold", now, 3600)
@@ -186,6 +207,7 @@ def observation_checks(base):
 
 
 def report_checks(root, config, report):
+    """Check that report reads preserve the published observation."""
     path = publish(root, report)
     now = temporary._read_report(root)["timestamp"]
     with patch.object(
@@ -272,29 +294,35 @@ def report_checks(root, config, report):
 
 
 def runtime_fixture(roots, config):
+    """Build a scheduler fixture with isolated project roots."""
     runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
     runtime.workplace_root = roots[0].parent
     runtime.core = SimpleNamespace(
         now_utc=lambda: "fixture-time", update_stale_agent_presence=lambda _: None
     )
-    runtime._project_configuration = lambda *_: SimpleNamespace(
-        config=config, errors=()
+    setattr(
+        runtime,
+        "_project_configuration",
+        lambda *_: SimpleNamespace(config=config, errors=()),
     )
     runtime._temporary_files_last_run, runtime._temporary_files_results = {}, {}
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
     runtime._project_errors = {}
+    from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.runtime.schedule import RuntimeSchedule
 
+    runtime._inspector_observations = InspectorObservations()
     runtime._schedule = RuntimeSchedule()
     runtime._scheduler_errors = {}
-    runtime.known_project_roots = lambda: roots
-    runtime.save = Mock()
+    setattr(runtime, "known_project_roots", lambda: roots)
+    setattr(runtime, "save", Mock())
     runtime.interval, runtime.shutdown_check = 0.25, False
     return runtime
 
 
 def posix_report_checks(base):
+    """Exercise POSIX report reads while replacing the observed path."""
     if os.name == "nt":
         print(
             "SKIP: POSIX descriptor-relative report substitution regressions require POSIX"
@@ -425,6 +453,7 @@ def posix_report_checks(base):
 
 
 def scheduler_checks(base):
+    """Verify the scheduler isolates scratch observation failures per project."""
     roots = [fixture(base, "bad-project"), fixture(base, "good-project")]
     config = PFConfig()
     runtime = runtime_fixture(roots, config)
@@ -502,6 +531,7 @@ def scheduler_checks(base):
 
 
 def main():
+    """Verify scratch observation, report reading, and scheduler fault isolation."""
     with tempfile.TemporaryDirectory(
         dir=os.environ.get("PF_TEST_SCRATCH_ROOT", ROOT / ".pf/tmp")
     ) as raw:

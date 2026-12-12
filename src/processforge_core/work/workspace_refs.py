@@ -11,6 +11,7 @@ class WorkspaceAccessReferenceService:
     def workspace_ref_matches_resource(
         self, resource: dict[str, Any], requested: Any
     ) -> bool:
+        """Check whether a workspace reference admits the selected resource."""
         if isinstance(requested, dict):
             if requested.get("path_ref") and resource.get("path_ref") == requested.get(
                 "path_ref"

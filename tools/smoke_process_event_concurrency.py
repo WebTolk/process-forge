@@ -5,22 +5,25 @@ from __future__ import annotations
 
 import json
 import multiprocessing
-from pathlib import Path
 import sys
 import tempfile
 import time
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import processforge as core
+
 from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.sqlite_storage import JournalError
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def worker(project, index, barrier):
+    """Record the assigned process events from a concurrent producer."""
     barrier.wait(timeout=30)
     for number in range(50):
         ProcessEventRecorder().append_process_event(
@@ -38,6 +41,7 @@ def worker(project, index, barrier):
 
 
 def main():
+    """Verify concurrent event recording, deduplication, and dispatch recovery."""
     with tempfile.TemporaryDirectory(prefix="pf-sqlite-concurrency-") as directory:
         project = Path(directory)
         ctx = multiprocessing.get_context("spawn")

@@ -1,3 +1,5 @@
+"""Represent authoring writes and post-commit effects and render their plan."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -9,6 +11,8 @@ from ..common.paths import rel
 
 @dataclass
 class AuthoringWrite:
+    """Describe one planned write to an entity or registry path."""
+
     destination: Path
     content: bytes | None
     role: str = "entity"
@@ -19,6 +23,8 @@ class AuthoringWrite:
 
 @dataclass
 class AuthoringEffect:
+    """Describe an effect conditional on an authoring transaction outcome."""
+
     label: str
     destination: str
     role: str = "audit"
@@ -32,6 +38,8 @@ class AuthoringEffect:
 
 @dataclass
 class AuthoringPlan:
+    """Group an authoring transaction's writes, effects and validations."""
+
     transaction_id: str
     command: str
     runtime_root: Path
@@ -42,7 +50,10 @@ class AuthoringPlan:
 
 
 class AuthoringPlanRenderer:
+    """Render a pending authoring transaction for operator review."""
+
     def render(self, plan: AuthoringPlan, root: Path) -> None:
+        """Render the authoring plan and its proposed file operations."""
         print(f"PLAN: {plan.command}")
         print("TRANSACTION: <generated-on-apply>")
         rows: list[tuple[str, str, str, str]] = []

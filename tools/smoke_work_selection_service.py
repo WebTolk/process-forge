@@ -1,9 +1,20 @@
+"""Check exact Work selection and how ambiguity is reported."""
+
 from __future__ import annotations
-import argparse, ast, copy, json, sys, tempfile, types
+
+import argparse
+import ast
+import copy
+import json
+import os
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
+import sys
+import tempfile
+import types
 from dataclasses import replace
-import os, subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 ROOT = next(
     p
@@ -11,10 +22,11 @@ ROOT = next(
     if (p / "src/processforge_core").is_dir()
 )
 sys.path.insert(0, str(ROOT / "src"))
-from processforge_core import process_execution as module
+from processforge_core import process_execution as module  # noqa: E402
 
 
-def retained(path):
+def retained(path: Path):
+    """Load the selected historical execution class for comparison."""
     ns = dict(vars(module))
     ns["__name__"] = "processforge_core._retained_baseline"
     old = types.ModuleType(ns["__name__"])
@@ -26,11 +38,15 @@ def retained(path):
         for n in tree.body
         if isinstance(n, ast.ClassDef) and n.name == "ProcessExecutionService"
     )
-    exec("from __future__ import annotations\n" + ast.unparse(cls), old.__dict__)
+    # Load the class from the historical source selected with --baseline.
+    exec(  # nosec B102
+        "from __future__ import annotations\n" + ast.unparse(cls), old.__dict__
+    )
     return old.ProcessExecutionService
 
 
 def fixture(cls, root, **dependencies):
+    """Supply fixture reads to the selected execution class."""
     svc = cls(
         root, None, SimpleNamespace(locate_flow_root=lambda project: project / ".pf")
     )
@@ -40,7 +56,9 @@ def fixture(cls, root, **dependencies):
 
 
 def suite(cls, root):
+    """Check selection, objective lookup and preservation of read failures."""
     from unittest.mock import patch
+
     from processforge_core.work.continuation import ContinuationService
 
     rows = []
@@ -87,14 +105,15 @@ def suite(cls, root):
         r = svc._select_work(**selectors)
         assert r == expected
         rows.append(r)
-    for selectors, message in [
+    invalid_selectors: list[tuple[dict[str, Any], str]] = [
         ({"run_id": "r"}, "assignment_choice_required"),
         ({"assignment_id": "../a"}, "invalid_work_selector"),
         ({"run_id": 1}, "invalid_work_selector"),
         ({"run_id": "q", "assignment_id": "a"}, "work_identity_mismatch"),
-    ]:
+    ]
+    for bad_selectors, message in invalid_selectors:
         try:
-            svc._select_work(**selectors)
+            svc._select_work(**bad_selectors)
         except ValueError as e:
             assert str(e) == message
             rows.append(message)
@@ -150,6 +169,7 @@ def suite(cls, root):
 
 
 def direct(root):
+    """Verify basic selection with the standalone Work selection service."""
     try:
         from processforge_core.work.selection import WorkSelectionService
     except ModuleNotFoundError:
@@ -172,8 +192,18 @@ def canonical():
     from processforge_core.work.selection import WorkSelectionService
 
     calls = []
-    run = {"id": "r", "process": "p", "tasks": [{"id": "a"}], "future": {"values": [1]}}
-    task = {"id": "a", "run_id": "r", "process": "p", "future": {"values": [2]}}
+    run: dict[str, object] = {
+        "id": "r",
+        "process": "p",
+        "tasks": [{"id": "a"}],
+        "future": {"values": [1]},
+    }
+    task: dict[str, object] = {
+        "id": "a",
+        "run_id": "r",
+        "process": "p",
+        "future": {"values": [2]},
+    }
 
     def load(kind, value):
         calls.append(kind)
@@ -197,7 +227,7 @@ def canonical():
     count = 1
 
     # Failure to prove a canonical pair must use the complete old catalog path.
-    invalid = [
+    invalid: list[tuple[dict[str, object], dict[str, object]]] = [
         ({"id": "other"}, {}),
         ({"id": None}, {}),
         ({}, {"id": "other"}),
@@ -228,13 +258,14 @@ def canonical():
         assert svc.select(**selectors) == (run, task)
         assert calls == ["catalog", "run", "assignment"]
         count += 1
-    for selectors in (
+    bad_selectors: list[dict[str, Any]] = [
         {"run_id": "../r", "assignment_id": "a"},
         {"run_id": 1, "assignment_id": "a"},
-    ):
+    ]
+    for invalid_selector in bad_selectors:
         calls.clear()
         try:
-            svc.select(**selectors)
+            svc.select(**invalid_selector)
         except ValueError as error:
             assert str(error) == "invalid_work_selector"
         else:
@@ -334,6 +365,7 @@ def canonical():
 
 
 def optional_yaml():
+    """Verify raw Work selection while optional YAML imports are blocked."""
     # Core raw selection remains importable with its existing non-YAML paths.
     code = """import builtins
 import sys
@@ -375,7 +407,8 @@ else:
     raise AssertionError('Required dependency failure hidden')
 assert calls == ['run','assignment']
 """
-    result = subprocess.run(
+    # The Python interpreter executes source defined by this fixture.
+    result = subprocess.run(  # nosec B603
         [sys.executable, "-B", "-c", code],
         env={
             **os.environ,
@@ -390,6 +423,7 @@ assert calls == ['run','assignment']
 
 
 def main():
+    """Run current and optional historical Work selection checks."""
     p = argparse.ArgumentParser()
     p.add_argument("--baseline", type=Path)
     p.add_argument("--scratch-root", type=Path)

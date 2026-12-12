@@ -36,12 +36,17 @@ if TYPE_CHECKING:
 
 
 class ContinuationError(ValueError):
+    """Report a continuation's rejected selection or invalid stored state."""
+
     def __init__(self, reason: str, *, details: dict[str, Any] | None = None) -> None:
+        """Keep the portable continuation failure reason."""
         super().__init__(reason)
         self.details = details or {}
 
 
 class ContinuationService:
+    """Create and resume governed continuations for a selected Work."""
+
     def __init__(
         self,
         project_root: Path,
@@ -51,6 +56,7 @@ class ContinuationService:
         events: ProcessEventRecorder | None = None,
         summaries: WorkSummaryRenderer | None = None,
     ):
+        """Bind continuation operations to the resolved project and workplace."""
         self.project = project_root.resolve()
         self.workplace, self.core = workplace_root, core
         self.work = ProcessExecutionService(self.project, workplace_root, core)
@@ -59,6 +65,7 @@ class ContinuationService:
         self.flow = core.locate_flow_root(self.project)
 
     def request(self, operation: str, **args: Any) -> dict:
+        """Dispatch the continuation operation with its selected Work identity."""
         try:
             if operation not in {"create", "status", "resume", "cancel_work"}:
                 raise ContinuationError("invalid_operation")
@@ -240,6 +247,7 @@ class ContinuationService:
         apply: bool = False,
         **unused: Any,
     ) -> dict:
+        """Create a continuation for the resolved source Work when applied."""
         with self._work_write_admission(apply=apply):
             return self._continuation_publisher().create(
                 continuation_id=continuation_id,
@@ -254,12 +262,14 @@ class ContinuationService:
             )
 
     def status(self, *, continuation_id: str = "") -> dict:
+        """Read the status of an explicit or candidate continuation."""
         return self._status_reader().status(continuation_id=continuation_id)
 
     def _selection_path(self, session_id: str) -> Path:
         return self._record_reader().selection_path(session_id)
 
     def selected(self, session_id: str) -> dict | None:
+        """Resolve a continuation record using the supplied selectors."""
         try:
             return self._selected(session_id)
         except ContinuationError:
@@ -280,6 +290,7 @@ class ContinuationService:
         return self._status_reader().selected(session_id)
 
     def resume(self, *, continuation_id: str, session_id: str = "") -> dict:
+        """Resume the selected continuation within the project writer admission."""
         with self._work_write_admission():
             return self._continuation_publisher().resume(
                 continuation_id=continuation_id, session_id=session_id
@@ -313,6 +324,7 @@ class ContinuationService:
         evidence: list[str] | None = None,
         apply: bool = False,
     ) -> dict:
+        """Cancel the Work identified by its exact run and assignment."""
         self._id(run_id)
         self._id(assignment_id)
         self._id(context_id)

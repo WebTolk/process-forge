@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Barrier
+from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import patch
 from uuid import uuid4
@@ -99,6 +100,7 @@ def receipt(
     observed_at: str = STAMP,
     status: str | None = None,
 ) -> ExecutionObservation:
+    """Create a worker observation bound to the record's launch token."""
     assert record.launch_token is not None
     return ExecutionObservation(
         record.key,
@@ -120,9 +122,11 @@ class TracedSession:
     def __init__(
         self, session: SqlSession, trace: list[str], visits: list[SqlRow]
     ) -> None:
+        """Collect statement text and returned rows from the supplied session."""
         self.session, self.trace, self.visits = session, trace, visits
 
     def fetch_one(self, statement: SqlStatement) -> SqlRow | None:
+        """Trace a one-row query and retain its result when present."""
         self.trace.append(statement.text)
         row = self.session.fetch_one(statement)
         if row is not None:
@@ -133,6 +137,7 @@ class TracedSession:
     def stream(
         self, statement: SqlStatement, *, batch_size: int = 256
     ) -> Iterator[Iterator[SqlRow]]:
+        """Trace a streaming query and delegate its batches."""
         self.trace.append(statement.text)
         with self.session.stream(statement, batch_size=batch_size) as rows:
 
@@ -144,12 +149,14 @@ class TracedSession:
             yield observed()
 
     def execute(self, statement: SqlStatement) -> WriteResult:
+        """Trace a SQL statement before executing it in the session."""
         self.trace.append(statement.text)
         return self.session.execute(statement)
 
     def execute_many(
         self, statement: SqlStatement, rows: Sequence[tuple[SqlValue, ...]]
     ) -> WriteResult:
+        """Trace a batched statement before executing it with the supplied rows."""
         self.trace.append(statement.text)
         return self.session.execute_many(statement, rows)
 
@@ -158,6 +165,7 @@ class TracedDriver(SQLiteDriver):
     """Retain genuine public driver transactions while recording repository I/O."""
 
     def __init__(self) -> None:
+        """Start empty statement and row traces for this driver."""
         self.trace: list[str] = []
         self.visits: list[SqlRow] = []
 
@@ -170,6 +178,7 @@ class TracedDriver(SQLiteDriver):
         timeout_ms: int,
         deadline: float | None = None,
     ) -> Iterator[SqlSession]:
+        """Open a database session wrapped with the fixture's query trace."""
         with super().open(
             target, mode=mode, timeout_ms=timeout_ms, deadline=deadline
         ) as session:
@@ -178,23 +187,28 @@ class TracedDriver(SQLiteDriver):
 
 @dataclass
 class Harness:
+    """Hold an isolated execution repository and its traced database driver."""
+
     database: Database
     repo: SQLiteExecutionRepository
     driver: TracedDriver
     root: Path
 
     def prepare(self, task_id: str = "task", attempt: int = 1) -> ExecutionRecord:
+        """Allocate a prepared attempt for the fixture task."""
         return self.repo.allocate_attempt(
             "run", task_id, payload(task_id, attempt), generation=1
         )
 
     def start(self, task_id: str = "task", *, token: str = TOKEN) -> ExecutionRecord:
+        """Prepare an attempt and reserve its exact start."""
         record = self.prepare(task_id)
         return self.repo.reserve_start(
             record.key, expected_revision=1, generation=1, launch_token=token
         )
 
     def finish(self, record: ExecutionRecord) -> ExecutionRecord:
+        """Record a successful process exit with verified tree absence."""
         return self.repo.apply_observation(
             receipt(record, "exit", exit_code=0, tree_absent=True),
             expected_revision=record.revision,
@@ -211,6 +225,7 @@ def isolated_path(request: pytest.FixtureRequest) -> Path:
 
 
 def make_harness(root: Path, *, importing: bool = False) -> Harness:
+    """Build an isolated execution repository with a traced SQLite driver."""
     driver = TracedDriver()
     database = Database(
         driver,
@@ -239,10 +254,12 @@ def make_harness(root: Path, *, importing: bool = False) -> Harness:
 
 @pytest.fixture
 def harness(isolated_path: Path) -> Harness:
+    """Provide a fresh repository fixture for each test."""
     return make_harness(isolated_path)
 
 
 def test_schema_is_exact_and_cold() -> None:
+    """Verify schema identity and keep schema inspection free of I/O."""
     assert EXECUTION_SCHEMA.namespace == "execution"
     assert EXECUTION_SCHEMA.version == 1
     assert len(EXECUTION_SCHEMA.statements) == 8
@@ -251,6 +268,7 @@ def test_schema_is_exact_and_cold() -> None:
 def test_directory_only_floor_replay_has_no_execution_and_allocates_eight(
     isolated_path: Path,
 ) -> None:
+    """Import a directory-only attempt floor without inventing an execution."""
     h = make_harness(isolated_path, importing=True)
     for _ in range(2):
         with h.database.transaction() as session:
@@ -297,6 +315,7 @@ def test_directory_only_floor_replay_has_no_execution_and_allocates_eight(
 def test_floor_checkpoint_rollback_and_resume_are_one_transaction(
     isolated_path: Path,
 ) -> None:
+    """Commit the import floor and checkpoint together across rollback."""
     h = make_harness(isolated_path, importing=True)
     with pytest.raises(RuntimeError, match="crash"):
         with h.database.transaction() as session:
@@ -352,6 +371,7 @@ def test_floor_checkpoint_rollback_and_resume_are_one_transaction(
 
 
 def test_floor_only_import_bounds_and_owner_are_checked(isolated_path: Path) -> None:
+    """Enforce owner and batch bounds for directory-only attempt floors."""
     h = make_harness(isolated_path, importing=True)
     floors = tuple(("run", f"task{n}", n + 1) for n in range(256))
     with h.database.transaction() as session:
@@ -383,6 +403,7 @@ def test_floor_only_import_bounds_and_owner_are_checked(isolated_path: Path) -> 
 
 
 def test_import_snapshot_absorbs_previously_saved_floor(isolated_path: Path) -> None:
+    """Preserve a previously recorded floor while importing the snapshot."""
     h = make_harness(isolated_path, importing=True)
     with h.database.transaction() as session:
         h.repo.import_legacy(
@@ -423,6 +444,7 @@ def test_import_snapshot_absorbs_previously_saved_floor(isolated_path: Path) -> 
 
 
 def test_construction_is_cold_and_matches_domain_port(isolated_path: Path) -> None:
+    """Construct a domain-compatible repository without a SQLite connection."""
     with patch("sqlite3.connect", side_effect=AssertionError("unexpected connection")):
         database = Database(
             SQLiteDriver(),
@@ -437,6 +459,7 @@ def test_construction_is_cold_and_matches_domain_port(isolated_path: Path) -> No
 
 
 def test_heads_reservation_cas_and_stop_do_not_imply_absence(harness: Harness) -> None:
+    """Use exact heads for reservations and keep stop distinct from absence."""
     repo = harness.repo
     first = harness.prepare()
     assert repo.current().complete and repo.current().records == ()
@@ -473,6 +496,7 @@ def test_heads_reservation_cas_and_stop_do_not_imply_absence(harness: Harness) -
 
 
 def test_receipt_idempotency_conflict_and_exact_identity(harness: Harness) -> None:
+    """Replay an identical receipt and refuse an identity or content conflict."""
     record = harness.start()
     observation = receipt(record, "process", 5)
     running = harness.repo.apply_observation(
@@ -513,6 +537,7 @@ def test_receipt_idempotency_conflict_and_exact_identity(harness: Harness) -> No
 
 
 def test_history_highwater_collection_and_old_attempt(harness: Harness) -> None:
+    """Track history high-water marks and collection across old attempts."""
     first = harness.finish(harness.start())
     second = harness.finish(harness.start("task-two", token="c" * 32))
     page = harness.repo.page_history(limit=1)
@@ -538,6 +563,7 @@ def test_history_highwater_collection_and_old_attempt(harness: Harness) -> None:
 
 
 def test_concurrent_allocate_has_unique_monotonic_heads(harness: Harness) -> None:
+    """Allocate unique increasing heads when two callers submit concurrently."""
     gate = Barrier(2)
 
     # Both submit the same complete DTO; allocation owns the numeric attempt.
@@ -554,6 +580,7 @@ def test_concurrent_allocate_has_unique_monotonic_heads(harness: Harness) -> Non
 
 
 def historical(task: str, *, attempt: int = 1) -> ExecutionRecord:
+    """Build a completed historical execution with the chosen attempt number."""
     return ExecutionRecord(
         ExecutionKey("project", "run", task, attempt),
         None,
@@ -572,6 +599,7 @@ def historical(task: str, *, attempt: int = 1) -> ExecutionRecord:
 def import_batch(
     harness: Harness, records: tuple[ExecutionRecord, ...]
 ) -> tuple[int, int]:
+    """Group imported execution records with their provenance and floors."""
     facts = tuple(
         (
             f".pf/runtime/{record.key.task_id}/status.json",
@@ -592,6 +620,7 @@ def import_batch(
 
 
 def cutover(harness: Harness) -> None:
+    """Mark the fixture database cut over to indexed execution storage."""
     with harness.database.transaction() as session:
         session.execute(
             SqlStatement(
@@ -601,6 +630,7 @@ def cutover(harness: Harness) -> None:
 
 
 def test_import_replay_floor_conflict_and_caller_rollback(isolated_path: Path) -> None:
+    """Preserve import floors and roll back caller-owned transactions."""
     h = make_harness(isolated_path, importing=True)
     record = historical("task", attempt=7)
     assert not h.repo.readiness().ready
@@ -633,6 +663,7 @@ def test_import_replay_floor_conflict_and_caller_rollback(isolated_path: Path) -
 def test_current_only_sql_plan_and_row_bounds(
     isolated_path: Path, history_count: int, current_count: int
 ) -> None:
+    """Bound the current query's SQL plan and admitted rows."""
     h = make_harness(isolated_path, importing=True)
     for start in range(0, history_count, 256):
         records = tuple(
@@ -703,6 +734,7 @@ def test_current_only_sql_plan_and_row_bounds(
 def test_unknown_missing_deadline_and_limits(
     harness: Harness, isolated_path: Path
 ) -> None:
+    """Report an incomplete snapshot on missing state, deadline or limit."""
     import time
 
     assert not harness.repo.current(deadline=time.monotonic() - 1).complete
@@ -731,6 +763,7 @@ def test_unknown_missing_deadline_and_limits(
 
 
 def test_schema_identity_and_import_provenance_refuse(harness: Harness) -> None:
+    """Refuse mismatched execution keys, schema identity and provenance."""
     with pytest.raises(ExecutionError, match="execution_identity_conflict"):
         harness.repo.load(ExecutionKey("another-project", "run", "task", 1))
     import hashlib
@@ -776,6 +809,7 @@ def test_schema_identity_and_import_provenance_refuse(harness: Harness) -> None:
     ],
 )
 def test_import_provenance_containment(isolated_path: Path, path: str) -> None:
+    """Reject import provenance outside the authorized source layout."""
     h = make_harness(isolated_path, importing=True)
     with pytest.raises(ValueError, match="invalid import provenance"):
         with h.database.transaction() as session:
@@ -790,6 +824,7 @@ def test_import_provenance_containment(isolated_path: Path, path: str) -> None:
 
 
 def test_import_batch_limits_and_generation(isolated_path: Path) -> None:
+    """Enforce import batch size and the selected generation."""
     h = make_harness(isolated_path, importing=True)
     with pytest.raises(ValueError, match="invalid import batch"):
         import_batch(h, tuple(historical(f"task-{i}") for i in range(257)))
@@ -802,6 +837,7 @@ def test_import_batch_limits_and_generation(isolated_path: Path) -> None:
 def test_terminal_commit_rolls_back_current_and_receipt_together(
     harness: Harness,
 ) -> None:
+    """Roll back terminal state and its receipt as one transaction."""
     start = harness.start()
     real_save = harness.repo._save
 
@@ -819,6 +855,7 @@ def test_terminal_commit_rolls_back_current_and_receipt_together(
 
 
 def test_same_receipt_concurrent_cas_is_one_revision(harness: Harness) -> None:
+    """Apply concurrent copies of one receipt as a single revision."""
     start = harness.start()
     barrier = Barrier(2)
 
@@ -836,6 +873,7 @@ def test_same_receipt_concurrent_cas_is_one_revision(harness: Harness) -> None:
 def test_late_old_exit_updates_only_old_attempt_without_reordering(
     harness: Harness,
 ) -> None:
+    """Update only the older attempt when its exit arrives late."""
     starting = harness.start()
     old = harness.repo.apply_observation(
         receipt(starting, "absence", tree_absent=True),
@@ -860,6 +898,7 @@ def test_late_old_exit_updates_only_old_attempt_without_reordering(
 
 
 def test_current_snapshot_while_archived_collection_writer(harness: Harness) -> None:
+    """Read the active snapshot during a write to archived collection state."""
     terminal = harness.finish(harness.start("archived"))
     active = harness.start("active", token="c" * 32)
     barrier = Barrier(2)
@@ -885,16 +924,26 @@ def test_current_snapshot_while_archived_collection_writer(harness: Harness) -> 
 def test_current_python_decode_overrun_is_unknown(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Expire the current snapshot deadline during Python record decoding."""
     import processforge_core.executions.sqlite_repository as module
 
     harness.start()
     original = module._record
+    deadline = time.monotonic() + 5.0
+    decoded = False
 
-    def delayed(row: SqlRow) -> ExecutionRecord:
-        time.sleep(0.02)
-        return original(row)
+    def decode_then_expire(row: SqlRow) -> ExecutionRecord:
+        nonlocal decoded
+        record = original(row)
+        decoded = True
+        return record
 
-    monkeypatch.setattr(module, "_record", delayed)
-    snapshot = harness.repo.current(deadline=time.monotonic() + 0.01)
+    def clock() -> float:
+        return deadline if decoded else time.monotonic()
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(module, "_record", decode_then_expire)
+    snapshot = harness.repo.current(deadline=deadline)
+    assert decoded
     assert not snapshot.complete and not snapshot.readiness.ready
     assert snapshot.readiness.reason == "database_deadline_exceeded"

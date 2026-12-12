@@ -11,6 +11,7 @@ from evolve_smoke_helpers import ROOT, candidate_data, run_pf, write_yaml
 
 
 def main() -> int:
+    """Check knowledge candidate schema and CLI sanitizer surface."""
     schema = json.loads(
         (ROOT / "schemas" / "knowledge-candidate.schema.json").read_text(
             encoding="utf-8"

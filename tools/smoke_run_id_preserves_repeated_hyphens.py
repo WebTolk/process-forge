@@ -9,15 +9,17 @@ from pathlib import Path
 
 import yaml
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from processforge import load_run
+
 from processforge_core.work.paths import WorkPaths
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
+    """Verify that run readers preserve collision-suffixed run IDs."""
     with tempfile.TemporaryDirectory(prefix="pf-run-id-") as raw:
         project = Path(raw)
         run_id = "generated-review--2"

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 from ..common.ids import safe_id
 from ..common.paths import rel
@@ -11,7 +11,10 @@ from .metadata import ProjectMetadataReader
 
 
 class ReportProjectionReader:
+    """Extract items from named sections of generated reports."""
+
     def section_items(self, path: Path, marker: str) -> list[str]:
+        """Read the list entries in a selected report section."""
         if not path.is_file():
             return []
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -26,12 +29,15 @@ class ReportProjectionReader:
         return items
 
     def section_has_items(self, path: Path, marker: str) -> bool:
+        """Check whether the selected report section contains list items."""
         return bool(self.section_items(path, marker))
 
     def has_missing_required_capabilities(self, path: Path) -> bool:
+        """Check whether the report lists missing required capabilities."""
         return self.section_has_items(path, "## Missing Required Capabilities")
 
     def waiver_help(self) -> str:
+        """Render guidance for a project capability waiver record."""
         return """create .pf/artifacts/capability-waivers.yaml with explicit evidence, for example:
 schema_version: 1
 capability_waivers:
@@ -43,6 +49,7 @@ capability_waivers:
     def resource_status(
         self, project_root: Path, kind: str, resource_id: str
     ) -> tuple[str, str]:
+        """Read the requested resource status information from the report."""
         report = (
             ProjectMetadataReader(project_root).flow_root()
             / "reviews"

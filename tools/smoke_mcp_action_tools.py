@@ -3,14 +3,14 @@
 
 from __future__ import annotations
 
-import argparse
+import sys
 from copy import deepcopy
 from pathlib import Path
-import sys
 from types import SimpleNamespace
+from typing import Any
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "src")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from pf_runtime import mcp_server
 from pf_runtime.action_tools import (
@@ -19,17 +19,22 @@ from pf_runtime.action_tools import (
     ActionToolService,
 )
 from pf_runtime.session_read import SessionReadError
+
 from processforge_core.operations.result import NativeResult  # noqa: E402
 
+ROOT = Path(__file__).resolve().parents[1]
 
 IDENTITY = {"run_id": "run-a", "assignment_id": "task-a", "context_id": "capsule-a"}
 
 
 class Fixture:
+    """Supply a local native action and Work-state fixture with no side effects."""
+
     def __init__(self) -> None:
+        """Initialize a valid Work and an empty native command trace."""
         self.calls: list[list[str]] = []
         self.allow_driver_id = True
-        self.state = {
+        self.state: dict[str, Any] = {
             "run": {"id": "run-a", "status": "in_progress"},
             "assignment": {"id": "task-a", "status": "in_progress"},
             "context": {"id": "capsule-a", "validation": {"status": "valid"}},
@@ -38,13 +43,16 @@ class Fixture:
         }
 
     def work_state(self, **selectors):
+        """Return an independent copy of the explicitly selected Work state."""
         assert selectors == IDENTITY
         return deepcopy(self.state)
 
     def forbidden_parser(self):
+        """Fail if native dispatch tries to construct the discovery parser."""
         raise AssertionError("Native dispatch does not use the discovery parser")
 
     def native(self, argv: list[str]) -> NativeResult:
+        """Record native arguments and return a synthetic native receipt."""
         self.calls.append(list(argv))
         if argv[:2] == ["runtime-driver", "list"]:
             return NativeResult(
@@ -66,7 +74,7 @@ class Fixture:
                 value={
                     "id": "codex-exec",
                     "kind": "shell",
-                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},
+                    "command": {"env": {"PRIVATE_TOKEN": "hidden-value"}},  # nosec B105
                     **catalog,
                 },
             )
@@ -89,12 +97,14 @@ class Fixture:
         return NativeResult(0, "PREPARED: task-a\n")
 
     def registered_driver_ref(self, driver):
+        """Return the registered driver reference or a controlled refusal."""
         assert driver == "codex-exec"
         if not self.allow_driver_id:
             raise ActionToolError("registered_driver_manifest_unavailable")
         return "registered-driver.yaml"
 
     def service(self, session="session-a"):
+        """Construct the action service with the selected synthetic session."""
         dependencies = ActionToolDependencies(
             parser_factory=self.forbidden_parser,
             native_command=self.native,
@@ -112,6 +122,7 @@ class Fixture:
 
 
 def refused(service, name, arguments, reason):
+    """Check that an action refuses the request with the required reason."""
     try:
         service.execute(name, arguments)
     except ActionToolError as exc:
@@ -121,6 +132,7 @@ def refused(service, name, arguments, reason):
 
 
 def main() -> int:
+    """Check native guards, schema validation and diagnostic preflight."""
     f = Fixture()
     service = f.service()
     launch = {**IDENTITY, "driver": "codex-exec", "apply": True}
@@ -213,12 +225,15 @@ def main() -> int:
 
     # The published array maxima must stop requests before business dispatch.
     original = mcp_server.tool_result
-    dispatched = []
-    mcp_server.tool_result = lambda *args: (
-        dispatched.append(args) or {"status": "inert"}
-    )
+    dispatched: list[tuple[object, ...]] = []
+
+    def record_dispatch(*args: object, **_kwargs: object) -> dict[str, Any]:
+        dispatched.append(args)
+        return {"status": "inert"}
+
+    mcp_server.tool_result = record_dispatch
     runtime = SimpleNamespace(core=SimpleNamespace())
-    cases = [
+    cases: list[tuple[str, dict[str, Any], str, int, object]] = [
         (
             "pf.continuation.create",
             {**IDENTITY, "continuation_id": "cont", "expected_artifacts": []},
@@ -264,6 +279,7 @@ def main() -> int:
                     "params": {"name": name, "arguments": args},
                 }
                 response = mcp_server._respond(request, Path("workplace"), "", runtime)
+                assert response is not None, request
                 if size == limit:
                     assert len(dispatched) == before + 1 and "error" not in response, (
                         response
@@ -291,6 +307,7 @@ def main() -> int:
                 "",
                 runtime,
             )
+            assert response is not None, (name, arguments)
             assert response["error"]["code"] == -32602 and len(dispatched) == before, (
                 response
             )
@@ -370,6 +387,7 @@ def main() -> int:
                 "session-a",
                 runtime,
             )
+            assert response is not None, arguments
             if schema_error:
                 assert response["error"]["code"] == -32602, response
             else:

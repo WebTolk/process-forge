@@ -8,7 +8,10 @@ from typing import Any
 
 
 class EvidenceCollectionPolicy:
+    """Collect and deduplicate evidence across assignment execution records."""
+
     def current(self, assignment: dict[str, Any]) -> list[dict[str, Any]]:
+        """Read evidence from the current assignment stage."""
         execution_value = assignment.get("stage_execution")
         execution = execution_value if isinstance(execution_value, dict) else {}
         rows = execution.get("evidence")
@@ -24,6 +27,7 @@ class EvidenceCollectionPolicy:
         *,
         current: Callable[[dict[str, Any]], list[dict[str, Any]]],
     ) -> list[dict[str, Any]]:
+        """Collect stage evidence recorded across assignment execution."""
         evidence: list[dict[str, Any]] = []
         history_value = assignment.get("stage_history")
         history = history_value if isinstance(history_value, list) else []
@@ -44,6 +48,7 @@ class EvidenceCollectionPolicy:
         *,
         identity: Callable[[dict[str, Any]], tuple[str, str]],
     ) -> list[dict[str, Any]]:
+        """Merge previous and newly supplied evidence by identity."""
         values = (
             [copy.deepcopy(item) for item in existing if isinstance(item, dict)]
             if isinstance(existing, list)
@@ -56,6 +61,7 @@ class EvidenceCollectionPolicy:
         return values
 
     def identity(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Derive a stable identity from the evidence kind and reference."""
         kind = str(item.get("kind") or "")
         if kind == "gate":
             return ("gate", str(item.get("gate_id") or item.get("id") or ""))

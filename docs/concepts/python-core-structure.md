@@ -19,6 +19,10 @@ lowercase names, modules use `snake_case.py`, and classes use `CapWords`; a modu
 may contain a service, its errors and related helpers. There is no class-per-file
 requirement. Keep the package tree shallow and package initializers minimal.
 
+`common.windows_system` resolves the native Windows system directory for Core,
+the CLI and Runtime. The Windows admission binding can use it in a standalone
+copy of Core.
+
 The existing Work modules now live in `processforge_core.work`: `context`,
 `context_read`, `inventory`, `records`, `metadata`, `resources`, `resource_material`,
 `selection`, `state`, `boundary_advisory`, `transition_commit`, `automation_readiness`,

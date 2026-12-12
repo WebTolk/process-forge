@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "tools" / "processforge.py"
@@ -18,7 +18,9 @@ MCP = ROOT / "tools" / "pf_runtime" / "mcp_server.py"
 
 
 def cli(*args: str) -> subprocess.CompletedProcess[str]:
-    result = subprocess.run(
+    """Run the checked CLI against the disposable Garage project."""
+    # Run the checked source CLI with the current interpreter and fixture arguments.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -33,14 +35,16 @@ def cli(*args: str) -> subprocess.CompletedProcess[str]:
 
 def call_mcp(
     workplace: Path, name: str, arguments: dict[str, object]
-) -> dict[str, object]:
+) -> dict[str, Any]:
+    """Call the source MCP server with a framed fixture request."""
     request = {
         "jsonrpc": "2.0",
         "id": 1,
         "method": "tools/call",
         "params": {"name": name, "arguments": arguments},
     }
-    result = subprocess.run(
+    # Feed the synthetic request to the checked MCP server over stdin.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(MCP), "--workplace", str(workplace)],
         cwd=ROOT,
         text=True,
@@ -62,10 +66,14 @@ def call_mcp(
     text = response["result"]["content"][0]["text"]
     if response["result"].get("isError"):
         raise AssertionError(text)
-    return json.loads(text)
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        raise AssertionError("Expected a JSON object in the MCP response")
+    return payload
 
 
 def main() -> int:
+    """Verify that a bound session alone leaves the project in Garage mode."""
     with tempfile.TemporaryDirectory(prefix="pf-garage-mode-") as raw:
         root = Path(raw)
         workplace = root / "workplace"

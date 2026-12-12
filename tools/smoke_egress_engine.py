@@ -4,27 +4,24 @@ from __future__ import annotations
 
 import argparse
 import copy
-from contextlib import contextmanager
-from dataclasses import replace
-import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
 import time
 import tracemalloc
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from processforge_core.egress.contracts import (
-    EgressError,
     LIMITS,
+    EgressError,
     binding_for,
     bounded_json,
     digest,
@@ -34,14 +31,17 @@ from processforge_core.egress.contracts import (
 )
 from processforge_core.egress.engine import Session, TrustedTool
 from processforge_core.egress.policy import decide
-from processforge_core.egress.storage import Store, RETENTION_SECONDS
+from processforge_core.egress.storage import RETENTION_SECONDS, Store
 from processforge_core.egress.transport import JsonTransport, implementation_id
 from processforge_core.egress.windows import verify_private
+
+ROOT = Path(__file__).resolve().parents[1]
 
 CANARY = "PF_SYNTHETIC_SECRET_only_test_value_98471"
 
 
 def denied(call, *codes):
+    """Require the egress call to fail with an expected denial code."""
     try:
         call()
     except EgressError as exc:
@@ -52,6 +52,7 @@ def denied(call, *codes):
 
 @contextmanager
 def recipient(commands=None, tls=None):
+    """Run a local fixture recipient and capture the exchanges."""
     capture = []
     commands = list(commands or [{"op": "finish"}])
 
@@ -93,6 +94,7 @@ def recipient(commands=None, tls=None):
 
 
 def policy_for(project, endpoint, texts=None):
+    """Build an egress policy from the fixture's files and endpoint."""
     texts = texts or {"public.txt": b"A public synthetic instruction."}
     sources = {}
     for name, raw in texts.items():
@@ -132,6 +134,7 @@ def policy_for(project, endpoint, texts=None):
 
 
 def contract_for(policy):
+    """Build an assignment contract bound to the fixture's egress policy."""
     binding = binding_for(policy)
     return {
         "contract_version": 2,
@@ -156,6 +159,7 @@ def contract_for(policy):
 
 
 def candidate_store(root, project):
+    """Initialize the test store with candidate qualification data."""
     store = Store(root, project)
     # Test candidate only. Production CLI writes its qualification record ONLY
     # after this suite plus the real Work suite have both independently passed.
@@ -172,7 +176,10 @@ def candidate_store(root, project):
 
 
 class Fixture:
+    """Fixture project, policy, and sessions for egress authorization checks."""
+
     def __init__(self, root, endpoint, texts=None):
+        """Create the fixture project, session store, and bound egress policy."""
         self.project = root / "project"
         self.project.mkdir()
         self.policy = policy_for(self.project, endpoint, texts)
@@ -189,6 +196,7 @@ class Fixture:
         allowed_effects=("pure",),
         scope_actions=("read",),
     ):
+        """Open a fixture egress session for the requested attempt."""
         attempt = attempt or len(self.sessions) + 1
         contract = contract_for(self.policy)
         contract["scope"]["allowed_actions"] = list(scope_actions)
@@ -215,12 +223,14 @@ class Fixture:
         return session
 
     def finish(self):
+        """Close all egress sessions opened by the fixture."""
         for session in self.sessions:
             session.close()
 
 
 @contextmanager
 def fixture(endpoint, texts=None):
+    """Create isolated state for the scenario."""
     with tempfile.TemporaryDirectory(prefix="pf-egress-engine-") as scratch:
         value = Fixture(Path(scratch), endpoint, texts)
         try:
@@ -230,9 +240,10 @@ def fixture(endpoint, texts=None):
 
 
 def run_checks():
+    """Exercise egress authorization, transport, recovery, and resource limits."""
     assert os.name == "nt", "qualification is Windows-only"
     checks = []
-    metrics = []
+    metrics: list[dict[str, int | float]] = []
     with recipient() as (endpoint, captured):
         with fixture(endpoint) as f:
             s = f.session()
@@ -310,8 +321,27 @@ def run_checks():
             target = f.project.parent / "outside"
             target.mkdir()
             (target / "unit.txt").write_bytes(b"Public text.")
-            result = subprocess.run(
-                ["cmd", "/d", "/c", "mklink", "/J", str(original), str(target)],
+            from processforge_core.common.windows_system import windows_system_directory
+
+            cmd = windows_system_directory() / "cmd.exe"
+            if any(
+                char in str(value)
+                for value in (original, target)
+                for char in '"%&|<>^()\r\n'
+            ):
+                raise ValueError("Unsupported character in junction fixture path")
+            # The fixed Windows command receives checked junction fixture paths.
+            result = subprocess.run(  # nosec B603
+                [
+                    str(cmd),
+                    "/d",
+                    "/v:off",
+                    "/c",
+                    "mklink",
+                    "/J",
+                    str(original),
+                    str(target),
+                ],
                 capture_output=True,
             )
             assert result.returncode == 0
@@ -619,7 +649,8 @@ def run_checks():
         with fixture(endpoint) as f:
             config = f.project.parent / "fixture.json"
             config.write_bytes(encoded(f.policy))
-            result = subprocess.run(
+            # The Python child re-enters this smoke script with fixed fixture arguments.
+            result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -773,6 +804,7 @@ def run_checks():
 
 
 def crash_fixture(root):
+    """Run the isolated egress fixture that exercises crash recovery."""
     project = root / "project"
     policy = json.loads((root / "fixture.json").read_bytes())
     store = Store(root / ".pf-egress-private", project)
@@ -799,7 +831,7 @@ def crash_fixture(root):
         original(raw, maximum)
         os._exit(29)
 
-    s.transport.exchange = crash
+    setattr(s.transport, "exchange", crash)
     view = s.prepare_view()
     s.dispatch(view, s.authorize(view))
 

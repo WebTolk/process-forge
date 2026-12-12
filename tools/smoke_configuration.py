@@ -3,16 +3,18 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
 import json
 import os
-from pathlib import Path
 import runpy
 import sys
 import tempfile
+from dataclasses import FrozenInstanceError
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from smoke_workplace_configuration import cli, rejects
+
 from processforge_core.configuration import (
     ConfigService,
     PFConfig,
@@ -21,13 +23,15 @@ from processforge_core.configuration import (
 )
 from processforge_core.configuration.resolution import ConfigurationResolver
 from processforge_core.configuration.yaml_store import YamlConfigStore
-from smoke_workplace_configuration import cli, rejects
+
+ROOT = Path(__file__).resolve().parents[1]
 
 MODE = "runtime.temporary_files.mode"
 AGE = "runtime.temporary_files.max_age_hours"
 
 
 def main():
+    """Verify temporary-file configuration validation, inheritance, and persistence."""
     retention = "runtime.temporary_files.retain_unused"
     assert PFConfig().get(retention) is False
     global_keep = PFConfig().with_changes({retention: True})
@@ -41,14 +45,15 @@ def main():
     rejects(lambda: PFConfig().with_changes({retention: "true"}))
     assert PFConfig().get(MODE) == "notify" and PFConfig().get(AGE) == 168
     try:
-        TemporaryFilesConfig().mode = "off"
+        setattr(TemporaryFilesConfig(), "mode", "off")
     except FrozenInstanceError:
         pass
     else:
         raise AssertionError("mutable temporary-file config")
     for age in (1, 1.5, 168, 87600):
         assert PFConfig().with_changes({AGE: age}).get(AGE) == age
-    for age in (
+    invalid_age: object
+    for invalid_age in (
         True,
         False,
         None,
@@ -61,13 +66,14 @@ def main():
         [],
         10**400,
     ):
-        rejects(lambda: PFConfig().with_changes({AGE: age}))
-        if age is not None:
-            rejects(lambda: ProjectPFConfig().with_changes({AGE: age}))
-    for mode in (True, False, None, "delete", "", [], {}):
-        rejects(lambda: PFConfig().with_changes({MODE: mode}))
-        if mode is not None:
-            rejects(lambda: ProjectPFConfig().with_changes({MODE: mode}))
+        rejects(lambda: PFConfig().with_changes({AGE: invalid_age}))
+        if invalid_age is not None:
+            rejects(lambda: ProjectPFConfig().with_changes({AGE: invalid_age}))
+    invalid_mode: object
+    for invalid_mode in (True, False, None, "delete", "", [], {}):
+        rejects(lambda: PFConfig().with_changes({MODE: invalid_mode}))
+        if invalid_mode is not None:
+            rejects(lambda: ProjectPFConfig().with_changes({MODE: invalid_mode}))
     for model in (PFConfig, ProjectPFConfig):
         for value in (
             {"temporary_files": {"unexpected": 1}},
@@ -194,9 +200,9 @@ def main():
                 )
                 == []
             )
-        for value in (True, 0, 87601, "168"):
+        for invalid_value in (True, 0, 87601, "168"):
             assert validate(
-                {"runtime": {"temporary_files": {"max_age_hours": value}}},
+                {"runtime": {"temporary_files": {"max_age_hours": invalid_value}}},
                 schema,
                 schema,
                 "$",

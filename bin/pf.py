@@ -4,26 +4,33 @@
 from __future__ import annotations
 
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
 
 def exec_args(args: list[str]) -> list[str]:
+    """Quote each argument for the Windows spawn interface."""
     if os.name != "nt":
         return args
     return [subprocess.list2cmdline([arg]) for arg in args]
 
 
 def exec_processforge(cli: Path, argv: list[str]) -> int:
-    args = exec_args([sys.executable, str(cli), *argv])
+    """Run the CLI with the interpreter that started this launcher."""
+    executable = sys.executable
+    if not Path(executable).is_absolute():
+        raise OSError("The Python interpreter has no absolute executable path")
+    args = exec_args([executable, str(cli), *argv])
+    # These calls use the absolute path of the running Python interpreter.
     if os.name == "nt":
-        return os.spawnv(os.P_WAIT, sys.executable, args)
-    os.execv(sys.executable, args)
+        return os.spawnv(os.P_WAIT, executable, args)  # nosec B606
+    os.execv(executable, args)  # nosec B606
     return 2
 
 
 def main(argv: list[str]) -> int:
+    """Locate the distribution's CLI and forward the user's arguments."""
     root = Path(__file__).resolve().parents[1]
     cli = root / "tools" / "processforge.py"
     if not cli.is_file():

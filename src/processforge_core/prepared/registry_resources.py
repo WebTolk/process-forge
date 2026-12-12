@@ -65,17 +65,23 @@ def tool_snapshot_record(
 
 
 class PreparedRegistryPathResolver(Protocol):
+    """Resolve a registry path reference against a project and Workplace."""
+
     def __call__(
         self,
         project_root: Path,
         path_ref: dict[str, Any],
         *,
         workplace_manifest: Path | None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Resolve a workspace path reference through its pinned registry."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class PreparedRegistryResourceReader:
+    """Read declared registry resources while preparing an attempt."""
+
     selection: Callable[[], PreparedResourceSelectionPolicy] = field(
         repr=False, compare=False
     )
@@ -96,6 +102,7 @@ class PreparedRegistryResourceReader:
         current_snapshot: dict[str, Any],
         group: str,
     ) -> list[dict[str, Any]]:
+        """Read registry material granted to the prepared attempt."""
         # MCP connections belong to the agent configuration. PF retains their
         # declarations as metadata and never resolves them into resource grants.
         if group == "mcp" or not requested:

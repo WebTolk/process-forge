@@ -4,7 +4,16 @@ Install ProcessForge once as a Python tool, then create a workplace and onboard
 projects. Start with [requirements](../requirements.md), including SQLite,
 certificate trust, permissions and memory planning.
 
+For an existing installation, use the [upgrade procedure](../releases/1.4.0-migration.md).
+Keep the existing Workplace and inspect each linked project before resuming writes.
+
 ## Get the distribution
+
+Download the ZIP and its matching `.manifest.json` from the
+[official releases](https://github.com/WebTolk/process-forge/releases).
+Compare the ZIP filename, byte count and SHA-256 with the external manifest's
+`archive` fields. The [verification example](../releases/1.4.0-migration.md#1-verify-and-prepare)
+includes commands for Windows and Linux.
 
 Extract an official release archive to a dedicated directory, or clone the
 repository when installing from source:

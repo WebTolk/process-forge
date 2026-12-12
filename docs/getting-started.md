@@ -7,6 +7,10 @@ Check [requirements and memory planning](requirements.md) first. For human-led
 setup, use [guided workplace setup](getting-started/guided-workplace-setup.md);
 the direct commands below are for operators with explicit paths and choices.
 
+If this machine already has ProcessForge, use the [upgrade procedure](releases/1.4.0-migration.md)
+before starting another setup. For a first installation, follow the
+[installation guide](getting-started/installation.md).
+
 ## Garage and Forge
 
 | | Garage | Forge |

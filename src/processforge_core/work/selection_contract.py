@@ -27,6 +27,7 @@ class SelectionError(ValueError):
     """Stable internal error without SQL, payloads or private diagnostics."""
 
     def __init__(self, code: str) -> None:
+        """Store the portable code of a Work selection contract error."""
         self.code = code
         super().__init__(code)
 
@@ -58,6 +59,7 @@ class SelectionRowKey:
     ordinal: int
 
     def __post_init__(self) -> None:
+        """Validate the project and run identity and bound the selection ordinal."""
         _text(self.project_uuid, nonempty=True)
         _text(self.run_id, nonempty=True)
         if type(self.ordinal) is not int or not -1 <= self.ordinal < 2**63:
@@ -78,6 +80,7 @@ class SelectionCandidate:
     pending_completion: bool
 
     def __post_init__(self) -> None:
+        """Validate the selection key and fields used to classify and order candidates."""
         if not isinstance(self.key, SelectionRowKey):
             raise SelectionError("selection_input_invalid")
         for value in (
@@ -101,6 +104,7 @@ class CandidateSet:
     rows: tuple[SelectionCandidate, ...]
 
     def __post_init__(self) -> None:
+        """Require a valid catalog revision and a tuple of selection candidates."""
         if (
             type(self.catalog_revision) is not int
             or not 1 <= self.catalog_revision < 2**63

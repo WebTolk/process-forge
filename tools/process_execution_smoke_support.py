@@ -1,16 +1,15 @@
+"""Provide Work fixtures for process execution and transition smoke checks."""
+
 from __future__ import annotations
 
-import json
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
 import yaml
-
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
 from smoke_sql_project import initialize_sql_project
-
 
 PROCESS = {
     "schema_version": 1,
@@ -84,6 +83,7 @@ PROCESS = {
 
 @contextmanager
 def fixture() -> Iterator[tuple[Path, Path, dict[str, Any]]]:
+    """Create an isolated workplace and project for Work execution scenarios."""
     with tempfile.TemporaryDirectory(prefix="pf-process-execution-") as raw:
         root = Path(raw)
         workplace = root / "workplace"
@@ -124,6 +124,7 @@ def fixture() -> Iterator[tuple[Path, Path, dict[str, Any]]]:
 
 
 def stage_evidence(artifact_id: str, gate_id: str) -> list[dict[str, str]]:
+    """Build stage evidence for a prepared test transition."""
     return [
         {
             "kind": "artifact",
@@ -141,6 +142,7 @@ def stage_evidence(artifact_id: str, gate_id: str) -> list[dict[str, str]]:
 
 
 def state(workplace: Path, project: Path) -> dict[str, Any]:
+    """Read Work state through the fixture MCP interface."""
     return call_mcp(workplace, "pf.work.state", {"project_root": str(project)})
 
 
@@ -151,6 +153,7 @@ def transition(
     gate_id: str,
     outcome: str = "completed",
 ) -> dict[str, Any]:
+    """Apply a fixture Work transition through the MCP interface."""
     return call_mcp(
         workplace,
         "pf.work.transition",
@@ -164,22 +167,26 @@ def transition(
 
 
 def assignment(project: Path, started: dict[str, Any]) -> dict[str, Any]:
+    """Read the persisted fixture assignment selected by Work."""
     path = project / ".pf" / "assignments" / f"{started['assignment_id']}.yaml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def run(project: Path, started: dict[str, Any]) -> dict[str, Any]:
+    """Read the persisted fixture run selected by Work."""
     path = project / ".pf" / "runs" / str(started["run_id"]) / "run.yaml"
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def event_types(project: Path) -> list[str]:
+    """Read event types from the selected project event journal."""
     from smoke_hook_sqlite_support import events
 
     return [str(row.get("event_type")) for row in events(project)]
 
 
 def scenario(name: str) -> None:
+    """Run a full Work execution scenario in the isolated fixture."""
     with fixture() as (workplace, project, started):
         if name in {"initial_stage", "start_no_guessing"}:
             if (

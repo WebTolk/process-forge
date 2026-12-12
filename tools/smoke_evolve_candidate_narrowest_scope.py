@@ -10,6 +10,7 @@ from evolve_smoke_helpers import candidate_data, init_project, run_pf, write_yam
 
 
 def main() -> int:
+    """Check child observations stay narrow unless generalization is explicit."""
     with tempfile.TemporaryDirectory(prefix="pf-evolve-narrowest-") as raw:
         base = Path(raw)
         project = base / "project"

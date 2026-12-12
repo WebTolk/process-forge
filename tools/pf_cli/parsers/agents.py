@@ -22,6 +22,7 @@ class AgentPresenceCommandParser:
         agent_status: Callable[[argparse.Namespace], int],
         session_start: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the agent registration, attendance, and presence handlers."""
         self._agent_availability = agent_availability
         self._agent_checkin = agent_checkin
         self._agent_checkout = agent_checkout
@@ -35,6 +36,7 @@ class AgentPresenceCommandParser:
     def register_session_start(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register the project session start command."""
         session_start = add_parser(
             "session-start",
             help="Start or inspect a ProcessForge session; with --agent, records an agent check-in.",
@@ -116,6 +118,7 @@ class AgentPresenceCommandParser:
     def register_attendance(
         self, add_parser: Callable[..., argparse.ArgumentParser]
     ) -> None:
+        """Register agent presence and availability commands."""
         agent_register = add_parser(
             "agent-register", help="Register an agent in the workplace agent registry."
         )
@@ -322,6 +325,7 @@ class AgentLeaseCommandParser:
         agent_lease_release: Callable[[argparse.Namespace], int],
         agent_lease_revoke: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the agent lease lifecycle and diagnostics handlers."""
         self._agent_lease_doctor = agent_lease_doctor
         self._agent_lease_grant = agent_lease_grant
         self._agent_lease_list = agent_lease_list
@@ -329,6 +333,7 @@ class AgentLeaseCommandParser:
         self._agent_lease_revoke = agent_lease_revoke
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register agent lease lifecycle commands."""
         agent_lease_grant = add_parser(
             "agent-lease-grant", help="Grant an agent lease/key."
         )

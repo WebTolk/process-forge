@@ -16,10 +16,13 @@ from .hook_policy import HookDispatchPolicy
 
 @dataclass(frozen=True)
 class RuntimeHookDispatcher:
+    """Dispatch selected process hooks and record local delivery results."""
+
     policy: HookDispatchPolicy = field(default_factory=HookDispatchPolicy)
     inputs: ContextContractInputs = field(default_factory=ContextContractInputs)
 
     def hook_results_root(self, project_root: Path) -> Path:
+        """Locate the project runtime directory for persisted hook results."""
         return (
             self.inputs.locate_flow_root(project_root) / "runtime" / "hooks" / "results"
         )
@@ -27,6 +30,7 @@ class RuntimeHookDispatcher:
     def resolve_runtime_config_path(
         self, project_root: Path, value: str | None, default: Path
     ) -> Path:
+        """Resolve a configured hook runtime path for the project."""
         if not value:
             return default
         path = Path(value)
@@ -37,6 +41,7 @@ class RuntimeHookDispatcher:
         return self.inputs.locate_flow_root(project_root) / path
 
     def write_hook_result(self, project_root: Path, result: dict[str, Any]) -> Path:
+        """Persist the result of a hook event delivery."""
         # A later skipped command must not replace a completed outbox receipt.
         suffix = ".skipped.json" if result["status"] == "skipped" else ".json"
         target = (
@@ -53,6 +58,7 @@ class RuntimeHookDispatcher:
         outbox: bool = True,
         targets: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
+        """Dispatch eligible hooks using the selected event and policy."""
         hooks = (
             self.policy.selected_hooks(project_root, event)
             if targets is None

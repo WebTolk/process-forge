@@ -16,11 +16,13 @@ class RuntimeDriverCommandParser:
         runtime_driver_list: Callable[[argparse.Namespace], int],
         runtime_driver_validate: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind CLI inspection handlers for runtime driver definitions."""
         self._runtime_driver_describe = runtime_driver_describe
         self._runtime_driver_list = runtime_driver_list
         self._runtime_driver_validate = runtime_driver_validate
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register runtime driver discovery and validation arguments."""
         runtime_driver = add_parser(
             "runtime-driver",
             help="List, validate, or describe runtime driver manifests.",
@@ -137,6 +139,7 @@ class WorkerRunCommandParser:
         worker_run_status: Callable[[argparse.Namespace], int],
         worker_run_stop: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the worker preparation, execution, and collection handlers."""
         self._worker_run_collect = worker_run_collect
         self._worker_run_prepare = worker_run_prepare
         self._worker_run_start = worker_run_start
@@ -144,6 +147,7 @@ class WorkerRunCommandParser:
         self._worker_run_stop = worker_run_stop
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register the worker-run lifecycle subcommands."""
         worker_run = add_parser(
             "worker-run",
             help="Prepare, start, inspect, stop, or collect a worker runtime execution.",
@@ -291,12 +295,14 @@ class ExecutionInspectorCommandParser:
         supervisor_stop: Callable[[argparse.Namespace], int],
         supervisor_tick: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind project supervisor lifecycle handlers."""
         self._supervisor_run = supervisor_run
         self._supervisor_status = supervisor_status
         self._supervisor_stop = supervisor_stop
         self._supervisor_tick = supervisor_tick
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register project supervisor scheduling and control commands."""
         supervisor = add_parser(
             "supervisor",
             help="Historical technical command for the Process Execution Inspector loop.",

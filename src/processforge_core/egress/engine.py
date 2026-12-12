@@ -31,6 +31,8 @@ from .windows import read_source
 
 
 def audited(operation):
+    """Record the result of an egress operation through session auditing."""
+
     @wraps(operation)
     def call(self, *args, **kwargs):
         try:
@@ -57,6 +59,8 @@ def audited(operation):
 
 @dataclass(frozen=True)
 class View:
+    """Hold the authorized content and identity of a prepared egress view."""
+
     id: str
     body: bytes
     checksum: str
@@ -84,6 +88,7 @@ class TrustedTool:
     credential: str | None = None
 
     def fingerprint(self):
+        """Fingerprint the implementation bound to a trusted tool."""
         if not hasattr(self.execute, "__code__"):
             raise EgressError("tool_qualification_required")
         return fingerprint(
@@ -100,6 +105,7 @@ class TrustedTool:
 
 
 def builtin_tools():
+    """Return the built-in tools permitted for local egress preparation."""
     return {
         "text-stats": TrustedTool(
             ("text",),
@@ -116,6 +122,8 @@ def builtin_tools():
 
 
 class Session:
+    """Manage an egress session under the bound Work policy and budgets."""
+
     def __init__(
         self,
         *,
@@ -132,6 +140,7 @@ class Session:
         diagnostics=None,
         authority_lock=nullcontext,
     ):
+        """Load the bound policy and initialize the session's audited state."""
         self.project, self.contract = project.resolve(), copy.deepcopy(contract)
         self.binding = require_v2(self.contract)
         if (
@@ -292,6 +301,7 @@ class Session:
 
     @audited
     def prepare_view(self, handles=None):
+        """Prepare a view from resource handles admitted by the current policy."""
         with self.store.locked(), self.authority_lock():
             self._current()
             selected = (
@@ -338,10 +348,12 @@ class Session:
             )
 
     def read_resource(self, handle):
+        """Prepare an authorized view for one resource handle."""
         return self.prepare_view([handle])
 
     @audited
     def invoke_tool(self, name, arguments):
+        """Invoke a trusted local tool under the current session policy."""
         with self.store.locked(), self.authority_lock():
             self._current(tools=(name,))
             tool = self.tools[name]
@@ -425,6 +437,7 @@ class Session:
 
     @audited
     def authorize(self, view):
+        """Issue authorization for a validated view and selected route."""
         with self.store.locked(), self.authority_lock():
             self._validate_view(view)
             if len(self.tokens) >= self.binding["limits"]["disclosures"]:
@@ -446,6 +459,7 @@ class Session:
 
     @audited
     def dispatch(self, view, token):
+        """Consume a route authorization and send the validated view."""
         with self.store.locked(), self.authority_lock():
             # Consume before any fallible recheck; a failed token is never reusable.
             claim = self.tokens.pop(token, None)
@@ -498,7 +512,8 @@ class Session:
                     self.diagnostics(
                         {"event": "egress_receipt", "status": receipt["status"]}
                     )
-                except Exception:
+                except Exception:  # nosec B110
+                    # The delivery result and its audit entry are already durable.
                     pass
             if response is None:
                 raise EgressError("delivery_unknown")
@@ -506,6 +521,7 @@ class Session:
 
     @audited
     def export_view(self, view):
+        """Export a validated view using the selected local format."""
         with self.store.locked(), self.authority_lock():
             self._validate_view(view)
             # The exact derivative contains no source map, Work slug or raw hash.
@@ -538,6 +554,7 @@ class Session:
             return view.body
 
     def close(self):
+        """Close the session and record its final lifecycle state."""
         if self.closed:
             return
         self.closed = True
@@ -552,6 +569,7 @@ class Session:
             self.store.audit(self.key, {"event": "closed"})
 
     def run(self, maximum_rounds=16):
+        """Run a bounded series of egress interactions under the session policy."""
         if type(maximum_rounds) is not int or not 1 <= maximum_rounds <= 128:
             raise EgressError("content_budget_exceeded")
         try:

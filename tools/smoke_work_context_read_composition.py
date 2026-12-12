@@ -5,42 +5,45 @@ from __future__ import annotations
 
 import argparse
 import copy
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields
-from datetime import datetime, timedelta, timezone
 import hashlib
 import itertools
 import os
-from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import fields
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any, TypedDict
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import yaml
+
 from processforge_core import diagnostics as d
 from processforge_core import process_execution as execution
 from processforge_core.bootstrap import RuntimeBootstrap
+from processforge_core.common.request_scope import request_scope
 from processforge_core.composition import (
     build_process_execution_service,
     build_work_context_read_service,
 )
 from processforge_core.process_execution import ProcessExecutionService
-from processforge_core.common.request_scope import request_scope
 from processforge_core.work.context import (
-    ContextContractError,
     SOURCE_LIMITS,
+    ContextContractError,
     assignment_intent,
     fingerprint,
 )
-from processforge_core.work.context_read import WorkContextReadService
 from processforge_core.work.context_documents import ContextContractInputs
+from processforge_core.work.context_read import WorkContextReadService
+
+ROOT = Path(__file__).resolve().parents[1]
 
 BASELINE = None
 SCRATCH = None
@@ -50,36 +53,58 @@ NORMALIZED = {
 }
 
 
+class _ValidationResult(TypedDict, total=False):
+    status: str
+    stage_view: dict[str, str]
+    reason: str
+
+
 class MemoryContext:
+    """Provide an isolated, observable context reader for composition tests."""
+
     def __init__(self):
+        """Prepare the valid stage response and normalized assignment fixture."""
         self.calls = []
-        self.result = {"status": "valid", "stage_view": {"id": "read"}}
+        self.result: _ValidationResult = {
+            "status": "valid",
+            "stage_view": {"id": "read"},
+        }
         self.normalized = copy.deepcopy(NORMALIZED)
 
     def __bool__(self):
+        """Exercise a supplied Work context validator whose truth value is false."""
         return False
 
     def validation(self, assignment):
+        """Return the fixture validation result and record the call."""
         self.calls.append(("validation", assignment["id"]))
         return copy.deepcopy(self.result)
 
     def normalized_assignment(self, assignment):
+        """Return a copy of the fixture's normalized assignment."""
         self.calls.append(("normalized", assignment["id"]))
         return copy.deepcopy(self.normalized)
 
 
 class MemoryRecords:
+    """Provide fixed run and assignment records to the Work context tests."""
+
     def runs(self):
+        """Iterate fixture run records with their paths."""
         yield Path("runs/r/run.yaml"), self.load_run("r")
 
     def load_run(self, identifier):
+        """Load the run used by the scenario."""
         return {"id": "r", "status": "open", "tasks": [{"id": "a"}]}
 
     def load_assignment(self, identifier):
+        """Load the assignment used by the scenario."""
         return {"id": "a", "run_id": "r", "status": "open", "stage": "read"}
 
 
 class ReadScenario(ProcessExecutionService):
+    """Supply injected Work context behavior with guarded filesystem reads."""
+
     def _flow_root(self):
         raise AssertionError("Injected state must not resolve filesystem")
 
@@ -103,6 +128,7 @@ class ReadScenario(ProcessExecutionService):
 
 
 def scenario(context=None, observer=None, project="p"):
+    """Execute the lifecycle or read scenario for the parity comparison."""
     return ReadScenario(
         Path(project),
         None,
@@ -114,19 +140,33 @@ def scenario(context=None, observer=None, project="p"):
 
 
 class CompositionTests(unittest.TestCase):
+    """Verify that service composition preserves dependency boundaries."""
+
     def test_constructor_factory_bootstrap_do_not_read(self):
-        class NoCore:
+        """Keep construction and dependency injection free of Core reads."""
+
+        class NoCore(ModuleType):
             def __getattr__(self, name):
+                """Fail immediately on an attempted dependency read."""
                 raise AssertionError("Construction must not access core")
 
-        core, context = NoCore(), MemoryContext()
+            def __repr__(self) -> str:
+                """Keep representation checks independent of module metadata."""
+                return object.__repr__(self)
+
+        core, context = NoCore("guarded_core"), MemoryContext()
         reader = build_work_context_read_service(Path("p"))
         self.assertIsInstance(reader, WorkContextReadService)
         service = build_process_execution_service(
             Path("p"), None, core, context=context
         )
         self.assertIs(service._context_reader(), context)
-        bootstrap = RuntimeBootstrap(Path("distribution"), core, None, None)
+        bootstrap = RuntimeBootstrap(
+            Path("distribution"),
+            core,
+            NoCore("guarded_runtime"),
+            NoCore("guarded_native"),
+        )
         built = bootstrap.process_execution_service(Path("p"), None, context=context)
         self.assertIs(built.context, context)
         original = ProcessExecutionService(Path("p"), None, core)
@@ -140,6 +180,7 @@ class CompositionTests(unittest.TestCase):
         self.assertFalse(field.repr or field.compare)
 
     def test_imports_do_not_load_monolithic_cli(self):
+        """Verify imports do not load monolithic CLI."""
         code = """from pathlib import Path
 import sys
 from processforge_core.composition import build_process_execution_service, build_work_context_read_service
@@ -148,7 +189,8 @@ build_process_execution_service(Path('p'), None, object(), context=reader)
 assert 'processforge' not in sys.modules
 assert 'processforge_core._legacy_processforge' not in sys.modules
 """
-        result = subprocess.run(
+        # The Python interpreter executes source defined by this fixture.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", code],
             capture_output=True,
             text=True,
@@ -161,7 +203,10 @@ assert 'processforge_core._legacy_processforge' not in sys.modules
 
 
 class InjectedContextTests(unittest.TestCase):
+    """Check Work context using explicitly supplied records and dependencies."""
+
     def test_fake_context_state_requires_no_paths_or_legacy_core(self):
+        """Verify fake context state requires no paths or legacy Core."""
         context = MemoryContext()
         state = scenario(context).state(
             run_id="r", assignment_id="a", context_id="a-capsule"
@@ -173,6 +218,7 @@ class InjectedContextTests(unittest.TestCase):
         self.assertEqual(context.result["stage_view"]["id"], "read")
 
     def test_context_guard_precedes_injected_callbacks(self):
+        """Verify context guard precedes injected callbacks."""
         context = MemoryContext()
         self.assertEqual(
             scenario(context).state(context_id="other")["reason"],
@@ -181,6 +227,7 @@ class InjectedContextTests(unittest.TestCase):
         self.assertEqual(context.calls, [])
 
     def test_empty_grants_remain_blocked_separately_from_action(self):
+        """Verify empty grants remain blocked separately from action."""
         context = MemoryContext()
         context.normalized["scope"] = {}
         state = scenario(context).state()
@@ -190,6 +237,7 @@ class InjectedContextTests(unittest.TestCase):
         )
 
     def test_normalization_error_keeps_original_reason(self):
+        """Verify normalization error keeps original reason."""
         context = MemoryContext()
         failure = ContextContractError("assignment_contract_changed")
         with patch.object(context, "normalized_assignment", side_effect=failure):
@@ -197,9 +245,10 @@ class InjectedContextTests(unittest.TestCase):
         self.assertEqual(state["execution_readiness"]["blockers"], [failure.code])
 
     def test_observer_noop_trace_sink_failure_and_exception_identity(self):
+        """Verify observer noop trace sink failure and exception identity."""
         context = MemoryContext()
         expected = scenario(context).state()
-        events = []
+        events: list[dict[str, Any]] = []
         config = d.resolve_config(
             (
                 "invocation",
@@ -233,8 +282,11 @@ class InjectedContextTests(unittest.TestCase):
         self.assertIs(d.current(), d.NULL)
 
     def test_projects_threads_do_not_share_context_or_observer_identity(self):
+        """Verify projects threads do not share context or observer identity."""
+
         def read(project):
-            context, events = MemoryContext(), []
+            context = MemoryContext()
+            events: list[dict[str, Any]] = []
             observer = d.Logger(
                 d.resolve_config(("invocation", {"sink": "none"})),
                 sinks=[events.append],
@@ -250,10 +302,12 @@ class InjectedContextTests(unittest.TestCase):
             self.assertEqual(list(pool.map(read, projects)), projects)
 
     def test_original_state_payload_parity(self):
+        """Verify original state payload parity."""
         if BASELINE is None:
             self.skipTest("Use --baseline for original state proof")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -276,11 +330,10 @@ class InjectedContextTests(unittest.TestCase):
             if not grants:
                 context.normalized["scope"] = {}
             records = MemoryRecords()
-            original_load = records.load_assignment
-            records.load_assignment = lambda identifier: {
-                **original_load(identifier),
-                "status": status,
-            }
+
+            def load_assignment(identifier, load=records.load_assignment, state=status):
+                return {**load(identifier), "status": state}
+
             service = BaselineScenario(
                 Path("p"),
                 None,
@@ -290,6 +343,7 @@ class InjectedContextTests(unittest.TestCase):
             )
             error = ContextContractError("assignment_contract_changed")
             with (
+                patch.object(records, "load_assignment", side_effect=load_assignment),
                 patch(
                     "processforge_core.work.context.normalized_assignment_contract",
                     side_effect=error
@@ -311,29 +365,36 @@ class InjectedContextTests(unittest.TestCase):
 
 
 class CapsuleTests(unittest.TestCase):
+    """Exercise capsule identity, content validation and compatibility."""
+
     def setUp(self):
+        """Create a fresh context reader and assignment fixture per case."""
         self.directory = tempfile.TemporaryDirectory(dir=SCRATCH)
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
         self.flow = self.root / ".pf"
         self.path = self.flow / "contexts/assignment-capsules/a.capsule.yaml"
-        self.assignment = {"id": "a", "stage": "read"}
+        self.assignment: dict[str, Any] = {"id": "a", "stage": "read"}
         self.core = SimpleNamespace(locate_flow_root=lambda p: self.flow)
         self.service = ProcessExecutionService(self.root, None, self.core)
 
     def write(self, raw):
+        """Write a YAML record into the context composition fixture."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_bytes(raw)
 
     def validate(self):
+        """Validate the fixture assignment's pinned stage contract."""
         return self.service._contract_validation(self.assignment)
 
     def test_missing_pinned_and_legacy(self):
+        """Verify missing pinned and legacy."""
         self.assertEqual(self.validate()["status"], "legacy")
         self.assignment["process_execution"] = {"assignment_capsule": "declared"}
         self.assertEqual(self.validate()["reason"], "work_context_unavailable")
 
     def test_checksums_bom_and_validation_forwarding(self):
+        """Verify checksums bom and validation forwarding."""
         raw = b"\xef\xbb\xbfexecution_contract: {}\nfuture: [1]\n"
         self.write(raw)
         self.assignment["process_execution"] = {
@@ -364,6 +425,7 @@ class CapsuleTests(unittest.TestCase):
             self.assertEqual(self.validate()["reason"], "immutable_context_changed")
 
     def test_invalid_yaml_unicode_nonmapping_and_oversized(self):
+        """Verify invalid YAML unicode nonmapping and oversized."""
         for raw in (
             b"value: [",
             b"\xff",
@@ -379,6 +441,7 @@ class CapsuleTests(unittest.TestCase):
                 )
 
     def test_symlink_and_containment_checks_precede_read(self):
+        """Verify symlink and containment checks precede read."""
         self.write(b"execution_contract: {}")
         with (
             patch.object(Path, "is_symlink", return_value=True),
@@ -401,6 +464,7 @@ class CapsuleTests(unittest.TestCase):
             self.assertEqual(self.validate()["reason"], "execution_contract_invalid")
 
     def test_post_read_size_and_read_error_boundary(self):
+        """Verify post read size and read error boundary."""
         self.write(b"execution_contract: {}")
         with patch.object(
             Path, "read_bytes", return_value=b" " * (2 * 1024 * 1024 + 1)
@@ -415,6 +479,7 @@ class CapsuleTests(unittest.TestCase):
         self.assertIs(caught.exception, failure)
 
     def test_validator_exception_tuple_remains_exact(self):
+        """Verify validator exception tuple remains exact."""
         self.write(b"execution_contract: {}")
         for failure in (
             OSError("io"),
@@ -430,16 +495,17 @@ class CapsuleTests(unittest.TestCase):
                 self.assertEqual(
                     self.validate()["reason"], "execution_contract_invalid"
                 )
-        for failure in (KeyError("not caught"), RuntimeError("not caught")):
+        for uncaught in (KeyError("not caught"), RuntimeError("not caught")):
             with patch(
                 "processforge_core.work.context.validate_execution_contract",
-                side_effect=failure,
+                side_effect=uncaught,
             ):
-                with self.assertRaises(type(failure)) as caught:
+                with self.assertRaises(type(uncaught)) as caught:
                     self.validate()
-            self.assertIs(caught.exception, failure)
+            self.assertIs(caught.exception, uncaught)
 
     def test_live_changes_same_metadata_creation_deletion_and_result_isolation(self):
+        """Verify live changes same metadata creation deletion and result isolation."""
         self.assertEqual(self.validate()["status"], "legacy")
         self.write(b"execution_contract: {}\nfuture: [1]\n")
 
@@ -464,6 +530,7 @@ class CapsuleTests(unittest.TestCase):
             self.assertEqual(self.validate()["status"], "legacy")
 
     def test_default_owns_paths_without_private_callbacks(self):
+        """Verify default owns paths without private callbacks."""
         self.write(b"execution_contract: {}")
 
         class CustomPaths(ProcessExecutionService):
@@ -499,10 +566,12 @@ class CapsuleTests(unittest.TestCase):
             self.assertIsInstance(normalizer.call_args.args[3], ContextContractInputs)
 
     def test_baseline_validation_corpus(self):
+        """Verify baseline validation corpus."""
         if BASELINE is None:
             self.skipTest("Use --baseline for original validation proof")
         namespace = dict(vars(execution))
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(BASELINE.read_text(encoding="utf-8"), str(BASELINE), "exec"),
             namespace,
         )
@@ -545,14 +614,17 @@ class CapsuleTests(unittest.TestCase):
 
 
 class DefaultCoreTests(unittest.TestCase):
+    """Check default Work inputs in source and copied Core packages."""
+
     def test_real_default_inputs_and_copied_core_without_cli(self):
+        """Validate pinned Work in a copied Core without loading the CLI or host."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as raw:
             root = Path(raw)
             flow = root / ".pf"
             flow.mkdir()
             manifest = flow / "process-forge.yaml"
             manifest.write_text("project:\n  id: fixture\n", encoding="utf-8")
-            metadata = {
+            metadata: dict[str, Any] = {
                 "id": "a",
                 "run_id": "r",
                 "process": "p",
@@ -627,10 +699,11 @@ class DefaultCoreTests(unittest.TestCase):
                 "assignment_capsule_checksum": "sha256:"
                 + hashlib.sha256(raw_capsule).hexdigest(),
             }
+            tasks = [{"id": "a"}]
             run = {
                 "id": "r",
                 "process": "p",
-                "tasks": [{"id": "a"}],
+                "tasks": tasks,
                 "process_execution": process_pin,
             }
             run_path = flow / "runs/r/run.yaml"
@@ -657,12 +730,12 @@ class DefaultCoreTests(unittest.TestCase):
                 )
                 manifest.write_text("project:\n  id: fixture\n", encoding="utf-8")
                 self.assertEqual(reader.validation(metadata)["status"], "valid")
-            run["tasks"].append({"id": "a"})
+            tasks.append({"id": "a"})
             run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
             self.assertEqual(
                 reader.validation(metadata)["reason"], "work_identity_mismatch"
             )
-            run["tasks"].pop()
+            tasks.pop()
             run_path.write_text(yaml.safe_dump(run), encoding="utf-8")
             self.assertEqual(reader.validation(metadata)["status"], "valid")
             checksum = metadata["process_execution"]["assignment_capsule_checksum"]
@@ -706,7 +779,8 @@ assert not reader.normalized_assignment(metadata)['scope']['allowed_actions']
 assert not any(name == 'processforge' or name.startswith(('pf_cli', 'pf_runtime')) for name in sys.modules)
 print('PASS: real copied Core context without CLI/Host')
 """
-            result = subprocess.run(
+            # The Python interpreter executes source defined by this fixture.
+            result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-I",
@@ -727,6 +801,7 @@ print('PASS: real copied Core context without CLI/Host')
 
 
 def main():
+    """Verify Work context reads, capsule validation, and readiness parity."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)

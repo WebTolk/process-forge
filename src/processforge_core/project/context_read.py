@@ -11,16 +11,22 @@ from typing import Any, Protocol
 
 
 class ProjectContextCheck(Protocol):
+    """Check a project root with an optional explicit Workplace."""
+
     def __call__(
         self,
         project_root: Path,
         *,
         explicit_workplace: str | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        """Read the project context using the selected workplace configuration."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ExecutionProjectReadService:
+    """Read project context and control documents for execution."""
+
     project_root: Path
     workplace_root: Path | None
     context_checker: Callable[[], ProjectContextCheck] = field(
@@ -32,6 +38,7 @@ class ExecutionProjectReadService:
     flow_root: Callable[[], Path] = field(repr=False, compare=False)
 
     def context_check(self) -> dict[str, Any]:
+        """Check the snapshot against the selected project's context inputs."""
         explicit = ""
         if self.workplace_root and (self.workplace_root / "workplace.yaml").is_file():
             explicit = str(self.workplace_root)
@@ -40,6 +47,7 @@ class ExecutionProjectReadService:
         )
 
     def manifest(self) -> dict[str, Any]:
+        """Read the project context's source manifest."""
         return self.document_loader()(self.flow_root() / "process-forge.yaml")
 
 
@@ -47,9 +55,10 @@ def _parse_snapshot_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
+    return stamp if stamp.utcoffset() is not None else None
 
 
 def _stale_marker_path(flow_root: Path) -> Path:

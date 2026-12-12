@@ -8,15 +8,16 @@ The server-operator smoke invokes this suite as part of the existing smoke gate.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import io
 import os
-from pathlib import Path
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
-from types import SimpleNamespace
 import unittest
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,30 +29,38 @@ from processforge_core.common.properties import CoreIdentity, CoreProperties
 
 
 def fixture_properties(version):
+    """Provide a Core properties reader with a controlled version string."""
     identity = CoreIdentity(version=version)
     return CoreProperties(SimpleNamespace(read=lambda: identity))
 
 
 class TTY(io.StringIO):
-    def __init__(self, encoding="utf-8"):
-        super().__init__()
-        self._encoding = encoding
+    """Model a terminal that enforces its advertised encoding."""
 
-    @property
-    def encoding(self):
-        return self._encoding
+    encoding: str = "utf-8"
+
+    def __init__(self, encoding: str | None = "utf-8") -> None:
+        """Initialize the test terminal with the requested encoding."""
+        super().__init__()
+        # Exercise streams that expose no encoding at runtime.
+        self.encoding = cast(str, encoding)
 
     def isatty(self):
+        """Report this in-memory stream as a terminal."""
         return True
 
     def write(self, value):
+        """Check encodability before capturing the written text."""
         # StringIO alone would silently accept a broken ASCII fallback.
         value.encode(self.encoding or "ascii")
         return super().write(value)
 
 
 class PresentationChecks(unittest.TestCase):
+    """Exercise foreground presentation without opening desktop windows."""
+
     def setUp(self):
+        """Inject a known Core version for foreground presentation checks."""
         self.properties = fixture_properties("test-core-987")
         self.properties_factory = self.enterContext(
             patch(
@@ -61,6 +70,7 @@ class PresentationChecks(unittest.TestCase):
         )
 
     def test_adapter_imports_do_not_touch_the_desktop_or_scan_processes(self):
+        """Keep adapter imports free of desktop calls and process scans."""
         script = """
 import ctypes, os, subprocess
 from unittest.mock import patch
@@ -72,7 +82,8 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
             "PYTHONPATH": str(Path(__file__).resolve().parent),
             "PYTHONDONTWRITEBYTECODE": "1",
         }
-        result = subprocess.run(
+        # Check imports with the current interpreter and a fixed fixture script.
+        result = subprocess.run(  # nosec B603
             [sys.executable, "-B", "-c", script],
             capture_output=True,
             env=env,
@@ -81,6 +92,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_automatic_tty_logo_running_core_pid_and_foreground_lifecycle(self):
+        """Show the Core version, PID and foreground guidance on an interactive TTY."""
         for encoding, ascii_logo in (("utf-8", False), ("ascii", True), (None, True)):
             with self.subTest(encoding=encoding):
                 self.properties_factory.reset_mock()
@@ -120,6 +132,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
                 self.assertNotIn("ready", text.lower())
 
     def test_nontty_none_and_broken_streams_never_invoke_gui(self):
+        """Keep GUI calls inactive for absent, redirected and broken output streams."""
         streams = [
             None,
             io.StringIO(),
@@ -139,6 +152,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
                     self.assertEqual(stream.getvalue(), "")
 
     def test_tty_header_write_and_flush_failure_do_not_prevent_serve(self):
+        """Continue serving when the terminal header cannot be written or flushed."""
         core = SimpleNamespace(
             resolve_workplace_root=Mock(return_value=Path("fixture"))
         )
@@ -170,6 +184,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
                             minimize.assert_not_called()
 
     def test_minimization_diagnostic_write_and_flush_failure_do_not_prevent_serve(self):
+        """Continue serving when a minimization status message cannot be printed."""
         core = SimpleNamespace(
             resolve_workplace_root=Mock(return_value=Path("fixture"))
         )
@@ -201,6 +216,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
                             minimize.assert_called_once_with()
 
     def test_minimization_results_are_honest_and_startup_continues(self):
+        """Report the confirmed minimization result and continue startup."""
         for outcome in (
             "minimized",
             "unsupported",
@@ -228,6 +244,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
                 )
 
     def test_adapter_failure_does_not_stop_foreground_runtime_or_expose_exception(self):
+        """Keep Runtime startup available after an adapter exception."""
         core = SimpleNamespace(
             resolve_workplace_root=Mock(return_value=Path("fixture"))
         )
@@ -250,6 +267,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
             self.assertNotIn("PRIVATE_CANARY", stream.getvalue())
 
     def test_lazy_platform_dispatch_and_remote_refusals(self):
+        """Select the platform adapter lazily and refuse remote sessions."""
         with (
             patch.dict(os.environ, {}, clear=True),
             patch.object(
@@ -283,6 +301,7 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
             linux.assert_not_called()
 
     def test_minimized_and_console_parser_aliases(self):
+        """Preserve foreground CLI spellings for minimized console mode."""
         import processforge as core
 
         parser = core.build_parser()
@@ -320,8 +339,11 @@ with patch.object(ctypes, "WinDLL", side_effect=AssertionError("native bind duri
 
 
 class WindowsChecks(unittest.TestCase):
+    """Check Windows console ownership with mocked native APIs."""
+
     @contextmanager
     def desktop(self, *, clients=None, visible=True, window_class="ConsoleWindowClass"):
+        """Supply a classic console window and native client observations."""
         kernel, user = Mock(), Mock()
         kernel.GetConsoleWindow.return_value = 42
 
@@ -350,6 +372,7 @@ class WindowsChecks(unittest.TestCase):
             yield kernel, user, sleep
 
     def test_owned_classic_console_requires_observed_iconic_state(self):
+        """Require an observed iconic state before reporting minimization."""
         with self.desktop() as (kernel, user, sleep):
             user.IsIconic.side_effect = [False, False, True]
             self.assertEqual(windows_console.minimize_console(), "minimized")
@@ -358,12 +381,14 @@ class WindowsChecks(unittest.TestCase):
             sleep.assert_called_once_with(0.05)
 
     def test_already_minimized_console_does_not_send_another_request(self):
+        """Leave an already minimized console without another desktop request."""
         with self.desktop() as (_, user, _):
             user.IsIconic.return_value = True
             self.assertEqual(windows_console.minimize_console(), "minimized")
             user.ShowWindowAsync.assert_not_called()
 
     def test_shared_foreign_empty_and_oversized_client_lists_are_refused(self):
+        """Refuse client lists that do not prove exclusive console ownership."""
         for pids, expected in (
             ([os.getpid(), os.getpid() + 1], "not_owned"),
             ([os.getpid() + 1], "not_owned"),
@@ -375,6 +400,7 @@ class WindowsChecks(unittest.TestCase):
                 user.ShowWindowAsync.assert_not_called()
 
     def test_conpty_and_nonclassic_windows_are_never_minimized(self):
+        """Refuse pseudoconsole and nonclassic console windows."""
         for visible, class_name, expected in (
             (False, "ConsoleWindowClass", "unavailable"),
             (True, "CASCADIA_HOSTING_WINDOW_CLASS", "unsupported"),
@@ -388,6 +414,7 @@ class WindowsChecks(unittest.TestCase):
                 user.ShowWindowAsync.assert_not_called()
 
     def test_queued_request_without_confirmation_and_native_errors_fail_closed(self):
+        """Require desktop confirmation and handle native refusal or failure."""
         for mode in ("no_confirmation", "request_refused", "native_error"):
             with self.subTest(mode=mode), self.desktop() as (_, user, sleep):
                 if mode == "request_refused":
@@ -400,6 +427,7 @@ class WindowsChecks(unittest.TestCase):
                     self.assertEqual(sleep.call_count, 5)
 
     def test_changed_window_or_new_console_client_revokes_ownership(self):
+        """Recheck window identity and console clients before confirming ownership."""
         for mode in ("window", "client"):
             with self.subTest(mode=mode), self.desktop() as (kernel, user, _):
                 if mode == "window":
@@ -418,7 +446,10 @@ class WindowsChecks(unittest.TestCase):
                     user.ShowWindowAsync.assert_not_called()
 
     def test_environment_and_stream_refusals_happen_before_native_binding(self):
-        cases = [
+        """Refuse unsupported sessions and streams before binding Windows APIs."""
+        cases: list[
+            tuple[dict[str, str], io.StringIO | SimpleNamespace | None, str]
+        ] = [
             ({"WT_SESSION": "present"}, TTY(), "unsupported"),
             ({"WT_PROFILE_ID": "present"}, TTY(), "unsupported"),
         ]
@@ -452,6 +483,7 @@ class WindowsChecks(unittest.TestCase):
             load.assert_not_called()
 
     def test_no_console_or_missing_native_api_is_unavailable(self):
+        """Report unavailable when the native console or API is absent."""
         with self.desktop() as (kernel, user, _):
             kernel.GetConsoleWindow.return_value = 0
             self.assertEqual(windows_console.minimize_console(), "unavailable")
@@ -464,6 +496,8 @@ class WindowsChecks(unittest.TestCase):
 
 
 class LinuxChecks(unittest.TestCase):
+    """Check Linux terminal ownership and X11 confirmation with local mocks."""
+
     terminal = linux_console._Terminal(42, 111, 222, 333, 34817)
     normal = '_NET_WM_PID(CARDINAL) = 222\nWM_CLASS(STRING) = "xterm", "XTerm"\nWM_STATE(WM_STATE):\n\t\twindow state: Normal\n_NET_WM_STATE(ATOM) = \n'
     iconic = normal.replace("state: Normal", "state: Iconic").replace(
@@ -472,6 +506,7 @@ class LinuxChecks(unittest.TestCase):
 
     @contextmanager
     def desktop(self, *, properties=None):
+        """Supply controlled X11 properties and record desktop commands."""
         outputs = iter(
             properties if properties is not None else [self.normal, self.iconic]
         )
@@ -499,11 +534,13 @@ class LinuxChecks(unittest.TestCase):
             yield owned, command, sleep
 
     def assert_no_minimize(self, command):
+        """Assert that no X11 minimization command was dispatched."""
         self.assertFalse(
             any(call.args[0][0] == "xdotool" for call in command.call_args_list)
         )
 
     def test_owned_x11_requires_both_iconic_and_hidden_confirmation(self):
+        """Require both Iconic and HIDDEN properties to confirm X11 success."""
         with self.desktop() as (owned, command, _):
             self.assertEqual(linux_console.minimize_console(), "minimized")
             argv = [call.args[0] for call in command.call_args_list]
@@ -515,6 +552,7 @@ class LinuxChecks(unittest.TestCase):
                 self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
 
     def test_wayland_xwayland_ssh_multiplexer_and_headless_refuse_before_gui(self):
+        """Refuse Wayland, remote, multiplexed and headless cases before GUI calls."""
         cases = [
             ({"WAYLAND_DISPLAY": "wayland-0"}, "unsupported"),
             ({"XDG_SESSION_TYPE": "wayland"}, "unsupported"),
@@ -547,6 +585,7 @@ class LinuxChecks(unittest.TestCase):
                 command.assert_not_called()
 
     def test_bad_window_ids_and_missing_streams_are_refused_before_gui(self):
+        """Refuse malformed window identifiers and absent terminal streams."""
         for value in ("", "0", "-1", "0x100000000", "1;bad", "42\n", "4294967296"):
             with (
                 self.subTest(window_id=value),
@@ -573,6 +612,7 @@ class LinuxChecks(unittest.TestCase):
     def test_ambiguous_terminal_missing_tools_or_inaccessible_proc_never_targets_a_window(
         self,
     ):
+        """Keep unproven ownership or unavailable tools from targeting a window."""
         for mode, expected in (
             ("not_owned", "not_owned"),
             ("missing_tool", "unavailable"),
@@ -592,6 +632,7 @@ class LinuxChecks(unittest.TestCase):
                 command.assert_not_called()
 
     def test_wrong_window_pid_class_and_unmanaged_state_are_refused(self):
+        """Refuse mismatched window identity or unmanaged X11 state."""
         cases = [
             (self.normal.replace("= 222", "= 999"), "not_owned"),
             (self.normal.replace('"XTerm"', '"Other"'), "not_owned"),
@@ -606,6 +647,7 @@ class LinuxChecks(unittest.TestCase):
                 self.assert_no_minimize(command)
 
     def test_x11_request_without_full_confirmation_is_failed_with_bounded_polling(self):
+        """Bound polling and fail if either X11 state remains unconfirmed."""
         partials = [
             self.normal,
             self.iconic.replace("_NET_WM_STATE_HIDDEN", ""),
@@ -625,6 +667,7 @@ class LinuxChecks(unittest.TestCase):
                 self.assertEqual(sleep.call_count, 3)
 
     def test_changed_ownership_is_rechecked_before_and_after_request(self):
+        """Revalidate ownership around the desktop request and subsequent reads."""
         for stage in ("before", "after"):
             with self.subTest(stage=stage), self.desktop() as (owned, command, _):
                 owned.side_effect = (
@@ -637,11 +680,13 @@ class LinuxChecks(unittest.TestCase):
                     self.assert_no_minimize(command)
 
     def test_already_iconic_window_needs_no_new_request(self):
+        """Recognize an already iconic window without dispatching a request."""
         with self.desktop(properties=[self.iconic]) as (_, command, _):
             self.assertEqual(linux_console.minimize_console(), "minimized")
             self.assert_no_minimize(command)
 
     def test_subprocess_timeout_or_command_failure_is_not_success(self):
+        """Handle desktop command failure and timeout without confirming success."""
         with self.desktop() as (_, command, _):
             command.side_effect = subprocess.TimeoutExpired("xprop", 1)
             self.assertEqual(linux_console.minimize_console(), "failed")
@@ -668,6 +713,7 @@ class LinuxChecks(unittest.TestCase):
 
     @contextmanager
     def ownership(self, **changes):
+        """Provide controlled Linux process, session and terminal metadata."""
         data = dict(
             device=34817,
             output_device=34817,
@@ -711,6 +757,7 @@ class LinuxChecks(unittest.TestCase):
 
         with ExitStack() as stack:
             stack.enter_context(patch.object(linux_console, "Path", ProcPath))
+            stack.enter_context(patch.object(sys, "platform", "linux"))
             stack.enter_context(
                 patch.object(
                     sys, "stdin", SimpleNamespace(isatty=lambda: True, fileno=lambda: 0)
@@ -769,9 +816,10 @@ class LinuxChecks(unittest.TestCase):
             yield
 
     def test_direct_exclusive_xterm_parent_is_required(self):
+        """Require a direct exclusive xterm parent before proving ownership."""
         with self.ownership():
             self.assertEqual(linux_console._owned_terminal(42), self.terminal)
-        refusals = [
+        refusals: list[dict[str, object]] = [
             dict(output_device=34818),
             dict(uid=1001),
             dict(parent_uid=1001),
@@ -794,6 +842,8 @@ class LinuxChecks(unittest.TestCase):
                 self.assertIsNone(linux_console._owned_terminal(42))
 
     def test_proc_scan_refuses_other_session_or_tty_users_and_limits(self):
+        """Refuse another session or TTY user and honor the proc scan bounds."""
+        self.enterContext(patch.object(sys, "platform", "linux"))
         # /proc fields start at state: ppid, pgrp, session, tty_nr follow it.
         own = ["S", "222", "111", "111", "34817"]
         other = ["S", "1", "112", "112", "34818"]
@@ -844,6 +894,8 @@ class LinuxChecks(unittest.TestCase):
                 )
 
     def test_proc_scan_cannot_prove_ownership_on_permission_error_or_deadline(self):
+        """Refuse to establish ownership after a denied or expired proc scan."""
+        self.enterContext(patch.object(sys, "platform", "linux"))
         own = ["S", "222", "111", "111", "34817"]
         with (
             patch.object(
@@ -872,6 +924,7 @@ class LinuxChecks(unittest.TestCase):
 
 
 def main() -> int:
+    """Run the foreground and desktop adapter checks with mocked desktop I/O."""
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if result.wasSuccessful():

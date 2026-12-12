@@ -18,6 +18,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that capsules receive only the project override summary."""
     with tempfile.TemporaryDirectory(prefix="pf-overrides-capsule-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

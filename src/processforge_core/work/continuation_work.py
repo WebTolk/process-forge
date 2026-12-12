@@ -9,16 +9,22 @@ from typing import Callable, Protocol
 
 
 class ContinuationWorkRecords(Protocol):
+    """Read the pinned run, assignment and process needed by a continuation."""
+
     def _load_run(self, run_id: str) -> dict: ...
     def _load_assignment(self, assignment_id: str) -> dict: ...
     def _effective_process(self, run: dict) -> tuple[dict, str]: ...
     def _assignment_path(self, assignment_id: str) -> Path: ...
     def _run_path(self, run_id: str) -> Path: ...
     def _context_check(self) -> dict: ...
-    def state(self, *, run_id: str, assignment_id: str) -> dict: ...
+    def state(self, *, run_id: str, assignment_id: str) -> dict:
+        """Read the source Work state selected for continuation."""
+        ...
 
 
 class ContinuationResourceReads(Protocol):
+    """Read bound resources and context for a continuation's Work."""
+
     def _load(self, path: Path) -> dict: ...
     def _context(
         self, run_id: str, assignment_id: str, context_id: str
@@ -31,10 +37,14 @@ class ContinuationResourceReads(Protocol):
         assignment_id: str,
         context_id: str,
         resource_id: str,
-    ) -> dict: ...
+    ) -> dict:
+        """Resolve a resource declared by the selected continuation context."""
+        ...
 
 
 class ContinuationContractValidator(Protocol):
+    """Validate the previous assignment and capsule before continuation."""
+
     def __call__(
         self,
         project_root: Path,
@@ -44,11 +54,15 @@ class ContinuationContractValidator(Protocol):
         *,
         check_sources: bool,
         require_ready: bool,
-    ) -> dict: ...
+    ) -> dict:
+        """Check the source assignment and capsule before continuing Work."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationWorkReadService:
+    """Load and validate the Work selected by continuation selectors."""
+
     selector: Callable[[], Callable[[object], str]] = field(repr=False, compare=False)
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     project_id: Callable[[], Callable[[Path], str]] = field(repr=False, compare=False)
@@ -83,6 +97,7 @@ class ContinuationWorkReadService:
     def read(
         self, binding: dict, *, executable: bool = True, terminal: bool = False
     ) -> tuple[dict, dict, dict, dict]:
+        """Load and validate the Work bound to the continuation request."""
         for key in ("run_id", "assignment_id", "context_id"):
             self.selector()(binding.get(key))
         if binding.get(

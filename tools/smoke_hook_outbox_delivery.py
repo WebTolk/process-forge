@@ -36,6 +36,7 @@ from processforge_core.common import ids  # noqa: E402
 
 
 def pf(*args: str, expect: int = 0) -> str:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_command(
         [sys.executable, str(ROOT / "bin/pf.py"), *args], cwd=ROOT, timeout=120
     )
@@ -46,6 +47,7 @@ def pf(*args: str, expect: int = 0) -> str:
 def configure(
     project: Path, *targets: str, overrides: dict[str, dict[str, Any]] | None = None
 ) -> None:
+    """Write hook delivery targets into the fixture project configuration."""
     path = project / ".pf/hooks.yaml"
     config = yaml.safe_load(path.read_bytes())
     config["hooks"]["targets"] = [
@@ -62,6 +64,7 @@ def configure(
 
 
 def verify(project: Path, receipt_path: Path, target: str) -> dict[str, Any]:
+    """Validate the outbox payload and receipt for the selected target."""
     receipt = json.loads(receipt_path.read_bytes())
     raw = (project / receipt["outbox"]).read_bytes()
     payload = json.loads(raw)
@@ -80,6 +83,7 @@ def verify(project: Path, receipt_path: Path, target: str) -> dict[str, Any]:
 
 
 def public_dispatch(project: Path) -> dict[str, Any]:
+    """Exercise public hook dispatch with colliding target names."""
     targets = ("Build A", "build-a")
     configure(project, *targets)
     args = (
@@ -123,6 +127,7 @@ def public_dispatch(project: Path) -> dict[str, Any]:
 
 
 def replay_gap(workplace: Path, project: Path) -> None:
+    """Exercise recovery when an outbox write lacks a delivery receipt."""
     target = "Ack Gap"
     other = "Disabled Gap"
     configure(project, target, other)
@@ -201,6 +206,7 @@ def replay_gap(workplace: Path, project: Path) -> None:
 
 
 def unavailable_first_target(workplace: Path, project: Path) -> None:
+    """Verify delivery continues after a target becomes unavailable."""
     blocked = project / ".pf/blocked-route"
     healthy = project / ".pf/healthy-route"
     blocked.write_text("temporarily unavailable", encoding="utf-8")
@@ -250,6 +256,7 @@ def unavailable_first_target(workplace: Path, project: Path) -> None:
 
 
 def check_conflict(project: Path, event: dict[str, Any], reason: str) -> None:
+    """Check conflict."""
     try:
         RuntimeHookDispatcher().dispatch_hooks(project, event)
     except ValueError as error:
@@ -259,6 +266,7 @@ def check_conflict(project: Path, event: dict[str, Any], reason: str) -> None:
 
 
 def runtime_correlations(project: Path) -> None:
+    """Verify runtime event correlation survives hook delivery."""
     target = "Runtime correlations"
     configure(project, target)
     raw = {
@@ -296,6 +304,7 @@ def runtime_correlations(project: Path) -> None:
 def v1_file(
     directory: Path, target: str, event: dict[str, Any]
 ) -> tuple[Path, bytes, str]:
+    """Write a legacy version-one hook outbox fixture."""
     event_id = event["event_id"]
     slug = ids.safe_id(target, "hook")
     key = "del_" + hashlib.sha256(f"{event_id}:{slug}".encode()).hexdigest()[:32]
@@ -320,6 +329,7 @@ def v1_file(
 
 
 def chat_recovery(project: Path) -> None:
+    """Verify recovery of hook delivery for a recorded chat message."""
     target = "chat-recovery"
     configure(
         project, target, overrides={target: {"event_types": ["chat.message.recorded"]}}
@@ -400,6 +410,7 @@ def chat_recovery(project: Path) -> None:
 
 
 def replay_v1(workplace: Path, project: Path, event: dict[str, Any]) -> None:
+    """Replay a fixture event through legacy hook delivery recovery."""
     database = project / ".pf/runtime/events/events.sqlite3"
     journal = ProcessEventRecorder().event_journal_for_project(project, workplace)
     assert journal.append(database, event, queue_dispatch=True)
@@ -416,6 +427,7 @@ def replay_v1(workplace: Path, project: Path, event: dict[str, Any]) -> None:
 
 
 def v1_receipt(project: Path, path: Path, key: str, target: str) -> Path:
+    """Write a legacy receipt for the specified delivery."""
     receipt = project / ".pf/runtime/hooks/results" / f"{key}.json"
     receipt.write_text(
         json.dumps(
@@ -435,6 +447,7 @@ def v1_receipt(project: Path, path: Path, key: str, target: str) -> Path:
 def v1_platform_filename(
     workplace: Path, project: Path, original_event: dict[str, Any]
 ) -> None:
+    """Exercise legacy delivery filenames containing platform separators."""
     target = "Build"
     event = {**original_event, "event_id": r"evt_batch\17"}
     configure(project, target)
@@ -457,6 +470,7 @@ def v1_platform_filename(
 def v1_independent_route(
     workplace: Path, project: Path, original_event: dict[str, Any]
 ) -> None:
+    """Verify each target retains its own legacy outbox route."""
     owner, other = "build-a", "Build A"
     event = {**original_event, "event_id": "evt_independent_legacy_routes"}
     routes = {owner: {"path": "owner-route"}, other: {"path": "other-route"}}
@@ -493,6 +507,7 @@ def v1_independent_route(
 def interrupted_v1(
     workplace: Path, project: Path, original_event: dict[str, Any]
 ) -> None:
+    """Verify recovery of interrupted legacy deliveries."""
     target = "Legacy Gap"
     configure(project, target)
     hooks = project / ".pf/runtime/hooks"
@@ -524,6 +539,7 @@ def interrupted_v1(
 def separate_v1_targets(
     workplace: Path, project: Path, original_event: dict[str, Any]
 ) -> None:
+    """Verify legacy outbox separation for colliding target names."""
     targets = ("Build A", "build-a")
     routes = {
         target: {"path": f"legacy-{index}"} for index, target in enumerate(targets)
@@ -593,6 +609,7 @@ def separate_v1_targets(
 
 
 def legacy_and_concurrent(project: Path, event: dict[str, Any]) -> None:
+    """Exercise concurrent dispatch alongside legacy delivery state."""
     hooks = project / ".pf/runtime/hooks"
     old_key = (
         "del_"
@@ -698,6 +715,7 @@ def legacy_and_concurrent(project: Path, event: dict[str, Any]) -> None:
 def independent_pending_rows(
     workplace: Path, project: Path, original_event: dict[str, Any]
 ) -> None:
+    """Verify pending delivery rows are retried independently."""
     target = "Retry"
     configure(project, target)
     database = project / ".pf/runtime/events/events.sqlite3"
@@ -783,7 +801,8 @@ def independent_pending_rows(
 
 
 def read_during_windows_rename(root: Path) -> None:
-    if os.name != "nt":
+    """Read the fixture during Windows rename."""
+    if sys.platform != "win32":
         return
     import _winapi
 
@@ -798,6 +817,7 @@ def read_during_windows_rename(root: Path) -> None:
 
 
 def main() -> None:
+    """Verify public outbox dispatch, interrupted journal replay and older deliveries."""
     with tempfile.TemporaryDirectory(
         dir=os.environ.get("PF_TEST_SCRATCH_ROOT")
     ) as directory:

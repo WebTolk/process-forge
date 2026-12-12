@@ -4,60 +4,66 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, redirect_stdout
-from datetime import datetime, timedelta, timezone
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
-from pathlib import Path
 import re
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from pf_runtime import monitor, service  # noqa: E402
 import processforge as core  # noqa: E402
+from pf_runtime import monitor, service  # noqa: E402
 
 
 class TTY(io.StringIO):
+    """Provide an in-memory stream for interactive terminal scenarios."""
+
     encoding = "utf-8"
 
-    def isatty(self):
+    def isatty(self) -> bool:
+        """Enable the terminal path used by the viewer."""
         return True
 
 
 class Terminal:
     """Independent tiny VT screen model for the renderer's public output."""
 
-    def __init__(self, columns, lines):
+    def __init__(self, columns: int, lines: int) -> None:
+        """Initialize an empty screen with the supplied dimensions."""
         self.resize(columns, lines)
 
-    def resize(self, columns, lines):
+    def resize(self, columns: int, lines: int) -> None:
+        """Clear the grid and reset the cursor for the new dimensions."""
         self.columns, self.lines = columns, lines
         self.cells = [[" "] * columns for _ in range(lines)]
         self.row = self.column = 0
 
-    def feed(self, text):
-        tokens = re.split(r"(\x1b\[[0-9;]*[HJK])", text)
-        for token in tokens:
-            if token == "\x1b[2J":
+    def feed(self, text: str) -> None:
+        """Apply terminal text and supported ANSI controls to the fixture screen."""
+        segments = re.split(r"(\x1b\[[0-9;]*[HJK])", text)
+        for segment in segments:
+            if segment == "\x1b[2J":
                 self.cells = [[" "] * self.columns for _ in range(self.lines)]
-            elif token == "\x1b[2K":
+            elif segment == "\x1b[2K":
                 self.cells[self.row] = [" "] * self.columns
-            elif token.startswith("\x1b["):
-                match = re.fullmatch(r"\x1b\[(\d+);(\d+)H", token)
-                assert match, repr(token)
+            elif segment.startswith("\x1b["):
+                match = re.fullmatch(r"\x1b\[(\d+);(\d+)H", segment)
+                assert match, repr(segment)
                 self.row, self.column = int(match[1]) - 1, int(match[2]) - 1
                 assert 0 <= self.row < self.lines and 0 <= self.column < self.columns
             else:
-                for char in token:
+                for char in segment:
                     # Render fixtures are ASCII here; wide characters are
                     # independently checked by expected cell counts below.
                     assert ord(char) >= 32 and ord(char) < 127, repr(char)
@@ -66,11 +72,13 @@ class Terminal:
                     self.column += 1
 
     def rows(self):
+        """Render the visible fixture rows without trailing fill cells."""
         return ["".join(row).rstrip() for row in self.cells]
 
 
 @contextmanager
 def endpoint(mode="ok"):
+    """Serve a disposable readiness response and record requested paths."""
     paths = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -111,6 +119,7 @@ def endpoint(mode="ok"):
 
 
 def hashes(root):
+    """Fingerprint every fixture file for the read-only monitor checks."""
     return {
         p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
         for p in root.rglob("*")
@@ -119,9 +128,11 @@ def hashes(root):
 
 
 def main():
+    """Exercise monitor lifecycle, terminal rendering and the public CLI."""
     # Native PID observation avoids process-list subprocess startup latency.
     assert monitor.pid_alive(os.getpid()) is True
-    child = subprocess.Popen(
+    # Create one controlled, short-lived process for the PID check.
+    child = subprocess.Popen(  # nosec B603
         [sys.executable, "-B", "-c", "pass"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -198,20 +209,23 @@ def main():
             "endpoint": "http://127.0.0.1:1",
             "updated_at": now.isoformat(),
             "runtime_version": "1.0.0-poc",
-            "token": "PRIVATE_CANARY",
+            "token": "PRIVATE_CANARY",  # nosec B105
             "last_scheduler_error": "PRIVATE_CANARY",
             "scheduler": {
                 "jobs": {"worker": {"last_result": "ok", "last_run": now.isoformat()}}
             },
         }
         write(state)
-        collect = lambda: monitor.collect_snapshot(
-            workplace,
-            "1.1.0",
-            now=now,
-            alive=lambda pid: True,
-            probe=lambda url: (True, "ready"),
-        )
+
+        def collect():
+            return monitor.collect_snapshot(
+                workplace,
+                "1.1.0",
+                now=now,
+                alive=lambda pid: True,
+                probe=lambda url: (True, "ready"),
+            )
+
         before = hashes(root)
         snapshot = collect()
         assert (
@@ -330,7 +344,9 @@ def main():
 
         # Independent expected lifecycle table preserves existing singleton semantics.
         shared = {"pid": 3, "instance_id": "x", "status": "ready"}
-        table = [
+        table: list[
+            tuple[dict[str, object], dict[str, object], bool, bool, bool, bool, str]
+        ] = [
             (shared, shared, True, True, True, True, "ready"),
             (shared, shared, True, True, True, False, "failed"),
             (shared, {}, False, False, True, False, "orphaned"),
@@ -363,7 +379,7 @@ def main():
             None,
         ]:
             assert monitor.probe_ready(url) == (None, "endpoint_rejected")
-        for mode, expected in [
+        for mode, expected_ready in [
             ("ok", True),
             ("redirect", None),
             ("oversize", None),
@@ -372,8 +388,8 @@ def main():
         ]:
             with endpoint(mode) as (url, paths):
                 start = time.monotonic()
-                ready, reason = monitor.probe_ready(url)
-                assert ready is expected, (mode, reason)
+                responded, reason = monitor.probe_ready(url)
+                assert responded is expected_ready, (mode, reason)
                 assert time.monotonic() - start < 1.5, mode
                 assert paths == ["/readyz"]
         groups.append("loopback-only HTTP, no redirects, slow response deadline")
@@ -429,7 +445,13 @@ def main():
         args = argparse.Namespace(
             json=False, once=False, ascii=True, no_color=True, interval=None
         )
-        for requested, applied, expected in (
+        waits: list[float] = []
+
+        def finish_after_frame(delay: float, _stream: object) -> bool:
+            waits.append(delay)
+            return True
+
+        for requested_interval, configured_interval, expected_interval in (
             (None, 1, 1),
             (None, 2, 2),
             (None, 10, 10),
@@ -437,9 +459,12 @@ def main():
             (None, None, 2),
             (1, 10, 1),
         ):
-            args.interval = requested
-            frame = {**snapshot, "configuration": {"interval_seconds": applied}}
-            waits = []
+            args.interval = requested_interval
+            frame = {
+                **snapshot,
+                "configuration": {"interval_seconds": configured_interval},
+            }
+            waits.clear()
             with patch.object(monitor, "terminal_mode") as mode:
                 mode.return_value.__enter__.return_value = True
                 monitor.run_view(
@@ -447,10 +472,10 @@ def main():
                     args,
                     stream=TTY(),
                     input_stream=TTY(),
-                    wait=lambda delay, _: waits.append(delay) or True,
+                    wait=finish_after_frame,
                     size=lambda: (80, 24),
                 )
-            assert waits == [expected]
+            assert waits == [expected_interval]
         groups.append("compact splash/ASCII/details layout and viewer cadence override")
 
         args = argparse.Namespace(
@@ -481,17 +506,17 @@ def main():
                 pass
             assert mode.return_value.__exit__.called
         # Exercise actual terminal cleanup code with minimal platform mode shims.
-        if os.name != "nt":
+        if sys.platform != "win32":
             import termios
 
+            input_tty = TTY()
             with (
                 patch.object(
                     termios, "tcgetattr", return_value=[0, 0, 0, 0, 0, 0, [0] * 32]
                 ),
                 patch.object(termios, "tcsetattr"),
+                patch.object(input_tty, "fileno", return_value=0),
             ):
-                input_tty = TTY()
-                input_tty.fileno = lambda: 0
                 output_tty = TTY()
                 try:
                     with monitor.terminal_mode(output_tty, input_tty):
@@ -504,21 +529,25 @@ def main():
             import msvcrt
             from types import SimpleNamespace
 
-            changes = []
+            changes: list[int] = []
 
             def get_mode(handle, pointer):
                 ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong))[0] = 1
                 return 1
 
+            def record_mode(_handle: object, mode: int) -> int:
+                changes.append(mode)
+                return 1
+
             kernel = SimpleNamespace(
                 GetConsoleMode=get_mode,
-                SetConsoleMode=lambda handle, mode: changes.append(mode) or 1,
+                SetConsoleMode=record_mode,
             )
             output_tty = TTY()
-            output_tty.fileno = lambda: 1
             with (
                 patch.object(ctypes.windll, "kernel32", kernel),
                 patch.object(msvcrt, "get_osfhandle", return_value=1),
+                patch.object(output_tty, "fileno", return_value=1),
                 patch.dict(os.environ, {"TERM": "xterm"}),
             ):
                 try:
@@ -561,7 +590,8 @@ def main():
                 str(workplace),
             ]
             for flags in [["--json"], ["--once", "--ascii", "--no-color"], []]:
-                result = subprocess.run(
+                # Run the checked monitor against the test's loopback endpoint.
+                result = subprocess.run(  # nosec B603
                     command + flags,
                     cwd=ROOT,
                     capture_output=True,
@@ -581,14 +611,16 @@ def main():
                 assert hashes(root) == before
             assert paths == ["/readyz"] * 3
             for value in ["nan", "inf", "0", "61"]:
-                result = subprocess.run(
+                # Pass invalid interval values to the same fixture monitor.
+                result = subprocess.run(  # nosec B603
                     command + ["--interval", value],
                     capture_output=True,
                     text=True,
                     timeout=12,
                 )
                 assert result.returncode == 2 and result.stdout == ""
-            result = subprocess.run(
+            # Read fixture diagnostics through the checked monitor entry point.
+            result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -623,7 +655,8 @@ def main():
                 assert json.loads(captured.getvalue())["kind"] == "pf.runtime.monitor"
             assert hashes(root) == before
         missing = root / "absent"
-        result = subprocess.run(
+        # Check offline monitor behavior with a missing fixture Workplace.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 "-B",

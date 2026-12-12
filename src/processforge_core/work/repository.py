@@ -13,6 +13,7 @@ from dataclasses import replace
 from typing import Literal, cast
 
 from ..database import Database, DatabaseError, SqlSession
+from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import ObjectRef
 from .mutation_codec import (
@@ -64,6 +65,7 @@ class SqlWorkRepository:
     """One transaction coordinator; no new connection wrapper or public writer."""
 
     def __init__(self, database: Database, binding: StoreBinding) -> None:
+        """Bind the Work repository to a verified storage identity."""
         if type(binding) is not StoreBinding:
             raise MutationError("mutation_input_invalid")
         identity = database.target.identity
@@ -263,7 +265,7 @@ class SqlWorkRepository:
             if (
                 one(
                     sql,
-                    f"SELECT 1 AS present FROM {table} WHERE {column}=? LIMIT 1",
+                    f"SELECT 1 AS present FROM {table} WHERE {column}=? LIMIT 1",  # nosec B608
                     (p,),
                 )
                 is not None
@@ -385,8 +387,8 @@ class SqlWorkRepository:
             else:
                 write(
                     sql,
-                    "UPDATE work_entities SET "
-                    + ",".join(k + "=?" for k in values)
+                    "UPDATE work_entities SET "  # nosec B608
+                    + ",".join(f"{quote_identifier(key)}=?" for key in values)
                     + " WHERE project_id=? AND kind=? AND entity_id=? AND revision=? AND generation=?",
                     (
                         *values.values(),
@@ -623,7 +625,8 @@ class SqlWorkRepository:
             "SELECT * FROM work_operations WHERE project_id=? AND operation_id=?",
             (p, plan.operation_id),
         )
-        assert operation is not None
+        if operation is None:
+            raise MutationError("mutation_history_corrupt")
         return replace(self._result(sql, operation), acceptance="accepted")
 
     def _object(self, sql: SqlSession, obj: PreparedObject) -> None:
@@ -710,7 +713,6 @@ class SqlWorkRepository:
             if len(matches) != 1:
                 raise MutationError("mutation_history_corrupt")
             desc = matches[0]
-            assert isinstance(desc, Mapping)
             use = EntityFileUse(
                 self._binding,
                 key,

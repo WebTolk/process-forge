@@ -1,25 +1,49 @@
+"""Fetch update manifests and stage artifacts through supported transports."""
+
 from __future__ import annotations
 
-from pathlib import Path
 import shutil
-from typing import Any
+from http.client import HTTPMessage
+from pathlib import Path
+from typing import IO, Any
+from urllib.error import HTTPError
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .documents import UpdateDocumentReader
 from .sites import UpdateSitePolicy
+
+
+class _UpdateRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> Request | None:
+        """Keep redirects on the remote update transports."""
+        if urlparse(newurl).scheme not in {"http", "https"}:
+            raise HTTPError(
+                req.full_url, code, "Unsupported update redirect scheme", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 class UpdateTransferService:
     """Fetch update manifests and copy or download their artifacts."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Use the selected distribution to resolve local update documents."""
         self.site_policy = UpdateSitePolicy()
         self.documents = UpdateDocumentReader(distribution_root)
 
     def manifest(
         self, source: dict[str, Any], workplace_root: Path
     ) -> tuple[dict[str, Any], list[str]]:
+        """Read the selected update manifest using its configured transport."""
         warnings: list[str] = []
         location = self.site_policy.location(source, "provider")
         if not location:
@@ -34,7 +58,8 @@ class UpdateTransferService:
             return data, warnings
         if scheme in {"http", "https"}:
             try:
-                with urlopen(location, timeout=15) as response:
+                opener = build_opener(_UpdateRedirectHandler())
+                with opener.open(location, timeout=15) as response:
                     text = response.read().decode("utf-8")
             except Exception as exc:
                 return {}, [f"manifest fetch failed: {exc}"]
@@ -47,6 +72,7 @@ class UpdateTransferService:
     def artifact(
         self, candidate: dict[str, Any], target: Path, workplace_root: Path
     ) -> Path:
+        """Stage a copy or download of the selected update artifact."""
         url = str(candidate.get("download_url") or "")
         if not url:
             raise ValueError("candidate has no download_url")
@@ -61,7 +87,11 @@ class UpdateTransferService:
             return destination
         if parsed.scheme in {"http", "https"}:
             destination = target / Path(parsed.path).name
-            with urlopen(url, timeout=30) as response, destination.open("wb") as output:
+            opener = build_opener(_UpdateRedirectHandler())
+            with (
+                opener.open(url, timeout=30) as response,
+                destination.open("wb") as output,
+            ):
                 shutil.copyfileobj(response, output)
             return destination
         raise ValueError(f"unsupported artifact URL scheme: {parsed.scheme}")

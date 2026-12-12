@@ -60,11 +60,13 @@ class ActionToolError(ValueError):
     """A bounded adapter refusal, before a native action is invoked."""
 
     def __init__(self, code: str):
+        """Store the portable code of an action tool error."""
         super().__init__(code)
         self.code = code
 
 
 def action_tool_schema(name: str) -> dict[str, Any]:
+    """Return the public schema for the selected action tool."""
     if name not in TOOL_DESCRIPTIONS:
         raise ActionToolError("unknown_tool")
     properties: dict[str, Any] = {
@@ -127,6 +129,8 @@ def action_tool_schema(name: str) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class ActionToolDependencies:
+    """Supply the CLI and context dependencies for action tools."""
+
     parser_factory: Callable[[], argparse.ArgumentParser]
     native_command: Callable[[list[str]], NativeResult]
     registered_driver_ref: Callable[[str], str]
@@ -146,6 +150,7 @@ class ActionToolService:
         workplace: Path,
         session_id: str,
     ):
+        """Bind the action dispatcher to its dependency set."""
         self._dependencies = dependencies
         self._project = project_root
         self._workplace = workplace
@@ -219,6 +224,7 @@ class ActionToolService:
         return result, result.value
 
     def execute(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """Execute an admitted action tool request and report the result."""
         schema = action_tool_schema(name)
         from pf_runtime.mcp_server import schema_accepts
 

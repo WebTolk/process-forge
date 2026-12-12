@@ -3,13 +3,12 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "bin" / "pf.py"
@@ -23,7 +22,9 @@ DOMAIN_PROCESS_IDS = {
 
 
 def run_pf(*args: str) -> str:
-    result = subprocess.run(
+    """Invoke the ProcessForge CLI with the fixture arguments."""
+    # The repository CLI receives a fixture-built argument vector.
+    result = subprocess.run(  # nosec B603
         [sys.executable, str(CLI), *args],
         cwd=ROOT,
         text=True,
@@ -38,6 +39,7 @@ def run_pf(*args: str) -> str:
 
 
 def main() -> None:
+    """Assert generic workplace init keeps official domain packs inactive."""
     with tempfile.TemporaryDirectory(prefix="pf-generic-official-pack-") as tmp:
         workplace = Path(tmp) / "workplace"
         run_pf(

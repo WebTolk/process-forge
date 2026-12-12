@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
+"""Check that an assignment capsule pins the selected context snapshot."""
+
 from __future__ import annotations
 
 import tempfile
 from pathlib import Path
 
-import yaml  # type: ignore
-
+import yaml
 from context_lock_smoke_helpers import (
     make_assignment,
     make_project,
@@ -18,6 +19,7 @@ from context_lock_smoke_helpers import (
 
 
 def read_capsule(project: Path, name: str) -> dict:
+    """Read the fixture capsule."""
     return yaml.safe_load(
         (
             project
@@ -30,6 +32,7 @@ def read_capsule(project: Path, name: str) -> dict:
 
 
 def main() -> int:
+    """Check that an assignment capsule pins the selected context snapshot."""
     with tempfile.TemporaryDirectory(prefix="pf-capsule-pins-") as raw:
         project = make_project(Path(raw))
         refresh(project)
@@ -51,7 +54,11 @@ def main() -> int:
         refresh(project)
         snapshot_b = snapshot(project)["snapshot"]["id"]
         assert snapshot_a != snapshot_b
-        assert read_capsule(project, "task-a")["context_snapshot"]["id"] == snapshot_a
+        assert (
+            read_capsule(project, "task-a")["context_snapshot"]["id"]
+            == capsule_a["context_snapshot"]["id"]
+            == snapshot_a
+        )
         assignment_b = make_assignment(project, "task-b")
         require_ok(
             run_pf(

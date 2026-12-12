@@ -17,12 +17,14 @@ class ProjectCapabilityResolution:
     """Resolve with explicit distribution roots and live concrete Core readers."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind capability resolution to the configured distribution and policy."""
         self._distribution_root = distribution_root
         self._registry_reader = WorkplaceRegistryReader()
 
     def resource_profile_capability_provider(
         self, specialization_id: str, resources: dict[str, Any]
     ) -> dict[str, Any]:
+        """Describe capabilities supplied by a specialization resource profile."""
         provider: dict[str, Any] = {"specialization": specialization_id}
         for key in RESOURCE_GROUP_KEYS:
             values: set[str] = set()
@@ -36,6 +38,7 @@ class ProjectCapabilityResolution:
         workplace_manifest: Path | None,
         activated: dict[str, set[str]],
     ) -> tuple[set[str], dict[str, list[dict[str, Any]]]]:
+        """Collect active capabilities from workplace resource registries."""
         capabilities: set[str] = set()
         providers: dict[str, list[dict[str, Any]]] = {}
         registry_specs = [
@@ -79,6 +82,7 @@ class ProjectCapabilityResolution:
     def build_execution_route(
         self, project_root: Path, process_id: str | None
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Build the execution route supported by the resolved project resources."""
         route: dict[str, Any] = {
             "process": process_id or "",
             "stages": [],
@@ -186,6 +190,7 @@ class ProjectCapabilityResolution:
         capability_providers: dict[str, list[dict[str, Any]]],
         activated: dict[str, set[str]],
     ) -> dict[str, list[dict[str, Any]]]:
+        """Report satisfied, missing, and waived project capabilities."""
         satisfied: list[dict[str, Any]] = []
         unsatisfied: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -238,6 +243,7 @@ class ProjectCapabilityResolution:
         self,
         workplace_manifest: Path | None,
     ) -> tuple[set[str], dict[str, list[dict[str, Any]]]]:
+        """Collect capabilities advertised by the active official packs."""
         capabilities: set[str] = set()
         providers: dict[str, list[dict[str, Any]]] = {}
         for _path, manifest in OfficialProcessPackReader(

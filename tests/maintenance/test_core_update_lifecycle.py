@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def lifecycle(monkeypatch, tmp_path):
+    """Prepare the controlled update lifecycle and event recorder."""
     monkeypatch.syspath_prepend(str(ROOT / "src"))
     monkeypatch.syspath_prepend(str(ROOT / "tools"))
     module = importlib.import_module("pf_cli.core_update_lifecycle")
@@ -101,6 +102,7 @@ def lifecycle(monkeypatch, tmp_path):
     ],
 )
 def test_missing_preconditions_never_stop_runtime(lifecycle, field, value, code):
+    """Preserve the running Runtime when an update precondition fails."""
     module, _, args, events = lifecycle
     setattr(args, field, value)
     with pytest.raises(module.CoreUpdateError) as caught:
@@ -110,6 +112,7 @@ def test_missing_preconditions_never_stop_runtime(lifecycle, field, value, code)
 
 
 def test_blocked_plan_never_stops_runtime(lifecycle, monkeypatch):
+    """Keep Runtime running when the planned update is blocked."""
     module, _, args, events = lifecycle
     monkeypatch.setattr(module, "build_plan", lambda *_, **__: {"status": "blocked"})
     with pytest.raises(module.CoreUpdateError) as caught:
@@ -119,6 +122,7 @@ def test_blocked_plan_never_stops_runtime(lifecycle, monkeypatch):
 
 
 def test_busy_stop_never_updates_files(lifecycle, monkeypatch):
+    """Preserve installed files when Runtime cannot stop."""
     module, service, args, events = lifecycle
 
     def busy(*_):
@@ -133,6 +137,7 @@ def test_busy_stop_never_updates_files(lifecycle, monkeypatch):
 
 
 def test_failed_apply_never_starts_partial_core(lifecycle, monkeypatch):
+    """Keep a partially applied Core from starting."""
     module, _, args, events = lifecycle
 
     def fail(*_, **__):
@@ -148,6 +153,7 @@ def test_failed_apply_never_starts_partial_core(lifecycle, monkeypatch):
 
 
 def test_success_starts_verified_target_after_apply(lifecycle):
+    """Start the verified target Runtime after applying the update."""
     module, _, args, events = lifecycle
     args.expected_installed_version = "1.3.1"
     result, code = module.managed_core_update(args, object())
@@ -158,6 +164,7 @@ def test_success_starts_verified_target_after_apply(lifecycle):
 
 
 def test_wrong_running_core_is_not_accepted(lifecycle, monkeypatch):
+    """Reject a Runtime that reports the wrong installed Core."""
     module, service, args, events = lifecycle
     monkeypatch.setattr(
         service,
@@ -177,6 +184,7 @@ def test_wrong_running_core_is_not_accepted(lifecycle, monkeypatch):
 
 
 def test_start_failure_preserves_successful_update_result(lifecycle, monkeypatch):
+    """Preserve a successful file update when Runtime startup fails."""
     module, _, args, events = lifecycle
 
     def fail(*_, **kwargs):
@@ -191,6 +199,7 @@ def test_start_failure_preserves_successful_update_result(lifecycle, monkeypatch
 
 
 def test_unconfirmed_launcher_exit_preserves_applied_result(lifecycle, monkeypatch):
+    """Keep the applied result when launcher exit is unconfirmed."""
     module, _, args, _ = lifecycle
 
     def fail(*_, **__):
@@ -208,6 +217,7 @@ def test_unconfirmed_launcher_exit_preserves_applied_result(lifecycle, monkeypat
 
 
 def test_runtime_start_timeout_preserves_applied_result(lifecycle, monkeypatch):
+    """Preserve the applied file update after a Runtime start timeout."""
     module, _, args, _ = lifecycle
 
     def fail(command, **kwargs):
@@ -224,6 +234,7 @@ def test_runtime_start_timeout_preserves_applied_result(lifecycle, monkeypatch):
 
 
 def test_resume_uses_original_archive_and_recovery_path(lifecycle, monkeypatch):
+    """Resume with the original archive and recovery evidence path."""
     module, _, args, events = lifecycle
     manifest = {"fixture": "original"}
     monkeypatch.setattr(module, "read_archive_manifest", lambda _: manifest)

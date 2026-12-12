@@ -44,6 +44,8 @@ def _example(kind: str, identifier: str) -> dict[str, Any]:
 
 
 class EvidenceGuidancePolicy:
+    """Build the guidance and validation details for Work evidence."""
+
     def _requirements(self, state: dict[str, Any]) -> list[dict[str, Any]]:
         refs: list[dict[str, Any]] = []
         for field, kind in (
@@ -139,6 +141,7 @@ class EvidenceGuidancePolicy:
     def project(
         self, state: dict[str, Any], *, process: dict[str, Any]
     ) -> dict[str, Any]:
+        """Render evidence guidance for the current Work state."""
         guidance: dict[str, Any] = {
             "schema_version": 1,
             "stage_id": str((state.get("stage") or {}).get("id") or ""),
@@ -260,6 +263,7 @@ class EvidenceGuidancePolicy:
         return guidance
 
     def request_errors(self, blockers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Return request errors that prevent satisfying evidence requirements."""
         return [
             {
                 "code": item["code"],

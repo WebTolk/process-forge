@@ -16,11 +16,13 @@ class HookCommandParser:
         hooks_dispatch: Callable[[argparse.Namespace], int],
         event_types: Collection[str],
     ) -> None:
+        """Bind project event validation and hook dispatch handlers."""
         self._events_validate = events_validate
         self._hooks_dispatch = hooks_dispatch
         self._event_types = event_types
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register local hook dispatch and event validation commands."""
         hooks_dispatch = add_parser(
             "hooks-dispatch",
             help="Dry-run or enqueue hook delivery for a ProcessForge event.",
@@ -81,10 +83,12 @@ class ChatCommandParser:
         chat_export: Callable[[argparse.Namespace], int],
         chat_record: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind the chat recording and export handlers."""
         self._chat_export = chat_export
         self._chat_record = chat_record
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register project chat transcript commands."""
         chat_record = add_parser(
             "chat-record",
             help="Record one chat message into the private transcript and emit a chat event.",

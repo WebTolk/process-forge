@@ -7,6 +7,7 @@ from specialization_smoke_helpers import ROOT, require_ok, run_pf
 
 
 def main() -> None:
+    """Verify the specialization schema and template."""
     for path in ["schemas/specialization.schema.json", "templates/specialization.yaml"]:
         if not (ROOT / path).is_file():
             raise AssertionError(f"missing {path}")

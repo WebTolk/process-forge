@@ -6,25 +6,29 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Capture the trusted entry before Core imports in this adapter smoke.
 import processforge  # noqa: E402, F401
+from smoke_remediation_checksum_surface import load_release_module, load_validator
+
 from processforge_core.agent_entry.contract import encoded, load_contract
 
 # Core imports require the source path bootstrap above.
 from processforge_core.common.properties import CoreProperties  # noqa: E402
 from processforge_core.maintenance.update import CORE_MANIFEST_NAME, manifest_bytes
-from smoke_remediation_checksum_surface import load_release_module, load_validator
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def snapshot(root: Path) -> dict:
+    """Capture release entry files to detect validator mutations."""
     return {
         p.relative_to(root).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
         for p in root.rglob("*")
@@ -33,6 +37,7 @@ def snapshot(root: Path) -> dict:
 
 
 def failures(release, root: Path) -> list[str]:
+    """Collect failures returned by the release validator."""
     before = snapshot(root)
     checks = release.release_agent_entry_checks(root)
     assert snapshot(root) == before, "release entry validation wrote files"
@@ -42,6 +47,7 @@ def failures(release, root: Path) -> list[str]:
 
 
 def main() -> int:
+    """Verify release entry integrity and exclusion of private project state."""
     release, validator = load_release_module(ROOT), load_validator(ROOT)
     contract = load_contract(ROOT)
     with tempfile.TemporaryDirectory(prefix="pf-release-entry-") as temporary:

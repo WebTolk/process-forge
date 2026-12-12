@@ -7,14 +7,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from processforge_core.resources.local_search import maintenance_tick, search
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def main() -> int:
+    """Verify real fulltext indexing of an authorized article fixture."""
     with tempfile.TemporaryDirectory(prefix="pf-fulltext-article-") as raw:
         project = Path(raw) / "project"
         article_root = project / "knowledge"
@@ -47,7 +48,9 @@ def main() -> int:
         if tick.get("after", {}).get("status") != "fresh":
             raise AssertionError(tick)
         after = search(project, snapshot, query="UniqueGarageNeedle42")
-        results = after.get("results") if isinstance(after.get("results"), list) else []
+        results = after.get("results")
+        if not isinstance(results, list):
+            raise AssertionError(after)
         if after.get("search_status") != "fresh" or len(results) != 1:
             raise AssertionError(after)
         result = results[0]

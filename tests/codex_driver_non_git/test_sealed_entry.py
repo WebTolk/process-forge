@@ -18,6 +18,7 @@ SOURCE = Path(__file__).resolve().parents[2]
     "entry", ["valid", *(["tampered", "foreign"] if os.name == "posix" else [])]
 )
 def test_sealed_codex_entry_keeps_origin_authentication(tmp_path: Path, entry: str):
+    """Retain source authentication through the sealed Codex entry point."""
     spec = importlib.util.spec_from_file_location(
         "codex_entry_inventory", SOURCE / "tools/validate-process-forge-checksums.py"
     )

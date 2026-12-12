@@ -6,24 +6,23 @@ import argparse
 import copy
 import importlib.util
 import json
-from pathlib import Path
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import prepared_executor
+import process_execution_smoke_support as support
 import processforge as core
+from smoke_egress_engine import candidate_store, denied, policy_for, recipient
+
 from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.composition import bind_process_events, bind_work_summaries
-from processforge_core.presentation.work_summaries import WorkSummaryRenderer
-import process_execution_smoke_support as support
-import prepared_executor
 from processforge_core.egress.contracts import (
-    EgressError,
     binding_for,
     digest,
     encoded,
@@ -31,23 +30,29 @@ from processforge_core.egress.contracts import (
 )
 from processforge_core.egress.service import work_session
 from processforge_core.prepared.input import semantic_input
+from processforge_core.presentation.work_summaries import WorkSummaryRenderer
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.work.context import validate_execution_contract
 from processforge_core.work.resource_material import MaterialError, _resolve_source
-from smoke_egress_engine import candidate_store, denied, policy_for, recipient
+
+ROOT = Path(__file__).resolve().parents[1]
 
 spec = importlib.util.spec_from_file_location(
     "egress_schema_validation", ROOT / "tools/validate-process-forge-schemas.py"
 )
+if spec is None or spec.loader is None:
+    raise ImportError("Cannot load the fixture module")
 schema_validation = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(schema_validation)
 
 
 def schema_errors(schema, value):
+    """Return schema validation errors for the supplied fixture."""
     return schema_validation.validate_instance(value, schema, schema, "$")
 
 
 def run_checks():
+    """Exercise egress through a governed Work and its local broker."""
     checks = []
     with support.fixture() as (workplace, project, original):
         old_path = core.assignment_capsule_path(project, original["assignment_id"])
@@ -223,7 +228,8 @@ def run_checks():
             )
             checks.append("A01 real governed Work to independently capturing broker")
 
-            result = subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            cli_result = subprocess.run(  # nosec B603
                 [
                     sys.executable,
                     "-B",
@@ -244,12 +250,12 @@ def run_checks():
                 capture_output=True,
                 timeout=90,
             )
-            assert result.returncode == 0, (
-                result.stdout.decode(errors="replace"),
-                result.stderr.decode(errors="replace"),
+            assert cli_result.returncode == 0, (
+                cli_result.stdout.decode(errors="replace"),
+                cli_result.stderr.decode(errors="replace"),
             )
             assert (
-                json.loads(result.stdout)["enforcement"] == "mediated_session"
+                json.loads(cli_result.stdout)["enforcement"] == "mediated_session"
                 and len(captured) == 2
             )
             checks.append("A26 actual CLI connected loopback capture")

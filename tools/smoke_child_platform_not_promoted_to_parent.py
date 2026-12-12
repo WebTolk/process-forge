@@ -10,6 +10,7 @@ from evolve_smoke_helpers import candidate_data, init_project, run_pf, write_yam
 
 
 def main() -> int:
+    """Check child-platform observations are not curated into parent packages."""
     with tempfile.TemporaryDirectory(prefix="pf-child-parent-promotion-") as raw:
         base = Path(raw)
         project = base / "project"

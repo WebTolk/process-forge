@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common.ids import opaque_identity_digest, safe_id
-from ..maintenance.contracts import MaintenanceError
+from ..maintenance.contracts import MaintenanceError, StoreTarget
 from ..maintenance.project_event_publication import _publish_staged, _sync_parent
 from ..maintenance.remediation import HistoryRecoveryError
 from ..maintenance.storage_migration import StorageMigrationHost, _safe
@@ -24,6 +24,8 @@ from .store import History, encode
 
 @dataclass(frozen=True)
 class Source:
+    """Identify a legacy history file and its destination record stream."""
+
     path: Path
     kind: str
     stream: str = ""
@@ -39,6 +41,7 @@ def _files(base: Path, folder: str, pattern: str) -> Iterator[Path]:
 
 
 def sources(owner: History) -> Iterator[Source]:
+    """Enumerate legacy files associated with the selected history owner."""
     base = owner.directory
     for path in _files(base, "runtime/authoring-transactions", "*/journal.yaml"):
         yield Source(path, "authoring_transaction", path.parent.name)
@@ -312,11 +315,16 @@ def _prepare_workplace_registry(
     resume: bool,
     verified_host_backup: Path | None,
     verified_journal_backup: Path | None,
-) -> dict[str, str]:
+) -> tuple[dict[str, str], tuple[StoreTarget, ...]]:
     from ..project.metadata import declared_workplace_id
     from ..runtime.execution_admission import ExecutionAdmission
     from ..runtime.host_registry import HostRegistry
     from . import registry_checkpoint, source_checkpoint
+    from .workplace import (
+        database_identities,
+        legacy_database_targets,
+        verify_initial_databases,
+    )
 
     registry = HostRegistry(owner.root)
     bundle = _safe(owner.root / "maintenance/history-v1")
@@ -407,8 +415,17 @@ def _prepare_workplace_registry(
             inputs["verified_journal_backup"] = "required"
         if any(state != "verified" for state in inputs.values()):
             raise HistoryRecoveryError(inputs)
+        identities = database_identities(owner)
+        if initial is not None and initial.databases is not None:
+            verify_initial_databases(
+                owner, initial.databases, identities, ready=checkpoint.ready
+            )
         if host is None:
-            return available
+            return available, ()
+        # SQLite backups need the same Host binding even with no file journals.
+        databases = legacy_database_targets(owner, host)
+        if identities.keys() != {target.kind for target in databases}:
+            raise MaintenanceError("history_source_changed")
         if has_ledger:
             missing_selector = not registry._safe(registry.selector).exists()
             if missing_selector:
@@ -420,22 +437,26 @@ def _prepare_workplace_registry(
                 if host.service.safety(context).state != "proven":
                     raise MaintenanceError("storage_offline_confirmation_required")
             registry.ensure(legacy_ledger_migration=missing_selector)
-        elif files:
+        elif files or databases:
             registry.ensure()
         if (
             files
+            or databases
             or checkpoint.started
             or initial is not None
             or verified_journal_backup is not None
         ):
             if initial is None:
                 source_checkpoint.publish_initial(
-                    bundle, available, registry_checkpoint.binding_token(registry)
+                    bundle,
+                    available,
+                    registry_checkpoint.binding_token(registry),
+                    identities,
                 )
             if not checkpoint.bound:
                 registry_checkpoint.bind(registry, receipt)
             source_checkpoint.pin(registry, available, checkpoint.inventory)
-        return available
+        return available, databases
 
 
 def migrate(
@@ -447,12 +468,14 @@ def migrate(
     verified_host_backup: Path | None = None,
     verified_journal_backup: Path | None = None,
 ) -> dict[str, Any]:
+    """Migrate verified legacy records into their bound history database."""
     files = list(sources(owner))
     expected: dict[str, str] | None = None
+    databases: tuple[StoreTarget, ...] = ()
     if owner.scope == "workplace":
         if apply and host is None:
             raise MaintenanceError("storage_host_required")
-        expected = _prepare_workplace_registry(
+        expected, databases = _prepare_workplace_registry(
             owner,
             files,
             host if apply else None,
@@ -471,6 +494,14 @@ def migrate(
         if con is None:
             return {**report, "status": "migration_required"}
         registered = dict(con.execute("SELECT path,digest FROM history_sources"))
+        if owner.scope == "workplace":
+            from .workplace import database_identities, verify_imports
+
+            imported = verify_imports(
+                con, owner, host.service.driver if host else owner.driver, repair=apply
+            )
+            if not apply and database_identities(owner).keys() - imported:
+                report["status"] = "migration_required"
         if apply:
             con.execute(
                 "UPDATE history_control SET state='importing' WHERE singleton=1"
@@ -485,7 +516,7 @@ def migrate(
         if apply and owner.scope == "workplace":
             from .workplace import import_databases
 
-            report["native_records"] = import_databases(con, owner, host)
+            report["native_records"] = import_databases(con, owner, host, databases)
         if apply and owner.scope == "project":
             from .output import import_worker_outputs
 
@@ -542,13 +573,12 @@ def migrate(
             old.rename(target)
             _sync_parent(target)
             _sync_parent(old)
-    if apply and owner.scope == "workplace":
+    if apply and owner.scope == "workplace" and host is not None:
         from .workplace import freeze_imports
 
         freeze_imports(owner, host)
     if apply:
-        with owner.connection(write=True, migrate=True) as con:
-            assert con is not None
+        with owner.write_connection(migrate=True) as con:
             registered = dict(con.execute("SELECT path,digest FROM history_sources"))
             if expected is not None and registered != expected:
                 raise MaintenanceError("history_backup_invalid")

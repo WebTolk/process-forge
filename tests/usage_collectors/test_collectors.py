@@ -40,6 +40,7 @@ class SyntheticCollectorTests(unittest.TestCase):
     """Check mapping, occurrence identity, replay and bounded failure behavior."""
 
     def setUp(self) -> None:
+        """Prepare isolated provider events and usage collection state."""
         self.root = Path(__file__).parent.resolve() / ("fixture-" + uuid4().hex)
         self.root.mkdir()
         assert self.root.parent == Path(__file__).parent.resolve()
@@ -67,14 +68,17 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.collector = ProviderCollector()
 
     def write_events(self, *events: dict) -> None:
+        """Write the supplied events as the fixture's native record stream."""
         self.path.write_bytes(
             b"".join(json.dumps(event).encode() + b"\n" for event in events)
         )
 
     def totals(self) -> dict:
+        """Read the aggregated usage metrics for the selected project."""
         return self.service.summary(["p"]).to_dict()
 
     def kimi(self) -> tuple[CollectionBinding, dict]:
+        """Build the Kimi collection binding and its fixture provider record."""
         binding = replace(
             self.binding,
             profile="kimi-code-2.3.0-v1",
@@ -99,6 +103,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         return binding, event
 
     def test_identical_distinct_codex_requests_and_replay(self) -> None:
+        """Count identical independent Codex requests and deduplicate replay."""
         self.write_events(CODEX, CODEX)
         first = self.collector.collect(self.path, self.binding, self.service)
         self.assertEqual(first.stored, 2)
@@ -114,6 +119,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         )
 
     def test_missing_counter_is_null_not_zero(self) -> None:
+        """Represent an absent provider counter as unknown."""
         self.write_events({"type": "turn.completed", "usage": {"input_tokens": 0}})
         self.collector.collect(self.path, self.binding, self.service)
         data = self.totals()
@@ -123,6 +129,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertFalse(data["coverage"]["complete"])
 
     def test_native_codex_subcategories_and_replay(self) -> None:
+        """Keep Codex token subcategories and deduplicate their replay."""
         # Sanitized usage payload captured from the PF core-fix worker on 2026-10-22.
         self.write_events(
             {
@@ -152,6 +159,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertEqual(self.totals()["totals"], totals)
 
     def test_torn_tail_resumes_without_duplicate_prefix(self) -> None:
+        """Resume a torn input tail without recounting the accepted prefix."""
         self.write_events(CODEX)
         with self.path.open("ab") as stream:
             stream.write(b'{"type":')
@@ -164,6 +172,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         )
 
     def test_malformed_tail_is_explicit_and_keeps_prefix(self) -> None:
+        """Report a malformed tail while retaining the accepted prefix."""
         self.write_events(CODEX)
         with self.path.open("ab") as stream:
             stream.write(b"{bad}\n")
@@ -173,7 +182,9 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertEqual(result.stored, 1)
 
     def test_invalid_timestamp_keeps_prefix_and_resumes(self) -> None:
-        for index, bad_timestamp in enumerate((None, 123, [], {})):
+        """Keep the accepted prefix and resume after timestamp repair."""
+        bad_timestamps: tuple[object, ...] = (None, 123, [], {})
+        for index, bad_timestamp in enumerate(bad_timestamps):
             with self.subTest(timestamp=bad_timestamp):
                 binding = replace(self.binding, source_id=f"bad-timestamp-{index}")
                 self.write_events(CODEX, {**CODEX, "timestamp": bad_timestamp})
@@ -184,6 +195,7 @@ class SyntheticCollectorTests(unittest.TestCase):
                 cursor = self.service.repository.get_cursor(
                     binding.origin_id, binding.source_id
                 )
+                assert cursor is not None
                 self.assertEqual(json.loads(cursor.position)["line"], 1)
                 # Repair only the unaccepted tail; the accepted prefix stays exact.
                 self.write_events(CODEX, CODEX)
@@ -195,6 +207,7 @@ class SyntheticCollectorTests(unittest.TestCase):
                 )
 
     def test_changed_or_truncated_prefix_is_rejected(self) -> None:
+        """Reject a source prefix that was changed or truncated."""
         self.write_events(CODEX, CODEX)
         self.collector.collect(self.path, self.binding, self.service)
         self.write_events({**CODEX, "usage": {"input_tokens": 1}}, CODEX)
@@ -205,6 +218,7 @@ class SyntheticCollectorTests(unittest.TestCase):
             self.collector.collect(self.path, self.binding, self.service)
 
     def test_changed_binding_is_rejected(self) -> None:
+        """Reject a changed collection binding for an existing source."""
         self.write_events(CODEX)
         self.collector.collect(self.path, self.binding, self.service)
         changed = replace(
@@ -215,6 +229,7 @@ class SyntheticCollectorTests(unittest.TestCase):
             self.collector.collect(self.path, changed, self.service)
 
     def test_kimi_session_delta_and_context_counts(self) -> None:
+        """Compute Kimi session deltas and context counts."""
         binding, event = self.kimi()
         self.write_events(
             {
@@ -233,6 +248,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertEqual(self.totals()["totals"]["input_cache_write"], 20)
 
     def test_kimi_partial_input_is_unknown(self) -> None:
+        """Keep usage unknown for incomplete Kimi input."""
         binding, event = self.kimi()
         del event["usage"]["inputOther"]
         self.write_events(event)
@@ -240,6 +256,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertIsNone(self.totals()["totals"]["input_total"])
 
     def test_kimi_duplicate_native_occurrence_deduplicates(self) -> None:
+        """Deduplicate the same native Kimi occurrence."""
         binding, event = self.kimi()
         self.write_events(event, event)
         self.assertEqual(
@@ -247,6 +264,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         )
 
     def test_kimi_bad_identity_or_mirror_is_rejected(self) -> None:
+        """Reject malformed Kimi identity and inconsistent mirror input."""
         binding, event = self.kimi()
         for change in (
             {"session_id": "wrong"},
@@ -262,6 +280,7 @@ class SyntheticCollectorTests(unittest.TestCase):
                 self.assertEqual(result.stored, 0)
 
     def test_conflicting_occurrence_rolls_back_batch_and_cursor(self) -> None:
+        """Roll back a conflicting batch with its cursor update."""
         binding, event = self.kimi()
         self.write_events(event, {**event, "usage": {"output": 7}})
         with self.assertRaises(RevisionConflict):
@@ -272,6 +291,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertIsNone(self.totals()["totals"]["total"])
 
     def test_empty_missing_and_unsupported_coverage(self) -> None:
+        """Distinguish empty, missing, and unsupported usage sources."""
         result = self.collector.collect(self.path, self.binding, self.service)
         self.assertEqual(result.status, "missing")
         self.assertEqual(self.totals()["coverage"]["declared_sources"]["missing"], 1)
@@ -290,6 +310,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         )
 
     def test_no_wall_clock_fiction_or_open_tail(self) -> None:
+        """Use recorded timing while leaving unfinished intervals open."""
         fact = execution_interval(
             self.binding,
             start=NOW,
@@ -307,6 +328,7 @@ class SyntheticCollectorTests(unittest.TestCase):
         self.assertEqual(self.totals()["coverage"]["partial_activity"], 1)
 
     def test_timing_replay_and_exact_binding(self) -> None:
+        """Deduplicate timing replay under the exact collection binding."""
         path = self.root / "timing.json"
         payload = {
             "schema_version": 1,
@@ -325,17 +347,19 @@ class SyntheticCollectorTests(unittest.TestCase):
             import_timing(path, replace(self.binding, source_id="wrong"), self.service)
 
     def test_unknown_project_or_incomplete_work_binding_rejected(self) -> None:
+        """Refuse unknown projects and incomplete Work attribution."""
         with self.assertRaises(ValueError):
             replace(
                 self.binding, attribution=replace(self.binding.attribution, run_id=None)
             )
-        self.assertEqual(
-            self.service.summary([]).to_dict()["coverage"]["usage_records"], 0
-        )
+        coverage = self.service.summary([]).to_dict()["coverage"]
+        assert isinstance(coverage, dict)
+        self.assertEqual(coverage["usage_records"], 0)
         with self.assertRaises(PermissionError):
             self.service.summary(["p"], QueryFilter(project_id="other"))
 
     def test_bounds_and_invalid_counters(self) -> None:
+        """Enforce collection bounds and reject invalid counters."""
         self.write_events(CODEX)
         with patch("processforge_core.accounting.collectors.MAX_FILE", 8):
             self.assertEqual(
@@ -357,6 +381,7 @@ class SyntheticCollectorTests(unittest.TestCase):
             )
 
     def test_batch_boundary_retains_valid_prefix_on_conflict(self) -> None:
+        """Preserve the valid prefix when a later batch conflicts."""
         binding, event = self.kimi()
         events = [
             {**event, "occurrence_id": f"request-{number}"} for number in range(100)
@@ -367,10 +392,12 @@ class SyntheticCollectorTests(unittest.TestCase):
         cursor = self.service.repository.get_cursor(
             binding.origin_id, binding.source_id
         )
+        assert cursor is not None
         self.assertEqual(json.loads(cursor.position)["line"], 100)
         self.assertEqual(self.totals()["coverage"]["usage_records"], 100)
 
     def test_project_only_kimi_unknown_model_and_interrupted_interval(self) -> None:
+        """Keep Kimi project totals across an unknown model and interrupted interval."""
         binding, event = self.kimi()
         binding = replace(
             binding,

@@ -1,3 +1,5 @@
+"""Configure the shared fixtures for Work evidence guidance tests."""
+
 from __future__ import annotations
 
 import sys

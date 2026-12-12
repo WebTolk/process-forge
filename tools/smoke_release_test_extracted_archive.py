@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
+"""Check the release test route through an extracted archive."""
+
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 
-import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-from processforge_core.maintenance.release_plan import ReleaseCommandPlanBuilder
 
 
 def labels(root: Path) -> set[str]:
+    """Collect labels from the extracted archive validation plan."""
     return {
         command.label
         for command in ReleaseCommandPlanBuilder().release_test_commands(
@@ -21,6 +24,7 @@ def labels(root: Path) -> set[str]:
 
 
 def main() -> int:
+    """Check the release test route through an extracted archive."""
     with tempfile.TemporaryDirectory(prefix="pf-release-test-source-") as raw:
         source_root = Path(raw)
         (source_root / ".git").mkdir()

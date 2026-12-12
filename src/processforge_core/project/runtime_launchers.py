@@ -9,6 +9,7 @@ class ProjectRuntimeLauncherBuilder:
     """Build the existing Python, shell and Windows launcher file contents."""
 
     def project_runtime_launcher_files(self, flow_root: Path) -> dict[Path, str]:
+        """Build the Runtime launcher files owned by project initialization."""
         launcher_py = r'''#!/usr/bin/env python3
 """Project-local ProcessForge launcher.
 

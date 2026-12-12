@@ -7,14 +7,16 @@ import argparse
 import copy
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +33,7 @@ SCRATCH = None
 
 
 def outcome(call):
+    """Capture a resource search result or public error identity."""
     try:
         return ("return", call())
     except (Exception, SystemExit) as exc:
@@ -38,6 +41,7 @@ def outcome(call):
 
 
 def with_context_checker(service, check):
+    """Substitute the context check while retaining other search reads."""
     reads = Mock(spec=service.reads, wraps=service.reads)
     reads.context_checker.return_value = check
     return replace(service, reads=reads)
@@ -54,6 +58,7 @@ def scenario(
     snapshots=None,
     namespace=None,
 ):
+    """Trace search policy with controlled snapshot and index responses."""
     events: list[tuple[object, ...]] = []
     document = {"marker": "live", "unknown": ["kept"]}
 
@@ -180,36 +185,48 @@ class FixtureSnapshots:
     """Injected test port for policy traces; never the production default."""
 
     def __init__(self, paths, load):
+        """Use the supplied path resolver and loader for resource search."""
         self.paths, self.read = paths, load
 
     def load(self, path=None):
+        """Load the requested snapshot through the injected search reader."""
         if path is None:
             path, _ = self.paths(Path("p"))
         return self.read(path)
 
     def checksum(self, path):
+        """Fail if search policy attempts to hash the snapshot."""
         raise AssertionError("Policy snapshot reads must not hash")
 
 
 class MemorySnapshots:
+    """Supply a stored snapshot for the resource search fixtures."""
+
     def __init__(self):
+        """Set the sentinel snapshot content and initialize its access trace."""
         self.calls = []
         self.document = {"marker": "injected", "unknown": ["kept"]}
 
     def __bool__(self):
+        """Exercise an injected resource search loader whose truth value is false."""
         return False
 
     def load(self, path=None):
+        """Record the request and return the stored search snapshot."""
         self.calls.append(path)
         return self.document
 
     def checksum(self, path):
+        """Fail if the injected resource search reader is asked for a checksum."""
         raise AssertionError("Search must not hash the snapshot")
 
 
 class SearchSnapshotTests(unittest.TestCase):
+    """Check search readiness and results at the snapshot boundary."""
+
     def test_readonly_policy_and_error_contract(self):
-        options = [
+        """Preserve search refusals and keep policy reads free of maintenance."""
+        options: list[tuple[str, dict[str, Any]]] = [
             ("readiness", {}),
             ("readiness", {"supplied": {}}),
             ("readiness", {"status": "stale"}),
@@ -269,6 +286,7 @@ class SearchSnapshotTests(unittest.TestCase):
                 self.assertEqual(actual[0][1]["status"], "empty")
 
     def test_injected_falsey_reader_and_snapshot_override(self):
+        """Honor a falsey reader and prefer the explicitly supplied snapshot."""
         memory = MemorySnapshots()
         result, events = scenario(access.ResourceSearchService, snapshots=memory)
         self.assertEqual(result[0], "return")
@@ -283,6 +301,7 @@ class SearchSnapshotTests(unittest.TestCase):
         self.assertFalse(memory.calls)
 
     def test_guard_and_blocked_readiness_keep_distinct_order(self):
+        """Keep search guard and readiness observation order distinct."""
         for status in ("stale", "broken"):
             with self.subTest(status=status):
                 result, events = scenario(
@@ -304,6 +323,7 @@ class SearchSnapshotTests(unittest.TestCase):
                 self.assertEqual([row[0] for row in events], ["check", "coverage"])
 
     def test_fresh_search_snapshot_read_failure_precedes_the_index(self):
+        """Fail an unreadable fresh snapshot before invoking the index."""
         result, events = scenario(
             access.ResourceSearchService, error="load", index_status="missing"
         )
@@ -311,6 +331,7 @@ class SearchSnapshotTests(unittest.TestCase):
         self.assertEqual([row[0] for row in events], ["check", "path", "load"])
 
     def test_preview_uses_supplied_snapshot_and_rechecks_a_falsey_check(self):
+        """Use the supplied preview document and recheck a falsey context result."""
         project, workplace = Path("p"), Path("w")
         snapshot = {"marker": "preview"}
         stale = {"status": "stale"}
@@ -340,6 +361,8 @@ class SearchSnapshotTests(unittest.TestCase):
                 self.assertFalse(memory.calls)
 
     def test_constructor_factory_without_io(self):
+        """Compose resource search without I/O or positional snapshot injection."""
+
         def fail(*a, **k):
             return self.fail("Assembly must not call Core")
 
@@ -364,10 +387,14 @@ class SearchSnapshotTests(unittest.TestCase):
         field = next(item for item in fields(built) if item.name == "snapshots")
         self.assertTrue(field.kw_only)
         self.assertFalse(field.compare or field.repr)
+        constructor: Callable[..., access.ResourceSearchService] = (
+            access.ResourceSearchService
+        )
         with self.assertRaises(TypeError):
-            access.ResourceSearchService(Path("p"), Path("w"), old.reads, memory)
+            constructor(Path("p"), Path("w"), old.reads, memory)
 
     def test_real_yaml_live_reads_and_scope_isolation(self):
+        """Observe live search inputs across separate YAML request scopes."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             path = Path(directory) / ".pf/contexts/project-context.snapshot.yaml"
             path.parent.mkdir(parents=True)
@@ -431,6 +458,7 @@ class SearchSnapshotTests(unittest.TestCase):
                 self.assertIsNone(request_scope._CURRENT.get())
 
     def test_mcp_composition_guards_and_error_mapping(self):
+        """Keep MCP guard and search error mapping behavior at composition."""
         sys.path.insert(0, str(ROOT / "tools"))
         from pf_runtime import mcp_server, session_read
 
@@ -512,6 +540,7 @@ class SearchSnapshotTests(unittest.TestCase):
         self.assertIsNone(request_scope._CURRENT.get())
 
     def test_package_without_cli(self):
+        """Run resource search from an installed-shaped package without CLI."""
         with tempfile.TemporaryDirectory(dir=SCRATCH) as directory:
             root = Path(directory)
             shutil.copytree(
@@ -520,7 +549,8 @@ class SearchSnapshotTests(unittest.TestCase):
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
             code = "from pathlib import Path; from processforge_core.composition import build_resource_search_service; from types import SimpleNamespace; assert build_resource_search_service(Path('p'),Path('w'),SimpleNamespace()).snapshots is None"
-            result = subprocess.run(
+            # Check the disposable package with the current interpreter and a controlled script.
+            result = subprocess.run(  # nosec B603
                 [sys.executable, "-B", "-c", code],
                 cwd=root,
                 capture_output=True,
@@ -531,6 +561,7 @@ class SearchSnapshotTests(unittest.TestCase):
 
 
 def main():
+    """Run search snapshot checks with an optional retained implementation."""
     global BASELINE, SCRATCH
     parser = argparse.ArgumentParser()
     parser.add_argument("--baseline", type=Path)
@@ -538,7 +569,8 @@ def main():
     args = parser.parse_args()
     if args.baseline:
         BASELINE = dict(garage.__dict__)
-        exec(
+        # Run the historical source chosen for this offline comparison.
+        exec(  # nosec B102
             compile(
                 args.baseline.read_text(encoding="utf-8"), str(args.baseline), "exec"
             ),

@@ -16,6 +16,7 @@ from processforge_core.common.properties import CoreIdentity, CoreProperties
 def test_report_retains_boot_build_and_observes_live_disk(
     tmp_path, write_distribution, change
 ):
+    """Report the boot build and observe the current installation separately."""
     root = tmp_path / "core"
     properties = write_distribution(root)
     loaded = properties.loaded
@@ -54,6 +55,7 @@ def test_report_retains_boot_build_and_observes_live_disk(
 def test_missing_remote_identity_never_uses_observers_loaded_build(
     tmp_path, write_distribution, record
 ):
+    """Keep remote identity unknown when its recorded metadata is missing."""
     properties = write_distribution(tmp_path)
     report = properties.report(loaded=record)
     assert report["loaded"]["build_id"] == "unknown"
@@ -78,6 +80,7 @@ def test_missing_remote_identity_never_uses_observers_loaded_build(
 def test_remote_records_validate_each_portable_field(
     tmp_path, write_distribution, field, value
 ):
+    """Validate each portable field in remote build identity records."""
     properties = write_distribution(tmp_path)
     record = dict(properties.loaded.record())
     record[field] = value
@@ -90,6 +93,7 @@ def test_remote_records_validate_each_portable_field(
 def test_partial_build_is_unknown_and_output_containers_are_fresh(
     tmp_path, write_distribution
 ):
+    """Return unknown build state with fresh output containers for partial metadata."""
     properties = write_distribution(tmp_path)
     record = CoreIdentity(
         version=properties.loaded.version,
@@ -112,6 +116,7 @@ def test_partial_build_is_unknown_and_output_containers_are_fresh(
 def test_doctor_diagnoses_actual_recorded_build(
     adapters, monkeypatch, write_distribution, change
 ):
+    """Diagnose the build recorded by the active Runtime instance."""
     a = adapters
     from processforge_core.agents.registry import AgentWorkplaceRegistry
 
@@ -131,13 +136,16 @@ def test_doctor_diagnoses_actual_recorded_build(
         state["schema_version"] = 1
     monkeypatch.setattr(a.service, "active_service", lambda *args: (True, state))
     monkeypatch.setattr(a.service, "status_payload", lambda *args: {"health": "ready"})
-    checks = []
+    checks: list[tuple[str, str]] = []
+
+    def print_checks(values: list[tuple[str, str]]) -> int:
+        checks.extend(values)
+        return int(any(status == "FAIL" for status, _ in values))
+
     core = SimpleNamespace(
         resolve_workplace_root=lambda value: a.workplace,
         check=lambda status, message: (status, message),
-        print_checks=lambda values: (
-            checks.extend(values) or int(any(status == "FAIL" for status, _ in values))
-        ),
+        print_checks=print_checks,
     )
     result = a.service.command_doctor(argparse.Namespace(workplace="fixture"), core)
     builds = [
@@ -165,6 +173,7 @@ def test_doctor_diagnoses_actual_recorded_build(
 def test_actual_mcp_discovery_requires_reconnect_after_same_label_build(
     adapters, write_distribution, operation
 ):
+    """Require MCP reconnect after replacement with a different same-label build."""
     a = adapters
     loaded = a.properties.loaded
     write_distribution(a.root, commit="b" * 40)
@@ -197,6 +206,7 @@ def test_actual_mcp_discovery_requires_reconnect_after_same_label_build(
 def test_cli_observes_remote_runtime_without_replacing_its_loaded_identity(
     adapters, monkeypatch, write_distribution
 ):
+    """Keep the CLI's loaded identity while observing a remote Runtime."""
     from processforge_core import composition
 
     a = adapters
@@ -222,6 +232,7 @@ def test_cli_observes_remote_runtime_without_replacing_its_loaded_identity(
 def test_runtime_http_status_refreshes_disk_and_keeps_its_boot_build(
     adapters, write_distribution
 ):
+    """Refresh Runtime status from disk while retaining its boot build."""
     a = adapters
     process = object.__new__(a.service.RuntimeProcess)
     process.workplace_root = a.workplace

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
-import re
 from typing import Any, Callable, Literal, Protocol, overload
 
 
 class WorkControlDocumentReader(Protocol):
+    """Read a Work control document with an optional content digest."""
+
     @overload
     def __call__(self, path: Path, *, with_digest: Literal[False] = False) -> dict: ...
 
@@ -19,17 +21,27 @@ class WorkControlDocumentReader(Protocol):
 
 
 class WorkContractValidator(Protocol):
+    """Validate the assignment's pinned resource capsule."""
+
     def __call__(
         self, project_root: Path, path: Path, assignment: dict, capsule: dict
-    ) -> dict: ...
+    ) -> dict:
+        """Validate the exact context bound to the Work resource operation."""
+        ...
 
 
 class WorkResourceErrorFactory(Protocol):
-    def __call__(self, code: str, **details: Any) -> Exception: ...
+    """Create an exception with a public Work resource error code."""
+
+    def __call__(self, code: str, **details: Any) -> Exception:
+        """Build the public error for a Work resource operation."""
+        ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class WorkResourceContextReadService:
+    """Load the exact Work resource context and verify the binding selectors."""
+
     project_root: Callable[[], Path] = field(repr=False, compare=False)
     selector_pattern: Callable[[], re.Pattern[str]] = field(repr=False, compare=False)
     flow_root: Callable[[], Callable[[Path], Path]] = field(repr=False, compare=False)
@@ -47,6 +59,7 @@ class WorkResourceContextReadService:
     def read(
         self, run_id: Any, assignment_id: Any, context_id: Any
     ) -> tuple[dict, list, dict]:
+        """Read and verify the exact context bound to the Work resource request."""
         if any(
             not isinstance(item, str) or not self.selector_pattern().fullmatch(item)
             for item in (run_id, assignment_id, context_id)

@@ -3,32 +3,32 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import time
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 import yaml
-
-from process_execution_smoke_support import assignment, event_types, fixture, run, state
+from process_execution_smoke_support import assignment, event_types, fixture, run
 from smoke_garage_mode_not_promoted_by_session import call_mcp, cli
-
 
 PROFILES = ("quiet", "normal", "diagnostic", "trace", "off")
 EVIDENCE_BYTES = b"stable process-invariance evidence\n"
 
 
 def read_records(project: Path) -> list[dict]:
+    """Read the fixture records."""
     from smoke_hook_sqlite_support import event_path, history_records
 
     return history_records(event_path(project), "diagnostics")
 
 
 def normalized_history(task: dict) -> list[dict]:
+    """Normalize recorded stage history for cross-profile comparison."""
     result = []
     for entry in task.get("stage_history", []):
         evidence = []
@@ -58,6 +58,7 @@ def normalized_history(task: dict) -> list[dict]:
 
 
 def process_semantics(task: dict) -> dict:
+    """Select lifecycle fields used in the diagnostics parity comparison."""
     execution = task.get("stage_execution") or {}
     return {
         "stage": task.get("stage"),
@@ -71,6 +72,7 @@ def process_semantics(task: dict) -> dict:
 
 
 def evidence(artifact_id: str, gate_id: str, project: Path) -> list[dict[str, str]]:
+    """Build the evidence payload for the fixture operation."""
     rel = Path(".pf") / "artifacts" / "process-invariance" / f"{artifact_id}.md"
     path = project / rel
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -95,6 +97,7 @@ def evidence(artifact_id: str, gate_id: str, project: Path) -> list[dict[str, st
 
 
 def transition(workplace: Path, project: Path, artifact: str, gate: str) -> dict:
+    """Invoke the Work transition through the fixture MCP surface."""
     result = call_mcp(
         workplace,
         "pf.work.transition",
@@ -111,6 +114,7 @@ def transition(workplace: Path, project: Path, artifact: str, gate: str) -> dict
 
 
 def scenario(profile: str) -> dict:
+    """Execute the lifecycle or read scenario for the parity comparison."""
     with fixture() as (workplace, project, started):
         assignment_path = (
             project / ".pf" / "assignments" / f"{started['assignment_id']}.yaml"
@@ -244,6 +248,7 @@ def scenario(profile: str) -> dict:
 
 
 def main() -> int:
+    """Verify Work lifecycle parity across diagnostics profiles."""
     results = []
     with patch.dict(os.environ, {"PF_DIAGNOSTICS": ""}, clear=False):
         for profile in PROFILES:

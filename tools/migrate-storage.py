@@ -21,7 +21,7 @@ if _native_module is None:
     _native_module.__file__ = str(_native_path)
     setattr(_native_module, "_captured_source", _native_source)
     sys.modules["pf_native_control"] = _native_module
-    exec(
+    exec(  # nosec B102
         compile(_native_source, str(_native_path), "exec", dont_inherit=True),
         _native_module.__dict__,
     )
@@ -58,6 +58,7 @@ def main(
     configuration_builder: Callable[..., ConfigurationProvider] | None = None,
     host_factory: Callable[..., StorageMigrationHost] | None = None,
 ) -> int:
+    """Run the native storage migration CLI for the selected project."""
     from pf_native_control import NativeControlError
 
     from processforge_core.maintenance.storage_migration import StorageMigrationService
@@ -229,7 +230,10 @@ def _main_in_operation(
             # Host verifies enrollment, effective target/profile/owner and evidence
             # containment. An explicit selector must stay in owner maintenance roots.
             if args.evidence_dir is not None:
-                assert context is not None
+                if context is None:
+                    raise AssertionError(
+                        "Evidence selection requires a storage context"
+                    )
                 from processforge_core.maintenance.storage_migration import (
                     storage_owner_root,
                 )

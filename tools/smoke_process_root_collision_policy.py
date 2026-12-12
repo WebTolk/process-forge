@@ -12,7 +12,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from processforge import process_catalog_entries  # noqa: E402
 
-
 PROCESS = """schema_version: 1
 id: duplicate-flow
 name: {name}
@@ -28,6 +27,7 @@ evolution_policy: stable
 
 
 def main() -> int:
+    """Verify deterministic resolution and diagnostics for duplicate process IDs."""
     with tempfile.TemporaryDirectory(prefix="pf-process-collision-") as raw:
         project = Path(raw)
         (project / ".pf").mkdir()

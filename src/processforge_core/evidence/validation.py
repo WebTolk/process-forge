@@ -12,6 +12,8 @@ from processforge_core.evidence.authoring import ArtifactAuthoringService
 
 @dataclass(frozen=True)
 class EvidenceValidationService:
+    """Validate declared evidence against the project and its material readers."""
+
     project_root: Path | Callable[[], Path]
     now_utc: Callable[[], str]
     relative_path: Callable[[Path], str]
@@ -29,6 +31,7 @@ class EvidenceValidationService:
     def normalize(
         self, evidence: Any
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Normalize and validate one or more evidence records."""
         values = (
             evidence
             if isinstance(evidence, list)
@@ -103,6 +106,7 @@ class EvidenceValidationService:
         return (normalized, blockers)
 
     def safe_path(self, value: str) -> Path | None:
+        """Resolve an evidence path inside the admitted project root."""
         try:
             path = Path(value)
             if path.is_absolute():
@@ -117,6 +121,7 @@ class EvidenceValidationService:
         return resolved
 
     def diagnostic(self, evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Report validation errors for one declared evidence item."""
         if not isinstance(evidence, dict):
             return None
         path_value = str(evidence.get("path") or "").strip()

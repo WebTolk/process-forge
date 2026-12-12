@@ -28,6 +28,7 @@ ENVELOPE_OVERHEAD = len(ENVELOPE_PREFIX) + len(ENVELOPE_SUFFIX)
 
 
 def setUpModule() -> None:
+    """Initialize the bridge fixture's import path for unittest execution."""
     # The public stdio suite runs under unittest with no source PYTHONPATH.
     root = Path(__file__).resolve().parents[2]
     source_path = [str(root / name) for name in ("tools", "src")]
@@ -38,6 +39,8 @@ def setUpModule() -> None:
 
 @dataclass
 class Reply:
+    """Describe the status, headers, and body of a fixture reply."""
+
     status: int
     body: bytes
     content_length: bool = True
@@ -45,6 +48,8 @@ class Reply:
 
 @dataclass
 class Request:
+    """Describe the captured method, target, headers, and request body."""
+
     method: str
     target: str
     authorization: str | None
@@ -54,9 +59,12 @@ class Request:
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
+    """Serve controlled HTTP replies for the loopback transport fixtures."""
+
     timeout = 5.0
 
     def reply(self) -> None:
+        """Record the incoming request and send the configured reply."""
         server = cast(FixtureServer, self.server)
         server.requests.append(
             Request(
@@ -80,22 +88,30 @@ class FixtureHandler(BaseHTTPRequestHandler):
     do_GET = do_POST = reply
 
     def log_message(self, format: str, *args: object) -> None:
+        """Suppress HTTP request logs in the test server."""
         pass
 
 
 class FixtureServer(HTTPServer):
+    """Host the loopback transport fixture with an ephemeral port."""
+
     def __init__(self) -> None:
+        """Bind the fixture server to an available loopback port."""
         super().__init__(("127.0.0.1", 0), FixtureHandler)
         self.requests: list[Request] = []
         self.replies: dict[str, Reply] = {}
 
 
 def padded_envelope(size: int) -> bytes:
+    """Build an RPC response envelope of the requested byte size."""
     return ENVELOPE_PREFIX + b"x" * (size - ENVELOPE_OVERHEAD) + ENVELOPE_SUFFIX
 
 
 class AdapterTests(unittest.TestCase):
+    """Exercise the Runtime and MCP bridge HTTP adapters."""
+
     def setUp(self) -> None:
+        """Load the Runtime and MCP adapter fixtures."""
         self.service = import_module("pf_runtime.service")
         self.bridge = import_module("pf_runtime.mcp_bridge")
         self.enterContext(patch.dict(os.environ, {"NO_PROXY": "127.0.0.1"}))
@@ -131,6 +147,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_runtime_preserves_json_headers_and_query(self) -> None:
+        """Preserve Runtime JSON, headers, and query parameters over HTTP."""
         route = "/register?source=fixture"
         payload = {"label": "café"}
         self.server.replies[route] = Reply(201, b'{"registered":true}')
@@ -153,6 +170,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_runtime_preserves_empty_and_ordinary_error_responses(self) -> None:
+        """Preserve empty and ordinary error responses from the Runtime."""
         route = "/status"
         for status, raw, expected in (
             (204, b"", {}),
@@ -172,6 +190,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_runtime_reads_beyond_the_bridge_limit(self) -> None:
+        """Keep the Runtime response size independent of the bridge limit."""
         raw = padded_envelope(BRIDGE_LIMIT + 1)
         self.server.replies["/status"] = Reply(200, raw)
         status, body = self.service.http_json("GET", self.endpoint + "/status")
@@ -181,6 +200,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_both_adapters_use_origin_form_with_proxy_configured(self) -> None:
+        """Use origin-form HTTP targets when proxy settings are present."""
         self.server.replies["/status"] = Reply(200, b"{}")
         self.server.replies["/work/start"] = Reply(
             200, json.dumps({"instance_id": INSTANCE_ID, "result": {}}).encode("ascii")
@@ -207,6 +227,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_bridge_preserves_mcp_and_work_start_envelopes(self) -> None:
+        """Preserve MCP and Work-start response envelopes through the bridge."""
         message = {"jsonrpc": "2.0", "id": 7, "method": "tools/list"}
         reply = {"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}
         result = {"action": "work_started"}
@@ -256,6 +277,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_bridge_rejects_uncorrelated_work_start_result(self) -> None:
+        """Reject a Work-start response without the expected correlation."""
         self.server.replies["/work/start"] = Reply(
             200, b'{"instance_id":"other-instance","result":{"action":"work_started"}}'
         )
@@ -264,6 +286,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(len(self.server.requests), 1)
 
     def test_bridge_rejects_non_success_status_with_matching_envelope(self) -> None:
+        """Refuse an error HTTP status even when its RPC envelope matches."""
         self.server.replies["/work/start"] = Reply(
             401, json.dumps({"instance_id": INSTANCE_ID, "result": {}}).encode("ascii")
         )
@@ -272,6 +295,7 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(len(self.server.requests), 1)
 
     def test_bridge_preserves_unavailable_envelope_without_retry(self) -> None:
+        """Preserve the unavailable response and avoid retrying the request."""
         self.server.replies["/mcp"] = Reply(
             200, b'{"instance_id":"other-instance","messages":[]}'
         )
@@ -310,6 +334,7 @@ class AdapterTests(unittest.TestCase):
         )
 
     def test_bridge_response_limit_with_both_http_framings(self) -> None:
+        """Apply the bridge byte limit regardless of HTTP framing."""
         for content_length in (True, False):
             for size in (BRIDGE_LIMIT, BRIDGE_LIMIT + 1):
                 with self.subTest(content_length=content_length, size=size):
@@ -336,11 +361,15 @@ class AdapterTests(unittest.TestCase):
 
 
 class SharedTransportTests(unittest.TestCase):
+    """Exercise the shared loopback HTTP transport contract."""
+
     def setUp(self) -> None:
+        """Load the common loopback HTTP transport for isolated tests."""
         self.transport = import_module("pf_runtime.loopback_http")
         self.client = self.transport.LoopbackHttpClient()
 
     def test_adapters_refuse_nonliteral_endpoint_before_connecting(self) -> None:
+        """Refuse nonliteral addresses before connecting."""
         service = import_module("pf_runtime.service")
         bridge = import_module("pf_runtime.mcp_bridge")
         endpoint = "http://localhost:1234"
@@ -370,6 +399,7 @@ class SharedTransportTests(unittest.TestCase):
             connection.assert_not_called()
 
     def test_url_validation_refuses_before_opening_a_connection(self) -> None:
+        """Validate the endpoint before opening an HTTP connection."""
         with patch.object(self.transport, "HTTPConnection") as connection:
             for url in (
                 "http://localhost:1234/",
@@ -392,6 +422,7 @@ class SharedTransportTests(unittest.TestCase):
             connection.assert_not_called()
 
     def test_endpoint_builder_requires_an_origin_and_local_route(self) -> None:
+        """Require loopback origin and a local route when building endpoints."""
         endpoint = "http://127.0.0.1:1234"
         self.assertEqual(
             self.transport.loopback_endpoint_url(endpoint + "/", "/work/start"),
@@ -412,6 +443,7 @@ class SharedTransportTests(unittest.TestCase):
             self.transport.loopback_endpoint_url(endpoint, "relative")
 
     def test_redirect_status_is_refused_before_read_and_closes(self) -> None:
+        """Close the redirect response before reading its body."""
         with patch.object(self.transport, "HTTPConnection") as connection:
             opened = connection.return_value
             response = opened.getresponse.return_value
@@ -429,6 +461,7 @@ class SharedTransportTests(unittest.TestCase):
             connection.assert_called_once_with("127.0.0.1", 1234, timeout=1.0)
 
     def test_oversized_response_reads_only_limit_plus_one_and_closes(self) -> None:
+        """Read at most one byte beyond the limit and close the response."""
         with patch.object(self.transport, "HTTPConnection") as connection:
             opened = connection.return_value
             response = opened.getresponse.return_value
@@ -451,6 +484,7 @@ class SharedTransportTests(unittest.TestCase):
             opened.close.assert_called_once_with()
 
     def test_connection_failure_has_a_fixed_diagnostic(self) -> None:
+        """Return the stable diagnostic for a connection failure."""
         with patch.object(self.transport, "HTTPConnection") as connection:
             opened = connection.return_value
             opened.request.side_effect = OSError("fixture-private-diagnostic")

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -18,7 +18,9 @@ PF = ROOT / "bin" / "pf.py"
 
 
 def run_pf(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Invoke the real ProcessForge CLI for a context fixture."""
+    # Invoke the fixture CLI through the current interpreter.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=str(cwd or ROOT),
         text=True,
@@ -29,17 +31,20 @@ def run_pf(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[s
 
 
 def require_ok(result: subprocess.CompletedProcess[str]) -> str:
+    """Require that the fixture CLI command succeeded."""
     if result.returncode != 0:
         raise AssertionError(result.stdout)
     return result.stdout
 
 
 def write_yaml(path: Path, text: str) -> None:
+    """Write a YAML document at the selected fixture path."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.strip() + "\n", encoding="utf-8")
 
 
 def make_project(root: Path, *, organized: bool = False) -> Path:
+    """Create a project with the context lock fixture inputs."""
     project = root / "project"
     create_fixture_flow(project)
     write_context_fixture(project, organized=organized)
@@ -139,6 +144,7 @@ coordination:
 
 
 def resource_core(version: str) -> str:
+    """Render a synthetic package resource entry for one version."""
     return f"""
   - id: joomla-core
     kind: source_tree
@@ -170,6 +176,7 @@ def resource_core(version: str) -> str:
 def write_package(
     project: Path, *, core_versions: list[str], articles_generation: str
 ) -> None:
+    """Write the fixture package with its versioned resources."""
     resources = "".join(resource_core(version) for version in core_versions)
     resources += f"""
   - id: joomla-development-articles
@@ -213,6 +220,7 @@ resources:
 
 
 def refresh(project: Path) -> None:
+    """Refresh the context snapshot through the fixture CLI."""
     require_ok(
         run_pf(
             "project-context-refresh",
@@ -225,6 +233,7 @@ def refresh(project: Path) -> None:
 
 
 def check_json(project: Path, *extra: str) -> dict:
+    """Run a context check and decode its JSON result."""
     result = run_pf(
         "project-context-check", "--project-root", str(project), "--json", *extra
     )
@@ -238,7 +247,8 @@ def check_json(project: Path, *extra: str) -> dict:
 
 
 def snapshot(project: Path) -> dict:
-    import yaml  # type: ignore
+    """Read the project context snapshot from the fixture."""
+    import yaml
 
     return yaml.safe_load(
         (project / ".pf" / "contexts" / "project-context.snapshot.yaml").read_text(
@@ -248,6 +258,7 @@ def snapshot(project: Path) -> dict:
 
 
 def make_assignment(project: Path, name: str = "demo-task") -> Path:
+    """Write an assignment for the selected context lock scenario."""
     path = project / ".pf" / "assignments" / f"{name}.md"
     write_yaml(
         path,

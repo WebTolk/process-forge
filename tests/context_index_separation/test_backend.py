@@ -34,6 +34,7 @@ class BackendTests(unittest.TestCase):
     """Verify default SQLite composition and an actual replacement backend."""
 
     def setUp(self) -> None:
+        """Create isolated source projects and a Workplace for backend checks."""
         base = Path(os.environ.get("PF_MAINTENANCE_TEST_TMP", tempfile.gettempdir()))
         self.root = base / f"backend-{uuid.uuid4().hex}"
         self.root.mkdir()
@@ -52,6 +53,7 @@ class BackendTests(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def test_default_backend_preserves_project_snapshot_isolation(self) -> None:
+        """Keep each project's snapshot isolated in the default index backend."""
         snapshot_a = _snapshot("docs.a:root", self.source_a)
         snapshot_b = _snapshot("docs.b:root", self.source_b)
         service = WorkplaceIndexMaintenanceService(self.workplace)
@@ -78,6 +80,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(resources, [("docs.a:root",), ("docs.b:root",)])
 
     def test_rebuild_keeps_released_engine_semantics_and_scope(self) -> None:
+        """Preserve released engine behavior and scope during index rebuild."""
         snapshot_a = _snapshot("docs.a:root", self.source_a)
         snapshot_b = _snapshot("docs.b:root", self.source_b)
         service = WorkplaceIndexMaintenanceService(self.workplace)
@@ -92,6 +95,7 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(resources, [("docs.a:root",)])
 
     def test_replacement_backend_receives_only_supplied_snapshot(self) -> None:
+        """Pass only the selected snapshot to the replacement index backend."""
         calls: list[Any] = []
         result = {"after": {"status": "fresh"}, "action": "none"}
 
@@ -155,6 +159,7 @@ class BackendTests(unittest.TestCase):
         )
 
     def test_project_cannot_submit_workplace_scope(self) -> None:
+        """Refuse a project request that claims Workplace-wide maintenance."""
         service = WorkplaceIndexMaintenanceService(self.workplace)
         with self.assertRaises(LocalSearchError) as raised:
             service.run_scoped(

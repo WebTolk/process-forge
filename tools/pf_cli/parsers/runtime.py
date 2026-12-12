@@ -28,6 +28,7 @@ class RuntimeCommandParser:
         runtime_tick: Callable[[argparse.Namespace], int],
         runtime_work_state: Callable[[argparse.Namespace], int],
     ) -> None:
+        """Bind local Runtime lifecycle and request command handlers."""
         self._runtime_autostart_install = runtime_autostart_install
         self._runtime_autostart_remove = runtime_autostart_remove
         self._runtime_autostart_status = runtime_autostart_status
@@ -45,6 +46,7 @@ class RuntimeCommandParser:
         self._runtime_work_state = runtime_work_state
 
     def register(self, add_parser: Callable[..., argparse.ArgumentParser]) -> None:
+        """Register service lifecycle and Runtime request commands."""
         runtime = add_parser(
             "runtime",
             aliases=["server"],

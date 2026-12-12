@@ -6,10 +6,11 @@ from __future__ import annotations
 import json
 import os
 import runpy
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import yaml
 from smoke_sql_project import publish_fixture
@@ -21,6 +22,7 @@ validate_instance = runpy.run_path(
 
 
 def main() -> int:
+    """Verify that the bounded, Codex-compatible ProcessForge MCP contract."""
     scratch = Path(
         os.environ.get("PF_TEST_SCRATCH_ROOT", tempfile.gettempdir())
     ).resolve()
@@ -37,7 +39,8 @@ def main() -> int:
         distribution = publish_fixture(root / "distribution")
 
         def run_pf(*arguments: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
+            # The repository CLI receives a fixture-built argument vector.
+            return subprocess.run(  # nosec B603
                 [sys.executable, str(distribution / "bin/pf.py"), *arguments],
                 cwd=distribution,
                 env=environment,
@@ -90,7 +93,7 @@ def main() -> int:
             "artifact_changes_allowed": True,
             "requires_review": True,
         }
-        starts = []
+        starts: list[dict[str, Any]] = []
         for index, representation in enumerate(
             ["assurance", mode, {**mode, "requires_review": "false"}]
         ):
@@ -141,7 +144,8 @@ def main() -> int:
             )
             + "\n"
         )
-        result = subprocess.run(
+        # The local MCP server receives the fixture workplace and request data.
+        result = subprocess.run(  # nosec B603
             [
                 sys.executable,
                 str(ROOT / "tools/pf_runtime/mcp_server.py"),
@@ -178,8 +182,8 @@ def main() -> int:
             "properties", {}
         ) or "required_outputs" not in assignment_schema.get("properties", {}):
             raise AssertionError(scope_schema)
-        for request in starts[:2]:
-            declaration = request["params"]["arguments"]["scope_intent"]
+        for start_request in starts[:2]:
+            declaration = start_request["params"]["arguments"]["scope_intent"]
             errors = validate_instance(declaration, scope_schema, scope_schema, "$")
             if errors:
                 raise AssertionError(errors)

@@ -17,6 +17,7 @@ from evolve_smoke_helpers import (
 
 
 def main() -> int:
+    """Run local evolve learning loop through existing update pipeline."""
     with tempfile.TemporaryDirectory(prefix="pf-evolve-e2e-") as raw:
         base = Path(raw)
         project = base / "project"

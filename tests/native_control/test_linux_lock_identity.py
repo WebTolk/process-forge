@@ -21,6 +21,7 @@ pytestmark = pytest.mark.skipif(
 def test_namespace_lock_owner_has_observable_host_birth(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Publish a host-visible birth identity for a namespace lock owner."""
     marker = tmp_path / "owner.json"
     script = """
 import json, pathlib, sys, time

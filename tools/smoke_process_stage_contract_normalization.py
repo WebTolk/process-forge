@@ -10,19 +10,20 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the fixture's ProcessForge command and check the expected result."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -38,11 +39,13 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    """Load the YAML used by the scenario."""
     value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return value if isinstance(value, dict) else {}
 
 
 def main() -> int:
+    """Exercise a user-defined Process/Stage contract without a Runtime daemon."""
     with tempfile.TemporaryDirectory(prefix="pf-stage-contract-") as temp:
         root = Path(temp)
         workplace = root / "workplace"
@@ -166,9 +169,8 @@ gates:
         process = load_yaml(
             project / "processes" / "user" / "customer-contract-flow.yaml"
         )
-        stages = (
-            process.get("stages") if isinstance(process.get("stages"), list) else []
-        )
+        raw_stages = process.get("stages")
+        stages = raw_stages if isinstance(raw_stages, list) else []
         if [stage.get("id") for stage in stages if isinstance(stage, dict)] != [
             "contract-assembly",
             "evidence-check",

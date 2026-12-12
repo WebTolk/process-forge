@@ -31,6 +31,7 @@ class CliApplication:
         project_id_resolver: Callable[[Path], str],
         entry_file: str | Path,
     ) -> None:
+        """Bind the CLI application to its parser and command output."""
         self._parser_factory = parser_factory
         self._project_id_resolver = project_id_resolver
         self._entry_file = entry_file
@@ -38,6 +39,7 @@ class CliApplication:
     def run(
         self, argv: list[str] | None = None, *, output: CommandOutput | None = None
     ) -> int:
+        """Parse the arguments and dispatch the selected command."""
         parser = self._parser_factory()
         args = parser.parse_args(argv)
         if output is not None:

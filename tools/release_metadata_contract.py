@@ -18,6 +18,7 @@ SIDECAR_NAME = f"processforge-{RELEASE_VERSION}.manifest.json"
 
 
 def load_json(path: Path) -> dict[str, Any]:
+    """Read and validate a release metadata document as JSON."""
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise AssertionError(f"expected JSON object: {path}")
@@ -25,6 +26,7 @@ def load_json(path: Path) -> dict[str, Any]:
 
 
 def sha256_file(path: Path) -> str:
+    """Compute the SHA-256 digest of a release asset."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -33,6 +35,7 @@ def sha256_file(path: Path) -> str:
 
 
 def release_version(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Read the Core release version declared by its subject."""
     subjects = manifest.get("subjects")
     if not isinstance(subjects, list) or len(subjects) != 1:
         raise AssertionError("stable manifest must contain exactly one subject")

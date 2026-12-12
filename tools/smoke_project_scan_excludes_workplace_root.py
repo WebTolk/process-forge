@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
+"""Check that project discovery excludes the Workplace root."""
+
 from __future__ import annotations
 
+import sys
 import tempfile
 from pathlib import Path
 
 from core_boundary_smoke_helpers import write_project, write_workplace
-import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 
 def main() -> int:
+    """Check that project discovery excludes the Workplace root."""
     with tempfile.TemporaryDirectory(prefix="pf-scan-workplace-") as raw:
         root = Path(raw) / "agents"
         write_project(root, project_type="agent-workspace")

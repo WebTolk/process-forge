@@ -9,6 +9,7 @@ import runpy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,7 +29,7 @@ VALID_ACCESS = [
     {"tools": ["a" * 256]},
     {"tools": [f"tool-{index}" for index in range(64)]},
 ]
-INVALID_ACCESS = [
+INVALID_ACCESS: list[object] = [
     None,
     False,
     [],
@@ -73,10 +74,12 @@ INVALID_ACCESS = [
 
 
 def scope(access: Any) -> dict[str, Any]:
+    """Wrap a workspace access request in an assignment scope declaration."""
     return {"schema_version": 1, "assignment": {"workspace_access": access}}
 
 
 def test_omitted_resources_keep_legacy_scope() -> None:
+    """Keep legacy scope when no resource groups are declared."""
     declaration = {"schema_version": 1, "assignment": {}}
     validated = CreationScopeService.validate(declaration)
     assert validated == declaration
@@ -85,6 +88,7 @@ def test_omitted_resources_keep_legacy_scope() -> None:
 
 @pytest.mark.parametrize("access", VALID_ACCESS)
 def test_exact_valid_request_and_deep_copy(access: Any, tmp_path: Path) -> None:
+    """Copy a valid creation scope and preserve its exact resource IDs."""
     declaration = scope(copy.deepcopy(access))
     original = copy.deepcopy(declaration)
     validated = CreationScopeService.validate(declaration)
@@ -105,6 +109,7 @@ def test_exact_valid_request_and_deep_copy(access: Any, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("access", INVALID_ACCESS)
 def test_invalid_resource_requests_fail_before_normalization(access: Any) -> None:
+    """Reject invalid resource requests before normalizing the scope."""
     with pytest.raises(ContextContractError, match="work_scope_invalid"):
         CreationScopeService.validate(scope(access))
 
@@ -112,6 +117,7 @@ def test_invalid_resource_requests_fail_before_normalization(access: Any) -> Non
 @pytest.mark.parametrize("group", WORKSPACE_ACCESS_KEYS)
 @pytest.mark.parametrize("items", [["a" * 257], [f"tool-{i}" for i in range(65)]])
 def test_bounds_apply_to_every_group(group: str, items: list[str]) -> None:
+    """Enforce item bounds for every declared workspace resource group."""
     with pytest.raises(ContextContractError, match="work_scope_invalid"):
         CreationScopeService.validate(scope({group: items}))
 
@@ -120,6 +126,7 @@ def test_bounds_apply_to_every_group(group: str, items: list[str]) -> None:
 def test_advertised_schema_and_mcp_dispatch_agree(
     access: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Match the advertised MCP work-start schema to actual validation."""
     from pf_runtime import mcp_server, session_read
 
     import processforge_core.composition as composition
@@ -162,6 +169,7 @@ def test_advertised_schema_and_mcp_dispatch_agree(
 
 
 def test_schema_declares_exact_bounds_for_every_group() -> None:
+    """Advertise the same bounds for each workspace access group."""
     from pf_runtime import mcp_server
 
     access = mcp_server.tool_schema("pf.work.start")["properties"]["scope_intent"][
@@ -192,6 +200,7 @@ def test_cli_scope_file_uses_same_validation(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Use the same workspace scope validation for CLI scope files."""
     from pf_cli.commands.work import WorkStartCommand
 
     calls: list[dict[str, Any]] = []
@@ -207,7 +216,7 @@ def test_cli_scope_file_uses_same_validation(
     scope_file = tmp_path / "scope.json"
     scope_file.write_text(json.dumps(scope(access)), encoding="utf-8")
     command = WorkStartCommand(
-        execution_factory=lambda *_args: SimpleNamespace(start=start),
+        execution_factory=lambda *_args: Mock(start=Mock(side_effect=start)),
         require_flow_root=lambda project: project / ".pf",
         dump_yaml=lambda document: json.dumps(document),
     )
@@ -236,6 +245,7 @@ def test_cli_scope_file_uses_same_validation(
 def test_invalid_work_selectors_block_before_state_read(
     operation: str, selector: str, value: Any, tmp_path: Path
 ) -> None:
+    """Validate explicit Work selectors before reading current state."""
     from pf_runtime import mcp_server
 
     def unexpected_state_read(*_args: Any, **_kwargs: Any) -> Any:
@@ -261,6 +271,7 @@ def test_invalid_work_selectors_block_before_state_read(
 def test_missing_work_selectors_do_not_infer_active_work(
     operation: str, tmp_path: Path
 ) -> None:
+    """Require selectors even when a session has active Work."""
     from pf_runtime import mcp_server
 
     runtime = SimpleNamespace(
@@ -278,6 +289,7 @@ def test_missing_work_selectors_do_not_infer_active_work(
 def test_system_exit_keeps_tool_error_envelope(
     exit_code: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Return an MCP tool error envelope when the handler raises SystemExit."""
     from pf_runtime import mcp_server
 
     def exit_tool(*_args: Any, **_kwargs: Any) -> Any:
@@ -319,6 +331,7 @@ def test_system_exit_keeps_tool_error_envelope(
 def test_invalid_tool_params_keep_rpc_error_before_dispatch(
     params: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Return an RPC parameter error before invoking a tool handler."""
     from pf_runtime import mcp_server
 
     def unexpected_dispatch(*_args: Any, **_kwargs: Any) -> Any:

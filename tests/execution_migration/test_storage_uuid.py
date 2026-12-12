@@ -94,6 +94,7 @@ class StorageHarness:
     proof_calls: int = 0
 
     def __post_init__(self) -> None:
+        """Create separate project and Workplace storage roots for the fixture."""
         self.project = self.root / "project"
         self.flow = self.project / ".pf"
         self.workplace = self.root / "workplace"
@@ -133,6 +134,7 @@ class StorageHarness:
     def lock(
         self, path: Path, *, timeout_seconds: float, stale_after_seconds: int
     ) -> Iterator[object]:
+        """Check the storage lease arguments and supply the fixture lock."""
         assert timeout_seconds > 0 and stale_after_seconds == 0
         self.gates.append(path.name)
         try:
@@ -141,6 +143,7 @@ class StorageHarness:
             assert self.gates.pop() == path.name
 
     def proof(self, context: StorageMigrationContext) -> MigrationSafety:
+        """Return the controlled safety proof for the selected storage context."""
         assert context == self.context
         assert "execution-admission" in self.gates
         self.proof_calls += 1
@@ -152,19 +155,24 @@ class StorageHarness:
 
     @property
     def owner(self) -> Path:
+        """Resolve the actual owner root for the fixture storage target."""
         return migration.storage_owner_root(self.context, self.target)
 
     @property
     def slot(self) -> JsonObject:
+        """Read the migration slot currently associated with the target."""
         return migration._slot(self.owner, self.target) or {}
 
     def create(self) -> None:
+        """Create a real legacy database in the selected fixture format."""
         create_legacy(self.target.target, self.kind)
 
     def ensure(self) -> JsonObject:
+        """Run the real first-write readiness operation for the fixture."""
         return self.service.ensure_ready(self.context, trigger="first_write")
 
     def parity(self) -> JsonObject:
+        """Read storage parity evidence from the selected database."""
         return migration._inspect_target(
             self.target, migration._descriptor(), SQLiteDriver(), parity=True
         )
@@ -172,6 +180,7 @@ class StorageHarness:
 
 @pytest.fixture
 def storage() -> StorageHarness:
+    """Create an isolated harness for storage identity migration."""
     return StorageHarness(Path(os.environ["PF_W4_TEST_ROOT"]) / uuid4().hex)
 
 
@@ -179,6 +188,7 @@ def storage() -> StorageHarness:
 @pytest.mark.parametrize("existing", [False, True])
 @pytest.mark.parametrize("automatic", [False, True])
 def test_governed_adapter_requires_qualified_identity(kind, existing, automatic):
+    """Require the qualified identity before a governed adapter can write."""
     from processforge_core.sqlite_storage import adapter_identity_access
 
     harness = StorageHarness(Path(os.environ["PF_W4_TEST_ROOT"]) / uuid4().hex, kind)
@@ -210,6 +220,7 @@ def test_governed_adapter_requires_qualified_identity(kind, existing, automatic)
 def test_governed_journal_writes_after_qualified_creation_or_migration(
     kind, existing, automatic
 ):
+    """Write governed events after qualifying creation or migration."""
     from processforge_core.process_event_journal import ProcessEventJournal
     from processforge_core.raw_hook_journal import RawHookJournal
 
@@ -253,6 +264,7 @@ def test_governed_journal_writes_after_qualified_creation_or_migration(
 def test_migrating_flag_does_not_authorize_unqualified_governed_write(
     storage, existing
 ):
+    """Keep a migrating flag from authorizing unqualified journal writes."""
     from processforge_core.process_event_journal import ProcessEventJournal
 
     if existing:
@@ -273,6 +285,7 @@ def test_migrating_flag_does_not_authorize_unqualified_governed_write(
 def test_unqualified_workplace_adapter_refuses_writes_but_preserves_reads(
     storage, existing
 ):
+    """Preserve legacy reads while refusing unqualified Workplace writes."""
     from processforge_core.sqlite_storage import adapter_identity_access
 
     path = storage.workplace / "runtime/agent-events/hooks.sqlite3"
@@ -298,6 +311,7 @@ def test_unqualified_workplace_adapter_refuses_writes_but_preserves_reads(
 def test_known_formats_in_place_uuid_parity_and_replay(
     kind: Literal["events", "raw", "accounting", "search"],
 ) -> None:
+    """Keep exact UUID, storage parity and replay across known formats."""
     harness = StorageHarness(Path(os.environ["PF_W4_TEST_ROOT"]) / uuid4().hex, kind)
     harness.create()
     before, original = harness.parity(), harness.target.target.read_bytes()
@@ -332,6 +346,7 @@ def test_known_formats_in_place_uuid_parity_and_replay(
 def test_inspect_and_absent_ensure_do_not_create_unused_stores(
     storage: StorageHarness,
 ) -> None:
+    """Check absent targets without creating unused stores."""
     before = sorted(p.relative_to(storage.root) for p in storage.root.rglob("*"))
     assert storage.service.inspect(storage.context)["per_target_counts"]["absent"] == 1
     assert storage.ensure()["per_target_counts"]["absent"] == 1
@@ -345,6 +360,7 @@ def test_inspect_and_absent_ensure_do_not_create_unused_stores(
 def test_unknown_or_active_defers_without_uuid_or_maintenance(
     storage: StorageHarness, state: Literal["active", "unknown"]
 ) -> None:
+    """Defer unknown or active sources without allocating identity or files."""
     storage.create()
     storage.state = state
     original = storage.target.target.read_bytes()
@@ -367,6 +383,7 @@ def test_unknown_or_active_defers_without_uuid_or_maintenance(
 def test_unknown_extra_objects_refuse_without_relabel(
     storage: StorageHarness, ddl: str
 ) -> None:
+    """Refuse unknown database objects without relabeling the store."""
     storage.create()
     with sqlite3.connect(storage.target.target) as connection:
         connection.execute(ddl)
@@ -386,6 +403,7 @@ def test_unknown_extra_objects_refuse_without_relabel(
 def test_foreign_future_incomplete_old_import_refuses(
     storage: StorageHarness, mutation: str
 ) -> None:
+    """Refuse foreign, future or incomplete legacy import evidence."""
     storage.create()
     with sqlite3.connect(storage.target.target) as connection:
         connection.execute(mutation)
@@ -394,6 +412,7 @@ def test_foreign_future_incomplete_old_import_refuses(
 
 
 def test_backup_failure_then_resume_retains_uuid(storage: StorageHarness) -> None:
+    """Keep the existing UUID across a failed backup and resume."""
     storage.create()
     with patch.object(
         storage.backup,
@@ -408,6 +427,7 @@ def test_backup_failure_then_resume_retains_uuid(storage: StorageHarness) -> Non
 
 
 def test_selector_before_pin_crash_never_remints(storage: StorageHarness) -> None:
+    """Keep the original allocation after a crash between selector and pin."""
     storage.create()
     original = migration._publish_pin
     with patch.object(
@@ -426,6 +446,7 @@ def test_selector_before_pin_crash_never_remints(storage: StorageHarness) -> Non
 def test_crash_after_commit_or_publication_recovers_exact_uuid(
     storage: StorageHarness, point: str
 ) -> None:
+    """Recover the exact UUID after a commit or publication interruption."""
     storage.create()
     atomic, pin, inspect = (
         migration._atomic,
@@ -491,6 +512,7 @@ def test_crash_after_commit_or_publication_recovers_exact_uuid(
 def test_source_drift_and_corrupt_backup_do_not_get_second_backup(
     storage: StorageHarness,
 ) -> None:
+    """Refuse to replace an accepted backup after drift or corruption."""
     storage.create()
     with patch.object(
         migration, "add_store_identity", side_effect=OSError("interrupt")
@@ -508,6 +530,7 @@ def test_source_drift_and_corrupt_backup_do_not_get_second_backup(
 
 
 def test_changed_source_after_pending_conflicts(storage: StorageHarness) -> None:
+    """Refuse source changes after publishing the pending generation."""
     storage.create()
     with patch.object(storage.backup, "create", side_effect=OSError("interrupt")):
         storage.ensure()
@@ -524,6 +547,7 @@ def test_changed_source_after_pending_conflicts(storage: StorageHarness) -> None
 def test_pending_access_blocked_and_ready_access_holds_gate(
     storage: StorageHarness,
 ) -> None:
+    """Block pending access and hold the gate during ready access."""
     storage.create()
     with patch.object(storage.backup, "create", side_effect=OSError("interrupt")):
         storage.ensure()
@@ -544,9 +568,11 @@ def test_pending_access_blocked_and_ready_access_holds_gate(
 def test_explicit_new_initializer_pins_before_creation_and_commits_metadata(
     storage: StorageHarness,
 ) -> None:
+    """Pin an explicit store before creation and commit its metadata."""
     with storage.service.new_store_identity(
         storage.context, storage.target
     ) as identity:
+        assert identity is not None
         assert storage.slot["state"] == "pending" and not storage.target.target.exists()
         storage.create()
         with sqlite3.connect(storage.target.target) as connection:
@@ -557,6 +583,7 @@ def test_explicit_new_initializer_pins_before_creation_and_commits_metadata(
 
 
 def test_deadline_before_work_preserves_nonmutation(storage: StorageHarness) -> None:
+    """Leave the store untouched if the deadline expires before work."""
     storage.create()
     result = storage.service.ensure_ready(
         storage.context, trigger="first_write", deadline=time.monotonic() - 1
@@ -568,6 +595,7 @@ def test_deadline_before_work_preserves_nonmutation(storage: StorageHarness) -> 
 def test_safety_generation_changed_after_pending_refuses(
     storage: StorageHarness,
 ) -> None:
+    """Refuse a changed safety generation after publishing pending state."""
     storage.create()
     with patch.object(storage.backup, "create", side_effect=OSError("interrupt")):
         storage.ensure()
@@ -580,6 +608,7 @@ def test_safety_generation_changed_after_pending_refuses(
 
 
 def test_malformed_and_duplicate_pins_fail_closed(storage: StorageHarness) -> None:
+    """Refuse malformed and duplicate storage identity pins."""
     storage.create()
     storage.ensure()
     pins = storage.owner / "data/storage-identities.json"
@@ -590,6 +619,7 @@ def test_malformed_and_duplicate_pins_fail_closed(storage: StorageHarness) -> No
 
 
 def test_unsafe_target_outside_owner(storage: StorageHarness) -> None:
+    """Refuse a target outside its selected owner's root."""
     target = StoreTarget(
         "events",
         storage.root / "outside.sqlite3",
@@ -606,6 +636,7 @@ def test_unsafe_target_outside_owner(storage: StorageHarness) -> None:
 def test_backup_restore_of_adopted_store_preserves_uuid(
     storage: StorageHarness,
 ) -> None:
+    """Keep the adopted store UUID after restoring its backup."""
     storage.create()
     storage.ensure()
     bundle, target = storage.root / "adopted-backup", storage.root / "restored.sqlite3"
@@ -620,6 +651,7 @@ def test_backup_restore_of_adopted_store_preserves_uuid(
 def test_existing_inspect_is_readonly_and_does_not_take_proof(
     storage: StorageHarness,
 ) -> None:
+    """Inspect an existing store without writes or a safety proof."""
     storage.create()
     original = storage.target.target.read_bytes()
     with (
@@ -635,6 +667,7 @@ def test_existing_inspect_is_readonly_and_does_not_take_proof(
 
 
 def test_corrupt_file_is_not_rebuilt(storage: StorageHarness) -> None:
+    """Refuse to rebuild a corrupt database file."""
     storage.target.target.parent.mkdir(parents=True)
     storage.target.target.write_bytes(b"corrupt SQLite bytes")
     result = storage.ensure()
@@ -648,10 +681,12 @@ def test_corrupt_file_is_not_rebuilt(storage: StorageHarness) -> None:
 def test_explicit_initializer_crash_after_metadata_is_resumable(
     storage: StorageHarness,
 ) -> None:
+    """Resume explicit initialization after metadata has been committed."""
     with pytest.raises((OSError, ExecutionError)):
         with storage.service.new_store_identity(
             storage.context, storage.target
         ) as identity:
+            assert identity is not None
             storage.create()
             with sqlite3.connect(storage.target.target) as connection:
                 connection.execute("BEGIN IMMEDIATE")
@@ -666,6 +701,7 @@ def test_explicit_initializer_crash_after_metadata_is_resumable(
 def test_explicit_initializer_before_creation_retries_same_uuid(
     storage: StorageHarness,
 ) -> None:
+    """Retry pre-creation initialization with the same UUID."""
     with pytest.raises((OSError, ExecutionError)):
         with storage.service.new_store_identity(storage.context, storage.target):
             raise OSError("interrupted before creation")
@@ -680,6 +716,7 @@ def test_explicit_initializer_before_creation_retries_same_uuid(
 
 
 def test_symlink_target_is_refused(storage: StorageHarness) -> None:
+    """Reject a storage target reached through a symbolic link."""
     source = storage.root / "outside.sqlite3"
     create_legacy(source, "events")
     storage.target.target.parent.mkdir(parents=True)
@@ -691,6 +728,7 @@ def test_symlink_target_is_refused(storage: StorageHarness) -> None:
 
 
 def test_two_targets_progress_independently(storage: StorageHarness) -> None:
+    """Keep two storage targets independent during migration."""
     storage.create()
     raw = StoreTarget(
         "raw",
@@ -721,6 +759,7 @@ def test_two_targets_progress_independently(storage: StorageHarness) -> None:
 
 
 def test_wal_snapshot_contains_committed_rows(storage: StorageHarness) -> None:
+    """Include committed WAL rows in the retained SQLite snapshot."""
     storage.create()
     connection = SQLiteDriver()._connect(storage.target.target, isolation_level=None)
     try:
@@ -744,6 +783,7 @@ def test_wal_snapshot_contains_committed_rows(storage: StorageHarness) -> None:
 def test_adapter_ready_replacement_different_uuid_refuses(
     storage: StorageHarness,
 ) -> None:
+    """Refuse a ready store replaced by one with a different UUID."""
     storage.create()
     assert storage.ensure()["status"] == "ready"
     with sqlite3.connect(storage.target.target) as connection:

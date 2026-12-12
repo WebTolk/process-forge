@@ -9,6 +9,7 @@ from smoke_domain_neutral_core_helpers import (
 
 
 def main() -> None:
+    """Verify that bundled domain packs remain inactive by default."""
     pf = load_processforge()
     root_packages = {path.stem for path in (ROOT / "packages").glob("*.yaml")}
     if root_packages.intersection(

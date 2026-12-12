@@ -6,6 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -35,6 +36,7 @@ tmp_path = isolated_path
 def test_cli_repeatable_roots_dispatch_with_isolated_configuration(
     tmp_path, monkeypatch, command, root_count
 ):
+    """Resolve configuration independently for each Host command project root."""
     import pf_native_control
     from pf_cli.application import CliApplication
     from pf_cli.parsers.host import RuntimeHostCommandParser
@@ -118,6 +120,7 @@ def test_cli_repeatable_roots_dispatch_with_isolated_configuration(
 
 
 def test_retention_layers_and_last_valid_error(tmp_path):
+    """Keep the last valid retention policy when a source becomes invalid."""
     key = "runtime.temporary_files.retain_unused"
     device = write(
         tmp_path / "device.yaml",
@@ -144,6 +147,7 @@ def test_retention_layers_and_last_valid_error(tmp_path):
 
 
 def write(path, value):
+    """Write a UTF-8 configuration fixture and return its path."""
     staged = path.with_suffix(".staged")
     staged.write_text(json.dumps(value), encoding="utf-8")
     os.replace(staged, path)
@@ -151,6 +155,7 @@ def write(path, value):
 
 
 def test_full_layers_presence_defaults_false_and_null(tmp_path):
+    """Resolve layered configuration with explicit false, null, and default values."""
     device = write(
         tmp_path / "device.yaml",
         {
@@ -187,9 +192,11 @@ def test_full_layers_presence_defaults_false_and_null(tmp_path):
         context_overrides=context,
     )
     result = provider.snapshot()
+    assert result.workplace is not None
     assert result.workplace.explicit_keys == frozenset(
         {"runtime.garage_hooks", "logging.events"}
     )
+    assert isinstance(result.device.config, PFConfig)
     assert result.device.config.runtime.metrics.interval_seconds == 23
     assert result.config.runtime.metrics.interval_seconds == 23
     assert result.config.runtime.garage_hooks is False
@@ -204,6 +211,7 @@ def test_full_layers_presence_defaults_false_and_null(tmp_path):
 
 
 def test_profile_presence_is_atomic_and_disjoint_merge(tmp_path):
+    """Keep whole profile declarations while merging different scope defaults."""
     device = write(tmp_path / "device.yaml", {"database": section("workplace", "dev")})
     work = write(tmp_path / "work.yaml", {"database": section("project", "work")})
     project = write(tmp_path / "project.yaml", {"database": section("project", "proj")})
@@ -211,11 +219,14 @@ def test_profile_presence_is_atomic_and_disjoint_merge(tmp_path):
         device_path=device, workplace_path=work, project_path=project
     )
     result = provider.snapshot()
+    assert result.workplace is not None
     assert result.workplace.explicit_keys == frozenset(
         {"database.profiles.work", "database.defaults.project_main"}
     )
-    assert set(result.config.database.profiles) == {"dev", "work", "proj"}
-    assert result.config.database.defaults == {
+    database = result.config.database
+    assert database is not None
+    assert set(database.profiles) == {"dev", "work", "proj"}
+    assert database.defaults == {
         "workplace_main": "dev",
         "project_main": "proj",
     }
@@ -225,6 +236,7 @@ def test_profile_presence_is_atomic_and_disjoint_merge(tmp_path):
 
 
 def test_missing_cold_and_pinned_no_io(tmp_path, monkeypatch):
+    """Use defaults for missing sources and serve pinned reads without filesystem access."""
     target = tmp_path / "absent" / "device.yaml"
 
     def forbidden(*args, **kwargs):
@@ -253,10 +265,11 @@ def test_missing_cold_and_pinned_no_io(tmp_path, monkeypatch):
         assert pinned.get("database.driver") == "sqlite"
         assert snapshot.errors == ("diagnostic",)
     with pytest.raises(FrozenInstanceError):
-        provider.project_path = tmp_path
+        cast(Any, provider).project_path = tmp_path
 
 
 def test_same_read_presence_and_cache_refresh(tmp_path, monkeypatch):
+    """Read value and explicit presence together and refresh only on request."""
     device = write(tmp_path / "device.yaml", {"logging": {"events": False}})
     work = write(tmp_path / "work.yaml", {"logging": {"raw_hooks": False}})
     provider = ConfigurationProvider(device_path=device, workplace_path=work)
@@ -289,6 +302,7 @@ def test_same_read_presence_and_cache_refresh(tmp_path, monkeypatch):
 
 
 def test_first_invalid_and_merge_errors_propagate(tmp_path):
+    """Surface initial source and merge failures without substituting defaults."""
     invalid = write(
         tmp_path / "invalid.yaml", {"runtime": {"metrics": {"interval_seconds": 0}}}
     )
@@ -299,12 +313,15 @@ def test_first_invalid_and_merge_errors_propagate(tmp_path):
     with pytest.raises(
         InvalidConfiguration, match="configuration_project_model_required"
     ):
-        ConfigurationProvider(device_path=invalid, context_overrides={})
+        ConfigurationProvider(
+            device_path=invalid, context_overrides=cast(ProjectPFConfig, {})
+        )
     with pytest.raises(InvalidConfiguration):
         ProjectPFConfig.from_dict({"database": section("workplace", "bad")})
 
 
 def test_legacy_positional_resolver_builtin_and_standalone(tmp_path):
+    """Keep the positional resolver behavior for combined and standalone sources."""
     base = write(
         tmp_path / "base.yaml", {"runtime": {"metrics": {"interval_seconds": 40}}}
     )
@@ -320,6 +337,7 @@ def test_legacy_positional_resolver_builtin_and_standalone(tmp_path):
 
 
 def test_shared_resolver_two_workplaces_contexts_threads_and_pins(tmp_path):
+    """Isolate source selections and pinned values across concurrent requests."""
     device = write(
         tmp_path / "device.yaml",
         {
@@ -369,6 +387,7 @@ def test_shared_resolver_two_workplaces_contexts_threads_and_pins(tmp_path):
 
 @pytest.mark.parametrize("model", [PFConfig, ProjectPFConfig])
 def test_selector_update_reset_preserves_profiles_and_absence(model):
+    """Reset the explicit driver while preserving profile and default declarations."""
     absent = model()
     assert absent.get("database.driver") == ("sqlite" if model is PFConfig else None)
     selected = absent.with_changes({"database.driver": "sqlite"})
@@ -378,6 +397,7 @@ def test_selector_update_reset_preserves_profiles_and_absence(model):
     service = ConfigService(MemoryStore(config), defaults=model())
     service.update({"database.driver": "sqlite"})
     reset = service.reset("database.driver").config
+    assert reset.database is not None and config.database is not None
     assert (
         reset.database.driver is None
         and reset.database.profiles == config.database.profiles
@@ -389,6 +409,7 @@ def test_selector_update_reset_preserves_profiles_and_absence(model):
 
 
 def test_device_default_path_policy_without_discovery(tmp_path, monkeypatch):
+    """Resolve the configured device path without opening configuration files."""
     key = "LOCALAPPDATA" if os.name == "nt" else "XDG_CONFIG_HOME"
     monkeypatch.setenv(key, str(tmp_path))
     suffix = "ProcessForge" if os.name == "nt" else "processforge"
@@ -407,6 +428,7 @@ def test_device_default_path_policy_without_discovery(tmp_path, monkeypatch):
 
 
 def test_real_yaml_crud_presence_and_pinned_operation(tmp_path):
+    """Track source presence and keep a pinned read stable during YAML edits."""
     path = write(tmp_path / "device.yaml", {"logging": {"events": False}})
     store = YamlConfigStore(path)
     provider = ConfigurationProvider(device_path=path)
@@ -416,7 +438,8 @@ def test_real_yaml_crud_presence_and_pinned_operation(tmp_path):
     updated = service.update({"database.driver": "sqlite"})
     assert "database.driver" in updated.explicit_keys
     assert store.read().explicit_keys == updated.explicit_keys
-    assert provider.current().database.driver == "sqlite"
+    database = provider.current().database
+    assert database is not None and database.driver == "sqlite"
     reset = service.reset("database.driver")
     assert "database" not in reset.config.to_dict()
     assert "database.driver" not in reset.explicit_keys
@@ -429,27 +452,31 @@ def test_real_yaml_crud_presence_and_pinned_operation(tmp_path):
 
 
 def test_config_schema_selectors_and_source_validation(tmp_path):
+    """Validate device and project database selectors and reject malformed sources."""
     for model in (PFConfig, ProjectPFConfig):
         for selector in (None, "sqlite"):
             value = model.from_dict({"database": {"driver": selector}})
+            assert value.database is not None
             assert value.database.driver == selector
-        for invalid in (True, False, 1, "", "SQLite", [], {}):
+        invalid_selectors: tuple[object, ...] = (True, False, 1, "", "SQLite", [], {})
+        for invalid in invalid_selectors:
             with pytest.raises(InvalidConfiguration, match="database_profile_invalid"):
                 model.from_dict({"database": {"driver": invalid}})
     path = tmp_path / "config.yaml"
-    for invalid in (
+    for invalid_source in (
         "logging: {events: true, events: false}",
         "logging: &alias {events: false}",
         "schema_version: 2",
         "runtime: {metrics: {interval_seconds: .nan}}",
         "database: {driver: server}",
     ):
-        path.write_text(invalid, encoding="utf-8")
+        path.write_text(invalid_source, encoding="utf-8")
         with pytest.raises(InvalidConfiguration):
             ConfigurationProvider(device_path=path).snapshot()
 
 
 def test_errors_and_revisions_stay_with_exact_source_tuple(tmp_path):
+    """Isolate cached revisions and source errors to their exact source choices."""
     device = write(tmp_path / "device.yaml", {})
     work1 = write(tmp_path / "work1.yaml", {"logging": {"events": False}})
     work2 = write(tmp_path / "work2.yaml", {"logging": {"events": True}})
@@ -465,13 +492,17 @@ def test_errors_and_revisions_stay_with_exact_source_tuple(tmp_path):
     work1.write_text("logging: {events: invalid}", encoding="utf-8")
     bad = one.snapshot()
     assert bad.errors == ("configuration_logging_invalid",)
+    assert bad.workplace is not None and old.workplace is not None
     assert bad.workplace.revision == old.workplace.revision
-    assert two.snapshot().errors == ()
-    assert two.snapshot().workplace.revision == good.workplace.revision
+    current = two.snapshot()
+    assert current.errors == ()
+    assert current.workplace is not None and good.workplace is not None
+    assert current.workplace.revision == good.workplace.revision
     assert two.get("logging.events") is True
 
 
 def test_pinned_roundtrip_for_native_worker_snapshot():
+    """Rehydrate a native worker's immutable configuration snapshot."""
     config = PFConfig.from_dict(
         {
             "runtime": {"metrics": {"interval_seconds": 49}},

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+"""Check lock ownership during project context snapshot operations."""
+
 from __future__ import annotations
 
 import tempfile
@@ -15,6 +17,7 @@ from context_lock_smoke_helpers import (
 
 
 def main() -> int:
+    """Check lock ownership during project context snapshot operations."""
     with tempfile.TemporaryDirectory(prefix="pf-context-lock-") as raw:
         project = make_project(Path(raw))
         refresh(project)

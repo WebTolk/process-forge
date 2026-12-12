@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common.ids import safe_id
+from ..common.values import as_dict, as_list
 from ..process_catalog.service import official_pack_manifest_records
 from ..resources.project_packages import ProjectPackageCatalogReader
 from ..resources.snapshot import WorkspacePathReferenceReader
@@ -30,6 +31,7 @@ class UpdateRegistryReader:
     """Read current workplace update records without retaining document state."""
 
     def __init__(self, distribution_root: Path) -> None:
+        """Bind update discovery to the selected Core distribution."""
         self.distribution_root = distribution_root
         self.documents = UpdateDocumentReader(distribution_root)
         self.packages = ProjectPackageCatalogReader(distribution_root)
@@ -163,6 +165,7 @@ class UpdateRegistryReader:
     def entities(
         self, workplace_root: Path, *, core_root: Path | None = None
     ) -> list[dict[str, Any]]:
+        """Read update subjects under the Workplace package publication lock."""
         with package_read(workplace_root):
             return self._entities(workplace_root, core_root=core_root)
 
@@ -381,19 +384,16 @@ class UpdateRegistryReader:
         return records
 
     def overrides(self, workplace_root: Path) -> dict[str, dict[str, Any]]:
+        """Index current and legacy override declarations by their site identity."""
         path = self.documents.overrides_path(workplace_root)
         data = self.documents.yaml(path)
-        overrides = (
-            data.get("overrides") if isinstance(data.get("overrides"), list) else []
-        )
+        overrides = as_list(data.get("overrides"))
         result: dict[str, dict[str, Any]] = {}
         for item in overrides:
             if not isinstance(item, dict):
                 continue
             key = item.get("site_id") if isinstance(item.get("site_id"), str) else None
-            subject = (
-                item.get("subject") if isinstance(item.get("subject"), dict) else {}
-            )
+            subject = as_dict(item.get("subject"))
             update_site_id = item.get("update_site_id") or item.get("source_id")
             if (
                 not key
@@ -406,12 +406,7 @@ class UpdateRegistryReader:
                 )
             if not key and isinstance(item.get("subject_id"), str):
                 key = str(item.get("subject_id"))
-            if (
-                not key
-                and isinstance(item.get("subject"), dict)
-                and subject.get("type")
-                and subject.get("id")
-            ):
+            if not key and subject.get("type") and subject.get("id"):
                 key = f"{subject.get('type')}:{subject.get('id')}"
             if key:
                 result[key] = item
@@ -420,6 +415,7 @@ class UpdateRegistryReader:
     def installed_subjects(
         self, workplace_root: Path
     ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Read installed subject records indexed by their type and ID."""
         data = self.documents.yaml(self.documents.installed_registry(workplace_root))
         result: dict[tuple[str, str], dict[str, Any]] = {}
         for subject in (
@@ -434,11 +430,8 @@ class UpdateRegistryReader:
         return result
 
     def install_path(self, workplace_root: Path, candidate: dict[str, Any]) -> Path:
-        policy = (
-            candidate.get("update_policy")
-            if isinstance(candidate.get("update_policy"), dict)
-            else {}
-        )
+        """Resolve the destination from the update policy or the installed subject."""
+        policy = as_dict(candidate.get("update_policy"))
         install_path = policy.get("install_path")
         if isinstance(install_path, str) and install_path.strip():
             return self._references(workplace_root).path_resolution_to_path(
@@ -447,11 +440,7 @@ class UpdateRegistryReader:
                 )
             )
         installed = self.installed_subjects(workplace_root)
-        subject = (
-            candidate.get("subject")
-            if isinstance(candidate.get("subject"), dict)
-            else {}
-        )
+        subject = as_dict(candidate.get("subject"))
         installed_subject = installed.get(
             (str(subject.get("type")), str(subject.get("id"))), {}
         )
@@ -469,10 +458,9 @@ class UpdateRegistryReader:
         )
 
     def installed_versions(self, workplace_root: Path) -> dict[tuple[str, str], str]:
+        """Return known nonempty versions for installed update subjects."""
         data = self.documents.yaml(self.documents.installed_registry(workplace_root))
-        subjects = (
-            data.get("subjects") if isinstance(data.get("subjects"), list) else []
-        )
+        subjects = as_list(data.get("subjects"))
         result: dict[tuple[str, str], str] = {}
         for subject in subjects:
             if not isinstance(subject, dict):

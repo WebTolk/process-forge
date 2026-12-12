@@ -9,6 +9,7 @@ from smoke_domain_neutral_core_helpers import ROOT, load_processforge
 
 
 def main() -> None:
+    """Verify classifier behavior after explicit installation of a domain pack."""
     pf = load_processforge()
     source = (
         ROOT

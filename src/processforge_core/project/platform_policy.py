@@ -12,11 +12,13 @@ class PlatformContractPolicy:
     """Project contract data using the canonical platform catalog identity."""
 
     def __init__(self, catalog: PlatformContractReader):
+        """Bind platform policy to the configured contract catalog."""
         self.catalog = catalog
 
     def normalize_ref(
         self, value: Any, *, default_required: bool = True
     ) -> dict[str, Any] | None:
+        """Normalize a platform dependency or resource selector."""
         if isinstance(value, str):
             ref_id = value.strip()
             if not ref_id:
@@ -41,6 +43,7 @@ class PlatformContractPolicy:
     def refs(
         self, value: Any, *, default_required: bool = True
     ) -> list[dict[str, Any]]:
+        """Normalize the supplied collection of platform references."""
         values = value if isinstance(value, list) else ([value] if value else [])
         refs: list[dict[str, Any]] = []
         for item in values:
@@ -50,9 +53,11 @@ class PlatformContractPolicy:
         return refs
 
     def extends(self, contract: dict[str, Any]) -> list[dict[str, Any]]:
+        """Return normalized parent platform references."""
         return self.refs(contract.get("extends"), default_required=True)
 
     def required_platforms(self, contract: dict[str, Any]) -> list[dict[str, Any]]:
+        """Read the required platform references in a contract."""
         requires = (
             contract.get("requires", {})
             if isinstance(contract.get("requires"), dict)
@@ -61,6 +66,7 @@ class PlatformContractPolicy:
         return self.refs(requires.get("platforms"), default_required=True)
 
     def required_capabilities(self, contract: dict[str, Any]) -> list[str]:
+        """Read capability requirements from a platform contract."""
         requires = (
             contract.get("requires", {})
             if isinstance(contract.get("requires"), dict)
@@ -73,6 +79,7 @@ class PlatformContractPolicy:
         )
 
     def required_items(self, contract: dict[str, Any], key: str) -> list[str]:
+        """Read mandatory resources of the requested kind."""
         requires = (
             contract.get("requires", {})
             if isinstance(contract.get("requires"), dict)
@@ -99,6 +106,7 @@ class PlatformContractPolicy:
         return sorted(required)
 
     def includes(self, contract: dict[str, Any], key: str) -> list[str]:
+        """Read the included resources for the requested group."""
         includes = (
             contract.get("includes", {})
             if isinstance(contract.get("includes"), dict)
@@ -124,6 +132,7 @@ class PlatformContractPolicy:
         return sorted(set(output))
 
     def recommended_items(self, contract: dict[str, Any], key: str) -> list[str]:
+        """Read the recommended resources for the requested group."""
         recommends_value = contract.get("recommends")
         recommends = recommends_value if isinstance(recommends_value, dict) else {}
         values = list_value(recommends.get(key))
@@ -131,6 +140,7 @@ class PlatformContractPolicy:
         return sorted(set(values))
 
     def optional_items(self, contract: dict[str, Any], key: str) -> list[str]:
+        """Read optional resources for the requested group."""
         optional_value = contract.get("optional")
         optional = optional_value if isinstance(optional_value, dict) else {}
         return sorted(set(list_value(optional.get(key))))

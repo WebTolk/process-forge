@@ -6,24 +6,27 @@ from __future__ import annotations
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 try:
-    import yaml  # type: ignore
+    import yaml
 except ModuleNotFoundError as exc:  # pragma: no cover
     raise SystemExit("PyYAML is required for this smoke") from exc
 
 from processforge_subprocess import (
     CommandResult,
     diagnostic_text,
+)
+from processforge_subprocess import (
     run_command as run_processforge_command,
 )
-
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "tools" / "processforge.py"
 
 
 def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
+    """Run the source CLI and check its result within a fixed deadline."""
     result = run_processforge_command(
         [sys.executable, str(CLI), *args], cwd=ROOT, timeout=timeout
     )
@@ -38,12 +41,14 @@ def pf(*args: str, expect: int = 0, timeout: int = 120) -> CommandResult:
     return result
 
 
-def read_yaml(path: Path) -> dict[str, object]:
+def read_yaml(path: Path) -> dict[str, Any]:
+    """Read a YAML fixture mapping from disk."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     return data if isinstance(data, dict) else {}
 
 
 def init_pair(root: Path) -> tuple[Path, Path, Path]:
+    """Initialize organized and simple projects in the same fixture Workplace."""
     workplace = root / "workplace"
     answers = root / "workplace.answers.yaml"
     answers.write_text(
@@ -106,6 +111,7 @@ def init_pair(root: Path) -> tuple[Path, Path, Path]:
 
 
 def write_assignment(project: Path, assignment_id: str, require_inbox: bool) -> Path:
+    """Write the assignment and its Director inbox requirement."""
     path = project / ".pf" / "assignments" / f"{assignment_id}.yaml"
     payload = {
         "schema_version": 1,
@@ -123,6 +129,7 @@ def write_assignment(project: Path, assignment_id: str, require_inbox: bool) -> 
 
 
 def main() -> int:
+    """Verify Director awareness in project snapshots and assignment capsules."""
     with tempfile.TemporaryDirectory(prefix="pf-worker-awareness-") as temp:
         workplace, organized, simple = init_pair(Path(temp))
         del workplace

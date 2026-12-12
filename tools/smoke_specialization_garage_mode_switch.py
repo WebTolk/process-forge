@@ -16,6 +16,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Exercise explicit session specialization switch is recorded."""
     with tempfile.TemporaryDirectory(prefix="pf-spec-garage-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

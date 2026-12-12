@@ -29,8 +29,14 @@ class JournalMigrationRequired(JournalError):
 LEGACY_ADMISSION_ORDER_CHECKED = "legacy_admission_time.receipts_checked"
 
 
+def quote_identifier(value: str) -> str:
+    """Quote one SQLite identifier using the SQL escape for embedded quotes."""
+    return '"' + value.replace('"', '""') + '"'
+
+
 @contextmanager
 def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """Commit an immediate transaction or roll it back with diagnostic context."""
     connection.execute("BEGIN IMMEDIATE")
     try:
         yield connection
@@ -54,6 +60,7 @@ def transaction(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
 def metadata(
     connection: sqlite3.Connection, key: str, *, domain: str | None = None
 ) -> str | None:
+    """Read a scoped metadata value from the selected SQLite store."""
     if domain is not None:
         from .project_journals import metadata_key
 
@@ -67,6 +74,7 @@ def metadata(
 def set_metadata(
     connection: sqlite3.Connection, key: str, value: str, *, domain: str | None = None
 ) -> None:
+    """Persist a metadata value in the selected database domain."""
     if domain is not None:
         from .project_journals import metadata_key
 
@@ -79,6 +87,7 @@ def set_metadata(
 
 
 def legacy_import_manifest(connection: sqlite3.Connection) -> list[object] | None:
+    """Load the verified manifest used to interpret legacy imports."""
     from .maintenance.contracts import MaintenanceError
 
     encoded = metadata(connection, "legacy_source_manifest", domain="events")
@@ -96,6 +105,7 @@ def legacy_import_manifest(connection: sqlite3.Connection) -> list[object] | Non
 def legacy_import_order_pending(
     connection: sqlite3.Connection, sources: list[object] | None
 ) -> bool:
+    """Check whether legacy import order still requires migration."""
     return (
         sources is not None
         and metadata(connection, LEGACY_ADMISSION_ORDER_CHECKED, domain="events") != "1"

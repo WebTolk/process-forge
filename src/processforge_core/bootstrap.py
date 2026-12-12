@@ -31,6 +31,8 @@ LEGACY_PUBLIC_MODULE_NAME = "processforge"
 
 @dataclass(frozen=True)
 class RuntimeBootstrap:
+    """Hold the Runtime bootstrap paths and Core composition entry points."""
+
     repo_root: Path
     core: ModuleType
     host: ModuleType
@@ -65,6 +67,7 @@ class RuntimeBootstrap:
         return build_core_properties()
 
     def current_work_service(self, project_root: Path) -> CurrentWorkService:
+        """Build the project service for observing current Work."""
         from .composition import build_current_work_service
 
         return build_current_work_service(project_root)
@@ -80,6 +83,7 @@ class RuntimeBootstrap:
         definitions: ProcessDefinitionReadPort | None = None,
         snapshots: ProjectSnapshotReadPort | None = None,
     ) -> ProcessExecutionService:
+        """Build the process execution service for the selected project."""
         from .composition import build_process_execution_service
 
         return build_process_execution_service(
@@ -162,6 +166,7 @@ def build_runtime_bootstrap(
 
 
 def bootstrap_runtime(caller_file: str | Path) -> RuntimeBootstrap:
+    """Resolve the distribution and bootstrap its Runtime import scope."""
     repo_root = _repo_root_from(caller_file)
     _ensure_sys_path(repo_root / "src")
     _ensure_sys_path(repo_root / "tools")

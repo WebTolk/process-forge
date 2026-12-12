@@ -17,6 +17,7 @@ from specialization_smoke_helpers import (
 
 
 def main() -> None:
+    """Verify that Core leaves missing user capabilities unsatisfied."""
     with tempfile.TemporaryDirectory(prefix="pf-no-builtin-cap-") as tmp:
         root = Path(tmp)
         workplace = write_workspace(root)

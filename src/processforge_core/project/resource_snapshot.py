@@ -26,6 +26,7 @@ class ResourceSnapshotRules:
         self,
         resource: dict[str, Any],
     ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        """Read the resource versioning, retention, and change-behavior policy."""
         raw_versioning = resource.get("versioning")
         versioning = raw_versioning if isinstance(raw_versioning, dict) else {}
         mode = str(
@@ -80,6 +81,7 @@ class ResourceSnapshotRules:
     def declared_version(
         self, resource: dict[str, Any], versioning: dict[str, Any]
     ) -> str:
+        """Read the value designated as the resource version."""
         field = str(versioning.get("version_field") or "version")
         value = resource.get(field)
         if value is None:
@@ -87,6 +89,7 @@ class ResourceSnapshotRules:
         return str(value or "")
 
     def generation(self, resource: dict[str, Any]) -> str:
+        """Read the recorded generation of the resource."""
         for key in ["generation", "resolved_generation", "updated_at", "generated_at"]:
             if resource.get(key) is not None:
                 return str(resource.get(key))
@@ -102,6 +105,7 @@ class ResourceSnapshotRules:
         versioning: dict[str, Any],
         generation: str,
     ) -> dict[str, str]:
+        """Resolve the stable fingerprint for the resource record."""
         raw_fingerprint = resource.get("fingerprint")
         fingerprint = raw_fingerprint if isinstance(raw_fingerprint, dict) else {}
         if fingerprint.get("value"):
@@ -132,6 +136,7 @@ class ResourceSnapshotRules:
         version: str,
         generation: str,
     ) -> str:
+        """Resolve the explicit or derived resource instance identifier."""
         explicit = resource.get("instance_id")
         if isinstance(explicit, str) and explicit.strip():
             return explicit
@@ -147,6 +152,7 @@ class ResourceSnapshotRules:
             return f"{resource.get('id')}@{token_value}"
 
     def instance(self, resource: dict[str, Any]) -> dict[str, Any]:
+        """Build a versioned resource instance for the project snapshot."""
         versioning, retention, behavior = self.versioning_policy(resource)
         public_id = str(resource.get("id") or resource.get("resource_id") or "")
         version = self.declared_version(resource, versioning)
@@ -197,6 +203,7 @@ class ResourceSnapshotRules:
     def indexing(
         self, resource: dict[str, Any], selection: dict[str, Any]
     ) -> dict[str, Any]:
+        """Read the indexing configuration of the resolved resource."""
         indexing = (
             resource.get("indexing")
             if isinstance(resource.get("indexing"), dict)
@@ -236,6 +243,7 @@ class ResourceSnapshotRules:
         }
 
     def reproducibility(self, resources: list[dict[str, Any]]) -> dict[str, Any]:
+        """Summarize context reproducibility from the resource instance levels."""
         levels = [
             str(item.get("reproducibility", {}).get("level", "best_effort"))
             for item in resources

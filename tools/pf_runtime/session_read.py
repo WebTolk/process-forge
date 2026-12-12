@@ -120,6 +120,7 @@ def _session_activity_rows(
 def session_context_payload(
     workplace_root: Path, core: Any, *, session_id: str, project_root_ref: Any = None
 ) -> dict[str, Any]:
+    """Read context for the project authorized by the session binding."""
     project_root, presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )
@@ -288,6 +289,7 @@ def session_chat_payload(
     cursor: Any = None,
     roles: Any = None,
 ) -> dict[str, Any]:
+    """Read chat for the project authorized by the session binding."""
     project_root, _presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )
@@ -341,6 +343,7 @@ def session_activity_payload(
     project_root_ref: Any = None,
     limit: Any = None,
 ) -> dict[str, Any]:
+    """Read activity for the project authorized by the session binding."""
     project_root, _presence = _authorized_project(
         workplace_root, core, session_id, project_root_ref
     )

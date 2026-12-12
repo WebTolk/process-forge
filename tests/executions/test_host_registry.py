@@ -24,6 +24,7 @@ from .test_repository import isolated_path as isolated_path
 
 
 def seed(registry, routes, count, **extra):
+    """Populate a legacy Host registry with session data for import checks."""
     sessions = {
         f"session-{n}": {
             "cache_only": True,
@@ -46,6 +47,7 @@ def seed(registry, routes, count, **extra):
 def test_real_worker_and_indexed_read_after_legacy_import(
     sql_cli_fixture, known, count, monkeypatch
 ):
+    """Run a real worker after legacy import and check the indexed lookup."""
     root, repository, args, _driver = sql_cli_fixture
     workplace = root / "wp"
     manifest = workplace / "workplace.yaml"
@@ -88,7 +90,7 @@ def test_real_worker_and_indexed_read_after_legacy_import(
             == 0
         )
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-    statements = []
+    statements: list[str] = []
     connect = SQLiteDriver._connect
 
     def trace(self, *args, **kwargs):
@@ -114,6 +116,7 @@ def test_real_worker_and_indexed_read_after_legacy_import(
 def test_prepared_database_resumes_with_verified_sources_and_preserves_queues(
     first_start_project, monkeypatch
 ):
+    """Resume a prepared registry with verified sources and intact queues."""
     driver, project, workplace = first_start_project
     registry = HostRegistry(workplace)
     key = host._pending_conversation_state_key(project, "session", driver)
@@ -187,6 +190,7 @@ def test_prepared_database_resumes_with_verified_sources_and_preserves_queues(
 
 
 def test_conflicting_legacy_queue_keeps_original_authority(first_start_project):
+    """Retain the original authority when imported legacy queue data conflicts."""
     driver, project, workplace = first_start_project
     registry = HostRegistry(workplace)
     group = {
@@ -216,6 +220,7 @@ def test_conflicting_legacy_queue_keeps_original_authority(first_start_project):
 def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
     first_start_project, monkeypatch
 ):
+    """Persist a receipt before dequeue and preserve other projects' captures."""
     from pf_runtime.codex_hooks import native_envelope
     from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawIngressKernel
 
@@ -320,6 +325,7 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
         with pytest.raises(OSError, match="stopped after receipt"):
             flush()
     proof = kernel.result(raw_id)
+    assert proof is not None
     assert proof["routing_status"] == "conversation_flushed" and proof["capture_sha256"]
     transcript = ChatTranscriptReader(project)
     first = transcript.messages(session)
@@ -340,6 +346,7 @@ def test_receipt_precedes_dequeue_and_other_projects_keep_their_capture(
 def test_concurrent_processes_add_sessions_without_losing_registrations(
     first_start_project,
 ):
+    """Retain all sessions registered by concurrent processes."""
     import subprocess
     import sys
 

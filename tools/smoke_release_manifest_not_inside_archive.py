@@ -12,6 +12,7 @@ from release_metadata_contract import SIDECAR_NAME
 
 
 def main() -> int:
+    """Ensure mutable/historical repository metadata is not embedded in the ZIP."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", required=True)
     args = parser.parse_args()

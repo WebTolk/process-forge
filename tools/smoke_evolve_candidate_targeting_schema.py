@@ -11,6 +11,7 @@ from evolve_smoke_helpers import ROOT, candidate_data, init_project, run_pf, wri
 
 
 def main() -> int:
+    """Check knowledge candidates require explicit target/applicability metadata."""
     schema_data = __import__("json").loads(
         (ROOT / "schemas" / "knowledge-candidate.schema.json").read_text(
             encoding="utf-8"

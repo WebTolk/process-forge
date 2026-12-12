@@ -41,12 +41,14 @@ class ProjectScanPolicy:
     """Keep the original scan decisions and ordered live inventory traversal."""
 
     def __init__(self) -> None:
+        """Bind source scan policy to the shared project context readers."""
         self.inputs = ContextContractInputs()
         self.initialization_inputs = ProjectInitializationInputs()
 
     def scan_policy_from_manifest(
         self, manifest_data: dict[str, Any]
     ) -> dict[str, Any]:
+        """Read the effective source scan policy from the project manifest."""
         policy = dict(DEFAULT_SCAN_POLICY)
         raw_configured = manifest_data.get("scan_policy")
         configured = raw_configured if isinstance(raw_configured, dict) else {}
@@ -63,7 +65,8 @@ class ProjectScanPolicy:
         raw_allow_core = configured.get("allow_processforge_core_as_project")
         allow_core = raw_allow_core if isinstance(raw_allow_core, dict) else {}
         default_allow_core = DEFAULT_SCAN_POLICY["allow_processforge_core_as_project"]
-        assert isinstance(default_allow_core, dict)
+        if not isinstance(default_allow_core, dict):
+            raise AssertionError("The default Core scan policy must be a mapping")
         merged_allow_core = dict(default_allow_core)
         merged_allow_core.update(allow_core)
         policy["allow_processforge_core_as_project"] = merged_allow_core
@@ -79,6 +82,7 @@ class ProjectScanPolicy:
         status: str = "available",
         path_id: str | None = None,
     ) -> dict[str, Any]:
+        """Build the record describing a project path's declared role."""
         return {
             "role": role,
             "id": path_id or role,
@@ -94,6 +98,7 @@ class ProjectScanPolicy:
         workplace_manifest: Path | None,
         manifest_data: dict[str, Any],
     ) -> list[dict[str, Any]]:
+        """Collect the path roles used during source discovery."""
         flow_root = self.inputs.locate_flow_root(project_root)
         roles: list[dict[str, Any]] = [
             self.path_role_record(
@@ -225,6 +230,7 @@ class ProjectScanPolicy:
         policy: dict[str, Any],
         manifest_data: dict[str, Any],
     ) -> dict[str, Any] | None:
+        """Decide whether the selected path is excluded from source inventory."""
         rel_path = rel(path, project_root)
         for pattern in policy.get("default_excludes", []):
             if fnmatch.fnmatch(rel_path, str(pattern)) or fnmatch.fnmatch(
@@ -264,6 +270,7 @@ class ProjectScanPolicy:
         workplace_manifest: Path | None = None,
         manifest_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Collect project source records subject to scan policy."""
         flow_root = self.inputs.locate_flow_root(project_root)
         if manifest_data is None:
             manifest_data = self.inputs.load_yaml_document(
@@ -295,6 +302,7 @@ class ProjectScanPolicy:
 
     @staticmethod
     def looks_like_processforge_distribution(path: Path) -> bool:
+        """Check whether the resolved root contains a ProcessForge distribution."""
         root = path.resolve()
         return all(
             item.exists()

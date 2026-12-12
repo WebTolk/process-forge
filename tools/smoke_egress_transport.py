@@ -3,30 +3,31 @@
 from __future__ import annotations
 
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import shutil
 import ssl
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 import threading
-import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "tools"))
-from processforge_core.egress.contracts import EgressError, binding_for, encoded
-from processforge_core.egress.transport import JsonTransport, windows_tls_context
-from processforge_core.egress.storage import Store
-from processforge_core.egress.engine import TrustedTool
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from smoke_egress_engine import denied, fixture, recipient
+
+from processforge_core.egress.contracts import EgressError, encoded
+from processforge_core.egress.engine import TrustedTool
+from processforge_core.egress.transport import windows_tls_context
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def openssl_binary():
+    """Locate OpenSSL for generating local transport test certificates."""
     found = shutil.which("openssl")
     if found:
         return found
@@ -41,11 +42,13 @@ def openssl_binary():
 
 
 def run_checks():
+    """Exercise the egress transport against a local TLS endpoint."""
     checks = []
     with tempfile.TemporaryDirectory(prefix="pf-egress-tls-") as temporary:
         root = Path(temporary)
         key, certificate = root / "fixture-key.pem", root / "fixture-cert.pem"
-        result = subprocess.run(
+        # The fixture invokes OpenSSL with fixed certificate-generation options.
+        result = subprocess.run(  # nosec B603
             [
                 openssl_binary(),
                 "req",

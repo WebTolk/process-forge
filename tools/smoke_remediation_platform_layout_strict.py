@@ -4,20 +4,21 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
+import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
 import tempfile
 from pathlib import Path
 
 import yaml
 
-
 ROOT = Path(__file__).resolve().parents[1]
 PF = ROOT / "bin" / "pf.py"
 
 
 def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
+    """Run the command for this fixture and capture the process result."""
+    # The repository CLI receives a fixture-built argument vector.
+    return subprocess.run(  # nosec B603
         [sys.executable, str(PF), *args],
         cwd=ROOT,
         text=True,
@@ -29,6 +30,7 @@ def run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def fingerprint(root: Path) -> dict[str, str]:
+    """Capture content digests for detecting unexpected fixture writes."""
     return {
         path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(root.rglob("*"))
@@ -37,11 +39,13 @@ def fingerprint(root: Path) -> dict[str, str]:
 
 
 def init_workplace(path: Path) -> None:
+    """Initialize the fixture workplace."""
     result = run("workplace-init", "--workplace", str(path), "--apply")
     assert result.returncode == 0, result.stdout
 
 
 def legacy_contract(platform_id: str, title: str) -> dict:
+    """Build a legacy platform declaration for validation."""
     return {
         "schema_version": 1,
         "id": f"platform.{platform_id}",
@@ -65,6 +69,7 @@ def legacy_contract(platform_id: str, title: str) -> dict:
 
 
 def main() -> int:
+    """Verify canonical-only platform authoring and legacy-state rejection."""
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="pf-platform-migration-") as raw:
         root = Path(raw)

@@ -1,3 +1,5 @@
+"""Resolve update site identities, locations and effective policies."""
+
 from __future__ import annotations
 
 import hashlib
@@ -6,7 +8,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from processforge_core.common.paths import rel
-
+from processforge_core.common.values import as_dict
 
 UPDATE_SOURCE_PUBLIC_KEYS = [
     "id",
@@ -40,6 +42,8 @@ UPDATE_SOURCE_LOCAL_KEYS = [
 
 
 class UpdateSitePolicy:
+    """Select distribution update sites and apply their local overrides."""
+
     @staticmethod
     def core_subject(subject: object) -> bool:
         """Recognize the registered distribution and its release-channel identity."""
@@ -58,9 +62,11 @@ class UpdateSitePolicy:
         }
 
     def location(self, source: dict[str, Any], provider_key: str) -> str:
+        """Return the manifest location declared by the source."""
         return str(source.get("manifest_url") or "")
 
     def source_kind(self, source: dict[str, Any]) -> str:
+        """Classify a source from its manifest URL scheme."""
         manifest_url = self.location(source, "provider")
         parsed = urlparse(manifest_url)
         scheme = parsed.scheme.lower()
@@ -71,6 +77,7 @@ class UpdateSitePolicy:
         return scheme or "unknown"
 
     def source_id(self, source: dict[str, Any]) -> str:
+        """Use the declared source ID or derive one from its manifest location."""
         raw = source.get("id")
         if isinstance(raw, str) and raw.strip():
             return raw
@@ -83,6 +90,7 @@ class UpdateSitePolicy:
         return f"manifest-{digest}"
 
     def stable_key(self, subject_type: str, subject_id: str, source_id: str) -> str:
+        """Combine the subject type, subject ID and source ID into a site key."""
         return f"{subject_type}:{subject_id}:{source_id}"
 
     def record(
@@ -98,6 +106,7 @@ class UpdateSitePolicy:
         *,
         parent: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Build the derived update site record for an installed subject."""
         source_id = self.source_id(site)
         site_id = self.stable_key(subject_type, subject_id, source_id)
         source = {key: site[key] for key in UPDATE_SOURCE_PUBLIC_KEYS if key in site}
@@ -134,11 +143,7 @@ class UpdateSitePolicy:
                 source["policy"]["allow_major"] = bool(override.get("allow_major"))
             if "auto_apply" in override:
                 source["policy"]["auto_apply"] = bool(override.get("auto_apply"))
-            preserved_override = (
-                override.get("preserved_local")
-                if isinstance(override.get("preserved_local"), dict)
-                else {}
-            )
+            preserved_override = as_dict(override.get("preserved_local"))
             for key in UPDATE_SOURCE_LOCAL_KEYS:
                 if key in override:
                     preserved[key] = override[key]
@@ -167,6 +172,7 @@ class UpdateSitePolicy:
     def policy(
         self, source: dict[str, Any], installed_subject: dict[str, Any] | None = None
     ) -> dict[str, Any]:
+        """Layer the installed subject's policy over the source defaults."""
         policy: dict[str, Any] = {}
         if isinstance(source.get("policy"), dict):
             policy.update(source["policy"])

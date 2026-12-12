@@ -13,6 +13,7 @@ class AnswersDocumentReader:
     """Read the strict answers mapping without retaining document state."""
 
     def read(self, path: Path | None) -> dict[str, Any]:
+        """Read a structured authoring or setup answers document."""
         if path is None:
             return {}
         if not path.is_file():
@@ -29,6 +30,7 @@ class AnswersDocumentReader:
             return _parse_simple_yaml(text)
 
     def strings(self, value: Any) -> list[str]:
+        """Extract the string answers from a structured input."""
         strings: list[str] = []
         if isinstance(value, str):
             strings.append(value)

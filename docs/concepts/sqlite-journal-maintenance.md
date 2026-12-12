@@ -24,15 +24,21 @@ redacted copy publicly. Error codes omit record contents and raw exception text.
 
 ## Public migration baseline
 
-Plan each public storage migration from the latest stable public release.
-For the 1.3.0 beta this is 1.2.0. The upgrade check runs the archived release's
-Codex worker before replacing Core, then verifies the imported execution and
-the original receipt bytes. In 1.2.0 the task-level heartbeat had no version.
-A cancelled worker could leave its starting heartbeat behind. Preparing
-another attempt could leave the old heartbeat beside the new ready status.
-The importer preserves the heartbeat bytes and uses the versioned task status
-to describe the latest attempt. Device-specific repairs to intermediate betas
-are recorded separately.
+For 1.4.0 the previous stable release is 1.3.1. Start with the
+[operator's upgrade sequence](../releases/1.4.0-migration.md). A successful
+Core file update and a successful database migration are separate results.
+Inspect the enrolled stores before choosing an import.
+
+- [Consolidate an enrolled project](hook-journal-sqlite.md#upgrade-an-enrolled-project)
+  with `--project-database` when its inspection calls for consolidation.
+- [Inspect each history owner](hook-journal-sqlite.md#ownership-and-migration-of-other-journals)
+  with `--history workplace` or `--history project`. Keep both existing
+  Workplace databases, their original paths, backups and raw payloads together
+  through recovery. Projects sharing a Workplace use one Workplace history.
+
+The older 1.2.0 compatibility check also exercises a retained worker. The
+importer preserves the original heartbeat bytes and uses versioned task
+status to identify the latest attempt, including a re-prepared worker.
 
 ## Backup, verification and restore
 

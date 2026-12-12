@@ -18,12 +18,14 @@ from smoke_sql_project import initialize_sql_project
 
 
 def read_yaml(path: Path) -> dict:
-    import yaml  # type: ignore
+    """Read the fixture YAML."""
+    import yaml
 
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
 def main() -> int:
+    """Verify private workplace access grants in worker runs."""
     with tempfile.TemporaryDirectory(prefix="pf-worker-workspace-access-") as temp:
         root = Path(temp)
         workplace = root / "workplace"

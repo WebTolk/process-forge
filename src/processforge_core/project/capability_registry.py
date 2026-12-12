@@ -11,6 +11,8 @@ from .metadata import ProjectMetadataReader
 
 @dataclass(frozen=True)
 class CapabilityRegistryReader:
+    """Read project capabilities and values from their declared sources."""
+
     project_root: Path
     answers: AnswersDocumentReader = field(
         default_factory=AnswersDocumentReader,
@@ -21,6 +23,7 @@ class CapabilityRegistryReader:
 
     @staticmethod
     def values(entry: object) -> list[str]:
+        """Read the capability names declared in a registry entry."""
         values: list[str] = []
         if not isinstance(entry, dict):
             return values
@@ -43,6 +46,7 @@ class CapabilityRegistryReader:
         return values
 
     def read(self, workplace_manifest: Path | None = None) -> dict[str, str]:
+        """Build the provider map from workspace capability registrations."""
         providers: dict[str, str] = {}
 
         def collect(registry_root: Path, scope: str) -> None:

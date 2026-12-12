@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import os
-from pathlib import Path
 import re
-import subprocess
+import subprocess  # nosec B404
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
+from processforge_core.common.git import git_executable
 from processforge_core.maintenance.release_sources import ReleaseSourcePolicy
 
 HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -17,12 +18,17 @@ ZIP_MINIMUM_EPOCH = 315532800
 
 
 class ReleaseGitProvenance:
+    """Read Git revision and worktree provenance for release manifests."""
+
     def __init__(self, source_policy: ReleaseSourcePolicy) -> None:
+        """Use the release source policy to validate Git provenance."""
         self._source_policy = source_policy
 
     def git_release_output(self, root: Path, *args: str) -> str:
-        result = subprocess.run(
-            ["git", *args],
+        """Return the successful Git output from the selected source checkout."""
+        # Resolve the operator's Git before entering the selected checkout.
+        result = subprocess.run(  # nosec B603
+            [git_executable(), *args],
             cwd=root,
             text=True,
             encoding="utf-8",
@@ -36,6 +42,7 @@ class ReleaseGitProvenance:
         return result.stdout.rstrip("\r\n")
 
     def release_git_provenance(self, root: Path) -> dict[str, Any]:
+        """Read portable Git provenance for a distribution owned by its checkout."""
         if not (root / ".git").exists():
             raise SystemExit(
                 "FAIL: release-pack requires a Git source checkout for release manifest provenance"
