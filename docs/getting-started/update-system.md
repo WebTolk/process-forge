@@ -201,8 +201,16 @@ installation, `complete` is true, `registered_events` contains all eight events
 and `changed_events` is empty. A successful exit alone is insufficient.
 Inspect both `command` and `commandWindows` in `.codex/hooks.json`. Check for
 duplicate PF handlers and paths into a checkout, temporary extraction or old
-installation. The tool matches handlers by adapter path, so installing the new
-path can leave an old handler in place.
+installation. PF 1.4.0 recognizes the exact generated `commandWindows` string,
+including the launcher and adapter path. A different command can leave an
+old handler in place when you install the new one.
+
+On Windows, run `py -3 -V` in the client's environment. Compare the selected
+interpreter with the one used by Runtime and for the journal import. Different
+Python versions can report different device identifiers (`st_dev`) for the
+same file. If only one interpreter reports `journal_migration_required`,
+compare the source metadata and SHA-256 before planning another migration.
+Keep the source and recovery copies intact.
 
 Back up the file before a correction. With the operator's approval, update only
 the confirmed PF paths in both fields, preserving other handlers and settings.
@@ -210,8 +218,10 @@ For missing handlers, review the preview before repeating `install` with
 `--apply`. Repeat both checks. If ownership is unclear, stop and resolve the
 conflict before enabling the hooks.
 
-In the actual client, review the hooks in `/hooks` and start a fresh session
-if necessary. After the required migrations, confirm that a supported action
-reaches the intended project and session once, without routing or migration
-errors. Record configuration and live delivery separately. Keep the recovery
-files until the checks pass. See [Forge hooks](../guides/forge-init-hooks.md).
+Review the hooks in the Codex CLI (`/hooks`) or the app's hook settings.
+Start a fresh session if needed. After the required migrations, perform a
+supported action once. Match its receipt to the expected event in the intended
+project and session. Check the [project diagnostics](../concepts/hook-journal-sqlite.md)
+for routing, admission and migration errors. A receipt without a final result
+does not confirm delivery. Record configuration and live delivery separately.
+Keep the recovery files until the checks pass. See [Forge hooks](../guides/forge-init-hooks.md).
