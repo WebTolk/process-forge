@@ -202,7 +202,7 @@ da3b879d0cb3f2dad89ce28e80dba9c085fb22fc0decd14367156075054c61ad  docs/getting-s
 39904971f33206b5c19d1d81ce60e35a09f7e60d05dfac122bf61586847bf67f  docs/getting-started/runtime-autostart.md
 9a76fcb41fa980e54e1bc368552eed7922f60bcb2428b76e9e7b5df267e7e0fe  docs/getting-started/runtime-driver-supervisor.md
 69c21e567eca5c9c3d55424d10ceb310c9820d8902e928760ed5359cd7b5fae3  docs/getting-started/task-batch-workflow.md
-52d4d18b94687ac5a6ee88c3c8dc5b1e43cb37613bc9df4d7a04bb0975fec457  docs/getting-started/update-system.md
+e6ca9a3608e88cbfe9b285095dc90e0c3aa5f362998240c4cf1290d9d5f042f0  docs/getting-started/update-system.md
 2f520f5522662261d0a99d392fbdac7aa275a084a617c5d63f2aa3e00f8eabce  docs/getting-started/workplace-initialization.md
 e5c7c2814a19b495e61c0cceba06e9a6ef76c2840a91cb21d1a06b3e6964821d  docs/guides/context-resolve.md
 8e153c584a896041069a0e6240ed59a7149d84c0c1644d393f7b3f8758060db6  docs/guides/forge-init-hooks.md
@@ -243,7 +243,7 @@ de98b0566d7a00e718ed20a6e3ba26c301f684405ebb89f695e608fc0dc80631  docs/releases/
 bb3b8869d8252964a6230c46aaab22e13973b8b20671164ac0f25978701b3a26  docs/releases/1.3.0-alpha3.md
 21b2a587d279018d924ca9b2b7d5b6bd55da223d963020f2b765959c4b3eab55  docs/releases/1.3.0-alpha4.md
 06c5168ba0376e342eb144e47d67f05441c5b3250384ddb9ce3a9c3de0d516c2  docs/releases/1.3.1.md
-1fa50b0578d30c803735f96b3d8a3d4b5f841dfee807b0b6b7b3aff5ea058500  docs/releases/1.4.0-migration.md
+8d327780250c3f9ce60e65804772d2d398c0824f43148381aa485910d041b171  docs/releases/1.4.0-migration.md
 e8c3299351e171882f8669fc2242f4c8b76ceb22fb8d5d3da9ff26749b3fa44b  docs/releases/1.4.0.md
 a47a98acd73880407f54ee6917e7b666865468204ae646ce922601a8a6d86345  docs/releases/dev-collect-journal-20261016.md
 54fd084e09e2b80b730af5ca0e47f29383499deaf7bb63923bd4b7aae60679d8  docs/releases/dev-fast-work-20261016.md
@@ -385,7 +385,7 @@ dd6196dca0718923149058f3d39df855dc77705e5a3f2e92fb2076512951b494  docs/ru/gettin
 860fbc75f6cee82d431c4d1ba66a451490638800842e430926897d3aff927f96  docs/ru/getting-started/runtime-autostart.md
 9a3d3d21819d365a4aa8773516fd6dc264ceedc706eb2b7b3e48b047fa6ab85e  docs/ru/getting-started/runtime-driver-supervisor.md
 91ca0e810c7961e85eb76b36653a950ebd5735ecdeec11d571b785d23584c628  docs/ru/getting-started/task-batch-workflow.md
-a6971e2cef2f9784b24566d5cc94868fe1dc1d7d10eade670bda61eeb8760e61  docs/ru/getting-started/update-system.md
+f92da32ea0ab3056df4b8b082fe08c62a5a2cae9f9b96b144f033b6a8cd7d151  docs/ru/getting-started/update-system.md
 0fe4420250759d861c506621b822ff1cf5dc4fb5446a99cea50498594a466a43  docs/ru/getting-started/workplace-initialization.md
 445e34a5cfcca13efeaee947ae64416efa075e0b97c53797a77a280fb56b59b4  docs/ru/guides/context-resolve.md
 798a081cc89d3df7f4835ed141df71865be5b49498861d13c4171f7f898f5de2  docs/ru/guides/forge-init-hooks.md
@@ -401,7 +401,7 @@ a457514014dfb271eb340c699ee0f50aa7b9d95c73c6b81638bdb961a2041c38  docs/ru/releas
 64195e7fbfbcfc761fdc92c4d1571a007402e8146cf74600ffc75eaee7bfa2c5  docs/ru/releases/1.3.0-alpha3.md
 9b28ed71c282939790da60b9c150dcb6cf25416559ca3b2ee158f4d90f63e04f  docs/ru/releases/1.3.0-alpha4.md
 2ce8d80d53bf1120046f3b0399c14a266b68bf47f1e3d0c038483fc88fda8f75  docs/ru/releases/1.3.1.md
-2579dc20d326936965a1b868f2892c92fa1471546d8ee8519638e5e255144b97  docs/ru/releases/1.4.0-migration.md
+5be75ddedbe8c038bca345ed5bb0854739dce24c2690b7b416e5799d1409f233  docs/ru/releases/1.4.0-migration.md
 1d78d10781b1696d9a3292195367dd3b11041f207ac157377863d3a75ed356d0  docs/ru/releases/1.4.0.md
 c4dd9f56e95bca2fd25f1c89db69716471adc3d19ccb72661ddaeb7ee2901167  docs/ru/releases/dev-collect-journal-20261016.md
 2880ac160bc479c723545e1192a589f1fa90a2d9bd830095a4d4b18ef7b4f8fe  docs/ru/releases/dev-fast-work-20261016.md
