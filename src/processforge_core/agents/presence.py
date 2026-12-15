@@ -33,6 +33,27 @@ class AgentPresenceReader:
             / f"session-{opaque_identity_digest(session_id)}.json"
         )
 
+    def _legacy_session_path(self, agent_id: str, session_id: str) -> Path:
+        return (
+            self.directory
+            / safe_id(agent_id, "agent")
+            / f"{safe_id(session_id, 'session')}.json"
+        )
+
+    def _exact(self, agent_id: str, session_id: str) -> dict[str, Any]:
+        """Prefer the canonical record and verify identities at legacy locations."""
+        canonical = self.path(agent_id, session_id)
+        legacy = self._legacy_session_path(agent_id, session_id)
+        for path in (canonical, legacy, self.legacy_path(agent_id)):
+            item = read_session_json(path)
+            if (
+                isinstance(item, dict)
+                and item.get("agent_id") == agent_id
+                and item.get("session_id") == session_id
+            ):
+                return item
+        return {}
+
     def paths(self) -> list[Path]:
         """List present agent presence record files."""
         presence_dir = self.directory
@@ -51,11 +72,7 @@ class AgentPresenceReader:
                     str(item.get("session_id") or ""),
                 )
                 canonical = self.path(agent_id, session_id)
-                legacy = (
-                    self.directory
-                    / safe_id(agent_id, "agent")
-                    / f"{safe_id(session_id, 'session')}.json"
-                )
+                legacy = self._legacy_session_path(agent_id, session_id)
                 if path not in {canonical, legacy, self.legacy_path(agent_id)}:
                     continue
                 key = (agent_id, session_id)
@@ -76,6 +93,11 @@ class AgentPresenceReader:
             safe_id(agent_id, "agent") if agent_id is not None else None
         )
         requested_session_id = str(session_id) if session_id is not None else None
+        if requested_agent_id is not None and requested_session_id is not None:
+            item = self._exact(requested_agent_id, requested_session_id)
+            if project_id and str(item.get("project_id") or "") != project_id:
+                return {}
+            return item
         matches: list[dict[str, Any]] = []
         for item in self.records():
             if (

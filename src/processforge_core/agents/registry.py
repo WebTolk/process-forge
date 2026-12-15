@@ -82,9 +82,20 @@ class AgentWorkplaceRegistry:
         )
 
     def agent_heartbeat_recorded(
-        self, workplace_root: Path, presence: dict[str, Any]
+        self,
+        workplace_root: Path,
+        presence: dict[str, Any],
+        *,
+        now: str,
+        task_id: str | None,
     ) -> bool:
-        """Check that the heartbeat referred to by presence reached the ledger."""
+        """Acknowledge a repeat only for the same, already recorded session tick."""
+        if (
+            presence.get("status") != "online"
+            or presence.get("last_seen_at") != now
+            or (task_id and task_id != presence.get("task_id"))
+        ):
+            return False
         heartbeat_id = presence.get("heartbeat_id")
         if not isinstance(heartbeat_id, str):
             return False

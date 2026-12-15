@@ -102,10 +102,11 @@ complete JSON file. Two sessions can report activity for the same project.
 The current reference identifies the last published session. Check each
 session's presence to see when that session was last active.
 
-The first explicit heartbeat after check-in records a ledger event. A repeat
-for the same online session and task in that UTC second succeeds without
-rewriting the files or appending another event. An explicit task change
-records a new event, even within that second.
+The first heartbeat after check-in records a ledger event. It can come from
+Host activity or an explicit call. A repeat for the same online session and
+task in that UTC second succeeds without rewriting the files or appending
+another event. An explicit task change records a new event, even within
+that second.
 
 ## Forge And Operator Session Commands
 

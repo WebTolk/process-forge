@@ -6,6 +6,7 @@ import errno
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,6 +19,7 @@ import pytest
 from pf_runtime import host, mcp_server
 from smoke_hook_sqlite_support import workplace_records
 
+from processforge_core.agents import presence as presence_module
 from processforge_core.agents import session_state
 from processforge_core.agents.registry import AgentWorkplaceRegistry
 from processforge_core.common import clock
@@ -74,7 +76,12 @@ def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     return project, workplace
 
 
-def _mcp(workplace: Path, session: str) -> dict[str, Any]:
+def _mcp(
+    workplace: Path, session: str, *, requested: str | None = None
+) -> dict[str, Any]:
+    arguments: dict[str, Any] = {"apply": True}
+    if requested is not None:
+        arguments["session_id"] = requested
     runtime = SimpleNamespace(
         core=core,
         host=host,
@@ -85,7 +92,7 @@ def _mcp(workplace: Path, session: str) -> dict[str, Any]:
             "jsonrpc": "2.0",
             "id": session,
             "method": "tools/call",
-            "params": {"name": "pf.session.heartbeat", "arguments": {"apply": True}},
+            "params": {"name": "pf.session.heartbeat", "arguments": arguments},
         },
         workplace,
         session,
@@ -109,6 +116,27 @@ def _ticks(workplace: Path) -> list[tuple[str, str]]:
         for entry in workplace_records(workplace, "ledger")
         if entry["event"] == "agent.heartbeat"
     ]
+
+
+def test_registry_recognizes_only_the_recorded_heartbeat(
+    roots: tuple[Path, Path],
+) -> None:
+    """The Core registry checks the requested tick even without a CLI caller."""
+    project, workplace = roots
+    _native("agent-heartbeat", project, workplace, A)
+    presence = core.find_agent_presence(workplace, agent_id=AGENTS[A], session_id=A)
+    recorded = AgentWorkplaceRegistry().agent_heartbeat_recorded
+    assert recorded(workplace, presence, now=FIRST, task_id=None)
+    assert recorded(workplace, presence, now=FIRST, task_id="original")
+    assert not recorded(workplace, presence, now=FIRST, task_id="different")
+    assert not recorded(workplace, presence, now=SECOND, task_id=None)
+    assert not recorded(
+        workplace, {**presence, "status": "offline"}, now=FIRST, task_id=None
+    )
+    assert not recorded(
+        workplace, {**presence, "session_id": B}, now=FIRST, task_id=None
+    )
+    assert _ticks(workplace) == [(A, "original")]
 
 
 def _observe_workplace_entry(
@@ -333,6 +361,226 @@ def test_heartbeat_reuses_existing_host_admission(roots: tuple[Path, Path]) -> N
         _completed(_mcp(workplace, A), A)
         _completed(_mcp(workplace, A), A)
     assert _ticks(workplace) == [(A, "original")]
+
+
+def test_mcp_rejects_another_session_without_publishing(
+    roots: tuple[Path, Path],
+) -> None:
+    """Reject the mismatched selector before touching the ledger or any session."""
+    project, workplace = roots
+    paths = [
+        core.agent_presence_path(workplace, AGENTS[session], session)
+        for session in (A, B)
+    ] + [
+        core.project_current_session_path(project),
+        core.workplace_current_session_path(workplace, "project"),
+    ]
+    before = [path.read_bytes() for path in paths]
+    reply = _mcp(workplace, A, requested=B)
+    assert reply["isError"]
+    assert (
+        json.loads(reply["content"][0]["text"])["error"]["code"] == "session_mismatch"
+    )
+    assert [path.read_bytes() for path in paths] == before
+    assert _ticks(workplace) == []
+
+
+def test_heartbeat_does_not_acknowledge_another_sessions_ledger_entry(
+    roots: tuple[Path, Path],
+) -> None:
+    """An ID alone cannot confirm the selected session's heartbeat."""
+    _, workplace = roots
+    _completed(_mcp(workplace, B), B)
+    a = core.agent_presence_path(workplace, AGENTS[A], A)
+    b = core.agent_presence_path(workplace, AGENTS[B], B)
+    other = json.loads(b.read_bytes())["heartbeat_id"]
+    core.write_agent_presence(
+        workplace, {**json.loads(a.read_bytes()), "heartbeat_id": other}
+    )
+    _completed(_mcp(workplace, A), A)
+    assert _ticks(workplace) == [(B, "original"), (A, "original")]
+    assert json.loads(a.read_bytes())["heartbeat_id"] != other
+
+
+@pytest.mark.parametrize("record", ["presence", "project", "workplace"])
+def test_host_heartbeat_propagates_publication_failure_and_recovers(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, record: str
+) -> None:
+    """Never acknowledge a routed heartbeat after partial publication."""
+    project, workplace = roots
+    paths = {
+        "presence": core.agent_presence_path(workplace, AGENTS[A], A),
+        "project": core.project_current_session_path(project),
+        "workplace": core.workplace_current_session_path(workplace, "project"),
+    }
+    target = paths[record]
+    previous = target.read_bytes()
+    publish = session_state._publish
+
+    def fail(staged: Path, path: Path) -> None:
+        if path == target:
+            raise OSError(errno.ENOSPC, "private fixture detail")
+        publish(staged, path)
+
+    def send() -> None:
+        with host.registration_admission(workplace, [project]):
+            host.ledger_from_event(
+                {
+                    "event_type": "agent.heartbeat",
+                    "agent_id": AGENTS[A],
+                    "session_id": A,
+                },
+                project,
+                workplace,
+                {"project_id": "project"},
+                core,
+            )
+
+    with monkeypatch.context() as override:
+        override.setattr(session_state, "_publish", fail)
+        with pytest.raises(session_state.SessionStateWriteError) as failure:
+            send()
+        assert failure.value.code == "session_state_write_failed"
+        assert failure.value.errno == errno.ENOSPC
+    assert target.read_bytes() == previous
+    assert not list(target.parent.glob(f".{target.name}.*.tmp"))
+    assert _ticks(workplace) == []
+    send()
+    send()
+    assert _ticks(workplace) == [(A, "original")]
+    for path in paths.values():
+        assert json.loads(path.read_bytes())["session_id"] == A
+
+
+def test_cli_and_mcp_hide_native_publication_details(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Translate a typed write failure only at the CLI and native action boundary."""
+    project, workplace = roots
+
+    def fail(_staged: Path, _path: Path) -> None:
+        raise OSError(errno.ENOSPC, "private fixture detail")
+
+    monkeypatch.setattr(session_state, "_publish", fail)
+    for command in ("agent-heartbeat", "agent-checkin", "agent-checkout"):
+        result = core.native_action_result(
+            [
+                command,
+                f"--project-root={project}",
+                f"--workplace={workplace}",
+                f"--agent={AGENTS[A]}",
+                f"--session={A}",
+            ]
+        )
+        assert result.exit_code == 1
+        assert result.stdout.strip() == "FAIL: session_state_write_failed"
+        assert "private fixture detail" not in result.stderr
+    reply = _mcp(workplace, A)
+    result_data = json.loads(reply["content"][0]["text"])
+    assert result_data["status"] == "blocked"
+    assert result_data["native_exit_code"] == 1
+    assert "session_state_write_failed" in result_data["native_diagnostic"]
+    assert "private fixture detail" not in str(reply)
+    assert _ticks(workplace) == []
+
+
+def test_heartbeat_discovery_allows_independent_admission_and_rechecks_task(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delay an unrelated read during a session-only lookup and change the task."""
+    _, workplace = roots
+    a = core.agent_presence_path(workplace, AGENTS[A], A)
+    b = core.agent_presence_path(workplace, AGENTS[B], B)
+    original = presence_module.read_session_json
+    reading = threading.Event()
+    release = threading.Event()
+
+    def pause(path: Path) -> dict[str, Any]:
+        if path == b:
+            reading.set()
+            assert release.wait(WAIT)
+        return original(path)
+
+    monkeypatch.setattr(presence_module, "read_session_json", pause)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(
+            core.native_action_result,
+            ["agent-heartbeat", f"--workplace={workplace}", f"--session={A}"],
+        )
+        try:
+            assert reading.wait(WAIT)
+            with ExecutionAdmission().workplace(
+                workplace, deadline=time.monotonic() + 1
+            ):
+                core.write_agent_presence(workplace, {**original(a), "task_id": "new"})
+        finally:
+            release.set()
+        result = future.result(WAIT)
+        assert result.exit_code == 0, result.output
+    assert _ticks(workplace) == [(A, "new")]
+
+
+@pytest.mark.parametrize("location", ["canonical", "legacy_session", "legacy_agent"])
+def test_exact_host_heartbeat_does_not_enumerate_presence(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, location: str
+) -> None:
+    """Check all compatible paths inside an already admitted Host call."""
+    project, workplace = roots
+    reader = presence_module.AgentPresenceReader(workplace)
+    canonical = reader.path(AGENTS[A], A)
+    if location == "legacy_session":
+        canonical.replace(canonical.with_name(f"{A}.json"))
+    elif location == "legacy_agent":
+        canonical.replace(reader.legacy_path(AGENTS[A]))
+
+    def reject_scan(_self: presence_module.AgentPresenceReader) -> list[Path]:
+        raise AssertionError("heartbeat enumerated all sessions")
+
+    monkeypatch.setattr(presence_module.AgentPresenceReader, "paths", reject_scan)
+    with host.registration_admission(workplace, [project]):
+        host.ledger_from_event(
+            {"event_type": "agent.heartbeat", "agent_id": AGENTS[A], "session_id": A},
+            project,
+            workplace,
+            {"project_id": "project"},
+            core,
+        )
+    assert _ticks(workplace) == [(A, "original")]
+    assert json.loads(canonical.read_bytes())["session_id"] == A
+
+
+def test_exact_presence_prefers_canonical_and_checks_legacy_identity(
+    tmp_path: Path,
+) -> None:
+    """Two opaque session IDs can normalize to the same legacy filename."""
+    reader = presence_module.AgentPresenceReader(tmp_path)
+    agent = "actor"
+    legacy = reader.directory / agent / "a-b.json"
+    first = {"agent_id": agent, "session_id": "A.B", "project_id": "p"}
+    session_state.write_session_json(legacy, first)
+    assert reader.find(agent_id=agent, session_id="a_b") == {}
+    assert reader.find(agent_id=agent, session_id="A.B", project_id="other") == {}
+    assert reader.find(agent_id=agent, session_id="A.B") == first
+    latest = {**first, "task_id": "current"}
+    session_state.write_session_json(reader.path(agent, "A.B"), latest)
+    assert reader.find(agent_id=agent, session_id="A.B") == latest
+
+
+def test_windows_reader_requires_the_adapter_when_platforms_are_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing submodule in an installed package is a packaging error."""
+    import processforge_platforms
+
+    target = tmp_path / "presence.json"
+    target.write_bytes(b"{}")
+    module = "processforge_platforms.windows_shared_read"
+    monkeypatch.setattr(session_state, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    monkeypatch.setattr(processforge_platforms, "__path__", [])
+    with pytest.raises(ModuleNotFoundError) as failure:
+        session_state.read_session_json(target)
+    assert failure.value.name == module
 
 
 def test_open_reader_keeps_the_old_snapshot(roots: tuple[Path, Path]) -> None:
