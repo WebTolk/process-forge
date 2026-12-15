@@ -452,16 +452,20 @@ def test_host_heartbeat_propagates_publication_failure_and_recovers(
         assert json.loads(path.read_bytes())["session_id"] == A
 
 
+@pytest.mark.parametrize("operation", ["prepare", "publish"])
 def test_cli_and_mcp_hide_native_publication_details(
-    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     """Translate a typed write failure only at the CLI and native action boundary."""
     project, workplace = roots
 
-    def fail(_staged: Path, _path: Path) -> None:
+    def fail(*_args: object) -> None:
         raise OSError(errno.ENOSPC, "private fixture detail")
 
-    monkeypatch.setattr(session_state, "_publish", fail)
+    if operation == "prepare":
+        monkeypatch.setattr(AgentWorkplaceRegistry, "ensure_agent_workplace_dirs", fail)
+    else:
+        monkeypatch.setattr(session_state, "_publish", fail)
     for command in ("agent-heartbeat", "agent-checkin", "agent-checkout"):
         result = core.native_action_result(
             [
@@ -644,6 +648,92 @@ def test_exact_presence_only_skips_impossible_legacy_session_filename(
     with pytest.raises(OSError) as caught_os:
         reader.find(agent_id=agent, session_id=A)
     assert caught_os.value is too_long
+
+
+def test_expired_legacy_session_does_not_block_independent_mcp_heartbeat(
+    roots: tuple[Path, Path],
+) -> None:
+    """Host expiry and the next tick must both tolerate a long opaque ID."""
+    _, workplace = roots
+    reader = presence_module.AgentPresenceReader(workplace)
+    agent = AGENTS[A]
+    session = "x" * 251
+    record = {
+        **reader.find(agent_id=agent, session_id=A),
+        "session_id": session,
+        "last_seen_at": "2001-01-01T00:00:00Z",
+    }
+    session_state.write_session_json(reader.legacy_path(agent), record)
+
+    _completed(_mcp(workplace, B), B)
+    _completed(_mcp(workplace, B), B)
+    expired = reader.find(agent_id=agent, session_id=session)
+    assert expired["status"] == "stale"
+    assert session_state.read_session_json(reader.path(agent, session)) == expired
+    assert reader.find(agent_id=agent, session_id=A)["status"] == "online"
+    assert _ticks(workplace) == [(B, "original")]
+    assert [
+        entry["session_id"]
+        for entry in workplace_records(workplace, "ledger")
+        if entry["event"] == "agent.session_expired"
+    ] == [session]
+
+
+def test_director_rechecks_exact_snapshot_and_ttl_without_enumeration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed canonical snapshot must win over identical old copies."""
+    reader = presence_module.AgentPresenceReader(tmp_path)
+    agent = "actor"
+    selected = {"agent_id": agent, "session_id": A, "last_seen_at": FIRST}
+    canonical = reader.path(agent, A)
+    session_state.write_session_json(reader.legacy_path(agent), selected)
+    old = canonical.with_name(f"{A}.json")
+    session_state.write_session_json(old, {**selected, "task_id": "different"})
+
+    def reject_scan(_self: presence_module.AgentPresenceReader) -> list[Path]:
+        raise AssertionError("director enumerated all sessions")
+
+    monkeypatch.setattr(presence_module.AgentPresenceReader, "paths", reject_scan)
+    assert core._director_presence_current(tmp_path, selected)
+    current = {**selected, "task_id": "new", "last_seen_at": "2001-01-01T00:00:00Z"}
+    session_state.write_session_json(canonical, current)
+    assert not core._director_presence_current(tmp_path, selected, require_live=False)
+    assert not core._director_presence_current(tmp_path, current)
+    assert core._director_presence_current(tmp_path, current, require_live=False)
+
+
+@pytest.mark.parametrize("size", [212, 213, 250])
+def test_long_project_id_keeps_session_references_and_bounded_staging(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    """Keep the original project filename for both registration and heartbeat."""
+    project, workplace = roots
+    project_id = "p" * size
+    _native("agent-checkin", project, workplace, A, f"--project-id={project_id}")
+    target = core.workplace_current_session_path(workplace, project_id)
+    assert target.name == f"{project_id}.json"
+    assert session_state.read_session_json(target)["session_id"] == A
+
+    monkeypatch.setattr(clock, "now_utc", lambda: SECOND)
+    _native("agent-heartbeat", project, workplace, A)
+    current = session_state.read_session_json(target)
+    assert current["project_id"] == project_id and current["last_seen_at"] == SECOND
+    project_ref = core.project_current_session_path(project)
+    assert session_state.read_session_json(project_ref) == current
+    assert not list(target.parent.glob("*.tmp"))
+    assert _ticks(workplace) == [(A, "")]
+
+
+def test_long_agent_id_missing_session_is_a_normal_miss(tmp_path: Path) -> None:
+    """A valid directory name can be too long for the old per-agent JSON."""
+    reader = presence_module.AgentPresenceReader(tmp_path)
+    agent = "a" * 251
+    first = {"agent_id": agent, "session_id": A}
+    session_state.write_session_json(reader.path(agent, A), first)
+    assert reader.find(agent_id=agent, session_id=A) == first
+    assert reader.find(agent_id=agent, session_id=B) == {}
+    assert reader.find(agent_id=agent, project_id="other") == {}
 
 
 def test_windows_reader_requires_the_adapter_when_platforms_are_installed(

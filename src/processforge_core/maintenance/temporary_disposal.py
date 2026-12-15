@@ -73,7 +73,11 @@ def create_owned_file(destination: Path) -> OwnedTemporary:
     """Exclusively create one sibling staging file, never adopt an old path."""
     destination = Path(destination).absolute()
     resource_id = uuid.uuid4().hex
-    path = destination.with_name(f".{destination.name}.{resource_id}.tmp")
+    name = f".{destination.name}.{resource_id}.tmp"
+    # Keep a valid destination publishable at the common component limit.
+    if len(os.fsencode(name)) > 255:
+        name = f".{resource_id}.tmp"
+    path = destination.with_name(name)
     with _parent(path) as descriptor:
         fd = os.open(
             path if descriptor is None else path.name,

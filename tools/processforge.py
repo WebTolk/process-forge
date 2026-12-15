@@ -11302,7 +11302,10 @@ def read_agent_presence(workplace_root: Path, agent_id: str) -> dict[str, Any]:
 
 def write_agent_presence(workplace_root: Path, payload: dict[str, Any]) -> None:
     """Persist agent presence in the workplace registry."""
-    _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
+    try:
+        _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
+    except OSError as error:
+        raise SessionStateWriteError("session_state_write_failed", error) from error
     agent_id = str(payload.get("agent_id") or "agent")
     session_id = str(payload.get("session_id") or agent_session_id(agent_id))
     write_session_json(
@@ -12312,23 +12315,9 @@ def _director_presence_current(
     workplace_root: Path, agent: dict[str, Any], *, require_live: bool = True
 ) -> bool:
     """Recheck the selected session using bounded existing presence locations."""
-    agent_id = str(agent.get("agent_id") or "")
-    session_id = str(agent.get("session_id") or "")
-    reader = AgentPresenceReader(workplace_root)
-    canonical = reader.path(agent_id, session_id)
-    if canonical.is_file():
-        return read_session_json(canonical) == agent and (
-            not require_live or not ttl_expired(agent)
-        )
-    legacy = (
-        reader.directory
-        / safe_id(agent_id, "agent")
-        / f"{safe_id(session_id, 'session')}.json"
+    return AgentPresenceReader(workplace_root).is_current(agent) and (
+        not require_live or not ttl_expired(agent)
     )
-    return any(
-        read_session_json(path) == agent
-        for path in (legacy, reader.legacy_path(agent_id))
-    ) and (not require_live or not ttl_expired(agent))
 
 
 def command_agent_director_tick(args: argparse.Namespace) -> int:
