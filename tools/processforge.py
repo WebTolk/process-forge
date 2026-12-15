@@ -11557,15 +11557,9 @@ def command_agent_heartbeat(args: argparse.Namespace) -> int:
             return 1
         now = _core_common_clock.now_utc()
         task = getattr(args, "task", None)
-        repeated = (
-            presence.get("status") == "online"
-            and presence.get("last_seen_at") == now
-            and (not task or task == presence.get("task_id"))
-            and _agent_workplace_registry.agent_heartbeat_recorded(
-                workplace_root, presence
-            )
-        )
-        if not repeated:
+        if not _agent_workplace_registry.agent_heartbeat_recorded(
+            workplace_root, presence, now=now, task_id=task
+        ):
             heartbeat_id = uuid.uuid4().hex
             presence.update(
                 status="online", last_seen_at=now, heartbeat_id=heartbeat_id

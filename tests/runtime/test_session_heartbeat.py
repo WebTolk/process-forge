@@ -118,6 +118,27 @@ def _ticks(workplace: Path) -> list[tuple[str, str]]:
     ]
 
 
+def test_registry_recognizes_only_the_recorded_heartbeat(
+    roots: tuple[Path, Path],
+) -> None:
+    """The Core registry checks the requested tick even without a CLI caller."""
+    project, workplace = roots
+    _native("agent-heartbeat", project, workplace, A)
+    presence = core.find_agent_presence(workplace, agent_id=AGENTS[A], session_id=A)
+    recorded = AgentWorkplaceRegistry().agent_heartbeat_recorded
+    assert recorded(workplace, presence, now=FIRST, task_id=None)
+    assert recorded(workplace, presence, now=FIRST, task_id="original")
+    assert not recorded(workplace, presence, now=FIRST, task_id="different")
+    assert not recorded(workplace, presence, now=SECOND, task_id=None)
+    assert not recorded(
+        workplace, {**presence, "status": "offline"}, now=FIRST, task_id=None
+    )
+    assert not recorded(
+        workplace, {**presence, "session_id": B}, now=FIRST, task_id=None
+    )
+    assert _ticks(workplace) == [(A, "original")]
+
+
 def _observe_workplace_entry(
     monkeypatch: pytest.MonkeyPatch,
     is_second: Callable[[], bool],
