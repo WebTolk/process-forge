@@ -528,6 +528,26 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.check_notice_recovery(offer["id"], expected, protected)
         self.verify_staged_pack(staged["id"])
 
+    def split_scope_catalog(self, source_id: str) -> dict[str, Any]:
+        """Declare the same release in two scopes with distinct channels."""
+        manifest: dict[str, Any] = json.loads(self.source.read_bytes())
+        subject = manifest["subjects"][0]
+        release = {
+            **subject["versions"][0],
+            "source": {"id": source_id},
+            "prerelease": False,
+            "yanked": False,
+        }
+        manifest["subjects"] = [
+            {
+                **subject,
+                "scope": scope,
+                "versions": [{**release, "channels": [channel]}],
+            }
+            for scope, channel in (("workplace", "stable"), ("global", "beta"))
+        ]
+        return manifest
+
     def test_targeted_refresh_adopts_legacy_scope_on_retry(self) -> None:
         """Recover the same offer when a Workplace pack becomes official."""
         inbox = self.workplace / "director/inbox"
@@ -542,14 +562,7 @@ class OfficialProcessPacks(unittest.TestCase):
         original = (cache.read_bytes(), notices.read_bytes())
         target = inbox / f"{notice_id}.json"
         protected = {path: path.read_bytes() for path in (stage, archive, target)}
-        manifest = json.loads(self.source.read_bytes())
-        subject = manifest["subjects"][0]
-        release = {
-            **subject["versions"][0],
-            "source": {"id": offer["source_id"]},
-            "prerelease": False,
-            "yanked": False,
-        }
+        manifest = self.split_scope_catalog(offer["source_id"])
         for acknowledged, channel, withdraw in (
             (False, "stable", False),
             (True, "stable", False),
@@ -568,14 +581,6 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertEqual(saved["subject"]["scope"], "workplace")
                 saved["subject"]["scope"] = "global"
                 if channel == "beta":
-                    manifest["subjects"] = [
-                        {
-                            **subject,
-                            "scope": scope,
-                            "versions": [{**release, "channels": [name]}],
-                        }
-                        for scope, name in (("workplace", "stable"), ("global", "beta"))
-                    ]
                     self.source.write_text(json.dumps(manifest), encoding="utf-8")
                     if withdraw:
                         self.override_site(pin_version="9.0.0")
@@ -586,6 +591,57 @@ class OfficialProcessPacks(unittest.TestCase):
                     self.override_site(channel=channel)
                     saved["channel"] = channel
                 self.check_notice_recovery(offer["id"], expected, protected)
+        self.verify_staged_pack(staged["id"])
+
+    def test_targeted_refresh_remembers_a_replaced_or_withdrawn_channel(self) -> None:
+        """Recover after an earlier scope change or a vanished release channel."""
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        before, staged, stage, archive = self.refresh_fixture(legacy_scope="workplace")
+        (offer,) = [
+            row for row in before["candidates"] if row["site_id"] == BOOTSTRAP_SITE
+        ]
+        notice_id = f"notification-{offer['id']}"
+        cache = self.runtime / "candidates.json"
+        notices = self.runtime / "notifications.json"
+        target = inbox / f"{notice_id}.json"
+        protected = {path: path.read_bytes() for path in (stage, archive, target)}
+        manifest = self.split_scope_catalog(offer["source_id"])
+        release = manifest["subjects"][1]["versions"][0]
+        artifact = release["artifacts"][0]
+        compact = {
+            "version": release["version"],
+            "download_url": artifact["url"],
+            "sha256": artifact["sha256"],
+        }
+        catalogs = {
+            "withdraw": manifest,
+            "normalized": {**manifest, "subjects": manifest["subjects"][1:]},
+            "compact": {"channels": {"beta": {"versions": [compact]}}},
+        }
+        self.source.write_text(json.dumps(manifest), encoding="utf-8")
+        options = ("--install-pack", PACK_ID)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        original = (cache.read_bytes(), notices.read_bytes())
+        for kind, catalog in catalogs.items():
+            for acknowledged in (False, True):
+                with self.subTest(catalog=kind, acknowledged=acknowledged):
+                    cache.write_bytes(original[0])
+                    notices.write_bytes(original[1])
+                    if acknowledged:
+                        self.acknowledge(notice_id)
+                    expected = json.loads(notices.read_bytes())["notifications"]
+                    (saved,) = [row for row in expected if row["id"] == notice_id]
+                    self.assertEqual(saved["subject"]["scope"], "global")
+                    self.assertEqual(saved["channel"], "stable")
+                    self.assertEqual(saved["status"] == "acknowledged", acknowledged)
+                    saved["channel"] = "beta"
+                    self.source.write_text(json.dumps(catalog), encoding="utf-8")
+                    if kind == "withdraw":
+                        self.override_site(pin_version="9.0.0")
+                        self.assertIn("CANDIDATES: 0", self.refresh(*options))
+                    self.override_site(channel="beta")
+                    self.check_notice_recovery(offer["id"], expected, protected)
         self.verify_staged_pack(staged["id"])
 
     def test_targeted_refresh_retains_named_http_endpoints_on_stage(self) -> None:

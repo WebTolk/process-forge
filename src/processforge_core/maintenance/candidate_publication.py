@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -40,6 +41,22 @@ def _write_json(path: Path, data: dict[str, Any], *, atomic: bool) -> None:
             os.replace(temporary, path)
     else:
         path.write_text(text, encoding="utf-8")
+
+
+def _offer_stamp(candidate: dict[str, Any], scope: str, channel: str) -> str:
+    """Bind the mutable scope and channel to an exact site and release."""
+    subject = candidate["subject"]
+    fields = (
+        candidate.get("site_id"),
+        candidate["id"],
+        subject["type"],
+        subject["id"],
+        candidate["source_id"],
+        candidate["available_version"],
+        scope,
+        channel,
+    )
+    return hashlib.sha256(json.dumps(fields).encode("ascii")).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -131,6 +148,7 @@ class UpdateCandidatePublisher:
                     targeted=site is not None,
                     prior=prior,
                     offered_channels=offered_channels,
+                    origins=as_dict(cache.get("notification_origins")),
                 )
             except (ValueError, RecursionError) as error:
                 raise UpdateCandidatePublicationError(
@@ -171,27 +189,25 @@ class UpdateCandidatePublisher:
         subject = site["subject"]
         site_id = site["site_id"]
         source_id = site["source"]["id"]
-        retained = [
-            item
-            for item in previous["candidates"]
-            if not (
+        retained = []
+        replaced = []
+        for item in previous["candidates"]:
+            if (
                 item["subject"]["type"] == subject["type"]
                 and item["subject"]["id"] == subject["id"]
                 and item["source_id"] == source_id
                 and item.get("site_id") in (site_id, None)
-            )
-        ]
-        refreshed_ids = {item["id"] for item in refresh["candidates"]}
-        if any(item.get("id") in refreshed_ids for item in retained):
+            ):
+                replaced.append(item)
+            else:
+                retained.append(item)
+        current = {row["id"]: row for row in refresh["candidates"]}
+        if any(item.get("id") in current for item in retained):
             raise UpdateCandidatePublicationError(
                 "candidate_id_conflict",
                 "candidate cache has a conflicting candidate ID",
             )
-        prior = {
-            item["id"]: item
-            for item in previous["candidates"]
-            if item["id"] in refreshed_ids
-        }
+        prior = {item["id"]: item for item in replaced if item["id"] in current}
         merged = {
             **previous,
             "generated_at": refresh["generated_at"],
@@ -201,6 +217,24 @@ class UpdateCandidatePublisher:
             ]
             + refresh["conflicts"],
         }
+        # A pin can withdraw the only proof of an earlier channel. A failed
+        # notification write can do the same after a successful cache switch.
+        # Keep one fingerprint per site in that same atomic cache publication.
+        # Repeating the new selection must not overwrite it with its own stamp.
+        for old in replaced:
+            new = current.get(old["id"])
+            scope = old["subject"]["scope"]
+            channel = old.get("channel") or "stable"
+            if new is not None and (
+                scope == new["subject"]["scope"]
+                and channel == (new.get("channel") or "stable")
+            ):
+                continue
+            if old["status"] == "available":
+                origins = as_dict(previous.get("notification_origins"))
+                stamp = _offer_stamp({**old, "site_id": site_id}, scope, channel)
+                merged["notification_origins"] = {**origins, site_id: stamp}
+                break
         return merged, prior
 
 
@@ -283,12 +317,17 @@ class UpdateNotificationPublisher:
         candidate: dict[str, Any],
         prior: dict[str, Any] | None,
         offered_channels: OfferedChannels,
+        origins: dict[str, Any],
     ) -> None:
         """Require the same offer and proof of any scope or channel change."""
         if not self._matches_offer(notice, candidate):
             raise ValueError("update notification does not match the candidate")
         previous = notice["subject"]
         subject = candidate["subject"]
+        site_id = candidate.get("site_id")
+        remembered = site_id and origins.get(site_id) == _offer_stamp(
+            candidate, previous["scope"], notice["channel"]
+        )
         known = (
             prior is not None
             and self._matches_offer(notice, prior)
@@ -300,13 +339,17 @@ class UpdateNotificationPublisher:
             candidate.get("managed_official_pack") is True
             and subject["type"] == "process_package"
             and subject["scope"] == "global"
-            and (known or self._discovered_scope(workplace_root, candidate, previous))
+            and (
+                known
+                or remembered
+                or self._discovered_scope(workplace_root, candidate, previous)
+            )
         ):
             raise ValueError("unexpected update notification scope")
         # Channel is not part of the ID. On a retry the cache may already
         # have switched, so the selected release can prove the old channel.
         old_channel = notice["channel"]
-        if old_channel == (candidate.get("channel") or "stable"):
+        if remembered or old_channel == (candidate.get("channel") or "stable"):
             return
         # A legacy scope is usable only after the site check above.
         if any(
@@ -326,6 +369,7 @@ class UpdateNotificationPublisher:
         targeted: bool = False,
         prior: dict[str, dict[str, Any]] | None = None,
         offered_channels: OfferedChannels = frozenset(),
+        origins: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create update notifications for the supplied candidate records."""
         path = self.documents.notifications_path(workplace_root)
@@ -347,6 +391,7 @@ class UpdateNotificationPublisher:
                     candidate,
                     (prior or {}).get(candidate["id"]),
                     offered_channels,
+                    origins or {},
                 )
                 scope = candidate["subject"]["scope"]
                 if (

@@ -68,8 +68,12 @@ stored notifications unchanged. Restore valid records for the affected offers
 before retrying. PF preserves acknowledgements on retry.
 Switching channels for the same pack, version and source keeps the candidate
 ID and the original notification, including its first-seen time and any
-acknowledgement. PF checks the previous channel against the cached offer or
-the channels declared for this release before updating the notification.
+acknowledgement. PF checks the previous channel against the cached offer,
+the release declarations or a matching fingerprint of the preceding offer.
+When a targeted refresh replaces or withdraws an offer, the optional
+`notification_origins` map in the cache can retain one fingerprint per site.
+It binds the previous scope and channel to the site, source, subject and
+version. A retry can use it even if the old channel left the catalog.
 
 PF verifies the archive and publishes it in the running Core's
 `packs/official/joomla-content-management/`. The installed-subject registry records

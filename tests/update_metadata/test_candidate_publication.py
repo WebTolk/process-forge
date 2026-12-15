@@ -183,7 +183,10 @@ class CandidatePublication(unittest.TestCase):
             json.loads(path.read_bytes())["notifications"],
             [{**notice, "channel": "beta"}],
         )
-        self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
+        switched = json.loads(self.cache.read_bytes())
+        origins = switched.pop("notification_origins")
+        self.assertEqual(set(origins), {self.site["site_id"]})
+        self.assertEqual(switched, self.refresh)
 
     def test_channel_evidence_is_scoped_to_the_same_offer(self) -> None:
         """A different site, scope or version cannot prove the old channel."""
@@ -217,13 +220,13 @@ class CandidatePublication(unittest.TestCase):
         self.assertEqual(path.read_bytes(), old)
 
     def test_retry_channel_switch_after_notification_write_failure(self) -> None:
-        """The selected release still proves the old channel on a retry."""
+        """A missing old channel remains provable after repeated failures."""
         self.publisher.publish(self.workplace, self.refresh, self.site)
         path = self.documents.notifications_path(self.workplace)
         old = path.read_bytes()
         (notice,) = json.loads(old)["notifications"]
         self.refresh["candidates"][0]["channel"] = "beta"
-        channels = frozenset({("workplace", "stable"), ("workplace", "beta")})
+        channels = frozenset({("workplace", "beta")})
         original_replace = os.replace
 
         def fail_notifications(source: Path, target: Path) -> None:
@@ -231,17 +234,33 @@ class CandidatePublication(unittest.TestCase):
                 raise OSError(errno.ENOSPC, "full")
             original_replace(source, target)
 
-        with (
-            patch.object(os, "replace", side_effect=fail_notifications),
-            self.assertRaisesRegex(
-                UpdateCandidatePublicationError, "update notifications failed"
-            ),
+        for _ in range(2):
+            with (
+                patch.object(os, "replace", side_effect=fail_notifications),
+                self.assertRaisesRegex(
+                    UpdateCandidatePublicationError, "update notifications failed"
+                ),
+            ):
+                self.publisher.publish(
+                    self.workplace, self.refresh, self.site, offered_channels=channels
+                )
+            switched = json.loads(self.cache.read_bytes())
+            origins = switched.pop("notification_origins")
+            self.assertRegex(origins[self.site["site_id"]], "^[a-f0-9]{64}$")
+            self.assertEqual(switched, self.refresh)
+            self.assertEqual(path.read_bytes(), old)
+        # A receipt for stable does not authorize an arbitrary previous channel.
+        bad = {**notice, "channel": "other"}
+        path.write_text(
+            json.dumps({"schema_version": 1, "notifications": [bad]}), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(
+            UpdateCandidatePublicationError, "update notifications are invalid"
         ):
             self.publisher.publish(
                 self.workplace, self.refresh, self.site, offered_channels=channels
             )
-        self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
-        self.assertEqual(path.read_bytes(), old)
+        path.write_bytes(old)
         self.publisher.publish(
             self.workplace, self.refresh, self.site, offered_channels=channels
         )
