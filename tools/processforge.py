@@ -97,6 +97,11 @@ import processforge_core.project.configuration_inputs as _core_project_configura
 from processforge_core.agents.hook_dispatch import RuntimeHookDispatcher
 from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.agents.process_events import ProcessEventRecorder
+from processforge_core.agents.session_state import (
+    SessionStateWriteError,
+    read_session_json,
+    write_session_json,
+)
 from processforge_core.chat.transcripts import ChatTranscriptReader
 from processforge_core.chat.writer import ChatTranscriptWriter
 from processforge_core.common.checks import Check, check
@@ -11248,7 +11253,7 @@ def iter_agent_presence(workplace_root: Path) -> list[dict[str, Any]]:
 
 def read_current_project_session(project_root: Path) -> dict[str, Any]:
     """Read the project's current agent session reference."""
-    return json_read(project_current_session_path(project_root))
+    return read_session_json(project_current_session_path(project_root))
 
 
 def write_current_session_refs(
@@ -11269,10 +11274,10 @@ def write_current_session_refs(
         "last_seen_at": presence.get("last_seen_at"),
         "updated_at": _core_common_clock.now_utc(),
     }
-    _core_common_json_io.json_write(project_current_session_path(project_root), current)
+    write_session_json(project_current_session_path(project_root), current)
     project_id = str(presence.get("project_id") or "")
     if project_id:
-        _core_common_json_io.json_write(
+        write_session_json(
             workplace_current_session_path(workplace_root, project_id), current
         )
 
@@ -11300,7 +11305,7 @@ def write_agent_presence(workplace_root: Path, payload: dict[str, Any]) -> None:
     _agent_workplace_registry.ensure_agent_workplace_dirs(workplace_root)
     agent_id = str(payload.get("agent_id") or "agent")
     session_id = str(payload.get("session_id") or agent_session_id(agent_id))
-    _core_common_json_io.json_write(
+    write_session_json(
         agent_presence_path(workplace_root, agent_id, session_id), payload
     )
 
@@ -11510,46 +11515,72 @@ def command_agent_checkin(args: argparse.Namespace) -> int:
 
 def command_agent_heartbeat(args: argparse.Namespace) -> int:
     """Refresh the observation timestamp for an agent session."""
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+
     project_root = (
         Path(args.project_root).expanduser().resolve()
         if getattr(args, "project_root", None)
         else None
     )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
-    current = read_current_project_session(project_root) if project_root else {}
-    raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
-    raw_session = getattr(args, "session", None) or str(current.get("session_id") or "")
-    presence = find_agent_presence(
-        workplace_root, agent_id=raw_agent or None, session_id=raw_session or None
-    )
-    if not presence:
-        command_output(args).write(
-            f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}"
+    # The ledger writer and Director already share this reentrant admission.
+    # Extend it back to the read and decision so concurrent calls cannot both tick.
+    with ExecutionAdmission().workplace(workplace_root):
+        current = read_current_project_session(project_root) if project_root else {}
+        raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
+        raw_session = getattr(args, "session", None) or str(
+            current.get("session_id") or ""
         )
-        return 1
-    if raw_session and presence.get("session_id") != raw_session:
-        command_output(args).write(
-            f"FAIL: session mismatch for {presence.get('agent_id')}"
+        presence = find_agent_presence(
+            workplace_root, agent_id=raw_agent or None, session_id=raw_session or None
         )
-        return 1
-    presence["status"] = "online"
-    presence["last_seen_at"] = _core_common_clock.now_utc()
-    if getattr(args, "task", None):
-        presence["task_id"] = args.task
-    write_agent_presence(workplace_root, presence)
-    write_current_session_refs(workplace_root, project_root, presence)
-    _agent_workplace_registry.append_agent_ledger_event(
-        workplace_root,
-        {
-            "event": "agent.heartbeat",
-            "agent_id": presence.get("agent_id"),
-            "session_id": presence.get("session_id"),
-            "project_id": presence.get("project_id"),
-            "process_id": presence.get("process_id"),
-            "run_id": presence.get("run_id"),
-            "task_id": presence.get("task_id"),
-        },
-    )
+        if not presence:
+            command_output(args).write(
+                f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}"
+            )
+            return 1
+        if raw_session and presence.get("session_id") != raw_session:
+            command_output(args).write(
+                f"FAIL: session mismatch for {presence.get('agent_id')}"
+            )
+            return 1
+        now = _core_common_clock.now_utc()
+        task = getattr(args, "task", None)
+        repeated = (
+            presence.get("status") == "online"
+            and presence.get("last_seen_at") == now
+            and (not task or task == presence.get("task_id"))
+            and _agent_workplace_registry.agent_heartbeat_recorded(
+                workplace_root, presence
+            )
+        )
+        if not repeated:
+            heartbeat_id = uuid.uuid4().hex
+            presence.update(
+                status="online", last_seen_at=now, heartbeat_id=heartbeat_id
+            )
+            if task:
+                presence["task_id"] = task
+            try:
+                write_agent_presence(workplace_root, presence)
+                write_current_session_refs(workplace_root, project_root, presence)
+            except SessionStateWriteError as error:
+                command_output(args).write(f"FAIL: {error.code}")
+                return 1
+            _agent_workplace_registry.append_agent_ledger_event(
+                workplace_root,
+                {
+                    "event": "agent.heartbeat",
+                    "agent_id": presence.get("agent_id"),
+                    "session_id": presence.get("session_id"),
+                    "project_id": presence.get("project_id"),
+                    "process_id": presence.get("process_id"),
+                    "run_id": presence.get("run_id"),
+                    "task_id": presence.get("task_id"),
+                    "recorded_at": now,
+                },
+                item_id=heartbeat_id,
+            )
     command_output(args).write(
         f"HEARTBEAT: {presence.get('agent_id')} session={presence.get('session_id')}"
     )
@@ -12285,7 +12316,7 @@ def _director_presence_current(
     reader = AgentPresenceReader(workplace_root)
     canonical = reader.path(agent_id, session_id)
     if canonical.is_file():
-        return _core_common_json_io.json_read(canonical) == agent and (
+        return read_session_json(canonical) == agent and (
             not require_live or not ttl_expired(agent)
         )
     legacy = (
@@ -12294,7 +12325,7 @@ def _director_presence_current(
         / f"{safe_id(session_id, 'session')}.json"
     )
     return any(
-        _core_common_json_io.json_read(path) == agent
+        read_session_json(path) == agent
         for path in (legacy, reader.legacy_path(agent_id))
     ) and (not require_live or not ttl_expired(agent))
 

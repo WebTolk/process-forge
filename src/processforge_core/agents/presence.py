@@ -2,18 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from processforge_core.agents.session_state import read_session_json
 from processforge_core.common.ids import opaque_identity_digest, safe_id
-
-
-def _read_json(path: Path) -> object:
-    if not path.is_file():
-        return {}
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @dataclass(frozen=True)
@@ -50,7 +44,7 @@ class AgentPresenceReader:
         """Read and deduplicate current and compatibility presence records."""
         rows: dict[tuple[str, str], tuple[bool, dict[str, Any]]] = {}
         for path in self.paths():
-            item = _read_json(path)
+            item = read_session_json(path)
             if isinstance(item, dict) and item:
                 agent_id, session_id = (
                     str(item.get("agent_id") or ""),
@@ -104,7 +98,7 @@ class AgentPresenceReader:
             and requested_agent_id is not None
             and requested_session_id is None
         ):
-            legacy = _read_json(self.legacy_path(requested_agent_id))
+            legacy = read_session_json(self.legacy_path(requested_agent_id))
             if (
                 isinstance(legacy, dict)
                 and legacy.get("agent_id") == requested_agent_id

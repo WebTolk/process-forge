@@ -433,6 +433,7 @@ jobs:
               "tests/process_journal/test_event_owner_reads.py",
               "tests/runtime/test_event_reads.py",
               "tests/runtime/test_inspector_repeat_history.py",
+              "tests/runtime/test_session_heartbeat.py",
               "tests/execution_migration/test_project_event_maintenance.py",
               "tests/native_control/test_capability_retirement.py",
               "tests/native_control/test_source_origin.py",
