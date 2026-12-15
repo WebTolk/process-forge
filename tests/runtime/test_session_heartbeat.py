@@ -570,14 +570,14 @@ def test_exact_presence_prefers_canonical_and_checks_legacy_identity(
     assert reader.find(agent_id=agent, session_id="A.B") == latest
 
 
-def test_heartbeat_with_long_session_uses_legacy_agent_record(
-    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("session", ["x" * 251, "NUL"], ids=["long", "device"])
+def test_heartbeat_without_legacy_session_filename_uses_agent_record(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, session: str
 ) -> None:
-    """An opaque session may outgrow a legacy filename but still be registered."""
+    """An opaque session can be registered without a usable legacy filename."""
     _, workplace = roots
     reader = presence_module.AgentPresenceReader(workplace)
     agent = AGENTS[A]
-    session = "x" * 251
     record = {**reader.find(agent_id=agent, session_id=A), "session_id": session}
     session_state.write_session_json(reader.legacy_path(agent), record)
     assert reader.find(session_id=session) == record
@@ -650,14 +650,14 @@ def test_exact_presence_only_skips_impossible_legacy_session_filename(
     assert caught_os.value is too_long
 
 
+@pytest.mark.parametrize("session", ["x" * 251, "NUL"], ids=["long", "device"])
 def test_expired_legacy_session_does_not_block_independent_mcp_heartbeat(
-    roots: tuple[Path, Path],
+    roots: tuple[Path, Path], session: str
 ) -> None:
-    """Host expiry and the next tick must both tolerate a long opaque ID."""
+    """Host expiry and the next tick must both tolerate opaque session IDs."""
     _, workplace = roots
     reader = presence_module.AgentPresenceReader(workplace)
     agent = AGENTS[A]
-    session = "x" * 251
     record = {
         **reader.find(agent_id=agent, session_id=A),
         "session_id": session,
@@ -677,6 +677,36 @@ def test_expired_legacy_session_does_not_block_independent_mcp_heartbeat(
         for entry in workplace_records(workplace, "ledger")
         if entry["event"] == "agent.session_expired"
     ] == [session]
+
+
+def test_legacy_device_names_follow_native_filesystem_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Avoid device opens on Windows and keep real legacy files elsewhere."""
+    reader = presence_module.AgentPresenceReader(tmp_path)
+    original = presence_module.read_session_json
+    names = ("NuL", "CON", "AUX", "PRN", "COM1", "LPT9")
+    filenames = {f"{name.lower()}.json" for name in names}
+
+    def checked_read(path: Path) -> dict[str, Any]:
+        if sys.platform == "win32":
+            assert path.name.lower() not in filenames
+        return original(path)
+
+    monkeypatch.setattr(presence_module, "read_session_json", checked_read)
+    for session in names:
+        record = {"agent_id": "actor", "session_id": session}
+        canonical = reader.path("actor", session)
+        if sys.platform == "win32":
+            session_state.write_session_json(reader.legacy_path("actor"), record)
+        else:
+            legacy = canonical.with_name(f"{session.lower()}.json")
+            session_state.write_session_json(legacy, record)
+        assert reader.find(agent_id="actor", session_id=session) == record
+        assert reader.is_current(record)
+        assert not reader.find(agent_id="actor", session_id=session.lower())
+        session_state.write_session_json(canonical, {**record, "status": "online"})
+        assert not reader.is_current(record)
 
 
 def test_director_rechecks_exact_snapshot_and_ttl_without_enumeration(
