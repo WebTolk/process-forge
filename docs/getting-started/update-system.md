@@ -57,8 +57,14 @@ to see all cached offers. You can still verify an archive staged for a different
 pack with its original candidate ID. If the manifest is unavailable, empty or
 invalid, refresh reports `FAIL`, returns a nonzero exit code and keeps the cache.
 A valid catalog with no eligible version clears only that site's offer and
-returns `CANDIDATES: 0`. If a notification fails after the cache is published,
-repeat the same refresh to retry delivery.
+returns `CANDIDATES: 0`. Catalogs with `subjects` require `schema_version: 1`,
+`product.id`, `generated_at` and an ID, type and version list for each subject.
+The channel-only format remains supported.
+
+If notification delivery fails after the cache is published, repeat the same
+refresh to retry delivery. If PF reports invalid notifications, it leaves the
+stored notifications unchanged. Restore valid records for the affected offers
+before retrying. PF preserves acknowledgements on retry.
 
 PF verifies the archive and publishes it in the running Core's
 `packs/official/joomla-content-management/`. The installed-subject registry records

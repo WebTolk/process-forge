@@ -193,8 +193,7 @@ class UpdateNotificationPublisher:
 
     documents: UpdateDocumentReader
 
-    @staticmethod
-    def _existing(path: Path, *, targeted: bool) -> dict[str, dict[str, Any]]:
+    def _existing(self, path: Path, *, targeted: bool) -> dict[str, dict[str, Any]]:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -203,20 +202,45 @@ class UpdateNotificationPublisher:
             if targeted:
                 raise
             return {}
+        if targeted:
+            checks: list[Check] = []
+            self.documents.schema_checks.append(
+                checks, data, "update-notifications.schema.json", "update notifications"
+            )
+            if (
+                any(item.level == "FAIL" for item in checks)
+                or data["schema_version"] != 1
+            ):
+                raise ValueError("invalid update notifications")
         rows = as_dict(data).get("notifications")
         if not isinstance(rows, list):
-            if targeted:
-                raise ValueError("invalid update notifications")
             return {}
         existing: dict[str, dict[str, Any]] = {}
         for item in rows:
             notice = as_dict(item)
             key = notice.get("id")
-            if targeted and (not isinstance(key, str) or not key or key in existing):
+            if targeted and key in existing:
                 raise ValueError("invalid update notifications")
             if key:
                 existing[str(key)] = notice
         return existing
+
+    @staticmethod
+    def _matches_offer(notice: dict[str, Any], candidate: dict[str, Any]) -> bool:
+        """Check the selected offer before reusing a notice or its acknowledgement."""
+        subject = as_dict(candidate.get("subject"))
+        version = candidate.get("available_version")
+        return (
+            notice.get("candidate_id", candidate["id"]) == candidate["id"]
+            and notice["source_id"] == candidate.get("source_id")
+            and notice["version"] == version
+            and notice.get("available_version") in (None, version)
+            and notice["channel"] == (candidate.get("channel") or "stable")
+            and all(
+                notice["subject"][key] == subject.get(key)
+                for key in ("type", "id", "scope")
+            )
+        )
 
     def publish(
         self,
@@ -234,12 +258,16 @@ class UpdateNotificationPublisher:
         for candidate in candidates:
             if candidate.get("status") != "available":
                 continue
-            subject = as_dict(candidate.get("subject"))
             notification_id = f"notification-{candidate.get('id')}"
             selected_ids.add(notification_id)
             previous = existing.get(notification_id, {})
-            if previous.get("status") == "acknowledged" or (targeted and previous):
+            if targeted and previous:
+                if not self._matches_offer(previous, candidate):
+                    raise ValueError("update notification does not match the candidate")
                 continue
+            if previous.get("status") == "acknowledged":
+                continue
+            subject = as_dict(candidate.get("subject"))
             changed = True
             existing[notification_id] = {
                 "id": notification_id,

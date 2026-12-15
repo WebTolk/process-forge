@@ -113,6 +113,61 @@ class CandidatePublication(unittest.TestCase):
                 self.assertEqual(list(self.office.iterdir()), [])
                 self.assertFalse(self.cache.exists())
 
+    def test_targeted_retry_validates_saved_notice_before_delivery(self) -> None:
+        """Only a complete notice for the same offer may reach the inbox."""
+        path = self.documents.notifications_path(self.workplace)
+        with patch.object(UpdateNotificationPublisher, "mirror"):
+            self.notifications.publish(
+                self.workplace, self.refresh["candidates"], targeted=True
+            )
+        original = path.read_bytes()
+        doc = json.loads(original)
+        (notice,) = doc["notifications"]
+        other = {**notice["subject"], "id": "other"}
+        for changes in (
+            {"schema_version": 2},
+            {"notifications": [{"id": notice["id"]}]},
+            {"notifications": [notice, notice]},
+            {"notifications": [{**notice, "status": "invalid"}]},
+            {"notifications": [{**notice, "subject": other}]},
+            {"notifications": [{**notice, "version": "2.0.0"}]},
+            {"notifications": [{**notice, "source_id": "other"}]},
+            {"notifications": [{**notice, "channel": "other"}]},
+            {"notifications": [{**notice, "candidate_id": "other"}]},
+            {"notifications": [{**notice, "available_version": "2.0.0"}]},
+        ):
+            with self.subTest(changes=changes):
+                damaged = json.dumps({**doc, **changes}).encode()
+                path.write_bytes(damaged)
+                with self.assertRaisesRegex(
+                    UpdateCandidatePublicationError,
+                    "candidate cache published, update notifications are invalid",
+                ) as caught:
+                    self.publisher.publish(self.workplace, self.refresh, self.site)
+                self.assertEqual(caught.exception.code, "invalid_notifications")
+                self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
+                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(list(self.office.iterdir()), [])
+
+        acknowledged = {**notice, "status": "acknowledged"}
+        # Older records may lack the optional candidate_id field.
+        del acknowledged["candidate_id"]
+        saved = json.dumps({**doc, "notifications": [acknowledged]}).encode()
+        path.write_bytes(saved)
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        self.assertEqual(path.read_bytes(), saved)
+        self.assertEqual(list(self.office.iterdir()), [])
+
+        path.write_bytes(original)
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        delivered = self.office / "notification-b.json"
+        self.assertEqual(json.loads(delivered.read_bytes()), notice)
+        # A retry cannot replace a message already handled by Director.
+        delivered.write_bytes(b"handled")
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        self.assertEqual(delivered.read_bytes(), b"handled")
+        self.assertEqual(path.read_bytes(), original)
+
     def test_retry_repairs_inbox_without_rewriting_notifications(self) -> None:
         """Retry the undelivered notification after a successful cache switch."""
         with (

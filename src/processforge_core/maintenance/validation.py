@@ -43,9 +43,26 @@ class UpdateDocumentValidationService:
             or any(not isinstance(subject, dict) for subject in subjects)
         ):
             return "manifest rejected: invalid release catalog"
-        relevant = [
-            subject for subject in subjects if subject.get("id", pack_id) == pack_id
-        ]
+        if "subjects" in data:
+            # Validate the normalized envelope and subject identities. Pack
+            # releases have their own shape and tolerate mixed SemVer catalogs.
+            catalog = [
+                {**entry, "versions": []}
+                if isinstance(entry.get("versions"), list)
+                else entry
+                for entry in subjects
+            ]
+            checks = self.normalized_manifest(
+                {**data, "subjects": catalog}, Path("manifest")
+            )
+            if any(item.level == "FAIL" for item in checks):
+                return "manifest rejected: invalid normalized catalog"
+        elif "schema_version" in data and (
+            not self.schema_checks.type_matches(data["schema_version"], "integer")
+            or data["schema_version"] != 1
+        ):
+            return "manifest rejected: unsupported schema version"
+        relevant = [subject for subject in subjects if subject.get("id") == pack_id]
         # A normalized manifest can use channels only for metadata. In a
         # channel-only manifest the version lists are the catalog itself.
         channel_catalog = {
@@ -54,19 +71,13 @@ class UpdateDocumentValidationService:
             if isinstance(entry, dict) and "versions" in entry
         }
         if not subjects and not channel_catalog:
-            if "subjects" in data and not any(
-                item.level == "FAIL"
-                for item in self.normalized_manifest(data, Path("manifest"))
-            ):
+            if "subjects" in data:
                 return None
             return "manifest rejected: invalid release catalog"
         if (
             subjects
             and not channel_catalog
-            and not any(
-                subject.get("type", "process_package") == "process_package"
-                for subject in relevant
-            )
+            and not any(subject["type"] == "process_package" for subject in relevant)
         ):
             return "manifest rejected: official process pack subject mismatch"
         if channel in channel_catalog:
@@ -88,10 +99,13 @@ class UpdateDocumentValidationService:
         """Check structure before normalization coerces URLs and hashes to text."""
         if not isinstance(release, dict):
             return False
+        version = release.get("version")
         channels = release.get("channels", [])
         artifacts = release.get("artifacts", [])
         if (
-            not isinstance(channels, list)
+            not isinstance(version, str)
+            or not version.strip()
+            or not isinstance(channels, list)
             or any(not isinstance(name, str) or not name.strip() for name in channels)
             or not isinstance(artifacts, list)
             or not isinstance(release.get("changes", []), list)

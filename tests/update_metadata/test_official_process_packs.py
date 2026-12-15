@@ -410,8 +410,13 @@ class OfficialProcessPacks(unittest.TestCase):
         invalid_url["subjects"][0]["versions"][0]["artifacts"][0]["url"] = {"bad": 1}
         invalid_channels = json.loads(self.source.read_bytes())
         invalid_channels["subjects"][0]["versions"][0]["channels"] = [None]
+        missing_version = json.loads(self.source.read_bytes())
+        release = missing_version["subjects"][0]["versions"][0]
+        release["channels"] = ["beta"]
+        del release["version"]
         invalid_hash = json.loads(self.source.read_bytes())
         invalid_hash["subjects"][0]["versions"][0]["artifacts"][0]["sha256"] = "invalid"
+        empty = {**valid, "subjects": [{**valid["subjects"][0], "versions": []}]}
         for payload, reason in (
             (None, "manifest fetch failed"),
             ("{}", "manifest empty"),
@@ -421,7 +426,18 @@ class OfficialProcessPacks(unittest.TestCase):
             ('{"channels": {"beta": false}}', "invalid release catalog"),
             (json.dumps(invalid_url), "invalid release list"),
             (json.dumps(invalid_channels), "invalid release list"),
+            (json.dumps(missing_version), "invalid release list"),
             (json.dumps(invalid_hash), "SHA-256 must be 64 hex characters"),
+            (json.dumps({**empty, "schema_version": "invalid"}), "manifest rejected"),
+            (json.dumps({**valid, "schema_version": 2}), "manifest rejected"),
+            (json.dumps({**empty, "schema_version": True}), "manifest rejected"),
+            (json.dumps({**empty, "product": {}}), "manifest rejected"),
+            (json.dumps({**empty, "generated_at": ""}), "manifest rejected"),
+            (json.dumps({"subjects": empty["subjects"]}), "manifest rejected"),
+            (
+                '{"schema_version": 2, "channels": {"stable": {"versions": []}}}',
+                "unsupported schema version",
+            ),
             (
                 json.dumps(
                     {
@@ -453,6 +469,21 @@ class OfficialProcessPacks(unittest.TestCase):
         )
         self.assertEqual(snapshots, [path.read_bytes() for path in paths])
         self.verify_staged_pack(staged["id"])
+
+    def test_targeted_refresh_accepts_empty_catalog_and_channel_format(self) -> None:
+        """A valid empty response may retire the selected pack's old offer."""
+        self.publish_release("1.0.0")
+        manifest = json.loads(self.source.read_bytes())
+        cache = self.runtime / "candidates.json"
+        manifest["subjects"][0]["versions"] = []
+        channel: dict[str, Any] = {"channels": {"stable": {"versions": []}}}
+        for empty in (manifest, channel):
+            with self.subTest(layout=sorted(empty)):
+                self.publish_release("1.0.0")
+                self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
+                self.source.write_text(json.dumps(empty), encoding="utf-8")
+                self.assertIn("CANDIDATES: 0", self.refresh("--install-pack", PACK_ID))
+                self.assertEqual(json.loads(cache.read_bytes())["candidates"], [])
 
     def test_targeted_refresh_distinguishes_no_offer_and_damaged_cache(self) -> None:
         """Withdraw only the selected site's offer after a valid empty result."""
