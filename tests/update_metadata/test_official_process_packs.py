@@ -12,12 +12,15 @@ import textwrap
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK_ID = "processforge.official.example-optional"
 PROCESS_ID = "example-optional"
+STAGED_PACK_ID = "fixture.staged-pack"
+BOOTSTRAP_SITE = f"process_package:{PACK_ID}:test-provider"
 
 
 class OfficialProcessPacks(unittest.TestCase):
@@ -29,6 +32,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.root = Path(fixture).resolve()
         self.core = self.root / "core"
         self.workplace = self.root / "wp"
+        self.runtime = self.workplace / "runtime/update"
         self.project = self.root / "project"
         self.source = self.root / "release.json"
         inventory = ROOT / "checksums/processforge.sha256"
@@ -55,7 +59,15 @@ class OfficialProcessPacks(unittest.TestCase):
             {
                 **self.update_sources,
                 "subjects": [{"type": "process_package", "ids": [PACK_ID]}],
-            }
+            },
+            {
+                **self.update_sources,
+                "id": "disabled-core",
+                "enabled": False,
+                "subjects": [
+                    {"type": "processforge_distribution", "ids": ["processforge"]}
+                ],
+            },
         ]
         registry_path.write_text(yaml.safe_dump(registry), encoding="utf-8")
         self.destination = self.core / "packs/official/example-optional"
@@ -152,6 +164,434 @@ class OfficialProcessPacks(unittest.TestCase):
                 }
             ),
             encoding="utf-8",
+        )
+
+    def local_update_site(
+        self,
+        name: str,
+        subject_type: str,
+        subject_id: str,
+        *,
+        source_id: str | None = None,
+        offline: bool = False,
+    ) -> dict[str, Any]:
+        """Create a local source and, when available, a verifiable package offer."""
+        manifest_path = self.root / f"{name}.json"
+        if not offline:
+            subject = {"id": subject_id, "type": subject_type}
+            archive_path = self.root / f"{name}.zip"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(
+                    "package.yaml", yaml.safe_dump({**subject, "version": "2.0.0"})
+                )
+            manifest = {
+                "subject": subject,
+                "channels": {
+                    "stable": {
+                        "versions": [
+                            {
+                                "version": "2.0.0",
+                                "download_url": archive_path.as_uri(),
+                                "sha256": hashlib.sha256(
+                                    archive_path.read_bytes()
+                                ).hexdigest(),
+                            }
+                        ]
+                    }
+                },
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return {
+            **self.update_sources,
+            "id": source_id or name,
+            "manifest_url": manifest_path.as_uri(),
+        }
+
+    def refresh_fixture(self) -> tuple[dict[str, Any], dict[str, Any], Path, Path]:
+        """Use full refresh and stage a pack alongside two kinds of ID collisions."""
+        self.publish_release("1.0.0")
+        packages = self.workplace / "packages"
+        packages.mkdir(exist_ok=True)
+        for name, kind, pack, sources in (
+            ("staged", "process_package", STAGED_PACK_ID, ["staged"]),
+            (
+                "legacy",
+                "process_package",
+                PACK_ID,
+                ["bootstrap", "alternate", "alternate-offline"],
+            ),
+            (
+                "knowledge",
+                "knowledge_package",
+                PACK_ID,
+                ["knowledge", "knowledge-offline"],
+            ),
+        ):
+            sites = [
+                self.update_sources
+                if source == "bootstrap"
+                else self.local_update_site(
+                    source,
+                    kind,
+                    pack,
+                    source_id="test-provider" if source == "knowledge" else None,
+                    offline=source.endswith("-offline"),
+                )
+                for source in sources
+            ]
+            (packages / f"{name}.yaml").write_text(
+                yaml.safe_dump(
+                    {
+                        "type": kind,
+                        "id": pack,
+                        "version": "0.1.0",
+                        "update_sites": sites,
+                    }
+                ),
+                encoding="utf-8",
+            )
+        self.assertIn("CANDIDATES: 4", self.refresh())
+        before = json.loads((self.runtime / "candidates.json").read_bytes())
+        (staged,) = [
+            row
+            for row in before["candidates"]
+            if row["subject"]["id"] == STAGED_PACK_ID
+        ]
+        selection = ("--workplace", self.workplace, "--candidate", staged["id"])
+        self.assertIn("SHA256: pass", self.command("update", "stage", *selection))
+        self.verify_staged_pack(staged["id"])
+        stage = self.runtime / "staged" / staged["id"] / "stage-record.yaml"
+        artifact = (
+            self.workplace / yaml.safe_load(stage.read_bytes())["artifact"]["path"]
+        )
+        return before, staged, stage, artifact
+
+    def refresh(self, *options: str, expected: int = 0) -> str:
+        """Run refresh against the fixture using the native CLI."""
+        return self.command(
+            "update",
+            "candidates",
+            "refresh",
+            "--workplace",
+            self.workplace,
+            *options,
+            expected=expected,
+        )
+
+    def verify_staged_pack(self, candidate_id: str) -> None:
+        """Check the exact candidate ID returned by native verification."""
+        self.assertIn(
+            f"VERIFIED: {candidate_id}",
+            self.command(
+                "update",
+                "verify",
+                "--workplace",
+                self.workplace,
+                "--candidate",
+                candidate_id,
+            ),
+        )
+
+    def test_targeted_refresh_preserves_staged_pack_and_other_sites(self) -> None:
+        """Replace only the selected site and keep unrelated stage and notifications."""
+        before, staged, stage, artifact = self.refresh_fixture()
+        cache = self.runtime / "candidates.json"
+        notifications = self.runtime / "notifications.json"
+        derived = self.runtime / "installed-update-sites.json"
+        paths = (cache, stage, artifact, notifications, derived)
+        snapshots = [path.read_bytes() for path in paths]
+        self.publish_release("1.1.0")
+        manifest = json.loads(self.source.read_bytes())
+        # Channel metadata can coexist with a normalized subject catalog.
+        manifest["channels"] = {"stable": {"latest": "1.1.0"}}
+        releases = manifest["subjects"][0]["versions"]
+        releases.append({**releases[0], "version": "fixture-invalid"})
+        self.source.write_text(json.dumps(manifest), encoding="utf-8")
+        options = ("--install-pack", PACK_ID)
+        preview = json.loads(self.refresh(*options, "--dry-run"))
+        (offer,) = preview["candidates"]
+        self.assertEqual(offer["available_version"], "1.1.0")
+        self.assertIn(
+            "manifest contains an invalid SemVer 2.0.0 release", offer["warnings"]
+        )
+        self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        inbox_before = {path.name for path in inbox.iterdir()}
+        refresh = self.refresh(*options)
+        self.assertIn("CANDIDATES: 1", refresh)
+        self.assertIn("TARGET: runtime/update/candidates.json", refresh)
+        self.assertIn("NOTIFICATIONS: runtime/update/notifications.json", refresh)
+        self.assertEqual(snapshots[1:3], [stage.read_bytes(), artifact.read_bytes()])
+        self.verify_staged_pack(staged["id"])
+        after = json.loads(cache.read_bytes())
+        unaffected = [
+            row for row in before["candidates"] if row["site_id"] != BOOTSTRAP_SITE
+        ]
+        self.assertCountEqual(after["candidates"], [*unaffected, offer])
+        self.assertEqual(after["conflicts"], before["conflicts"])
+        self.assertEqual(
+            json.loads(
+                self.command(
+                    "update",
+                    "candidates",
+                    "list",
+                    "--workplace",
+                    self.workplace,
+                    "--json",
+                )
+            )["candidates"],
+            after["candidates"],
+        )
+        notice_id = f"notification-{offer['id']}"
+        after_notices = json.loads(notifications.read_bytes())
+        previous_notices = json.loads(snapshots[3])["notifications"]
+        self.assertEqual(
+            [row for row in after_notices["notifications"] if row["id"] != notice_id],
+            previous_notices,
+        )
+        self.assertEqual(
+            {path.name for path in inbox.iterdir()} - inbox_before,
+            {f"{notice_id}.json"},
+        )
+        for row in after_notices["notifications"]:
+            if row["id"] == notice_id:
+                row["last_notified_at"] = "2026-01-01T00:00:00Z"
+        notifications.write_text(json.dumps(after_notices), encoding="utf-8")
+        notice_bytes = notifications.read_bytes()
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        self.assertEqual(
+            json.loads(cache.read_bytes())["candidates"], after["candidates"]
+        )
+        self.assertEqual(notifications.read_bytes(), notice_bytes)
+        self.assertEqual(derived.read_bytes(), snapshots[4])
+
+    def test_targeted_refresh_reports_unavailable_or_rejected_manifest(self) -> None:
+        """Keep the saved cache when a selected source or manifest fails."""
+        _, staged, stage, artifact = self.refresh_fixture()
+        paths = (
+            self.runtime / "candidates.json",
+            self.runtime / "notifications.json",
+            stage,
+            artifact,
+        )
+        snapshots = [path.read_bytes() for path in paths]
+        valid = json.loads(self.source.read_bytes())
+        invalid_url = json.loads(self.source.read_bytes())
+        invalid_url["subjects"][0]["versions"][0]["artifacts"][0]["url"] = {"bad": 1}
+        invalid_channels = json.loads(self.source.read_bytes())
+        invalid_channels["subjects"][0]["versions"][0]["channels"] = [None]
+        invalid_hash = json.loads(self.source.read_bytes())
+        invalid_hash["subjects"][0]["versions"][0]["artifacts"][0]["sha256"] = "invalid"
+        for payload, reason in (
+            (None, "manifest fetch failed"),
+            ("{}", "manifest empty"),
+            ("{invalid", "manifest rejected"),
+            (json.dumps({"unrelated": True}), "manifest rejected"),
+            ('{"channels": {}}', "invalid release catalog"),
+            ('{"channels": {"beta": false}}', "invalid release catalog"),
+            (json.dumps(invalid_url), "invalid release list"),
+            (json.dumps(invalid_channels), "invalid release list"),
+            (json.dumps(invalid_hash), "SHA-256 must be 64 hex characters"),
+            (
+                json.dumps(
+                    {
+                        **valid,
+                        "subjects": [
+                            {**valid["subjects"][0], "type": "knowledge_package"}
+                        ],
+                    }
+                ),
+                "subject mismatch",
+            ),
+        ):
+            with self.subTest(reason=reason):
+                if payload is None:
+                    self.source.unlink()
+                else:
+                    self.source.write_text(payload, encoding="utf-8")
+                output = self.refresh("--install-pack", PACK_ID, expected=1)
+                self.assertIn("FAIL: official process pack:", output)
+                self.assertIn(reason, output)
+                self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+        registry_path = self.workplace / "registries/update-sources.yaml"
+        registry = yaml.safe_load(registry_path.read_bytes())
+        registry["sources"][0]["enabled"] = False
+        registry_path.write_text(yaml.safe_dump(registry), encoding="utf-8")
+        self.assertIn(
+            "official_pack_requires_one_enabled_bootstrap_source",
+            self.refresh("--install-pack", PACK_ID, expected=1),
+        )
+        self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+        self.verify_staged_pack(staged["id"])
+
+    def test_targeted_refresh_distinguishes_no_offer_and_damaged_cache(self) -> None:
+        """Withdraw only the selected site's offer after a valid empty result."""
+        before, staged, stage, artifact = self.refresh_fixture()
+        cache = self.runtime / "candidates.json"
+        notifications = self.runtime / "notifications.json"
+        protected = (stage, artifact, notifications)
+        snapshots = [path.read_bytes() for path in protected]
+        options = ("--install-pack", PACK_ID)
+        for damaged in (
+            b"{broken",
+            b'{"schema_version": 1, "candidates": null}',
+            json.dumps({**before, "candidates": [{"id": staged["id"]}]}).encode(),
+        ):
+            with self.subTest(damaged=damaged):
+                cache.write_bytes(damaged)
+                self.assertIn(
+                    "candidate cache is invalid", self.refresh(*options, expected=1)
+                )
+                self.assertEqual(cache.read_bytes(), damaged)
+                self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+        cache.write_text(json.dumps(before), encoding="utf-8")
+        overrides = self.workplace / "registries/update-site-overrides.yaml"
+        original_overrides = overrides.read_bytes()
+        policy = yaml.safe_load(original_overrides)
+        policy["overrides"] = [{"site_id": BOOTSTRAP_SITE, "pin_version": "9.0.0"}]
+        overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
+        self.assertIn("CANDIDATES: 0", self.refresh(*options))
+        self.assertEqual(
+            json.loads(cache.read_bytes())["conflicts"],
+            [
+                *before["conflicts"],
+                {
+                    "site_id": BOOTSTRAP_SITE,
+                    "reason": "candidate 1.0.0 blocked by pin_version 9.0.0",
+                },
+            ],
+        )
+        overrides.write_bytes(original_overrides)
+        release = json.loads(self.source.read_bytes())
+        release["subjects"][0]["versions"][0]["channels"] = ["beta"]
+        self.source.write_text(json.dumps(release), encoding="utf-8")
+        self.assertIn("CANDIDATES: 0", self.refresh(*options))
+        after = json.loads(cache.read_bytes())
+        self.assertEqual(
+            after["candidates"],
+            [row for row in before["candidates"] if row["site_id"] != BOOTSTRAP_SITE],
+        )
+        self.assertEqual(after["conflicts"], before["conflicts"])
+        self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+        self.verify_staged_pack(staged["id"])
+
+        (self.workplace / "packages/knowledge.yaml").unlink()
+        self.assertIn("CANDIDATES: 2", self.refresh())
+        rebuilt = json.loads(cache.read_bytes())
+        self.assertEqual(
+            {row["subject"]["type"] for row in rebuilt["candidates"]},
+            {"process_package"},
+        )
+        self.assertEqual(len(rebuilt["conflicts"]), 1)
+
+    def test_targeted_refresh_reports_publication_and_notification_failures(
+        self,
+    ) -> None:
+        """Distinguish lock, cache switch and notification failures."""
+        _, staged, stage, artifact = self.refresh_fixture()
+        self.publish_release("1.1.0")
+        cache = self.runtime / "candidates.json"
+        before = cache.read_bytes()
+        notifications = self.runtime / "notifications.json"
+        protected = (stage, artifact, notifications)
+        snapshots = [path.read_bytes() for path in protected]
+        if sys.platform == "win32":
+            # A native Python reader holds the old file without FILE_SHARE_DELETE.
+            with cache.open("rb") as held:
+                output = self.refresh("--install-pack", PACK_ID, expected=1)
+                self.assertIn("candidate cache publication failed", output)
+                self.assertEqual(held.read(), before)
+            self.assertEqual(cache.read_bytes(), before)
+            self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+
+        script = textwrap.dedent("""
+            import argparse
+            import errno
+            import os
+            import sys
+            import time
+            from contextlib import ExitStack
+            from pathlib import Path
+            from unittest.mock import patch
+
+            core, workplace, pack, failing_name = sys.argv[1:]
+            sys.path[:0] = [str(Path(core) / name) for name in ('tools', 'src')]
+            import processforge as cli
+            from processforge_core.runtime import execution_admission
+
+            replace = os.replace
+            wait_lock = execution_admission.wait_registry_file_lock
+
+            def failing_replace(source, target):
+                if Path(target).name == failing_name:
+                    print("INJECTED: replace")
+                    raise OSError(errno.ENOSPC, "fixture full disk")
+                return replace(source, target)
+
+            def short_wait(path, *, deadline):
+                return wait_lock(path, deadline=min(deadline, time.monotonic() + 0.1))
+
+            args = argparse.Namespace(workplace=workplace, install_pack=pack,
+                                      channel="stable", dry_run=False)
+            with ExitStack() as stack:
+                if failing_name == "lock":
+                    cache = Path(workplace) / "runtime/update/candidates.json"
+                    stack.enter_context(execution_admission.registry_file_lock(cache))
+                    stack.enter_context(
+                        patch.object(execution_admission, "wait_registry_file_lock", short_wait)
+                    )
+                    print("INJECTED: cache guard contention")
+                else:
+                    stack.enter_context(patch.object(os, "replace", failing_replace))
+                sys.exit(cli.command_update_candidates_refresh(args))
+            """)
+        for name, reason in (
+            ("lock", "candidate cache lock: registry_lock_timeout"),
+            (cache.name, "candidate cache publication failed"),
+            (
+                notifications.name,
+                "candidate cache published, update notifications failed",
+            ),
+        ):
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        script,
+                        str(self.core),
+                        str(self.workplace),
+                        PACK_ID,
+                        name,
+                    ],
+                    capture_output=True,
+                    encoding="utf-8",
+                    timeout=90,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(reason, result.stdout)
+                self.assertEqual(result.stdout.count("INJECTED:"), 1)
+                self.assertEqual(list(self.runtime.glob(".*.tmp")), [])
+                self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+                if name != notifications.name:
+                    self.assertEqual(cache.read_bytes(), before)
+        (updated,) = [
+            row
+            for row in json.loads(cache.read_bytes())["candidates"]
+            if row["site_id"] == BOOTSTRAP_SITE
+        ]
+        self.assertEqual(updated["available_version"], "1.1.0")
+        self.verify_staged_pack(staged["id"])
+        self.refresh("--install-pack", PACK_ID)
+        self.assertEqual(
+            sum(
+                row["candidate_id"] == updated["id"]
+                for row in json.loads(notifications.read_bytes())["notifications"]
+            ),
+            1,
         )
 
     def stage_install(self, *options: str) -> str:

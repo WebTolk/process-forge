@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from ..common.checks import Check, check
 from ..common.values import as_dict
@@ -21,6 +22,108 @@ class UpdateDocumentValidationService:
         """Bind the schemas and update-source rules for document validation."""
         self.schema_checks = UpdateSchemaChecks(distribution_root)
         self.source_contracts = UpdateSourceContractPolicy()
+
+    def official_pack_manifest_error(
+        self, data: dict[str, Any], pack_id: str, channel: str
+    ) -> str | None:
+        """Check the two manifest layouts consumed by pack release selection."""
+        declared = data.get("subject", {})
+        if not isinstance(declared, dict):
+            return "manifest rejected: invalid subject"
+        if (
+            declared.get("id", pack_id) != pack_id
+            or declared.get("type", "process_package") != "process_package"
+        ):
+            return "manifest rejected: official process pack subject mismatch"
+        channels = data.get("channels", {})
+        subjects = data.get("subjects", [])
+        if (
+            not isinstance(channels, dict)
+            or not isinstance(subjects, list)
+            or any(not isinstance(subject, dict) for subject in subjects)
+        ):
+            return "manifest rejected: invalid release catalog"
+        relevant = [
+            subject for subject in subjects if subject.get("id", pack_id) == pack_id
+        ]
+        # A normalized manifest can use channels only for metadata. In a
+        # channel-only manifest the version lists are the catalog itself.
+        channel_catalog = {
+            key: entry
+            for key, entry in channels.items()
+            if isinstance(entry, dict) and "versions" in entry
+        }
+        if not subjects and not channel_catalog:
+            if "subjects" in data and not any(
+                item.level == "FAIL"
+                for item in self.normalized_manifest(data, Path("manifest"))
+            ):
+                return None
+            return "manifest rejected: invalid release catalog"
+        if (
+            subjects
+            and not channel_catalog
+            and not any(
+                subject.get("type", "process_package") == "process_package"
+                for subject in relevant
+            )
+        ):
+            return "manifest rejected: official process pack subject mismatch"
+        if channel in channel_catalog:
+            relevant.append(channel_catalog[channel])
+        elif channel in channels and not subjects:
+            return "manifest rejected: invalid release channel"
+        elif not subjects:
+            relevant.extend(channel_catalog.values())
+        for entry in relevant:
+            releases = entry.get("versions")
+            if not isinstance(releases, list) or any(
+                not self._pack_release_shape(release) for release in releases
+            ):
+                return "manifest rejected: invalid release list"
+        return None
+
+    @staticmethod
+    def _pack_release_shape(release: object) -> bool:
+        """Check structure before normalization coerces URLs and hashes to text."""
+        if not isinstance(release, dict):
+            return False
+        channels = release.get("channels", [])
+        artifacts = release.get("artifacts", [])
+        if (
+            not isinstance(channels, list)
+            or any(not isinstance(name, str) or not name.strip() for name in channels)
+            or not isinstance(artifacts, list)
+            or not isinstance(release.get("changes", []), list)
+        ):
+            return False
+        return all(
+            isinstance(item, dict)
+            and all(
+                item.get(key) is None or isinstance(item[key], str)
+                for key in ("download_url", "url", "sha256")
+            )
+            for item in (release, *artifacts)
+        )
+
+    def official_pack_artifact_error(
+        self, release: dict[str, Any], source: dict[str, Any]
+    ) -> str | None:
+        """Check the artifact of the release selected under the existing policy."""
+        url = release.get("download_url") or ""
+        if not url.strip():
+            return "manifest rejected: missing artifact URL"
+        try:
+            if (
+                urlparse(url).scheme
+                and not self.source_contracts.artifact_url_shape(url, source)[0]
+            ):
+                return "manifest rejected: invalid artifact URL"
+        except ValueError:
+            return "manifest rejected: invalid artifact URL"
+        if not SHA256_HEX_RE.fullmatch(release.get("sha256") or ""):
+            return "manifest rejected: artifact SHA-256 must be 64 hex characters"
+        return None
 
     def site_overrides(self, data: dict[str, Any], path: Path) -> list[Check]:
         """Validate override shape and environment references for each site."""

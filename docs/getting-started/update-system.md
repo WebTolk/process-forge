@@ -51,6 +51,15 @@ python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py pack-activate --workplace <workplace> --id processforge.official.joomla-content-management --apply
 ```
 
+With `--install-pack`, refresh updates only the selected pack and source.
+`CANDIDATES` counts offers from that source for the pack. Use `candidates list`
+to see all cached offers. You can still verify an archive staged for a different
+pack with its original candidate ID. If the manifest is unavailable, empty or
+invalid, refresh reports `FAIL`, returns a nonzero exit code and keeps the cache.
+A valid catalog with no eligible version clears only that site's offer and
+returns `CANDIDATES: 0`. If a notification fails after the cache is published,
+repeat the same refresh to retry delivery.
+
 PF verifies the archive and publishes it in the running Core's
 `packs/official/joomla-content-management/`. The installed-subject registry records
 the version and manifest path. Activation is scoped to the selected Workplace.
