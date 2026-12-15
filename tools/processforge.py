@@ -11523,16 +11523,27 @@ def command_agent_heartbeat(args: argparse.Namespace) -> int:
         else None
     )
     workplace_root = resolve_workplace_root(args.workplace, project_root=project_root)
-    # The ledger writer and Director already share this reentrant admission.
-    # Extend it back to the read and decision so concurrent calls cannot both tick.
-    with ExecutionAdmission().workplace(workplace_root):
-        current = read_current_project_session(project_root) if project_root else {}
-        raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
-        raw_session = getattr(args, "session", None) or str(
-            current.get("session_id") or ""
-        )
-        presence = find_agent_presence(
+    current = read_current_project_session(project_root) if project_root else {}
+    raw_agent = getattr(args, "agent", None) or str(current.get("agent_id") or "")
+    raw_session = getattr(args, "session", None) or str(current.get("session_id") or "")
+    if not raw_agent or not raw_session:
+        # Discovery can read the entire registry. Keep only the selected identity.
+        selected = find_agent_presence(
             workplace_root, agent_id=raw_agent or None, session_id=raw_session or None
+        )
+        if not selected or not selected.get("agent_id"):
+            command_output(args).write(
+                f"FAIL: agent presence not found: agent={raw_agent or '<unspecified>'} session={raw_session or '<unspecified>'}"
+            )
+            return 1
+        raw_agent = str(selected.get("agent_id") or "")
+        raw_session = str(selected.get("session_id") or "")
+
+    # Re-read only the selected session under the same gate as the ledger.
+    # This includes a concurrent task change or an acknowledged first tick.
+    with ExecutionAdmission().workplace(workplace_root):
+        presence = find_agent_presence(
+            workplace_root, agent_id=raw_agent, session_id=raw_session
         )
         if not presence:
             command_output(args).write(
@@ -11561,12 +11572,8 @@ def command_agent_heartbeat(args: argparse.Namespace) -> int:
             )
             if task:
                 presence["task_id"] = task
-            try:
-                write_agent_presence(workplace_root, presence)
-                write_current_session_refs(workplace_root, project_root, presence)
-            except SessionStateWriteError as error:
-                command_output(args).write(f"FAIL: {error.code}")
-                return 1
+            write_agent_presence(workplace_root, presence)
+            write_current_session_refs(workplace_root, project_root, presence)
             _agent_workplace_registry.append_agent_ledger_event(
                 workplace_root,
                 {
@@ -25401,6 +25408,7 @@ def _run_cli_command(argv: list[str] | None, output: CommandOutput | None) -> in
         MaintenanceError,
         IndexMaintenanceError,
         PackageUnavailable,
+        SessionStateWriteError,
     ) as error:
         (output or CommandOutput(sys.stdout)).write(f"FAIL: {error.code}")
         return 1
