@@ -869,8 +869,8 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertIn("CANDIDATES: 0", self.refresh("--install-pack", PACK_ID))
                 self.assertEqual(json.loads(cache.read_bytes())["candidates"], [])
 
-    def test_targeted_refresh_allows_local_archive_in_channel_catalog(self) -> None:
-        """The compact channel format also accepts workplace-relative files."""
+    def local_channel_catalog(self) -> dict[str, Any]:
+        """Publish the same local release on two independently editable channels."""
         self.publish_release("1.0.0", archive_name="pack.zip")
         archive = self.workplace / "pack.zip"
         shutil.copyfile(self.root / "pack.zip", archive)
@@ -880,13 +880,20 @@ class OfficialProcessPacks(unittest.TestCase):
             "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         }
         catalog = {
-            "channels": {key: {"versions": [release]} for key in ("stable", "beta")}
+            "channels": {
+                key: {"versions": [release.copy()]} for key in ("stable", "beta")
+            }
         }
         self.source.write_text(json.dumps(catalog), encoding="utf-8")
+        return catalog
+
+    def test_targeted_refresh_allows_local_archive_in_channel_catalog(self) -> None:
+        """A recorded offer survives removal of its old channel version."""
+        catalog = self.local_channel_catalog()
         self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
         cache = json.loads((self.runtime / "candidates.json").read_bytes())
         (offer,) = cache["candidates"]
-        self.assertEqual(offer["download_url"], archive.name)
+        self.assertEqual(offer["download_url"], "pack.zip")
         output = self.command(
             "update", "stage", "--workplace", self.workplace, "--candidate", offer["id"]
         )
@@ -900,20 +907,54 @@ class OfficialProcessPacks(unittest.TestCase):
         self.override_site(channel="beta")
         options = ("--install-pack", PACK_ID)
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
-        notices.write_bytes(original)
-        self.assertIn("CANDIDATES: 1", self.refresh(*options))
-        self.assertEqual(
-            json.loads(notices.read_bytes())["notifications"],
-            [{**notice, "channel": "beta"}],
-        )
-        self.verify_staged_pack(offer["id"])
+        switched = json.loads((self.runtime / "candidates.json").read_bytes())
+        self.assertIn(BOOTSTRAP_SITE, switched["notification_origins"])
+        for version in ("1.0.0", "2.0.0"):
+            with self.subTest(stable_version=version):
+                notices.write_bytes(original)
+                catalog["channels"]["stable"]["versions"][0]["version"] = version
+                self.source.write_text(json.dumps(catalog), encoding="utf-8")
+                self.assertIn("CANDIDATES: 1", self.refresh(*options))
+                self.assertEqual(
+                    json.loads(notices.read_bytes())["notifications"],
+                    [{**notice, "channel": "beta"}],
+                )
+                self.verify_staged_pack(offer["id"])
 
-        # A channel name without this version cannot justify a stale notice.
+    def test_legacy_channel_catalog_requires_the_exact_release(self) -> None:
+        """A cache with no origin needs proof from the same catalog version."""
+        catalog = self.local_channel_catalog()
+        self.override_site(channel="beta")
+        options = ("--install-pack", PACK_ID)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        cache = json.loads((self.runtime / "candidates.json").read_bytes())
+        self.assertNotIn("notification_origins", cache)
+        (offer,) = cache["candidates"]
+        self.assertEqual(offer["channel"], "beta")
+
+        notices = self.runtime / "notifications.json"
+        document = json.loads(notices.read_bytes())
+        (notice,) = document["notifications"]
+        document["notifications"] = [{**notice, "channel": "stable"}]
+        original = json.dumps(document).encode()
         notices.write_bytes(original)
-        catalog["channels"]["stable"]["versions"] = [{**release, "version": "2.0.0"}]
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        target = inbox / f"{notice['id']}.json"
+        target.unlink(missing_ok=True)
+
+        stable = catalog["channels"]["stable"]["versions"][0]
+        stable["version"] = "2.0.0"
         self.source.write_text(json.dumps(catalog), encoding="utf-8")
         self.assertIn("notifications are invalid", self.refresh(*options, expected=1))
         self.assertEqual(notices.read_bytes(), original)
+        self.assertFalse(target.exists())
+
+        stable["version"] = "1.0.0"
+        self.source.write_text(json.dumps(catalog), encoding="utf-8")
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        self.assertEqual(json.loads(notices.read_bytes())["notifications"], [notice])
+        self.assertEqual(json.loads(target.read_bytes()), notice)
 
     def test_targeted_refresh_distinguishes_no_offer_and_damaged_cache(self) -> None:
         """Withdraw only the selected site's offer after a valid empty result."""
