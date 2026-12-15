@@ -22,15 +22,23 @@ class SessionStateWriteError(OSError):
             self.winerror = winerror
 
 
-def read_session_json(path: Path) -> dict[str, Any]:
-    """Read one published snapshot, allowing a concurrent Windows rename."""
+def _read_session_bytes(path: Path) -> bytes:
+    if sys.platform != "win32":
+        return path.read_bytes()
     try:
-        if sys.platform == "win32":
-            from processforge_platforms.windows_shared_read import read_published_file
+        from processforge_platforms.windows_shared_read import read_published_file
+    except ModuleNotFoundError as error:
+        # A standalone copy of Core supports presence reads without adapters.
+        if error.name != "processforge_platforms":
+            raise
+        return path.read_bytes()
+    return read_published_file(path)
 
-            raw = read_published_file(path)
-        else:
-            raw = path.read_bytes()
+
+def read_session_json(path: Path) -> dict[str, Any]:
+    """Read one snapshot, sharing delete access on a full Windows installation."""
+    try:
+        raw = _read_session_bytes(path)
     except FileNotFoundError:
         return {}
     return json.loads(raw.decode("utf-8"))

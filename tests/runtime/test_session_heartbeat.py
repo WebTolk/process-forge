@@ -545,6 +545,23 @@ def test_exact_presence_prefers_canonical_and_checks_legacy_identity(
     assert reader.find(agent_id=agent, session_id="A.B") == latest
 
 
+def test_windows_reader_requires_the_adapter_when_platforms_are_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing submodule in an installed package is a packaging error."""
+    import processforge_platforms
+
+    target = tmp_path / "presence.json"
+    target.write_bytes(b"{}")
+    module = "processforge_platforms.windows_shared_read"
+    monkeypatch.setattr(session_state, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    monkeypatch.setattr(processforge_platforms, "__path__", [])
+    with pytest.raises(ModuleNotFoundError) as failure:
+        session_state.read_session_json(target)
+    assert failure.value.name == module
+
+
 def test_open_reader_keeps_the_old_snapshot(roots: tuple[Path, Path]) -> None:
     """Read the previous file through its open handle after a successful heartbeat."""
     project, workplace = roots
