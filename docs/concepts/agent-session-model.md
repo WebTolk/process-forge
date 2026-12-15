@@ -97,6 +97,17 @@ Project-local current session reference is stored under:
 
 These runtime files are private and are not part of the public release archive.
 
+PF replaces each presence record and each current-session reference as a
+complete JSON file. Two sessions can report activity for the same project.
+The current reference identifies the last published session. Check each
+session's presence to see when that session was last active.
+
+The first heartbeat after check-in records a ledger event. It can come from
+Host activity or an explicit call. A repeat for the same online session and
+task in that UTC second succeeds without rewriting the files or appending
+another event. An explicit task change records a new event, even within
+that second.
+
 ## Forge And Operator Session Commands
 
 For manual operation or diagnostics, use the ledger names or session aliases.

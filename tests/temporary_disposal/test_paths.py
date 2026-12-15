@@ -44,6 +44,24 @@ def test_exact_owned_file_and_absence(owned_root):
     )
 
 
+@pytest.mark.parametrize("name", ["x" * 255, "я" * 125])
+def test_long_destination_keeps_exclusive_sibling_staging(owned_root, name):
+    """Keep concurrent writers separate even when the suffix would not fit."""
+    destination = owned_root / name
+    destination.write_bytes(b"original")
+    first = disposal.create_owned_file(destination)
+    second = disposal.create_owned_file(destination)
+    assert first.path != second.path
+    assert first.path.parent == second.path.parent == owned_root
+    first.path.write_bytes(b"one")
+    second.path.write_bytes(b"two")
+    assert disposal.dispose_owned(disposal.release_owned(first)).result == "deleted"
+    assert second.path.read_bytes() == b"two"
+    assert disposal.dispose_owned(disposal.release_owned(second)).result == "deleted"
+    assert destination.read_bytes() == b"original"
+    assert list(owned_root.iterdir()) == [destination]
+
+
 def test_foreign_identity_and_boundary_refused(owned_root):
     """Refuse a forged creation identity or path outside the owned root."""
     resource = disposal.release_owned(disposal.create_owned_file(owned_root / "result"))

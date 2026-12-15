@@ -67,10 +67,53 @@ class AgentWorkplaceRegistry:
         write_yaml_file(self.workplace_agent_registry_path(workplace_root), data)
 
     def append_agent_ledger_event(
-        self, workplace_root: Path, payload: dict[str, Any]
+        self,
+        workplace_root: Path,
+        payload: dict[str, Any],
+        *,
+        item_id: str | None = None,
     ) -> None:
         """Append an agent lifecycle event to the workplace ledger."""
         self.ensure_agent_workplace_dirs(workplace_root)
         payload.setdefault("schema_version", 1)
         payload.setdefault("recorded_at", now_utc())
-        History(workplace_root, "workplace").append("ledger", "", payload)
+        History(workplace_root, "workplace").append(
+            "ledger", "", payload, item_id=item_id
+        )
+
+    def agent_heartbeat_recorded(
+        self,
+        workplace_root: Path,
+        presence: dict[str, Any],
+        *,
+        now: str,
+        task_id: str | None,
+    ) -> bool:
+        """Acknowledge a repeat only for the same, already recorded session tick."""
+        if (
+            presence.get("status") != "online"
+            or presence.get("last_seen_at") != now
+            or (task_id and task_id != presence.get("task_id"))
+        ):
+            return False
+        heartbeat_id = presence.get("heartbeat_id")
+        if not isinstance(heartbeat_id, str):
+            return False
+        history = History(workplace_root, "workplace")
+        with history.connection() as connection:
+            row = (
+                history.find(connection, "ledger", "", heartbeat_id)
+                if connection is not None
+                else None
+            )
+        if row is None:
+            return False
+        event = row[1]
+        return (
+            event.get("event") == "agent.heartbeat"
+            and event.get("recorded_at") == presence.get("last_seen_at")
+            and all(
+                event.get(field) == presence.get(field)
+                for field in ("agent_id", "session_id", "project_id", "task_id")
+            )
+        )
