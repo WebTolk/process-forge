@@ -5965,9 +5965,9 @@ def _project_context_check_result(
         distribution_root=lambda: ROOT,
         build_current_snapshot=lambda: build_project_context_snapshot,
         snapshot_path=lambda: project_context_snapshot_paths(project_root)[0],
-        load_snapshot=lambda path: load_yaml_document(path),
+        parse_snapshot=_yaml_documents.load_bytes,
         stale_marker_path=lambda: project_context_stale_marker_path(project_root),
-        snapshot_digest=lambda path: sha256_file(path),
+        snapshot_digest=_file_digests.sha256_bytes,
     )
 
 

@@ -30,6 +30,12 @@ class YamlDocumentReader:
         text = path.read_text(encoding="utf-8", errors="replace")
         return self.load_text(text, fields)
 
+    def load_bytes(self, content: bytes) -> dict[str, Any]:
+        """Parse captured bytes with the same decoding as the file reader."""
+        text = content.decode("utf-8", errors="replace")
+        # Match the universal newline handling of Path.read_text.
+        return self.load_text(text.replace("\r\n", "\n").replace("\r", "\n"))
+
     def load_text(
         self, text: str, fields: tuple[str, ...] | None = None
     ) -> dict[str, Any]:
