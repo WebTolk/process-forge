@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,53 @@ class CandidatePublication(unittest.TestCase):
         self.publisher.publish(self.workplace, self.refresh, self.site)
         self.assertEqual(delivered.read_bytes(), b"handled")
         self.assertEqual(path.read_bytes(), original)
+
+    def test_channel_switch_requires_evidence_for_the_previous_channel(self) -> None:
+        """Use the verified earlier site record even if it is no longer offered."""
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        path = self.documents.notifications_path(self.workplace)
+        (notice,) = json.loads(path.read_bytes())["notifications"]
+        self.refresh["candidates"][0]["channel"] = "beta"
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        self.assertEqual(
+            json.loads(path.read_bytes())["notifications"],
+            [{**notice, "channel": "beta"}],
+        )
+        self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
+
+    def test_retry_channel_switch_after_notification_write_failure(self) -> None:
+        """The selected release still proves the old channel on a retry."""
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        path = self.documents.notifications_path(self.workplace)
+        old = path.read_bytes()
+        (notice,) = json.loads(old)["notifications"]
+        self.refresh["candidates"][0]["channel"] = "beta"
+        channels = frozenset({"stable", "beta"})
+        original_replace = os.replace
+
+        def fail_notifications(source: Path, target: Path) -> None:
+            if target == path:
+                raise OSError(errno.ENOSPC, "full")
+            original_replace(source, target)
+
+        with (
+            patch.object(os, "replace", side_effect=fail_notifications),
+            self.assertRaisesRegex(
+                UpdateCandidatePublicationError, "update notifications failed"
+            ),
+        ):
+            self.publisher.publish(
+                self.workplace, self.refresh, self.site, offered_channels=channels
+            )
+        self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
+        self.assertEqual(path.read_bytes(), old)
+        self.publisher.publish(
+            self.workplace, self.refresh, self.site, offered_channels=channels
+        )
+        self.assertEqual(
+            json.loads(path.read_bytes())["notifications"],
+            [{**notice, "channel": "beta"}],
+        )
 
     def test_retry_repairs_inbox_without_rewriting_notifications(self) -> None:
         """Retry the undelivered notification after a successful cache switch."""

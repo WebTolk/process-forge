@@ -42,9 +42,14 @@ class UpdateVersionSelectionPolicy:
         return None
 
     def normalize(
-        self, raw: dict[str, Any], site: dict[str, Any], channel: str
+        self,
+        raw: dict[str, Any],
+        site: dict[str, Any],
+        channel: str,
+        *,
+        include_catalog: bool = False,
     ) -> list[dict[str, Any]]:
-        """Combine channel and subject entries into the update candidate format."""
+        """Normalize releases, optionally keeping catalog facts for pack refresh."""
         subject = as_dict(site.get("subject"))
         manifest_subject = as_dict(raw.get("subject"))
         subject_type = str(manifest_subject.get("type") or subject.get("type") or "")
@@ -69,6 +74,7 @@ class UpdateVersionSelectionPolicy:
                             "id": subject_id,
                             "scope": str(subject.get("scope") or "global"),
                         },
+                        **({"channel_catalog": True} if include_catalog else {}),
                         "version": item.get("version"),
                         "source_id": source_id,
                         "manifest_url": manifest_url,
@@ -123,6 +129,7 @@ class UpdateVersionSelectionPolicy:
                 versions.append(
                     {
                         "subject": normalized_subject,
+                        **({"channels": item_channels} if include_catalog else {}),
                         "version": item.get("version"),
                         "source_id": source_id,
                         "manifest_url": manifest_url,
@@ -147,6 +154,24 @@ class UpdateVersionSelectionPolicy:
                     }
                 )
         return versions
+
+    @staticmethod
+    def offered_channels(
+        manifest: dict[str, Any], selected: dict[str, Any]
+    ) -> frozenset[str]:
+        """Find the channels declaring this offer in either pack catalog layout."""
+        if not selected.get("channel_catalog"):
+            return frozenset(as_list(selected.get("channels")))
+        version = selected["version"]
+        return frozenset(
+            name
+            for name, catalog in as_dict(manifest.get("channels")).items()
+            if isinstance(name, str)
+            and any(
+                as_dict(item).get("version") == version
+                for item in as_list(as_dict(catalog).get("versions"))
+            )
+        )
 
     def select(
         self, versions: list[dict[str, Any]], installed: str | None

@@ -292,6 +292,25 @@ class OfficialProcessPacks(unittest.TestCase):
             ),
         )
 
+    def override_site(self, **settings: str) -> None:
+        """Replace only the fixture bootstrap override for the selected pack."""
+        overrides = self.workplace / "registries/update-site-overrides.yaml"
+        policy = yaml.safe_load(overrides.read_bytes())
+        policy["overrides"] = [{"site_id": BOOTSTRAP_SITE, **settings}]
+        overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
+
+    def acknowledge(self, notice_id: str) -> None:
+        """Acknowledge the notification through the same CLI as an operator."""
+        self.command(
+            "update",
+            "notifications",
+            "acknowledge",
+            "--workplace",
+            self.workplace,
+            "--notification",
+            notice_id,
+        )
+
     def test_targeted_refresh_preserves_staged_pack_and_other_sites(self) -> None:
         """Replace only the selected site and keep unrelated stage and notifications."""
         before, staged, stage, artifact = self.refresh_fixture()
@@ -367,6 +386,62 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(notifications.read_bytes(), notice_bytes)
         self.assertEqual(derived.read_bytes(), snapshots[4])
 
+    def test_targeted_refresh_switches_channel_without_a_new_notification(self) -> None:
+        """A channel override changes neither offer identity nor acknowledgment."""
+        before, staged, stage, archive = self.refresh_fixture()
+        (offer,) = [
+            row for row in before["candidates"] if row["site_id"] == BOOTSTRAP_SITE
+        ]
+        notice_id = f"notification-{offer['id']}"
+        manifest = json.loads(self.source.read_bytes())
+        manifest["subjects"][0]["versions"][0]["channels"] = ["stable", "beta"]
+        self.source.write_text(json.dumps(manifest), encoding="utf-8")
+        options = ("--install-pack", PACK_ID)
+        notices = self.runtime / "notifications.json"
+        cache = self.runtime / "candidates.json"
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        target = inbox / f"{notice_id}.json"
+        delivered = target.read_bytes()
+        contents = [stage.read_bytes(), archive.read_bytes()]
+
+        def saved_notice() -> dict[str, Any]:
+            (notice,) = [
+                row
+                for row in json.loads(notices.read_bytes())["notifications"]
+                if row["id"] == notice_id
+            ]
+            return notice
+
+        for channel, status in (
+            ("beta", "notified"),
+            ("stable", "acknowledged"),
+            ("beta", "acknowledged"),
+        ):
+            with self.subTest(channel=channel, status=status):
+                if channel == "stable":
+                    self.acknowledge(notice_id)
+                previous = saved_notice()
+                self.assertEqual(previous["status"], status)
+                self.assertNotEqual(previous["channel"], channel)
+                self.override_site(channel=channel)
+                for _ in range(2):
+                    self.assertIn("CANDIDATES: 1", self.refresh(*options))
+                    (current,) = [
+                        row
+                        for row in json.loads(cache.read_bytes())["candidates"]
+                        if row["site_id"] == BOOTSTRAP_SITE
+                    ]
+                    self.assertEqual(current["id"], offer["id"])
+                    self.assertEqual(current["channel"], channel)
+                    self.assertEqual(saved_notice(), {**previous, "channel": channel})
+                    self.assertEqual(target.read_bytes(), delivered)
+                    self.assertEqual(
+                        contents, [stage.read_bytes(), archive.read_bytes()]
+                    )
+        self.verify_staged_pack(staged["id"])
+
     def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:
         """An explicit rebuild must keep the acknowledged offer and candidate cache."""
         self.publish_release("1.1.0")
@@ -375,15 +450,7 @@ class OfficialProcessPacks(unittest.TestCase):
         before = cache.read_bytes()
         path = self.runtime / "notifications.json"
         (notice,) = json.loads(path.read_bytes())["notifications"]
-        self.command(
-            "update",
-            "notifications",
-            "acknowledge",
-            "--workplace",
-            self.workplace,
-            "--notification",
-            notice["id"],
-        )
+        self.acknowledge(notice["id"])
         (saved,) = json.loads(path.read_bytes())["notifications"]
         self.assertEqual(saved["status"], "acknowledged")
         self.assertIn(
@@ -408,6 +475,10 @@ class OfficialProcessPacks(unittest.TestCase):
         valid = json.loads(self.source.read_bytes())
         invalid_url = json.loads(self.source.read_bytes())
         invalid_url["subjects"][0]["versions"][0]["artifacts"][0]["url"] = {"bad": 1}
+        relative = json.loads(self.source.read_bytes())
+        replacement = relative["subjects"][0]["versions"][0]
+        replacement["version"] = "1.0.1"
+        replacement["artifacts"][0]["url"] = "."
         invalid_channels = json.loads(self.source.read_bytes())
         invalid_channels["subjects"][0]["versions"][0]["channels"] = [None]
         missing_version = json.loads(self.source.read_bytes())
@@ -425,6 +496,7 @@ class OfficialProcessPacks(unittest.TestCase):
             ('{"channels": {}}', "invalid release catalog"),
             ('{"channels": {"beta": false}}', "invalid release catalog"),
             (json.dumps(invalid_url), "invalid release list"),
+            (json.dumps(relative), "invalid artifact URL"),
             (json.dumps(invalid_channels), "invalid release list"),
             (json.dumps(missing_version), "invalid release list"),
             (json.dumps(invalid_hash), "SHA-256 must be 64 hex characters"),
@@ -485,6 +557,52 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertIn("CANDIDATES: 0", self.refresh("--install-pack", PACK_ID))
                 self.assertEqual(json.loads(cache.read_bytes())["candidates"], [])
 
+    def test_targeted_refresh_allows_local_archive_in_channel_catalog(self) -> None:
+        """The compact channel format also accepts workplace-relative files."""
+        self.publish_release("1.0.0", archive_name="pack.zip")
+        archive = self.workplace / "pack.zip"
+        shutil.copyfile(self.root / "pack.zip", archive)
+        release = {
+            "version": "1.0.0",
+            "download_url": archive.name,
+            "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+        }
+        catalog = {
+            "channels": {key: {"versions": [release]} for key in ("stable", "beta")}
+        }
+        self.source.write_text(json.dumps(catalog), encoding="utf-8")
+        self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
+        cache = json.loads((self.runtime / "candidates.json").read_bytes())
+        (offer,) = cache["candidates"]
+        self.assertEqual(offer["download_url"], archive.name)
+        output = self.command(
+            "update", "stage", "--workplace", self.workplace, "--candidate", offer["id"]
+        )
+        self.assertIn("SHA256: pass", output)
+        self.verify_staged_pack(offer["id"])
+
+        # Model a completed cache switch followed by a notification write failure.
+        notices = self.runtime / "notifications.json"
+        original = notices.read_bytes()
+        (notice,) = json.loads(original)["notifications"]
+        self.override_site(channel="beta")
+        options = ("--install-pack", PACK_ID)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        notices.write_bytes(original)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        self.assertEqual(
+            json.loads(notices.read_bytes())["notifications"],
+            [{**notice, "channel": "beta"}],
+        )
+        self.verify_staged_pack(offer["id"])
+
+        # A channel name without this version cannot justify a stale notice.
+        notices.write_bytes(original)
+        catalog["channels"]["stable"]["versions"] = [{**release, "version": "2.0.0"}]
+        self.source.write_text(json.dumps(catalog), encoding="utf-8")
+        self.assertIn("notifications are invalid", self.refresh(*options, expected=1))
+        self.assertEqual(notices.read_bytes(), original)
+
     def test_targeted_refresh_distinguishes_no_offer_and_damaged_cache(self) -> None:
         """Withdraw only the selected site's offer after a valid empty result."""
         before, staged, stage, artifact = self.refresh_fixture()
@@ -508,9 +626,7 @@ class OfficialProcessPacks(unittest.TestCase):
         cache.write_text(json.dumps(before), encoding="utf-8")
         overrides = self.workplace / "registries/update-site-overrides.yaml"
         original_overrides = overrides.read_bytes()
-        policy = yaml.safe_load(original_overrides)
-        policy["overrides"] = [{"site_id": BOOTSTRAP_SITE, "pin_version": "9.0.0"}]
-        overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
+        self.override_site(pin_version="9.0.0")
         self.assertIn("CANDIDATES: 0", self.refresh(*options))
         self.assertEqual(
             json.loads(cache.read_bytes())["conflicts"],

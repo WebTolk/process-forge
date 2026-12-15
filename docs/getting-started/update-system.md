@@ -59,12 +59,17 @@ invalid, refresh reports `FAIL`, returns a nonzero exit code and keeps the cache
 A valid catalog with no eligible version clears only that site's offer and
 returns `CANDIDATES: 0`. Catalogs with `subjects` require `schema_version: 1`,
 `product.id`, `generated_at` and an ID, type and version list for each subject.
-The channel-only format remains supported.
+The selected artifact in a normalized catalog must have a valid URL.
+Only the compact channel format also accepts a workplace-relative archive path.
 
 If notification delivery fails after the cache is published, repeat the same
 refresh to retry delivery. If PF reports invalid notifications, it leaves the
 stored notifications unchanged. Restore valid records for the affected offers
 before retrying. PF preserves acknowledgements on retry.
+Switching channels for the same pack, version and source keeps the candidate
+ID and the original notification, including its first-seen time and any
+acknowledgement. PF checks the previous channel against the cached offer or
+the channels declared for this release before updating the notification.
 
 PF verifies the archive and publishes it in the running Core's
 `packs/official/joomla-content-management/`. The installed-subject registry records

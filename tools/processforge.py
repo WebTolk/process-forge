@@ -20647,6 +20647,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     installed = _update_registry_reader.installed_subjects(workplace_root)
     candidates: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
+    offered_channels: frozenset[str] = frozenset()
     for site in as_list(derived.get("sites")):
         if not isinstance(site, dict) or not bool(site.get("enabled", False)):
             continue
@@ -20683,7 +20684,10 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
                 )
                 continue
         versions = _update_version_selection_policy.normalize(
-            raw_manifest, site, effective_channel
+            raw_manifest,
+            site,
+            effective_channel,
+            include_catalog=target_site is not None,
         )
         installed_subject = installed.get(
             (str(subject.get("type")), str(subject.get("id"))), {}
@@ -20768,6 +20772,9 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             if reason:
                 print(f"FAIL: official process pack: {reason}")
                 return 1
+            offered_channels = _update_version_selection_policy.offered_channels(
+                raw_manifest, selected
+            )
         require_sha = bool(
             trust.get(
                 "require_sha256",
@@ -20834,7 +20841,9 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             return 1
         return 0
     try:
-        path = _update_candidate_publisher.publish(workplace_root, cache, target_site)
+        path = _update_candidate_publisher.publish(
+            workplace_root, cache, target_site, offered_channels=offered_channels
+        )
     except UpdateCandidatePublicationError as error:
         print(f"FAIL: {error}")
         return 1

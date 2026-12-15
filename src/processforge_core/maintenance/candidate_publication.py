@@ -53,6 +53,8 @@ class UpdateCandidatePublisher:
         workplace_root: Path,
         refresh: dict[str, Any],
         site: dict[str, Any] | None,
+        *,
+        offered_channels: frozenset[str] = frozenset(),
     ) -> Path:
         """Switch the cache, then notify for this refresh under the same lock."""
         from ..runtime import execution_admission
@@ -75,7 +77,9 @@ class UpdateCandidatePublisher:
                         "cache_lock_failed", "candidate cache lock failed", error
                     ) from error
 
-                self._publish_locked(workplace_root, path, refresh, site)
+                self._publish_locked(
+                    workplace_root, path, refresh, site, offered_channels
+                )
         except OSError as error:
             raise UpdateCandidatePublicationError(
                 "cache_unlock_failed", "candidate cache lock release failed", error
@@ -88,11 +92,13 @@ class UpdateCandidatePublisher:
         path: Path,
         refresh: dict[str, Any],
         site: dict[str, Any] | None,
+        offered_channels: frozenset[str],
     ) -> None:
         cache = refresh
+        prior: dict[str, dict[str, Any]] = {}
         if site is not None:
             try:
-                cache = self._merge_site(path, site, refresh)
+                cache, prior = self._merge_site(path, site, refresh)
             except OSError as error:
                 raise UpdateCandidatePublicationError(
                     "cache_read_failed", "candidate cache read failed", error
@@ -119,7 +125,11 @@ class UpdateCandidatePublisher:
         if candidates or site is None:
             try:
                 self.notifications.publish(
-                    workplace_root, candidates, targeted=site is not None
+                    workplace_root,
+                    candidates,
+                    targeted=site is not None,
+                    prior=prior,
+                    offered_channels=offered_channels,
                 )
             except (ValueError, RecursionError) as error:
                 raise UpdateCandidatePublicationError(
@@ -135,12 +145,12 @@ class UpdateCandidatePublisher:
 
     def _merge_site(
         self, path: Path, site: dict[str, Any], refresh: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Build a replacement cache for one site under the refresh writer lock."""
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        """Return the merged cache and the offers it replaces under the lock."""
         try:
             previous = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return refresh
+            return refresh, {}
         except (ValueError, RecursionError) as error:
             raise UpdateCandidatePublicationError(
                 "invalid_cache", "candidate cache is invalid"
@@ -176,7 +186,12 @@ class UpdateCandidatePublisher:
                 "candidate_id_conflict",
                 "candidate cache has a conflicting candidate ID",
             )
-        return {
+        prior = {
+            item["id"]: item
+            for item in previous["candidates"]
+            if item["id"] in refreshed_ids
+        }
+        merged = {
             **previous,
             "generated_at": refresh["generated_at"],
             "candidates": retained + refresh["candidates"],
@@ -185,6 +200,7 @@ class UpdateCandidatePublisher:
             ]
             + refresh["conflicts"],
         }
+        return merged, prior
 
 
 @dataclass(frozen=True)
@@ -235,12 +251,37 @@ class UpdateNotificationPublisher:
             and notice["source_id"] == candidate.get("source_id")
             and notice["version"] == version
             and notice.get("available_version") in (None, version)
-            and notice["channel"] == (candidate.get("channel") or "stable")
             and all(
                 notice["subject"][key] == subject.get(key)
                 for key in ("type", "id", "scope")
             )
         )
+
+    @classmethod
+    def _validate_saved_notice(
+        cls,
+        notice: dict[str, Any],
+        candidate: dict[str, Any],
+        prior: dict[str, Any] | None,
+        offered_channels: frozenset[str],
+    ) -> None:
+        """Require a matching identity and evidence for any channel change."""
+        if not cls._matches_offer(notice, candidate):
+            raise ValueError("update notification does not match the candidate")
+        # Channel is not part of the ID. On a retry the cache may already
+        # have switched, so the selected release can prove the old channel.
+        old_channel = notice["channel"]
+        if old_channel == (candidate.get("channel") or "stable"):
+            return
+        if old_channel in offered_channels:
+            return
+        if (
+            prior
+            and old_channel == (prior.get("channel") or "stable")
+            and cls._matches_offer(notice, prior)
+        ):
+            return
+        raise ValueError("unexpected update notification channel")
 
     def publish(
         self,
@@ -248,6 +289,8 @@ class UpdateNotificationPublisher:
         candidates: list[dict[str, Any]],
         *,
         targeted: bool = False,
+        prior: dict[str, dict[str, Any]] | None = None,
+        offered_channels: frozenset[str] = frozenset(),
     ) -> dict[str, Any]:
         """Create update notifications for the supplied candidate records."""
         path = self.documents.notifications_path(workplace_root)
@@ -261,9 +304,17 @@ class UpdateNotificationPublisher:
             notification_id = f"notification-{candidate.get('id')}"
             selected_ids.add(notification_id)
             previous = existing.get(notification_id, {})
+            channel = candidate.get("channel") or "stable"
             if targeted and previous:
-                if not self._matches_offer(previous, candidate):
-                    raise ValueError("update notification does not match the candidate")
+                self._validate_saved_notice(
+                    previous,
+                    candidate,
+                    (prior or {}).get(candidate["id"]),
+                    offered_channels,
+                )
+                if previous["channel"] != channel:
+                    existing[notification_id] = {**previous, "channel": channel}
+                    changed = True
                 continue
             if previous.get("status") == "acknowledged":
                 continue
@@ -274,7 +325,7 @@ class UpdateNotificationPublisher:
                 "type": "update_available",
                 "candidate_id": candidate.get("id"),
                 "subject": subject,
-                "channel": candidate.get("channel") or "stable",
+                "channel": channel,
                 "version": candidate.get("available_version"),
                 "current_version": candidate.get("installed_version")
                 or candidate.get("current_version"),

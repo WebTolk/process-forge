@@ -128,9 +128,15 @@ class UpdateDocumentValidationService:
         if not url.strip():
             return "manifest rejected: missing artifact URL"
         try:
-            if (
-                urlparse(url).scheme
-                and not self.source_contracts.artifact_url_shape(url, source)[0]
+            parsed = urlparse(url)
+            if not parsed.scheme and release.get("channel_catalog"):
+                # Only the compact channel format supports local archive paths.
+                if Path(url).name in ("", "..") or url.endswith(("/", "\\")):
+                    return "manifest rejected: invalid artifact URL"
+            elif not self.source_contracts.artifact_url_shape(url, source)[0]:
+                return "manifest rejected: invalid artifact URL"
+            elif parsed.scheme == "file" and (
+                not url.startswith("file://") or not parsed.path.rstrip("/")
             ):
                 return "manifest rejected: invalid artifact URL"
         except ValueError:
