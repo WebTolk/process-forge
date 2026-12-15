@@ -151,6 +151,22 @@ class UpdateDocumentValidationService:
             return "manifest rejected: artifact SHA-256 must be 64 hex characters"
         return None
 
+    def cached_artifact_error(self, candidate: dict[str, Any]) -> str | None:
+        """Check a stored remote destination before replacing an existing stage."""
+        url = str(candidate.get("download_url") or "")
+        try:
+            parsed = urlparse(url)
+            if parsed.scheme in {"http", "https"}:
+                valid, reason = self.source_contracts.remote_url_shape(
+                    url, require_https=False
+                )
+                if not valid:
+                    return f"invalid remote artifact URL: {reason}"
+                UpdateDocumentReader.remote_artifact_name(parsed.path)
+        except ValueError:
+            return "invalid remote artifact URL"
+        return None
+
     def site_overrides(self, data: dict[str, Any], path: Path) -> list[Check]:
         """Validate override shape and environment references for each site."""
         checks: list[Check] = []

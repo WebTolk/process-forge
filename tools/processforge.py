@@ -208,7 +208,10 @@ from processforge_core.evolution.candidates import (
     KnowledgeCandidateTargetingPolicy,
 )
 from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
-from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
+from processforge_core.maintenance.versions import (
+    OfferedChannels,
+    UpdateVersionSelectionPolicy,
+)
 from processforge_core.process_catalog.coordination import (
     process_coordination_requirements,
 )
@@ -20647,7 +20650,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     installed = _update_registry_reader.installed_subjects(workplace_root)
     candidates: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
-    offered_channels: frozenset[str] = frozenset()
+    offered_channels: OfferedChannels = frozenset()
     for site in as_list(derived.get("sites")):
         if not isinstance(site, dict) or not bool(site.get("enabled", False)):
             continue
@@ -21111,6 +21114,8 @@ def command_update_stage(args: argparse.Namespace) -> int:
         print(f"FAIL: candidate is not installable: {candidate.get('status')}")
         return 1
     reason = _update_version_selection_policy.cached_candidate_error(candidate)
+    if not reason:
+        reason = _update_document_validation_service.cached_artifact_error(candidate)
     if reason:
         print(f"FAIL: {reason}")
         return 1

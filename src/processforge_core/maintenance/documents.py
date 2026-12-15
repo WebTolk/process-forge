@@ -139,7 +139,8 @@ class UpdateDocumentReader:
     @staticmethod
     def remote_artifact_name(path: str) -> str:
         """Return the file component used to stage an HTTP artifact."""
-        name = path.rsplit("/", 1)[-1]
+        # HTTP endpoints may use a trailing slash after the archive name.
+        name = path.rstrip("/").rsplit("/", 1)[-1]
         if name in {"", ".", ".."} or "\\" in name or Path(name).name != name:
             raise ValueError("remote artifact URL must include a file name")
         return name

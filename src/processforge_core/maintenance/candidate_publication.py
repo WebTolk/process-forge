@@ -16,6 +16,7 @@ from ..common.ids import safe_id
 from ..common.values import as_dict, as_list
 from .documents import UpdateDocumentReader
 from .temporary_disposal import CleanupError, atomic_staging
+from .versions import OfferedChannels
 
 
 class UpdateCandidatePublicationError(RuntimeError):
@@ -54,7 +55,7 @@ class UpdateCandidatePublisher:
         refresh: dict[str, Any],
         site: dict[str, Any] | None,
         *,
-        offered_channels: frozenset[str] = frozenset(),
+        offered_channels: OfferedChannels = frozenset(),
     ) -> Path:
         """Switch the cache, then notify for this refresh under the same lock."""
         from ..runtime import execution_admission
@@ -92,7 +93,7 @@ class UpdateCandidatePublisher:
         path: Path,
         refresh: dict[str, Any],
         site: dict[str, Any] | None,
-        offered_channels: frozenset[str],
+        offered_channels: OfferedChannels,
     ) -> None:
         cache = refresh
         prior: dict[str, dict[str, Any]] = {}
@@ -281,7 +282,7 @@ class UpdateNotificationPublisher:
         notice: dict[str, Any],
         candidate: dict[str, Any],
         prior: dict[str, Any] | None,
-        offered_channels: frozenset[str],
+        offered_channels: OfferedChannels,
     ) -> None:
         """Require the same offer and proof of any scope or channel change."""
         if not self._matches_offer(notice, candidate):
@@ -307,7 +308,11 @@ class UpdateNotificationPublisher:
         old_channel = notice["channel"]
         if old_channel == (candidate.get("channel") or "stable"):
             return
-        if old_channel in offered_channels:
+        # A legacy scope is usable only after the site check above.
+        if any(
+            (scope, old_channel) in offered_channels
+            for scope in (subject["scope"], previous["scope"])
+        ):
             return
         if known and prior and old_channel == (prior.get("channel") or "stable"):
             return
@@ -320,7 +325,7 @@ class UpdateNotificationPublisher:
         *,
         targeted: bool = False,
         prior: dict[str, dict[str, Any]] | None = None,
-        offered_channels: frozenset[str] = frozenset(),
+        offered_channels: OfferedChannels = frozenset(),
     ) -> dict[str, Any]:
         """Create update notifications for the supplied candidate records."""
         path = self.documents.notifications_path(workplace_root)

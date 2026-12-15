@@ -542,8 +542,21 @@ class OfficialProcessPacks(unittest.TestCase):
         original = (cache.read_bytes(), notices.read_bytes())
         target = inbox / f"{notice_id}.json"
         protected = {path: path.read_bytes() for path in (stage, archive, target)}
-        for acknowledged in (False, True):
-            with self.subTest(acknowledged=acknowledged):
+        manifest = json.loads(self.source.read_bytes())
+        subject = manifest["subjects"][0]
+        release = {
+            **subject["versions"][0],
+            "source": {"id": offer["source_id"]},
+            "prerelease": False,
+            "yanked": False,
+        }
+        for acknowledged, channel, withdraw in (
+            (False, "stable", False),
+            (True, "stable", False),
+            (False, "beta", False),
+            (True, "beta", True),
+        ):
+            with self.subTest(acknowledged=acknowledged, channel=channel):
                 cache.write_bytes(original[0])
                 notices.write_bytes(original[1])
                 if acknowledged:
@@ -554,7 +567,107 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertEqual(saved["status"] == "acknowledged", acknowledged)
                 self.assertEqual(saved["subject"]["scope"], "workplace")
                 saved["subject"]["scope"] = "global"
+                if channel == "beta":
+                    manifest["subjects"] = [
+                        {
+                            **subject,
+                            "scope": scope,
+                            "versions": [{**release, "channels": [name]}],
+                        }
+                        for scope, name in (("workplace", "stable"), ("global", "beta"))
+                    ]
+                    self.source.write_text(json.dumps(manifest), encoding="utf-8")
+                    if withdraw:
+                        self.override_site(pin_version="9.0.0")
+                        self.assertIn(
+                            "CANDIDATES: 0", self.refresh("--install-pack", PACK_ID)
+                        )
+                        self.assertEqual(notices.read_bytes(), previous)
+                    self.override_site(channel=channel)
+                    saved["channel"] = channel
                 self.check_notice_recovery(offer["id"], expected, protected)
+        self.verify_staged_pack(staged["id"])
+
+    def test_targeted_refresh_retains_named_http_endpoints_on_stage(self) -> None:
+        """Stage a cached and a refreshed HTTP offer using an in-memory response."""
+        _, staged, _, _ = self.refresh_fixture()
+        url = "https://updates.example.test/pack.zip/"
+        manifest = json.loads(self.source.read_bytes())
+        manifest["subjects"][0]["versions"][0]["artifacts"][0]["url"] = url
+        self.source.write_text(json.dumps(manifest), encoding="utf-8")
+        cache = self.runtime / "candidates.json"
+        source = self.root / "optional-1.0.0.zip"
+        script = textwrap.dedent("""
+            import argparse
+            import io
+            import sys
+            from pathlib import Path
+            from unittest.mock import patch
+
+            core, workplace, candidate, source, url = sys.argv[1:]
+            sys.path[:0] = [str(Path(core) / name) for name in ("tools", "src")]
+            import processforge as cli
+            from processforge_core.maintenance import transfer
+
+            args = argparse.Namespace(workplace=workplace, candidate=candidate, dry_run=False)
+            with patch.object(transfer, "build_opener") as opener:
+                fetch = opener.return_value.open
+                fetch.return_value = io.BytesIO(Path(source).read_bytes())
+                status = cli.command_update_stage(args)
+                fetch.assert_called_once_with(url, timeout=30)
+                sys.exit(status)
+            """)
+        for options in ((), ("--install-pack", PACK_ID)):
+            with self.subTest(options=options):
+                self.refresh(*options)
+                data = json.loads(cache.read_bytes())
+                (offer,) = [
+                    row
+                    for row in data["candidates"]
+                    if row["site_id"] == BOOTSTRAP_SITE
+                ]
+                self.assertEqual(offer["download_url"], url)
+                key = offer["id"]
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        script,
+                        str(self.core),
+                        str(self.workplace),
+                        key,
+                        str(source),
+                        url,
+                    ],
+                    capture_output=True,
+                    encoding="utf-8",
+                    timeout=90,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("SHA256: pass", result.stdout)
+                directory = self.runtime / "staged" / key
+                self.assertEqual(
+                    (directory / "pack.zip").read_bytes(), source.read_bytes()
+                )
+                self.verify_staged_pack(key)
+        files = [directory / name for name in ("pack.zip", "stage-record.yaml")]
+        protected = {path: path.read_bytes() for path in files}
+        for bad in ("https://updates.example.test/", "https://:443/pack.zip"):
+            with self.subTest(url=bad):
+                offer["download_url"] = bad
+                cache.write_text(json.dumps(data), encoding="utf-8")
+                output = self.command(
+                    "update",
+                    "stage",
+                    "--workplace",
+                    self.workplace,
+                    "--candidate",
+                    key,
+                    expected=1,
+                )
+                self.assertIn("invalid remote artifact URL", output)
+                self.assertEqual({path: path.read_bytes() for path in files}, protected)
         self.verify_staged_pack(staged["id"])
 
     def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:

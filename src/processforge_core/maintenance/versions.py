@@ -10,6 +10,8 @@ from processforge_core.common.release_identity import ReleaseKey, release_key
 from processforge_core.common.values import as_dict, as_list
 from processforge_core.maintenance.sites import UpdateSitePolicy
 
+OfferedChannels = frozenset[tuple[str, str]]
+
 
 class UpdateVersionSelectionPolicy:
     """Select existing update records without fetching or applying updates."""
@@ -157,8 +159,8 @@ class UpdateVersionSelectionPolicy:
     @staticmethod
     def offered_channels(
         manifest: dict[str, Any], selected: dict[str, Any]
-    ) -> frozenset[str]:
-        """Collect every declaration of this offer in the selected site's manifest."""
+    ) -> OfferedChannels:
+        """Collect (scope, channel) declarations for the same subject and release."""
         version = selected["version"]
         subject = selected["subject"]
         source_id = selected["source_id"]
@@ -172,26 +174,28 @@ class UpdateVersionSelectionPolicy:
             )
 
         # A channel can be in a separate row filtered out during selection.
-        names = {
-            name
+        declarations = {
+            (subject["scope"], name)
             for name, catalog in as_dict(manifest.get("channels")).items()
             if isinstance(name, str)
             and any(matches(item) for item in as_list(as_dict(catalog).get("versions")))
         }
         for owner in as_list(manifest.get("subjects")):
             if not isinstance(owner, dict) or any(
-                owner.get(key, subject[key]) != subject[key]
-                for key in ("type", "id", "scope")
+                owner.get(key, subject[key]) != subject[key] for key in ("type", "id")
             ):
+                continue
+            scope = owner.get("scope", subject["scope"])
+            if not isinstance(scope, str):
                 continue
             for item in as_list(owner.get("versions")):
                 if matches(item):
-                    names.update(
-                        name
+                    declarations.update(
+                        (scope, name)
                         for name in as_list(item.get("channels"))
                         if isinstance(name, str)
                     )
-        return frozenset(names)
+        return frozenset(declarations)
 
     def select(
         self, versions: list[dict[str, Any]], installed: str | None

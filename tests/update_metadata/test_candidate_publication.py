@@ -23,6 +23,7 @@ with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
         UpdateNotificationPublisher,
     )
     from processforge_core.maintenance.documents import UpdateDocumentReader
+    from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
     from processforge_core.runtime import execution_admission
 
 
@@ -184,6 +185,37 @@ class CandidatePublication(unittest.TestCase):
         )
         self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
 
+    def test_channel_evidence_is_scoped_to_the_same_offer(self) -> None:
+        """A different site, scope or version cannot prove the old channel."""
+        self.publisher.publish(self.workplace, self.refresh, self.site)
+        path = self.documents.notifications_path(self.workplace)
+        old = path.read_bytes()
+        candidate = self.refresh["candidates"][0]
+        candidate["channel"] = "beta"
+        selected = {**candidate, "version": candidate["available_version"]}
+        release = {"version": selected["version"], "channels": ["stable"]}
+        owner = {**candidate["subject"], "versions": [release]}
+        manifest = {
+            "subjects": [
+                {**owner, "scope": "project"},
+                {**owner, "id": "other"},
+                {**owner, "versions": [{**release, "version": "2.0.0"}]},
+                {**owner, "versions": [{**release, "source": {"id": "other"}}]},
+            ]
+        }
+        channels = UpdateVersionSelectionPolicy.offered_channels(manifest, selected)
+        self.assertEqual(channels, {("project", "stable")})
+        with self.assertRaisesRegex(
+            ValueError, "unexpected update notification channel"
+        ):
+            self.notifications.publish(
+                self.workplace,
+                [candidate],
+                targeted=True,
+                offered_channels=channels,
+            )
+        self.assertEqual(path.read_bytes(), old)
+
     def test_retry_channel_switch_after_notification_write_failure(self) -> None:
         """The selected release still proves the old channel on a retry."""
         self.publisher.publish(self.workplace, self.refresh, self.site)
@@ -191,7 +223,7 @@ class CandidatePublication(unittest.TestCase):
         old = path.read_bytes()
         (notice,) = json.loads(old)["notifications"]
         self.refresh["candidates"][0]["channel"] = "beta"
-        channels = frozenset({"stable", "beta"})
+        channels = frozenset({("workplace", "stable"), ("workplace", "beta")})
         original_replace = os.replace
 
         def fail_notifications(source: Path, target: Path) -> None:
