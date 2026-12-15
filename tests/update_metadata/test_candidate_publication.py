@@ -125,12 +125,14 @@ class CandidatePublication(unittest.TestCase):
         doc = json.loads(original)
         (notice,) = doc["notifications"]
         other = {**notice["subject"], "id": "other"}
+        wrong_scope = {**notice["subject"], "scope": "unrelated"}
         for changes in (
             {"schema_version": 2},
             {"notifications": [{"id": notice["id"]}]},
             {"notifications": [notice, notice]},
             {"notifications": [{**notice, "status": "invalid"}]},
             {"notifications": [{**notice, "subject": other}]},
+            {"notifications": [{**notice, "subject": wrong_scope}]},
             {"notifications": [{**notice, "version": "2.0.0"}]},
             {"notifications": [{**notice, "source_id": "other"}]},
             {"notifications": [{**notice, "channel": "other"}]},

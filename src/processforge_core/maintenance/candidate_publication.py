@@ -13,7 +13,7 @@ from typing import Any
 from ..common import clock
 from ..common.checks import Check
 from ..common.ids import safe_id
-from ..common.values import as_dict
+from ..common.values import as_dict, as_list
 from .documents import UpdateDocumentReader
 from .temporary_disposal import CleanupError, atomic_staging
 
@@ -251,23 +251,57 @@ class UpdateNotificationPublisher:
             and notice["source_id"] == candidate.get("source_id")
             and notice["version"] == version
             and notice.get("available_version") in (None, version)
-            and all(
-                notice["subject"][key] == subject.get(key)
-                for key in ("type", "id", "scope")
-            )
+            and notice["subject"]["type"] == subject.get("type")
+            and notice["subject"]["id"] == subject.get("id")
         )
 
-    @classmethod
+    def _discovered_scope(
+        self, workplace_root: Path, candidate: dict[str, Any], subject: dict[str, Any]
+    ) -> bool:
+        """Recover the previous site scope after the cache has already switched."""
+        path = self.documents.derived_sites_path(workplace_root)
+        try:
+            data = as_dict(json.loads(path.read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            return False
+        return any(
+            isinstance(site, dict)
+            and site.get("site_id") == candidate.get("site_id")
+            and as_dict(site.get("source")).get("id") == candidate["source_id"]
+            and all(
+                as_dict(site.get("subject")).get(key) == subject[key]
+                for key in ("type", "id", "scope")
+            )
+            for site in as_list(data.get("sites"))
+        )
+
     def _validate_saved_notice(
-        cls,
+        self,
+        workplace_root: Path,
         notice: dict[str, Any],
         candidate: dict[str, Any],
         prior: dict[str, Any] | None,
         offered_channels: frozenset[str],
     ) -> None:
-        """Require a matching identity and evidence for any channel change."""
-        if not cls._matches_offer(notice, candidate):
+        """Require the same offer and proof of any scope or channel change."""
+        if not self._matches_offer(notice, candidate):
             raise ValueError("update notification does not match the candidate")
+        previous = notice["subject"]
+        subject = candidate["subject"]
+        known = (
+            prior is not None
+            and self._matches_offer(notice, prior)
+            and prior["subject"]["scope"] == previous["scope"]
+        )
+        # Official installation moves a legacy pack into the global scope.
+        # Scope is absent from both the site key and the candidate ID.
+        if previous["scope"] != subject["scope"] and not (
+            candidate.get("managed_official_pack") is True
+            and subject["type"] == "process_package"
+            and subject["scope"] == "global"
+            and (known or self._discovered_scope(workplace_root, candidate, previous))
+        ):
+            raise ValueError("unexpected update notification scope")
         # Channel is not part of the ID. On a retry the cache may already
         # have switched, so the selected release can prove the old channel.
         old_channel = notice["channel"]
@@ -275,11 +309,7 @@ class UpdateNotificationPublisher:
             return
         if old_channel in offered_channels:
             return
-        if (
-            prior
-            and old_channel == (prior.get("channel") or "stable")
-            and cls._matches_offer(notice, prior)
-        ):
+        if known and prior and old_channel == (prior.get("channel") or "stable"):
             return
         raise ValueError("unexpected update notification channel")
 
@@ -307,13 +337,22 @@ class UpdateNotificationPublisher:
             channel = candidate.get("channel") or "stable"
             if targeted and previous:
                 self._validate_saved_notice(
+                    workplace_root,
                     previous,
                     candidate,
                     (prior or {}).get(candidate["id"]),
                     offered_channels,
                 )
-                if previous["channel"] != channel:
-                    existing[notification_id] = {**previous, "channel": channel}
+                scope = candidate["subject"]["scope"]
+                if (
+                    previous["channel"] != channel
+                    or previous["subject"]["scope"] != scope
+                ):
+                    existing[notification_id] = {
+                        **previous,
+                        "channel": channel,
+                        "subject": {**previous["subject"], "scope": scope},
+                    }
                     changed = True
                 continue
             if previous.get("status") == "acknowledged":

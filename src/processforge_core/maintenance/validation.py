@@ -133,7 +133,9 @@ class UpdateDocumentValidationService:
             if parsed.scheme or not release.get("channel_catalog"):
                 if not self.source_contracts.artifact_url_shape(url, source)[0]:
                     return "manifest rejected: invalid artifact URL"
-            if parsed.scheme in {"", "file"}:
+            if parsed.scheme in {"http", "https"}:
+                UpdateDocumentReader.remote_artifact_name(parsed.path)
+            elif parsed.scheme in {"", "file"}:
                 # Check the final component before Path collapses dot segments.
                 local, is_url = UpdateDocumentReader.local_file_reference(url)
                 name = local.replace("\\", "/").rsplit("/", 1)[-1].strip()

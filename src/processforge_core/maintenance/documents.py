@@ -137,6 +137,14 @@ class UpdateDocumentReader:
         return {}
 
     @staticmethod
+    def remote_artifact_name(path: str) -> str:
+        """Return the file component used to stage an HTTP artifact."""
+        name = path.rsplit("/", 1)[-1]
+        if name in {"", ".", ".."} or "\\" in name or Path(name).name != name:
+            raise ValueError("remote artifact URL must include a file name")
+        return name
+
+    @staticmethod
     def local_file_reference(value: str) -> tuple[str, bool]:
         """Decode a local reference before validating or resolving its path."""
         text = value.strip()

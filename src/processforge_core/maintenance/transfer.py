@@ -155,7 +155,7 @@ class UpdateTransferService:
             shutil.copy2(source, destination)
             return destination
         if parsed.scheme in {"http", "https"}:
-            destination = target / Path(parsed.path).name
+            destination = target / self.documents.remote_artifact_name(parsed.path)
             opener = build_opener(_UpdateRedirectHandler())
             with (
                 opener.open(url, timeout=30) as response,

@@ -207,7 +207,9 @@ class OfficialProcessPacks(unittest.TestCase):
             "manifest_url": manifest_path.as_uri(),
         }
 
-    def refresh_fixture(self) -> tuple[dict[str, Any], dict[str, Any], Path, Path]:
+    def refresh_fixture(
+        self, *, legacy_scope: str | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any], Path, Path]:
         """Use full refresh and stage a pack alongside two kinds of ID collisions."""
         self.publish_release("1.0.0")
         packages = self.workplace / "packages"
@@ -246,6 +248,11 @@ class OfficialProcessPacks(unittest.TestCase):
                         "id": pack,
                         "version": "0.1.0",
                         "update_sites": sites,
+                        **(
+                            {"scope": legacy_scope}
+                            if name == "legacy" and legacy_scope
+                            else {}
+                        ),
                     }
                 ),
                 encoding="utf-8",
@@ -442,6 +449,37 @@ class OfficialProcessPacks(unittest.TestCase):
                     )
         self.verify_staged_pack(staged["id"])
 
+    def check_notice_recovery(
+        self,
+        candidate_id: str,
+        expected: list[dict[str, Any]],
+        protected: dict[Path, bytes],
+    ) -> None:
+        """Fail the notice write, then verify the cache and two native retries."""
+        cache = self.runtime / "candidates.json"
+        notices = self.runtime / "notifications.json"
+        previous = notices.read_bytes()
+        self.check_refresh_failure(
+            notices.name,
+            "candidate cache published, update notifications failed",
+        )
+        self.assertEqual(notices.read_bytes(), previous)
+        (current,) = [
+            row
+            for row in json.loads(cache.read_bytes())["candidates"]
+            if row["id"] == candidate_id
+        ]
+        notice_id = f"notification-{candidate_id}"
+        (saved,) = [row for row in expected if row["id"] == notice_id]
+        self.assertEqual(current["subject"]["scope"], saved["subject"]["scope"])
+        self.assertEqual(current["channel"], saved["channel"])
+        for _ in range(2):
+            self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
+            self.assertEqual(
+                json.loads(notices.read_bytes())["notifications"], expected
+            )
+            self.assertEqual({path: path.read_bytes() for path in protected}, protected)
+
     def test_targeted_refresh_recovers_split_channel_declarations(self) -> None:
         """Recover withdrawn offers and failed notice writes for split releases."""
         before, staged, stage, archive = self.refresh_fixture()
@@ -468,8 +506,7 @@ class OfficialProcessPacks(unittest.TestCase):
         inbox.mkdir(parents=True, exist_ok=True)
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
         target = inbox / f"{notice_id}.json"
-        protected = (stage, archive, target)
-        contents = [path.read_bytes() for path in protected]
+        protected = {path: path.read_bytes() for path in (stage, archive, target)}
 
         for channel, acknowledged in (("beta", False), ("stable", True)):
             with self.subTest(channel=channel, acknowledged=acknowledged):
@@ -488,25 +525,36 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertNotIn(offer["id"], {row["id"] for row in rows})
                 self.assertEqual(notices.read_bytes(), previous)
                 self.override_site(channel=channel)
-                self.check_refresh_failure(
-                    notices.name,
-                    "candidate cache published, update notifications failed",
-                )
-                self.assertEqual(notices.read_bytes(), previous)
-                (current,) = [
-                    row
-                    for row in json.loads(cache.read_bytes())["candidates"]
-                    if row["id"] == offer["id"]
-                ]
-                self.assertEqual(current["channel"], channel)
-                for _ in range(2):
-                    self.assertIn("CANDIDATES: 1", self.refresh(*options))
-                    self.assertEqual(
-                        json.loads(notices.read_bytes())["notifications"], expected
-                    )
-                    self.assertEqual(
-                        contents, [path.read_bytes() for path in protected]
-                    )
+                self.check_notice_recovery(offer["id"], expected, protected)
+        self.verify_staged_pack(staged["id"])
+
+    def test_targeted_refresh_adopts_legacy_scope_on_retry(self) -> None:
+        """Recover the same offer when a Workplace pack becomes official."""
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        before, staged, stage, archive = self.refresh_fixture(legacy_scope="workplace")
+        (offer,) = [
+            row for row in before["candidates"] if row["site_id"] == BOOTSTRAP_SITE
+        ]
+        notice_id = f"notification-{offer['id']}"
+        cache = self.runtime / "candidates.json"
+        notices = self.runtime / "notifications.json"
+        original = (cache.read_bytes(), notices.read_bytes())
+        target = inbox / f"{notice_id}.json"
+        protected = {path: path.read_bytes() for path in (stage, archive, target)}
+        for acknowledged in (False, True):
+            with self.subTest(acknowledged=acknowledged):
+                cache.write_bytes(original[0])
+                notices.write_bytes(original[1])
+                if acknowledged:
+                    self.acknowledge(notice_id)
+                previous = notices.read_bytes()
+                expected = json.loads(previous)["notifications"]
+                (saved,) = [row for row in expected if row["id"] == notice_id]
+                self.assertEqual(saved["status"] == "acknowledged", acknowledged)
+                self.assertEqual(saved["subject"]["scope"], "workplace")
+                saved["subject"]["scope"] = "global"
+                self.check_notice_recovery(offer["id"], expected, protected)
         self.verify_staged_pack(staged["id"])
 
     def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:
@@ -556,6 +604,21 @@ class OfficialProcessPacks(unittest.TestCase):
         decoded_release = decoded["subjects"][0]["versions"][0]
         decoded_release["version"] = "1.0.1"
         decoded_release["artifacts"][0]["url"] = "file:///folder/%2e%2e"
+        bad_remote = []
+        for url in (
+            "https://:443/pack.zip",
+            "https://updates.example.test:65536/pack.zip",
+            "https://updates.example.test:bad/pack.zip",
+            "https://updates.example.test/",
+        ):
+            remote = json.loads(self.source.read_bytes())
+            remote_release = remote["subjects"][0]["versions"][0]
+            remote_release["version"] = "1.0.1"
+            remote_release["artifacts"][0]["url"] = url
+            entry = {**bad_path, "download_url": url}
+            channel = {"channels": {"stable": {"versions": [entry]}}}
+            for catalog in (remote, channel):
+                bad_remote.append((json.dumps(catalog), "invalid artifact URL"))
         invalid_channels = json.loads(self.source.read_bytes())
         invalid_channels["subjects"][0]["versions"][0]["channels"] = [None]
         missing_version = json.loads(self.source.read_bytes())
@@ -576,6 +639,7 @@ class OfficialProcessPacks(unittest.TestCase):
             (json.dumps(relative), "invalid artifact URL"),
             (json.dumps(compact), "invalid artifact URL"),
             (json.dumps(decoded), "invalid artifact URL"),
+            *bad_remote,
             (json.dumps(invalid_channels), "invalid release list"),
             (json.dumps(missing_version), "invalid release list"),
             (json.dumps(invalid_hash), "SHA-256 must be 64 hex characters"),
