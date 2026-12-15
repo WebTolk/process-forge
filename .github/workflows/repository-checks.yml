@@ -429,6 +429,7 @@ jobs:
               sys.executable, "-B", "-m", "pytest", "-q", "-ra",
               "-p", "no:cacheprovider", "--basetemp=" + str(scratch / "pytest"),
               "--junitxml=runtime-public-event-reads.xml",
+              "tests/context_parity/test_project_context_digest.py",
               "tests/process_journal/test_event_owner_reads.py",
               "tests/runtime/test_event_reads.py",
               "tests/runtime/test_inspector_repeat_history.py",

@@ -72,9 +72,9 @@ def _read_project_context_freshness(
     distribution_root: Callable[[], Path],
     build_current_snapshot: Callable[[], ProjectContextCheck],
     snapshot_path: Callable[[], Path],
-    load_snapshot: Callable[[Path], dict[str, Any]],
+    parse_snapshot: Callable[[bytes], dict[str, Any]],
     stale_marker_path: Callable[[], Path],
-    snapshot_digest: Callable[[Path], str],
+    snapshot_digest: Callable[[bytes], str],
 ) -> dict[str, Any]:
     """Compare the selected project's recorded snapshot with current inputs."""
     from .context_policy import ProjectContextPolicy
@@ -95,7 +95,8 @@ def _read_project_context_freshness(
             "recommended_action": "project-context-refresh",
             "policy_action": "block",
         }
-    snapshot = load_snapshot(snapshot_yaml)
+    snapshot_bytes = snapshot_yaml.read_bytes()
+    snapshot = parse_snapshot(snapshot_bytes)
     reasons: list[str] = []
     stale_resources: list[dict[str, Any]] = []
     updates_available: list[dict[str, Any]] = []
@@ -196,7 +197,7 @@ def _read_project_context_freshness(
     policy_action = context_policy.action(status, policy)
     return {
         "snapshot_id": snapshot_id,
-        "snapshot_sha256": "sha256:" + snapshot_digest(snapshot_yaml),
+        "snapshot_sha256": "sha256:" + snapshot_digest(snapshot_bytes),
         "status": status,
         "fresh": status in {"fresh", "fresh_with_updates"},
         "stale": status == "stale",
@@ -297,12 +298,11 @@ def _build_project_context_check(
                 distribution_root=distribution_root,
                 build_current_snapshot=build_current_snapshot,
                 snapshot_path=recorded.snapshot_path,
-                load_snapshot=recorded.load,
+                parse_snapshot=recorded.documents.load_bytes,
                 stale_marker_path=lambda: _stale_marker_path(
                     ProjectMetadataReader(project_root).flow_root()
                 ),
-                # A snapshot removed during the check still raises at the digest read.
-                snapshot_digest=recorded.digests.sha256_file,
+                snapshot_digest=recorded.digests.sha256_bytes,
             )
 
         return _diagnose_project_context_check(
