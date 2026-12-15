@@ -442,6 +442,73 @@ class OfficialProcessPacks(unittest.TestCase):
                     )
         self.verify_staged_pack(staged["id"])
 
+    def test_targeted_refresh_recovers_split_channel_declarations(self) -> None:
+        """Recover withdrawn offers and failed notice writes for split releases."""
+        before, staged, stage, archive = self.refresh_fixture()
+        (offer,) = [
+            row for row in before["candidates"] if row["site_id"] == BOOTSTRAP_SITE
+        ]
+        notice_id = f"notification-{offer['id']}"
+        manifest = json.loads(self.source.read_bytes())
+        subject = manifest["subjects"][0]
+        release = {
+            **subject["versions"][0],
+            "prerelease": False,
+            "yanked": False,
+            "source": {"id": offer["source_id"]},
+        }
+        subject["versions"] = [
+            {**release, "channels": [name]} for name in ("stable", "beta")
+        ]
+        self.source.write_text(json.dumps(manifest), encoding="utf-8")
+        options = ("--install-pack", PACK_ID)
+        notices = self.runtime / "notifications.json"
+        cache = self.runtime / "candidates.json"
+        inbox = self.workplace / "director/inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        self.assertIn("CANDIDATES: 1", self.refresh(*options))
+        target = inbox / f"{notice_id}.json"
+        protected = (stage, archive, target)
+        contents = [path.read_bytes() for path in protected]
+
+        for channel, acknowledged in (("beta", False), ("stable", True)):
+            with self.subTest(channel=channel, acknowledged=acknowledged):
+                if acknowledged:
+                    self.acknowledge(notice_id)
+                previous = notices.read_bytes()
+                expected = json.loads(previous)["notifications"]
+                (saved,) = [row for row in expected if row["id"] == notice_id]
+                self.assertEqual(saved["status"] == "acknowledged", acknowledged)
+                self.assertNotEqual(saved["channel"], channel)
+                saved["channel"] = channel
+
+                self.override_site(pin_version="9.0.0")
+                self.assertIn("CANDIDATES: 0", self.refresh(*options))
+                rows = json.loads(cache.read_bytes())["candidates"]
+                self.assertNotIn(offer["id"], {row["id"] for row in rows})
+                self.assertEqual(notices.read_bytes(), previous)
+                self.override_site(channel=channel)
+                self.check_refresh_failure(
+                    notices.name,
+                    "candidate cache published, update notifications failed",
+                )
+                self.assertEqual(notices.read_bytes(), previous)
+                (current,) = [
+                    row
+                    for row in json.loads(cache.read_bytes())["candidates"]
+                    if row["id"] == offer["id"]
+                ]
+                self.assertEqual(current["channel"], channel)
+                for _ in range(2):
+                    self.assertIn("CANDIDATES: 1", self.refresh(*options))
+                    self.assertEqual(
+                        json.loads(notices.read_bytes())["notifications"], expected
+                    )
+                    self.assertEqual(
+                        contents, [path.read_bytes() for path in protected]
+                    )
+        self.verify_staged_pack(staged["id"])
+
     def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:
         """An explicit rebuild must keep the acknowledged offer and candidate cache."""
         self.publish_release("1.1.0")
@@ -479,6 +546,16 @@ class OfficialProcessPacks(unittest.TestCase):
         replacement = relative["subjects"][0]["versions"][0]
         replacement["version"] = "1.0.1"
         replacement["artifacts"][0]["url"] = "."
+        bad_path = {
+            "version": "1.0.1",
+            "sha256": replacement["artifacts"][0]["sha256"],
+            "download_url": ". ",
+        }
+        compact = {"channels": {"stable": {"versions": [bad_path]}}}
+        decoded = json.loads(self.source.read_bytes())
+        decoded_release = decoded["subjects"][0]["versions"][0]
+        decoded_release["version"] = "1.0.1"
+        decoded_release["artifacts"][0]["url"] = "file:///folder/%2e%2e"
         invalid_channels = json.loads(self.source.read_bytes())
         invalid_channels["subjects"][0]["versions"][0]["channels"] = [None]
         missing_version = json.loads(self.source.read_bytes())
@@ -497,6 +574,8 @@ class OfficialProcessPacks(unittest.TestCase):
             ('{"channels": {"beta": false}}', "invalid release catalog"),
             (json.dumps(invalid_url), "invalid release list"),
             (json.dumps(relative), "invalid artifact URL"),
+            (json.dumps(compact), "invalid artifact URL"),
+            (json.dumps(decoded), "invalid artifact URL"),
             (json.dumps(invalid_channels), "invalid release list"),
             (json.dumps(missing_version), "invalid release list"),
             (json.dumps(invalid_hash), "SHA-256 must be 64 hex characters"),
@@ -661,26 +740,8 @@ class OfficialProcessPacks(unittest.TestCase):
         )
         self.assertEqual(len(rebuilt["conflicts"]), 1)
 
-    def test_targeted_refresh_reports_publication_and_notification_failures(
-        self,
-    ) -> None:
-        """Distinguish lock, cache switch and notification failures."""
-        _, staged, stage, artifact = self.refresh_fixture()
-        self.publish_release("1.1.0")
-        cache = self.runtime / "candidates.json"
-        before = cache.read_bytes()
-        notifications = self.runtime / "notifications.json"
-        protected = (stage, artifact, notifications)
-        snapshots = [path.read_bytes() for path in protected]
-        if sys.platform == "win32":
-            # A native Python reader holds the old file without FILE_SHARE_DELETE.
-            with cache.open("rb") as held:
-                output = self.refresh("--install-pack", PACK_ID, expected=1)
-                self.assertIn("candidate cache publication failed", output)
-                self.assertEqual(held.read(), before)
-            self.assertEqual(cache.read_bytes(), before)
-            self.assertEqual(snapshots, [path.read_bytes() for path in protected])
-
+    def check_refresh_failure(self, name: str, reason: str) -> None:
+        """Check the refresh CLI when a specific publication operation fails."""
         script = textwrap.dedent("""
             import argparse
             import errno
@@ -722,6 +783,45 @@ class OfficialProcessPacks(unittest.TestCase):
                     stack.enter_context(patch.object(os, "replace", failing_replace))
                 sys.exit(cli.command_update_candidates_refresh(args))
             """)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                script,
+                str(self.core),
+                str(self.workplace),
+                PACK_ID,
+                name,
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(reason, result.stdout)
+        self.assertEqual(result.stdout.count("INJECTED:"), 1)
+        self.assertEqual(list(self.runtime.glob(".*.tmp")), [])
+
+    def test_targeted_refresh_reports_publication_and_notification_failures(
+        self,
+    ) -> None:
+        """Distinguish lock, cache switch and notification failures."""
+        _, staged, stage, artifact = self.refresh_fixture()
+        self.publish_release("1.1.0")
+        cache = self.runtime / "candidates.json"
+        before = cache.read_bytes()
+        notifications = self.runtime / "notifications.json"
+        protected = (stage, artifact, notifications)
+        snapshots = [path.read_bytes() for path in protected]
+        if sys.platform == "win32":
+            # A native Python reader holds the old file without FILE_SHARE_DELETE.
+            with cache.open("rb") as held:
+                output = self.refresh("--install-pack", PACK_ID, expected=1)
+                self.assertIn("candidate cache publication failed", output)
+                self.assertEqual(held.read(), before)
+            self.assertEqual(cache.read_bytes(), before)
+            self.assertEqual(snapshots, [path.read_bytes() for path in protected])
         for name, reason in (
             ("lock", "candidate cache lock: registry_lock_timeout"),
             (cache.name, "candidate cache publication failed"),
@@ -731,25 +831,7 @@ class OfficialProcessPacks(unittest.TestCase):
             ),
         ):
             with self.subTest(name=name):
-                result = subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        script,
-                        str(self.core),
-                        str(self.workplace),
-                        PACK_ID,
-                        name,
-                    ],
-                    capture_output=True,
-                    encoding="utf-8",
-                    timeout=90,
-                    check=False,
-                )
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(reason, result.stdout)
-                self.assertEqual(result.stdout.count("INJECTED:"), 1)
-                self.assertEqual(list(self.runtime.glob(".*.tmp")), [])
+                self.check_refresh_failure(name, reason)
                 self.assertEqual(snapshots, [path.read_bytes() for path in protected])
                 if name != notifications.name:
                     self.assertEqual(cache.read_bytes(), before)

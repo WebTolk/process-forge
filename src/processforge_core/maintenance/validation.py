@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 from ..common.checks import Check, check
 from ..common.values import as_dict
+from .documents import UpdateDocumentReader
 from .schema_checks import UpdateSchemaChecks
 from .source_contracts import UpdateSourceContractPolicy
 
@@ -129,16 +130,19 @@ class UpdateDocumentValidationService:
             return "manifest rejected: missing artifact URL"
         try:
             parsed = urlparse(url)
-            if not parsed.scheme and release.get("channel_catalog"):
-                # Only the compact channel format supports local archive paths.
-                if Path(url).name in ("", "..") or url.endswith(("/", "\\")):
+            if parsed.scheme or not release.get("channel_catalog"):
+                if not self.source_contracts.artifact_url_shape(url, source)[0]:
                     return "manifest rejected: invalid artifact URL"
-            elif not self.source_contracts.artifact_url_shape(url, source)[0]:
-                return "manifest rejected: invalid artifact URL"
-            elif parsed.scheme == "file" and (
-                not url.startswith("file://") or not parsed.path.rstrip("/")
-            ):
-                return "manifest rejected: invalid artifact URL"
+            if parsed.scheme in {"", "file"}:
+                # Check the final component before Path collapses dot segments.
+                local, is_url = UpdateDocumentReader.local_file_reference(url)
+                name = local.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                if (
+                    is_url != (parsed.scheme == "file")
+                    or name in {"", ".", ".."}
+                    or "\x00" in local
+                ):
+                    return "manifest rejected: invalid artifact URL"
         except ValueError:
             return "manifest rejected: invalid artifact URL"
         if not SHA256_HEX_RE.fullmatch(release.get("sha256") or ""):

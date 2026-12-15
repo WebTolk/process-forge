@@ -136,17 +136,23 @@ class UpdateDocumentReader:
                 return data if isinstance(data, dict) else {}
         return {}
 
-    def file_url_path(self, value: str, base: Path | None = None) -> Path:
-        """Resolve a file URL or a path relative to the supplied base."""
+    @staticmethod
+    def local_file_reference(value: str) -> tuple[str, bool]:
+        """Decode a local reference before validating or resolving its path."""
         text = value.strip()
         if text.startswith("file://"):
             parsed = urlparse(text)
             raw = url2pathname(parsed.path or "")
             if os.name == "nt" and re.match(r"^/[A-Za-z]:/", raw):
                 raw = raw[1:]
-            return Path(raw).expanduser().resolve()
+            return raw, True
+        return text, False
+
+    def file_url_path(self, value: str, base: Path | None = None) -> Path:
+        """Resolve a file URL or a path relative to the supplied base."""
+        text, is_url = self.local_file_reference(value)
         path = Path(text).expanduser()
-        if not path.is_absolute() and base is not None:
+        if not is_url and not path.is_absolute() and base is not None:
             path = base / path
         return path.resolve()
 

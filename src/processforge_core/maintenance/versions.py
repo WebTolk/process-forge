@@ -129,7 +129,6 @@ class UpdateVersionSelectionPolicy:
                 versions.append(
                     {
                         "subject": normalized_subject,
-                        **({"channels": item_channels} if include_catalog else {}),
                         "version": item.get("version"),
                         "source_id": source_id,
                         "manifest_url": manifest_url,
@@ -159,19 +158,40 @@ class UpdateVersionSelectionPolicy:
     def offered_channels(
         manifest: dict[str, Any], selected: dict[str, Any]
     ) -> frozenset[str]:
-        """Find the channels declaring this offer in either pack catalog layout."""
-        if not selected.get("channel_catalog"):
-            return frozenset(as_list(selected.get("channels")))
+        """Collect every declaration of this offer in the selected site's manifest."""
         version = selected["version"]
-        return frozenset(
+        subject = selected["subject"]
+        source_id = selected["source_id"]
+
+        def matches(item: Any) -> bool:
+            row = as_dict(item)
+            return (
+                row.get("version") == version
+                and row.get("source_id", source_id) == source_id
+                and as_dict(row.get("source")).get("id", source_id) == source_id
+            )
+
+        # A channel can be in a separate row filtered out during selection.
+        names = {
             name
             for name, catalog in as_dict(manifest.get("channels")).items()
             if isinstance(name, str)
-            and any(
-                as_dict(item).get("version") == version
-                for item in as_list(as_dict(catalog).get("versions"))
-            )
-        )
+            and any(matches(item) for item in as_list(as_dict(catalog).get("versions")))
+        }
+        for owner in as_list(manifest.get("subjects")):
+            if not isinstance(owner, dict) or any(
+                owner.get(key, subject[key]) != subject[key]
+                for key in ("type", "id", "scope")
+            ):
+                continue
+            for item in as_list(owner.get("versions")):
+                if matches(item):
+                    names.update(
+                        name
+                        for name in as_list(item.get("channels"))
+                        if isinstance(name, str)
+                    )
+        return frozenset(names)
 
     def select(
         self, versions: list[dict[str, Any]], installed: str | None
