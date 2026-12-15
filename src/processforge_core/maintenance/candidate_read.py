@@ -7,12 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..common import clock as _canonical_clock
-from ..common.checks import Check
 from .documents import UpdateDocumentReader
-
-
-class UpdateCandidateCacheError(ValueError):
-    """The retained candidate cache cannot be merged safely."""
 
 
 class UpdateCandidateReader:
@@ -54,55 +49,6 @@ class UpdateCandidateReader:
                 "conflicts": [],
             }
         )
-
-    def merge_site(
-        self, workplace_root: Path, site: dict[str, Any], refresh: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Build a replacement cache for one site under the refresh writer lock."""
-        path = self.documents.candidates_path(workplace_root)
-        try:
-            previous = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return refresh
-        except (ValueError, RecursionError) as error:
-            raise UpdateCandidateCacheError("candidate cache is invalid") from error
-        checks: list[Check] = []
-        self.documents.schema_checks.append(
-            checks, previous, "update-candidates.schema.json", "candidate cache"
-        )
-        if (
-            any(item.level == "FAIL" for item in checks)
-            or previous["schema_version"] != 1
-        ):
-            raise UpdateCandidateCacheError("candidate cache is invalid")
-
-        subject = site["subject"]
-        site_id = site["site_id"]
-        source_id = site["source"]["id"]
-        retained = [
-            item
-            for item in previous["candidates"]
-            if not (
-                item["subject"]["type"] == subject["type"]
-                and item["subject"]["id"] == subject["id"]
-                and item["source_id"] == source_id
-                and item.get("site_id") in (site_id, None)
-            )
-        ]
-        refreshed_ids = {item["id"] for item in refresh["candidates"]}
-        if any(item.get("id") in refreshed_ids for item in retained):
-            raise UpdateCandidateCacheError(
-                "candidate cache has a conflicting candidate ID"
-            )
-        return {
-            **previous,
-            "generated_at": refresh["generated_at"],
-            "candidates": retained + refresh["candidates"],
-            "conflicts": [
-                item for item in previous["conflicts"] if item.get("site_id") != site_id
-            ]
-            + refresh["conflicts"],
-        }
 
     def find(self, workplace_root: Path, candidate_id: str) -> dict[str, Any] | None:
         """Find a candidate in the current workplace update records."""

@@ -351,6 +351,10 @@ from processforge_core.authoring.plans import (
     AuthoringWrite,
 )
 from processforge_core.common.status import aggregate_status
+from processforge_core.maintenance.candidate_publication import (
+    UpdateCandidatePublicationError,
+    UpdateCandidatePublisher,
+)
 from processforge_core.maintenance.candidate_read import UpdateCandidateReader
 from processforge_core.process_catalog.examples import (
     ProcessAuthoringExampleBuilder,
@@ -361,6 +365,7 @@ _authoring_plan_renderer = AuthoringPlanRenderer()
 _authoring_input_service = AuthoringInputService()
 _process_authoring_example_builder = ProcessAuthoringExampleBuilder()
 _update_candidate_reader = UpdateCandidateReader(ROOT)
+_update_candidate_publisher = UpdateCandidatePublisher(_update_document_reader)
 from processforge_core.common.text import COLON_WS
 from processforge_core.configuration.specializations import SpecializationCatalogReader
 from processforge_core.evolution.validation import (
@@ -20835,81 +20840,11 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             )
             return 1
         return 0
-    return _publish_update_candidate_refresh(workplace_root, cache, target_site)
-
-
-def _publish_update_candidate_refresh(
-    workplace_root: Path, cache: dict[str, Any], site: dict[str, Any] | None
-) -> int:
-    """Serialize refresh writers and report failure at the affected operation."""
-    from processforge_core.maintenance.candidate_read import UpdateCandidateCacheError
-    from processforge_core.maintenance.temporary_disposal import CleanupError
-    from processforge_core.runtime.execution_admission import (
-        RegistryLockTimeout,
-        wait_registry_file_lock,
-    )
-
-    def io_failure(operation: str, error: OSError) -> int:
-        print(
-            f"FAIL: {operation} (errno={error.errno}, winerror={getattr(error, 'winerror', None)})"
-        )
-        return 1
-
-    path = _update_document_reader.candidates_path(workplace_root)
-    candidates = cache["candidates"]
     try:
-        with contextlib.ExitStack() as stack:
-            try:
-                stack.enter_context(
-                    wait_registry_file_lock(path, deadline=time.monotonic() + 30.0)
-                )
-            except RegistryLockTimeout as error:
-                print(f"FAIL: candidate cache lock: {error}")
-                return 1
-            except OSError as error:
-                return io_failure("candidate cache lock failed", error)
-            if site is not None:
-                try:
-                    cache = _update_candidate_reader.merge_site(
-                        workplace_root, site, cache
-                    )
-                except UpdateCandidateCacheError as error:
-                    print(f"FAIL: {error}")
-                    return 1
-                except OSError as error:
-                    return io_failure("candidate cache read failed", error)
-            try:
-                write_text_file_atomic(
-                    path,
-                    json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True)
-                    + "\n",
-                )
-            except CleanupError:
-                print("FAIL: candidate cache published, staging cleanup failed")
-                return 1
-            except OSError as error:
-                return io_failure("candidate cache publication failed", error)
-            except (TypeError, ValueError):
-                print(
-                    "FAIL: candidate cache publication failed: invalid candidate metadata"
-                )
-                return 1
-            if candidates or site is None:
-                try:
-                    create_update_notifications_from_candidates(
-                        workplace_root, candidates, targeted=site is not None
-                    )
-                except ValueError:
-                    print(
-                        "FAIL: candidate cache published, update notifications are invalid"
-                    )
-                    return 1
-                except OSError as error:
-                    return io_failure(
-                        "candidate cache published, update notifications failed", error
-                    )
-    except OSError as error:
-        return io_failure("candidate cache lock release failed", error)
+        path = _update_candidate_publisher.publish(workplace_root, cache, target_site)
+    except UpdateCandidatePublicationError as error:
+        print(f"FAIL: {error}")
+        return 1
     print(f"CANDIDATES: {len(candidates)}")
     print(f"TARGET: {rel(path, workplace_root)}")
     print(
@@ -20990,114 +20925,18 @@ def create_update_notifications_from_candidates(
     workplace_root: Path, candidates: list[dict[str, Any]], *, targeted: bool = False
 ) -> dict[str, Any]:
     """Create update notifications for the supplied candidate records."""
-    path = _update_document_reader.notifications_path(workplace_root)
-    existing = {}
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if targeted and (
-                not isinstance(data, dict)
-                or not isinstance(data.get("notifications"), list)
-                or any(
-                    not isinstance(item, dict) or not item.get("id")
-                    for item in data["notifications"]
-                )
-            ):
-                raise ValueError("invalid update notifications")
-            for item in (
-                data.get("notifications", [])
-                if isinstance(data, dict)
-                and isinstance(data.get("notifications"), list)
-                else []
-            ):
-                if isinstance(item, dict) and item.get("id"):
-                    existing[str(item["id"])] = item
-        except json.JSONDecodeError:
-            if targeted:
-                raise
-            existing = {}
-    now = _core_common_clock.now_utc()
-    selected_ids: set[str] = set()
-    changed = False
-    for candidate in candidates:
-        if candidate.get("status") != "available":
-            continue
-        subject = as_dict(candidate.get("subject"))
-        notification_id = f"notification-{candidate.get('id')}"
-        selected_ids.add(notification_id)
-        previous = existing.get(notification_id, {})
-        if previous.get("status") == "acknowledged" or (targeted and previous):
-            continue
-        changed = True
-        existing[notification_id] = {
-            "id": notification_id,
-            "type": "update_available",
-            "candidate_id": candidate.get("id"),
-            "subject": subject,
-            "channel": candidate.get("channel") or "stable",
-            "version": candidate.get("available_version"),
-            "current_version": candidate.get("installed_version")
-            or candidate.get("current_version"),
-            "available_version": candidate.get("available_version"),
-            "source_id": candidate.get("source_id"),
-            "changelog_url": candidate.get("changelog_url"),
-            "message": f"Update available: {subject.get('id')} {candidate.get('installed_version') or 'unknown'} -> {candidate.get('available_version')}",
-            "first_seen_at": previous.get("first_seen_at") or now,
-            "last_notified_at": now,
-            "status": "notified",
-            "acknowledged_at": None,
-            "snoozed_until": None,
-        }
-    result = {
-        "schema_version": 1,
-        "updated_at": now,
-        "notifications": sorted(
-            existing.values(), key=lambda item: str(item.get("id"))
-        ),
-    }
-    if targeted:
-        if changed:
-            write_text_file_atomic(
-                path,
-                json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            )
-        mirror_update_notifications_to_director(
-            workplace_root,
-            {"notifications": [existing[key] for key in sorted(selected_ids)]},
-            atomic=True,
-        )
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        mirror_update_notifications_to_director(workplace_root, result)
-    return result
+    return _update_candidate_publisher.create_notifications(
+        workplace_root, candidates, targeted=targeted
+    )
 
 
 def mirror_update_notifications_to_director(
     workplace_root: Path, notifications: dict[str, Any], *, atomic: bool = False
 ) -> None:
     """Copy update notifications to the configured director inbox."""
-    office = workplace_root / "director" / "inbox"
-    if not office.is_dir():
-        return
-    for item in (
-        notifications.get("notifications", [])
-        if isinstance(notifications.get("notifications"), list)
-        else []
-    ):
-        if not isinstance(item, dict) or item.get("status") == "acknowledged":
-            continue
-        target = office / f"{safe_id(str(item.get('id')))}.json"
-        if target.exists():
-            continue
-        text = json.dumps(item, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        if atomic:
-            write_text_file_atomic(target, text)
-        else:
-            target.write_text(text, encoding="utf-8")
+    _update_candidate_publisher.mirror_notifications(
+        workplace_root, notifications, atomic=atomic
+    )
 
 
 def command_update_notifications_create(args: argparse.Namespace) -> int:

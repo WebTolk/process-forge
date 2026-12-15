@@ -1,0 +1,289 @@
+"""Publish full or single-site candidate refreshes and their notifications."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from contextlib import ExitStack
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..common import clock
+from ..common.checks import Check
+from ..common.ids import safe_id
+from ..common.values import as_dict
+from .documents import UpdateDocumentReader
+from .temporary_disposal import CleanupError, atomic_staging
+
+
+class UpdateCandidatePublicationError(RuntimeError):
+    """Report the failed operation without exposing paths or provider data."""
+
+    def __init__(self, code: str, message: str, cause: OSError | None = None) -> None:
+        self.code = code
+        self.errno = cause.errno if cause is not None else None
+        self.winerror = getattr(cause, "winerror", None)
+        if cause is not None:
+            message += f" (errno={self.errno}, winerror={self.winerror})"
+        super().__init__(message)
+
+
+def _write_json(path: Path, data: dict[str, Any], *, atomic: bool) -> None:
+    text = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if atomic:
+        with atomic_staging(path) as temporary:
+            temporary.write_text(text, encoding="utf-8")
+            os.replace(temporary, path)
+    else:
+        path.write_text(text, encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class UpdateCandidatePublisher:
+    """Serialize refresh writers and preserve records owned by other sites."""
+
+    documents: UpdateDocumentReader
+
+    def publish(
+        self,
+        workplace_root: Path,
+        refresh: dict[str, Any],
+        site: dict[str, Any] | None,
+    ) -> Path:
+        """Switch the cache, then notify for this refresh under the same lock."""
+        from ..runtime import execution_admission
+
+        path = self.documents.candidates_path(workplace_root)
+        try:
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(
+                        execution_admission.wait_registry_file_lock(
+                            path, deadline=time.monotonic() + 30.0
+                        )
+                    )
+                except execution_admission.RegistryLockTimeout as error:
+                    raise UpdateCandidatePublicationError(
+                        "cache_lock_timeout", f"candidate cache lock: {error}"
+                    ) from error
+                except OSError as error:
+                    raise UpdateCandidatePublicationError(
+                        "cache_lock_failed", "candidate cache lock failed", error
+                    ) from error
+
+                self._publish_locked(workplace_root, path, refresh, site)
+        except OSError as error:
+            raise UpdateCandidatePublicationError(
+                "cache_unlock_failed", "candidate cache lock release failed", error
+            ) from error
+        return path
+
+    def _publish_locked(
+        self,
+        workplace_root: Path,
+        path: Path,
+        refresh: dict[str, Any],
+        site: dict[str, Any] | None,
+    ) -> None:
+        cache = refresh
+        if site is not None:
+            try:
+                cache = self._merge_site(path, site, refresh)
+            except OSError as error:
+                raise UpdateCandidatePublicationError(
+                    "cache_read_failed", "candidate cache read failed", error
+                ) from error
+        try:
+            _write_json(path, cache, atomic=True)
+        except CleanupError as error:
+            raise UpdateCandidatePublicationError(
+                "cache_cleanup_failed",
+                "candidate cache published, staging cleanup failed",
+                error,
+            ) from error
+        except OSError as error:
+            raise UpdateCandidatePublicationError(
+                "cache_publish_failed", "candidate cache publication failed", error
+            ) from error
+        except (TypeError, ValueError, RecursionError) as error:
+            raise UpdateCandidatePublicationError(
+                "invalid_candidate_metadata",
+                "candidate cache publication failed: invalid candidate metadata",
+            ) from error
+
+        candidates = refresh["candidates"]
+        if candidates or site is None:
+            try:
+                self.create_notifications(
+                    workplace_root, candidates, targeted=site is not None
+                )
+            except (ValueError, RecursionError) as error:
+                raise UpdateCandidatePublicationError(
+                    "invalid_notifications",
+                    "candidate cache published, update notifications are invalid",
+                ) from error
+            except OSError as error:
+                raise UpdateCandidatePublicationError(
+                    "notifications_failed",
+                    "candidate cache published, update notifications failed",
+                    error,
+                ) from error
+
+    def _merge_site(
+        self, path: Path, site: dict[str, Any], refresh: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Build a replacement cache for one site under the refresh writer lock."""
+        try:
+            previous = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return refresh
+        except (ValueError, RecursionError) as error:
+            raise UpdateCandidatePublicationError(
+                "invalid_cache", "candidate cache is invalid"
+            ) from error
+        checks: list[Check] = []
+        self.documents.schema_checks.append(
+            checks, previous, "update-candidates.schema.json", "candidate cache"
+        )
+        if (
+            any(item.level == "FAIL" for item in checks)
+            or previous["schema_version"] != 1
+        ):
+            raise UpdateCandidatePublicationError(
+                "invalid_cache", "candidate cache is invalid"
+            )
+
+        subject = site["subject"]
+        site_id = site["site_id"]
+        source_id = site["source"]["id"]
+        retained = [
+            item
+            for item in previous["candidates"]
+            if not (
+                item["subject"]["type"] == subject["type"]
+                and item["subject"]["id"] == subject["id"]
+                and item["source_id"] == source_id
+                and item.get("site_id") in (site_id, None)
+            )
+        ]
+        refreshed_ids = {item["id"] for item in refresh["candidates"]}
+        if any(item.get("id") in refreshed_ids for item in retained):
+            raise UpdateCandidatePublicationError(
+                "candidate_id_conflict",
+                "candidate cache has a conflicting candidate ID",
+            )
+        return {
+            **previous,
+            "generated_at": refresh["generated_at"],
+            "candidates": retained + refresh["candidates"],
+            "conflicts": [
+                item for item in previous["conflicts"] if item.get("site_id") != site_id
+            ]
+            + refresh["conflicts"],
+        }
+
+    def create_notifications(
+        self,
+        workplace_root: Path,
+        candidates: list[dict[str, Any]],
+        *,
+        targeted: bool = False,
+    ) -> dict[str, Any]:
+        """Create update notifications for the supplied candidate records."""
+        path = self.documents.notifications_path(workplace_root)
+        existing = {}
+        if path.is_file():
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if targeted and (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("notifications"), list)
+                    or any(
+                        not isinstance(item, dict) or not item.get("id")
+                        for item in data["notifications"]
+                    )
+                ):
+                    raise ValueError("invalid update notifications")
+                for item in (
+                    data.get("notifications", [])
+                    if isinstance(data, dict)
+                    and isinstance(data.get("notifications"), list)
+                    else []
+                ):
+                    if isinstance(item, dict) and item.get("id"):
+                        existing[str(item["id"])] = item
+            except json.JSONDecodeError:
+                if targeted:
+                    raise
+                existing = {}
+        now = clock.now_utc()
+        selected_ids: set[str] = set()
+        changed = False
+        for candidate in candidates:
+            if candidate.get("status") != "available":
+                continue
+            subject = as_dict(candidate.get("subject"))
+            notification_id = f"notification-{candidate.get('id')}"
+            selected_ids.add(notification_id)
+            previous = existing.get(notification_id, {})
+            if previous.get("status") == "acknowledged" or (targeted and previous):
+                continue
+            changed = True
+            existing[notification_id] = {
+                "id": notification_id,
+                "type": "update_available",
+                "candidate_id": candidate.get("id"),
+                "subject": subject,
+                "channel": candidate.get("channel") or "stable",
+                "version": candidate.get("available_version"),
+                "current_version": candidate.get("installed_version")
+                or candidate.get("current_version"),
+                "available_version": candidate.get("available_version"),
+                "source_id": candidate.get("source_id"),
+                "changelog_url": candidate.get("changelog_url"),
+                "message": f"Update available: {subject.get('id')} {candidate.get('installed_version') or 'unknown'} -> {candidate.get('available_version')}",
+                "first_seen_at": previous.get("first_seen_at") or now,
+                "last_notified_at": now,
+                "status": "notified",
+                "acknowledged_at": None,
+                "snoozed_until": None,
+            }
+        result = {
+            "schema_version": 1,
+            "updated_at": now,
+            "notifications": sorted(
+                existing.values(), key=lambda item: str(item.get("id"))
+            ),
+        }
+        if changed or not targeted:
+            _write_json(path, result, atomic=targeted)
+        delivery = result
+        if targeted:
+            delivery = {
+                "notifications": [existing[key] for key in sorted(selected_ids)]
+            }
+        self.mirror_notifications(workplace_root, delivery, atomic=targeted)
+        return result
+
+    @staticmethod
+    def mirror_notifications(
+        workplace_root: Path, notifications: dict[str, Any], *, atomic: bool = False
+    ) -> None:
+        """Copy update notifications to the configured director inbox."""
+        office = workplace_root / "director" / "inbox"
+        if not office.is_dir():
+            return
+        for item in (
+            notifications.get("notifications", [])
+            if isinstance(notifications.get("notifications"), list)
+            else []
+        ):
+            if not isinstance(item, dict) or item.get("status") == "acknowledged":
+                continue
+            target = office / f"{safe_id(str(item.get('id')))}.json"
+            if target.exists():
+                continue
+            _write_json(target, item, atomic=atomic)
