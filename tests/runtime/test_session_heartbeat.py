@@ -566,6 +566,86 @@ def test_exact_presence_prefers_canonical_and_checks_legacy_identity(
     assert reader.find(agent_id=agent, session_id="A.B") == latest
 
 
+def test_heartbeat_with_long_session_uses_legacy_agent_record(
+    roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An opaque session may outgrow a legacy filename but still be registered."""
+    _, workplace = roots
+    reader = presence_module.AgentPresenceReader(workplace)
+    agent = AGENTS[A]
+    session = "x" * 251
+    record = {**reader.find(agent_id=agent, session_id=A), "session_id": session}
+    session_state.write_session_json(reader.legacy_path(agent), record)
+    assert reader.find(session_id=session) == record
+    assert reader.find(agent_id=agent, session_id=session) == record
+
+    original = presence_module.AgentPresenceReader.paths
+    scans = 0
+
+    def count_scans(self: presence_module.AgentPresenceReader) -> list[Path]:
+        nonlocal scans
+        scans += 1
+        return original(self)
+
+    monkeypatch.setattr(presence_module.AgentPresenceReader, "paths", count_scans)
+    command = ["agent-heartbeat", f"--workplace={workplace}", f"--session={session}"]
+    first = core.native_action_result(command)
+    assert first.exit_code == 0, first.output
+    assert scans <= 1
+    canonical = reader.path(agent, session)
+    published = session_state.read_session_json(canonical)
+    assert published["session_id"] == session
+    assert published["heartbeat_id"]
+
+    scans = 0
+    repeat = core.native_action_result([*command, f"--agent={agent}"])
+    assert repeat.exit_code == 0, repeat.output
+    assert scans == 0
+    assert reader.find(agent_id=agent, session_id=session) == published
+    assert _ticks(workplace) == [(session, "original")]
+
+
+def test_exact_presence_only_skips_impossible_legacy_session_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Do not hide access, I/O, decoding or canonical lookup failures."""
+    reader = presence_module.AgentPresenceReader(tmp_path)
+    agent = "actor"
+    fallback = {"agent_id": agent, "session_id": A}
+    canonical = reader.path(agent, A)
+    legacy = canonical.with_name(f"{A}.json")
+    target = legacy
+
+    def read(path: Path) -> dict[str, Any]:
+        if path == target:
+            raise failure
+        return fallback if path == reader.legacy_path(agent) else {}
+
+    monkeypatch.setattr(presence_module, "read_session_json", read)
+    too_long = OSError(errno.ENAMETOOLONG, "name too long")
+    windows = OSError(errno.EINVAL, "filename exceeds limit")
+    monkeypatch.setattr(windows, "winerror", 206, raising=False)
+    invalid = OSError(errno.EINVAL, "invalid filename")
+    monkeypatch.setattr(invalid, "winerror", 123, raising=False)
+    failure: Exception
+    for failure in (too_long, windows):
+        assert reader.find(agent_id=agent, session_id=A) == fallback
+    for failure in (
+        invalid,
+        PermissionError(errno.EACCES, "denied"),
+        OSError(errno.EIO, "read failed"),
+        json.JSONDecodeError("invalid", "", 0),
+    ):
+        with pytest.raises(type(failure)) as caught:
+            reader.find(agent_id=agent, session_id=A)
+        assert caught.value is failure
+    target = canonical
+    failure = too_long
+    with pytest.raises(OSError) as caught_os:
+        reader.find(agent_id=agent, session_id=A)
+    assert caught_os.value is too_long
+
+
 def test_windows_reader_requires_the_adapter_when_platforms_are_installed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

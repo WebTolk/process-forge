@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,7 +46,18 @@ class AgentPresenceReader:
         canonical = self.path(agent_id, session_id)
         legacy = self._legacy_session_path(agent_id, session_id)
         for path in (canonical, legacy, self.legacy_path(agent_id)):
-            item = read_session_json(path)
+            try:
+                item = read_session_json(path)
+            except OSError as error:
+                # Only the optional legacy filename embeds the opaque session ID.
+                winerror = getattr(error, "winerror", None)
+                if path == legacy and (
+                    error.errno == errno.ENAMETOOLONG
+                    or winerror == 206
+                    or (winerror == 123 and len(path.name) > 255)
+                ):
+                    continue
+                raise
             if (
                 isinstance(item, dict)
                 and item.get("agent_id") == agent_id
