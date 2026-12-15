@@ -367,6 +367,34 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(notifications.read_bytes(), notice_bytes)
         self.assertEqual(derived.read_bytes(), snapshots[4])
 
+    def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:
+        """An explicit rebuild must keep the acknowledged offer and candidate cache."""
+        self.publish_release("1.1.0")
+        self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
+        cache = self.runtime / "candidates.json"
+        before = cache.read_bytes()
+        path = self.runtime / "notifications.json"
+        (notice,) = json.loads(path.read_bytes())["notifications"]
+        self.command(
+            "update",
+            "notifications",
+            "acknowledge",
+            "--workplace",
+            self.workplace,
+            "--notification",
+            notice["id"],
+        )
+        (saved,) = json.loads(path.read_bytes())["notifications"]
+        self.assertEqual(saved["status"], "acknowledged")
+        self.assertIn(
+            "NOTIFICATIONS: 1",
+            self.command(
+                "update", "notifications", "create", "--workplace", self.workplace
+            ),
+        )
+        self.assertEqual(json.loads(path.read_bytes())["notifications"], [saved])
+        self.assertEqual(cache.read_bytes(), before)
+
     def test_targeted_refresh_reports_unavailable_or_rejected_manifest(self) -> None:
         """Keep the saved cache when a selected source or manifest fails."""
         _, staged, stage, artifact = self.refresh_fixture()

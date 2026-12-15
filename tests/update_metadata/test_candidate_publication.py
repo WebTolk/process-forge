@@ -19,6 +19,7 @@ with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
     from processforge_core.maintenance.candidate_publication import (
         UpdateCandidatePublicationError,
         UpdateCandidatePublisher,
+        UpdateNotificationPublisher,
     )
     from processforge_core.maintenance.documents import UpdateDocumentReader
     from processforge_core.runtime import execution_admission
@@ -55,7 +56,8 @@ class CandidatePublication(unittest.TestCase):
             self.enterContext(tempfile.TemporaryDirectory())
         ).resolve()
         self.documents = UpdateDocumentReader(ROOT)
-        self.publisher = UpdateCandidatePublisher(self.documents)
+        self.notifications = UpdateNotificationPublisher(self.documents)
+        self.publisher = UpdateCandidatePublisher(self.documents, self.notifications)
         self.cache = self.documents.candidates_path(self.workplace)
         self.cache.parent.mkdir(parents=True)
         self.office = self.workplace / "director" / "inbox"
@@ -91,12 +93,32 @@ class CandidatePublication(unittest.TestCase):
             [p.name for p in self.office.iterdir()], ["notification-b.json"]
         )
 
+    def test_targeted_notifications_reject_corruption_without_losing_rows(self) -> None:
+        """A targeted call cannot reconstruct notifications for other sites."""
+        path = self.documents.notifications_path(self.workplace)
+        for raw in (
+            b"{",
+            b'{"notifications":false}',
+            b'{"notifications":[{}]}',
+            b'{"notifications":[{"id":42}]}',
+            b'{"notifications":[{"id":"a","status":"acknowledged"},{"id":"a"}]}',
+        ):
+            with self.subTest(raw=raw):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    self.notifications.publish(
+                        self.workplace, self.refresh["candidates"], targeted=True
+                    )
+                self.assertEqual(path.read_bytes(), raw)
+                self.assertEqual(list(self.office.iterdir()), [])
+                self.assertFalse(self.cache.exists())
+
     def test_retry_repairs_inbox_without_rewriting_notifications(self) -> None:
         """Retry the undelivered notification after a successful cache switch."""
         with (
             patch.object(
-                UpdateCandidatePublisher,
-                "mirror_notifications",
+                UpdateNotificationPublisher,
+                "mirror",
                 side_effect=OSError(errno.ENOSPC, "private fixture detail"),
             ),
             self.assertRaisesRegex(

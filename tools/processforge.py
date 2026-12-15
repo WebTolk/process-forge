@@ -354,6 +354,7 @@ from processforge_core.common.status import aggregate_status
 from processforge_core.maintenance.candidate_publication import (
     UpdateCandidatePublicationError,
     UpdateCandidatePublisher,
+    UpdateNotificationPublisher,
 )
 from processforge_core.maintenance.candidate_read import UpdateCandidateReader
 from processforge_core.process_catalog.examples import (
@@ -365,7 +366,10 @@ _authoring_plan_renderer = AuthoringPlanRenderer()
 _authoring_input_service = AuthoringInputService()
 _process_authoring_example_builder = ProcessAuthoringExampleBuilder()
 _update_candidate_reader = UpdateCandidateReader(ROOT)
-_update_candidate_publisher = UpdateCandidatePublisher(_update_document_reader)
+_update_notification_publisher = UpdateNotificationPublisher(_update_document_reader)
+_update_candidate_publisher = UpdateCandidatePublisher(
+    _update_document_reader, _update_notification_publisher
+)
 from processforge_core.common.text import COLON_WS
 from processforge_core.configuration.specializations import SpecializationCatalogReader
 from processforge_core.evolution.validation import (
@@ -20922,21 +20926,17 @@ def command_update_candidates_clear(args: argparse.Namespace) -> int:
 
 
 def create_update_notifications_from_candidates(
-    workplace_root: Path, candidates: list[dict[str, Any]], *, targeted: bool = False
+    workplace_root: Path, candidates: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Create update notifications for the supplied candidate records."""
-    return _update_candidate_publisher.create_notifications(
-        workplace_root, candidates, targeted=targeted
-    )
+    return _update_notification_publisher.publish(workplace_root, candidates)
 
 
 def mirror_update_notifications_to_director(
-    workplace_root: Path, notifications: dict[str, Any], *, atomic: bool = False
+    workplace_root: Path, notifications: dict[str, Any]
 ) -> None:
     """Copy update notifications to the configured director inbox."""
-    _update_candidate_publisher.mirror_notifications(
-        workplace_root, notifications, atomic=atomic
-    )
+    _update_notification_publisher.mirror(workplace_root, notifications)
 
 
 def command_update_notifications_create(args: argparse.Namespace) -> int:

@@ -46,6 +46,7 @@ class UpdateCandidatePublisher:
     """Serialize refresh writers and preserve records owned by other sites."""
 
     documents: UpdateDocumentReader
+    notifications: UpdateNotificationPublisher
 
     def publish(
         self,
@@ -117,7 +118,7 @@ class UpdateCandidatePublisher:
         candidates = refresh["candidates"]
         if candidates or site is None:
             try:
-                self.create_notifications(
+                self.notifications.publish(
                     workplace_root, candidates, targeted=site is not None
                 )
             except (ValueError, RecursionError) as error:
@@ -185,7 +186,39 @@ class UpdateCandidatePublisher:
             + refresh["conflicts"],
         }
 
-    def create_notifications(
+
+@dataclass(frozen=True)
+class UpdateNotificationPublisher:
+    """Deliver cached offers for refresh and the standalone notifications command."""
+
+    documents: UpdateDocumentReader
+
+    @staticmethod
+    def _existing(path: Path, *, targeted: bool) -> dict[str, dict[str, Any]]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except json.JSONDecodeError:
+            if targeted:
+                raise
+            return {}
+        rows = as_dict(data).get("notifications")
+        if not isinstance(rows, list):
+            if targeted:
+                raise ValueError("invalid update notifications")
+            return {}
+        existing: dict[str, dict[str, Any]] = {}
+        for item in rows:
+            notice = as_dict(item)
+            key = notice.get("id")
+            if targeted and (not isinstance(key, str) or not key or key in existing):
+                raise ValueError("invalid update notifications")
+            if key:
+                existing[str(key)] = notice
+        return existing
+
+    def publish(
         self,
         workplace_root: Path,
         candidates: list[dict[str, Any]],
@@ -194,31 +227,7 @@ class UpdateCandidatePublisher:
     ) -> dict[str, Any]:
         """Create update notifications for the supplied candidate records."""
         path = self.documents.notifications_path(workplace_root)
-        existing = {}
-        if path.is_file():
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if targeted and (
-                    not isinstance(data, dict)
-                    or not isinstance(data.get("notifications"), list)
-                    or any(
-                        not isinstance(item, dict) or not item.get("id")
-                        for item in data["notifications"]
-                    )
-                ):
-                    raise ValueError("invalid update notifications")
-                for item in (
-                    data.get("notifications", [])
-                    if isinstance(data, dict)
-                    and isinstance(data.get("notifications"), list)
-                    else []
-                ):
-                    if isinstance(item, dict) and item.get("id"):
-                        existing[str(item["id"])] = item
-            except json.JSONDecodeError:
-                if targeted:
-                    raise
-                existing = {}
+        existing = self._existing(path, targeted=targeted)
         now = clock.now_utc()
         selected_ids: set[str] = set()
         changed = False
@@ -265,11 +274,11 @@ class UpdateCandidatePublisher:
             delivery = {
                 "notifications": [existing[key] for key in sorted(selected_ids)]
             }
-        self.mirror_notifications(workplace_root, delivery, atomic=targeted)
+        self.mirror(workplace_root, delivery, atomic=targeted)
         return result
 
     @staticmethod
-    def mirror_notifications(
+    def mirror(
         workplace_root: Path, notifications: dict[str, Any], *, atomic: bool = False
     ) -> None:
         """Copy update notifications to the configured director inbox."""
