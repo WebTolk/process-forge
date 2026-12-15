@@ -4,6 +4,12 @@ Project context snapshot is the computed operational map for a ProcessForge
 project. It is created during project init or project refresh and is read at
 session start before broad package or template scans.
 
+`project-context-check --json` computes `snapshot_sha256` from the exact bytes
+it parses for the snapshot ID, status, reasons and policy action. This includes
+the original line endings. If a refresh replaces the file during the check,
+the response still describes the version read by that check. Run the command
+again to check the replacement.
+
 ## Context And Search Readiness
 
 Project initialization, context refresh and refresh-only repair compute or
