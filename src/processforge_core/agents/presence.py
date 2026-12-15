@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,13 @@ class AgentPresenceReader:
 
     @staticmethod
     def _read_legacy(path: Path) -> dict[str, Any]:
-        """A valid identifier can be too long for an optional legacy filename."""
+        """A valid identifier may not be a usable legacy filename on this OS."""
+        if os.name == "nt" and (
+            os.path.isreserved(path.name)
+            if hasattr(os.path, "isreserved")
+            else path.is_reserved()
+        ):
+            return {}
         try:
             return read_session_json(path)
         except OSError as error:
