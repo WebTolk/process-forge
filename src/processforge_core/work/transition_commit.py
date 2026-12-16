@@ -17,12 +17,6 @@ class WorkTransitionCommitService:
     set_run_task_status: Callable[[dict[str, Any], str, str], Any] = field(
         repr=False, compare=False
     )
-    assignment_path: Callable[[str], Path] = field(repr=False, compare=False)
-    run_path: Callable[[str], Path] = field(repr=False, compare=False)
-    atomic_yaml: Callable[[Path, dict[str, Any]], Any] = field(
-        repr=False, compare=False
-    )
-    write_task_index: Callable[[dict[str, Any]], Any] = field(repr=False, compare=False)
     build_completion_intent: Callable[..., dict[str, Any]] = field(
         repr=False, compare=False
     )
@@ -32,8 +26,6 @@ class WorkTransitionCommitService:
         repr=False, compare=False
     )
     state: Callable[..., dict[str, Any]] = field(repr=False, compare=False)
-    write_projection: Callable[[dict[str, Any]], Any] = field(repr=False, compare=False)
-    emit: Callable[..., Any] = field(repr=False, compare=False)
     next_work_advisory: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] = (
         field(repr=False, compare=False)
     )

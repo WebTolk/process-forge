@@ -1861,17 +1861,11 @@ def build_work_transition_commit_service(
     *,
     now_utc: Callable[[], str],
     set_run_task_status: Callable[[dict[str, Any], str, str], Any],
-    assignment_path: Callable[[str], Path],
-    run_path: Callable[[str], Path],
-    atomic_yaml: Callable[[Path, dict[str, Any]], Any],
-    write_task_index: Callable[[dict[str, Any]], Any],
     build_completion_intent: Callable[..., dict[str, Any]],
     completion_intent_path: Callable[[str], Path],
     atomic_text: Callable[[Path, str], Any],
     replay_completion_intent: Callable[..., dict[str, Any]],
     state: Callable[..., dict[str, Any]],
-    write_projection: Callable[[dict[str, Any]], Any],
-    emit: Callable[..., Any],
     next_work_advisory: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]],
 ) -> WorkTransitionCommitService:
     from .work.transition_commit import WorkTransitionCommitService
@@ -1879,17 +1873,11 @@ def build_work_transition_commit_service(
     return WorkTransitionCommitService(
         now_utc=now_utc,
         set_run_task_status=set_run_task_status,
-        assignment_path=assignment_path,
-        run_path=run_path,
-        atomic_yaml=atomic_yaml,
-        write_task_index=write_task_index,
         build_completion_intent=build_completion_intent,
         completion_intent_path=completion_intent_path,
         atomic_text=atomic_text,
         replay_completion_intent=replay_completion_intent,
         state=state,
-        write_projection=write_projection,
-        emit=emit,
         next_work_advisory=next_work_advisory,
     )
 

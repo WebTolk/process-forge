@@ -1245,10 +1245,6 @@ class ProcessExecutionService:
             set_run_task_status=lambda run, assignment_id, status: (
                 self._set_run_task_status(run, assignment_id, status)
             ),
-            assignment_path=lambda assignment_id: self._assignment_path(assignment_id),
-            run_path=lambda run_id: self._run_path(run_id),
-            atomic_yaml=lambda path, document: self._atomic_yaml(path, document),
-            write_task_index=lambda run: self._write_task_index(run),
             build_completion_intent=lambda *args, **kwargs: (
                 self._build_completion_intent(*args, **kwargs)
             ),
@@ -1258,8 +1254,6 @@ class ProcessExecutionService:
                 self._replay_completion_intent(intent, **kwargs)
             ),
             state=lambda **selectors: self.state(**selectors),
-            write_projection=lambda state: self._write_projection(state),
-            emit=lambda *args, **kwargs: self._emit(*args, **kwargs),
             next_work_advisory=lambda process, run: self._next_work_advisory(
                 process, run
             ),
