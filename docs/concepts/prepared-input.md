@@ -49,11 +49,28 @@ See [Work context](work-context.md) for this compatibility contract.
 
 Every prepared driver receives the reserved `PF_PREPARED_INPUT_FILE` and `PF_PREPARED_INPUT_SHA256` environment pointers together with `PF_WORKER_ATTEMPT`. Runtime drivers may not set these variables themselves. `runtime-driver.schema.json` describes the optional `prepared_lifecycle_wrapper` boolean and reserves these names. A driver opts into wrapper behavior through trusted driver configuration, not event data.
 
-Manual preparation produces the same per-attempt manifest and prompt pointer but starts no process. The built-in generic-shell driver opts into `tools/prepared_executor.py`, which validates the manifest pointer, raw-byte digest, identity and size before starting the existing target argv with inherited stdin/stdout/stderr, working directory and environment. It records starting, periodic and final heartbeat state plus the durable exit contract. The wrapper does not bootstrap PF or MCP and makes no OS sandbox claim.
+Manual preparation produces the per-attempt manifest and prompt pointer without
+launching a process. For a PF Shell launch, PF gives the attempt root empty
+standard input and directs its stdout and stderr to attempt logs. Workers start
+in a hidden console by default on Windows and without a controlling terminal on
+Linux. The caller keeps its terminal and can check status, read logs and stop
+the worker. A program that explicitly opens a window or terminal controls its
+visibility.
+
+The built-in `generic-shell` driver opts into `tools/prepared_executor.py`, which
+validates the manifest pointer, raw-byte digest, identity and size before
+starting the existing target argv. The target inherits the wrapper's prepared
+stdin/stdout/stderr, working directory and environment. The wrapper records
+starting, periodic and final heartbeat state plus the durable exit contract.
+It does not bootstrap PF or MCP and makes no OS sandbox claim.
 
 The worker assignment must declare `expected_report.artifact` and grant write access to that path. Preparation returns `worker_report_undeclared` when a primary Work has no worker report.
 
-For example, the `codex-exec` wrapper delivers fixed instructions and the verified manifest. It neither rereads mutable prompt or capsule files nor grants broad directory access through `--add-dir`. A local `generic-shell` worker can run without MCP or network access. Process isolation depends on the execution environment. [Runtime drivers](runtime-drivers.md)
+The `codex-exec` wrapper sends fixed instructions and the verified manifest to
+Codex as UTF-8 bytes through an explicit stdin pipe. It neither rereads mutable
+prompt or capsule files nor grants broad directory access through `--add-dir`.
+A local `generic-shell` worker can run without MCP or network access. Process
+isolation depends on the execution environment. [Runtime drivers](runtime-drivers.md)
 
 Immediately before launch, ProcessForge reloads and checks the attempt file and checksum, exact Work/assignment/context identity, capsule pins, input fingerprint, and current sources and authorization. A changed source, stale snapshot, revoked grant, or mismatched path blocks launch. The manifest is a delivery record, not a new authority source.
 

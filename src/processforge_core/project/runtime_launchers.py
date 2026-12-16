@@ -63,16 +63,20 @@ def resolve_path(base: Path, raw: str) -> Path:
     return (base / path).resolve()
 
 
-def exec_args(args: list[str]) -> list[str]:
-    if os.name != "nt":
-        return args
-    return [subprocess.list2cmdline([arg]) for arg in args]
-
-
 def exec_processforge(cli: Path, argv: list[str]) -> int:
-    args = exec_args([sys.executable, str(cli), *argv])
+    args = [sys.executable, str(cli), *argv]
     if os.name == "nt":
-        return os.spawnv(os.P_WAIT, sys.executable, args)
+        # Leave an attached console alone. A GUI caller may have none to inherit.
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        return subprocess.call(
+            args,
+            stdin=sys.stdin,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            startupinfo=startup,
+        )
     os.execv(sys.executable, args)
     return 2
 

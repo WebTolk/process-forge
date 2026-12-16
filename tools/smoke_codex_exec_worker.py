@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess  # nosec B404  # Fixture subprocesses use reviewed argument vectors.
 import sys
@@ -52,6 +53,8 @@ def write_catalog(bin_dir: Path, *, enabled: bool) -> None:
 
 def write_fake_codex(bin_dir: Path) -> None:
     """Write the fake Codex fixture."""
+    helper = WORKER.with_name("worker_terminal_smoke_helpers.py")
+    shutil.copyfile(helper, bin_dir / helper.name)
     fake = bin_dir / "fake_codex.py"
     fake.write_text(
         """
@@ -59,6 +62,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -88,15 +92,35 @@ if argv == ["app-server"]:
             raise AssertionError(method)
         print(json.dumps({"id": request["id"], "result": result}), flush=True)
     raise SystemExit(0)
+
+
+def observe_terminal():
+    from worker_terminal_smoke_helpers import check_worker_terminal
+
+    observation = check_worker_terminal()
+    return {key: observation[key] for key in ("window", "visible")}
+
+
+if argv == ["--terminal-probe"]:
+    print(json.dumps({"type": "terminal_smoke", "terminal": observe_terminal()}), flush=True)
+    raise SystemExit(0)
 Path(__file__).with_name("invocation.json").write_text(
     json.dumps({"argv": argv}), encoding="utf-8"
 )
+terminal = None
+if os.environ.get("PF_WORKER_ATTEMPT"):
+    terminal = observe_terminal()
+    subprocess.run(
+        [sys.executable, "-B", __file__, "--terminal-probe"], check=True, timeout=10
+    )
+    print("fake Codex terminal probe completed", file=sys.stderr, flush=True)
 output = Path(argv[argv.index("-o") + 1])
 if not output.parent.is_dir():
     raise SystemExit("output parent was not created by codex-exec worker")
 payload = {
     "argv": argv,
     "stdin": sys.stdin.buffer.read().decode("utf-8"),
+    "terminal": terminal,
     "workspace_access_file": os.environ.get("PF_WORKSPACE_ACCESS_FILE", ""),
     "agent_model": os.environ.get("PF_AGENT_MODEL", ""),
     "agent_reasoning_effort": os.environ.get("PF_AGENT_REASONING_EFFORT", ""),
@@ -108,11 +132,11 @@ output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     )
     cmd = bin_dir / "codex.cmd"
     cmd.write_text(
-        f'@echo off\n"{sys.executable}" "%~dp0fake_codex.py" %*\n', encoding="utf-8"
+        f'@echo off\n"{sys.executable}" -B "%~dp0fake_codex.py" %*\n', encoding="utf-8"
     )
     shell = bin_dir / "codex"
     shell.write_text(
-        f'#!/usr/bin/env sh\n"{sys.executable}" "$(dirname "$0")/fake_codex.py" "$@"\n',
+        f'#!/usr/bin/env sh\n"{sys.executable}" -B "$(dirname "$0")/fake_codex.py" "$@"\n',
         encoding="utf-8",
     )
     shell.chmod(shell.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
@@ -125,6 +149,21 @@ def optional_text(path: Path) -> str:
         if path.is_file()
         else "<not created>"
     )
+
+
+def verify_worker_terminal(run_dir: Path, terminal: dict[str, object]) -> None:
+    """Require evidence from fake Codex and its ordinary child in the attempt logs."""
+    state = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
+    attempt = str(state["attempt"])
+    codex_log = run_dir / f"usage-attempt-{attempt}" / "codex.jsonl"
+    child_record = json.loads(codex_log.read_text(encoding="utf-8"))
+    assert child_record["type"] == "terminal_smoke"
+    for observation in (terminal, child_record["terminal"]):
+        assert type(observation["window"]) is int
+        assert observation["visible"] is False
+    stderr_log = run_dir / "attempts" / attempt / "stderr.log"
+    stderr_lines = stderr_log.read_text(encoding="utf-8").splitlines()
+    assert "fake Codex terminal probe completed" in stderr_lines
 
 
 def main() -> int:
@@ -374,6 +413,7 @@ expected_report:
                     "--driver",
                     "storage_safety_unavailable",
                     "The syntax of the command is incorrect.",
+                    "fake Codex terminal probe completed",
                 }
 
                 def safe_value(value: object) -> object:
@@ -548,9 +588,13 @@ expected_report:
             finally:
                 if previous_model is not None:
                     os.environ["PF_CODEX_MODEL"] = previous_model
-            default_args = json.loads(
+            default_payload = json.loads(
                 (project / ".pf/artifacts" / default_report).read_text(encoding="utf-8")
-            )["argv"]
+            )
+            verify_worker_terminal(
+                run_dir.with_name(default_task), default_payload["terminal"]
+            )
+            default_args = default_payload["argv"]
             assert "-m" not in default_args
             assert not any(
                 value.startswith("model_reasoning_effort=") for value in default_args
@@ -564,12 +608,13 @@ expected_report:
                 os.environ.pop("PF_CODEX_EXECUTABLE", None)
             else:
                 os.environ["PF_CODEX_EXECUTABLE"] = previous_executable
-        report = json.loads(
-            (project / ".pf" / "artifacts" / "codex-exec-report.json").read_text(
-                encoding="utf-8"
-            )
-        )
+        report_path = project / ".pf" / "artifacts" / "codex-exec-report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        verify_worker_terminal(run_dir, report["terminal"])
         argv = report["argv"]
+        assert argv[-4:-2] == ["--json", "-o"]
+        assert Path(argv[-2]).resolve() == report_path.resolve()
+        assert argv[-1] == "-"
         if "--add-dir" in argv:
             raise AssertionError(
                 "prepared references must not become whole external directory grants"

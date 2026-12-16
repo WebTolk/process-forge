@@ -9,22 +9,25 @@ import sys
 from pathlib import Path
 
 
-def exec_args(args: list[str]) -> list[str]:
-    """Quote each argument for the Windows spawn interface."""
-    if os.name != "nt":
-        return args
-    return [subprocess.list2cmdline([arg]) for arg in args]
-
-
 def exec_processforge(cli: Path, argv: list[str]) -> int:
     """Run the CLI with the interpreter that started this launcher."""
     executable = sys.executable
     if not Path(executable).is_absolute():
         raise OSError("The Python interpreter has no absolute executable path")
-    args = exec_args([executable, str(cli), *argv])
+    args = [executable, str(cli), *argv]
     # These calls use the absolute path of the running Python interpreter.
     if os.name == "nt":
-        return os.spawnv(os.P_WAIT, executable, args)  # nosec B606
+        # Leave an attached console alone. A GUI caller may have none to inherit.
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        return subprocess.call(  # nosec B603
+            args,
+            stdin=sys.stdin,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            startupinfo=startup,
+        )
     os.execv(executable, args)  # nosec B606
     return 2
 

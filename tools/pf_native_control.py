@@ -359,6 +359,7 @@ def spawn_owned(
     independent: bool = False,
     preserve_filesystem_permissions: bool = False,
     single_process: bool = False,
+    isolate_worker_terminal: bool = False,
     **options: Any,
 ) -> subprocess.Popen[bytes]:
     """Assign a suspended child to its retained Job before its first instruction.
@@ -369,15 +370,24 @@ def spawn_owned(
     On Linux, independent=True requests a new ephemeral namespace even inside
     an inherited owner; durable token/receipt/identity inputs are then refused.
     Installer launches can require ordinary caller filesystem permissions.
+    PF Shell isolates the worker root with empty stdin and a separate hidden
+    console on Windows or a new session on POSIX. Its children inherit that
+    environment and can still use explicit pipes.
     """
     if type(independent) is not bool:
         raise TypeError("independent must be a bool")
     if type(preserve_filesystem_permissions) is not bool:
         raise TypeError("preserve_filesystem_permissions must be a bool")
+    if type(isolate_worker_terminal) is not bool:
+        raise TypeError("isolate_worker_terminal must be a bool")
     if type(single_process) is not bool or (
         single_process and not preserve_filesystem_permissions
     ):
         raise ValueError("single_process requires ordinary filesystem permissions")
+    if isolate_worker_terminal:
+        options["stdin"] = subprocess.DEVNULL
+        if os.name != "nt":
+            options["start_new_session"] = True
     if sys.platform.startswith("linux"):
         from pf_linux_native_control import spawn
 
@@ -418,11 +428,18 @@ def spawn_owned(
         environment["PF_NATIVE_JOB_NAME"] = job.name
         startup = subprocess.STARTUPINFO()
         startup.lpAttributeList = {"handle_list": [duplicate.value]}
+        creationflags = int(options.get("creationflags", 0))
+        if isolate_worker_terminal:
+            if creationflags & (
+                subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS
+            ):
+                raise NativeControlError()
+            creationflags |= subprocess.CREATE_NEW_CONSOLE
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = subprocess.SW_HIDE
         options["startupinfo"] = startup
         options["close_fds"] = True
-        options["creationflags"] = (
-            int(options.get("creationflags", 0)) | 4
-        )  # CREATE_SUSPENDED
+        options["creationflags"] = creationflags | 4  # CREATE_SUSPENDED
         command: str | list[str] = argv
         if argv and Path(argv[0]).suffix.lower() in {".cmd", ".bat"}:
             executable, command = _windows_batch_command(argv)

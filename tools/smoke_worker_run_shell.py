@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
 import time
 import uuid
 from pathlib import Path
+from queue import Empty, Queue
 from typing import Any
 
 from processforge_subprocess import (
@@ -21,9 +23,13 @@ from processforge_subprocess import (
 from processforge_subprocess import (
     run_command as run_processforge_command,
 )
+from worker_terminal_smoke_helpers import check_worker_terminal
 
-ROOT = Path(__file__).resolve().parents[1]
+SMOKE = Path(__file__).resolve()
+ROOT = SMOKE.parents[1]
 CLI = ROOT / "tools" / "processforge.py"
+INPUT_MARKER = b"PF smoke caller stdin\n"
+PROBE_STDERR = "generic terminal probe stderr"
 
 
 def pf(
@@ -255,23 +261,37 @@ def driver_yaml_path(
     inherit_environment: bool = True,
     task_id_for_marker: str | None = None,
 ) -> Path:
-    """Write the shell driver definition and return its path."""
-    base_dir = base_dir or (project / ".pf" / "runtime" / "regression-drivers")
+    """Write a driver that records its PID and stays alive for lifecycle checks."""
     marker_task = task_id_for_marker or "{task_id}"
-    marker = str(
-        Path(".pf/runtime/agent-runs") / RUN_ID / marker_task / "start-pids.log"
+    marker = Path(".pf/runtime/agent-runs") / RUN_ID / marker_task / "start-pids.log"
+    return write_driver_yaml(
+        project,
+        driver_id,
+        [
+            "-B",
+            str(SMOKE),
+            "--pid-probe",
+            str(marker),
+            str(sleep_seconds),
+            "{expected_report_path}",
+        ],
+        timeout_seconds=timeout_seconds,
+        base_dir=base_dir,
+        inherit_environment=inherit_environment,
     )
-    script = (
-        "import os, pathlib, time\n"
-        f"path = pathlib.Path(r'{marker}')\n"
-        "path.parent.mkdir(parents=True, exist_ok=True)\n"
-        "with open(path, 'a', encoding='utf-8') as handle:\n"
-        "    handle.write(str(os.getpid()) + '\\n')\n"
-        f"time.sleep({sleep_seconds})\n"
-        "report = pathlib.Path(r'{expected_report_path}')\n"
-        "report.parent.mkdir(parents=True, exist_ok=True)\n"
-        "report.write_text('- leak_keys: `' + str(sum(key.startswith('PF_LEAK_TEST') for key in os.environ)) + '`\\n', encoding='utf-8')\n"
-    )
+
+
+def write_driver_yaml(
+    project: Path,
+    driver_id: str,
+    args: list[str],
+    *,
+    timeout_seconds: int = 120,
+    base_dir: Path | None = None,
+    inherit_environment: bool = True,
+) -> Path:
+    """Write the prepared shell driver shared by the fixture tasks."""
+    base_dir = base_dir or (project / ".pf" / "runtime" / "regression-drivers")
     path = base_dir / f"{driver_id}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -285,8 +305,7 @@ def driver_yaml_path(
                 "command:",
                 "  executable: '{python_executable}'",
                 "  args:",
-                "    - '-c'",
-                f"    - {json.dumps(script)}",
+                *(f"    - {json.dumps(arg)}" for arg in args),
                 "working_directory: '{project_root}'",
                 "environment:",
                 f"  inherit: {str(inherit_environment).lower()}",
@@ -338,21 +357,113 @@ def start_task(
         "--driver",
         str(driver),
     ]
-    if detach:
-        args.append("--detach")
+    args.append("--detach" if detach else "--wait")
     return pf(*args, expect=expect, timeout=120)
 
 
-def smoke_environment_isolation(project: Path) -> None:
+def start_terminal_task(
+    project: Path, task_id: str, driver: Path, *, detach: bool
+) -> None:
+    """Exercise explicit preparation and launch of the generic driver."""
+    pf(
+        "worker-run",
+        "prepare",
+        "--project-root",
+        str(project),
+        "--task",
+        task_id,
+        "--driver",
+        str(driver),
+    )
+    start_task(task_id, project, driver=driver, detach=detach)
+
+
+def record_terminal_probe(role: str) -> None:
+    """Write observable terminal facts and a bounded stdin sample to stdout."""
+    outcome: Queue[bytes | OSError] = Queue()
+
+    def read_byte() -> None:
+        try:
+            outcome.put(os.read(0, 1))
+        except OSError as error:
+            outcome.put(error)
+
+    # Raw I/O in a daemon thread also bounds a read from an unexpected open pipe.
+    threading.Thread(target=read_byte, daemon=True).start()
+    try:
+        data = outcome.get(timeout=3)
+    except Empty as error:
+        raise AssertionError("terminal probe did not get stdin data or EOF") from error
+    if isinstance(data, OSError):
+        raise data
+
+    try:
+        facts = check_worker_terminal()
+    except AssertionError as error:
+        # Let both observed processes write their diagnostics to the worker log.
+        facts = {"terminal_error": str(error)}
+    facts.update(role=role, stdin_hex=data.hex())
+    print(json.dumps(facts), flush=True)
+
+
+def run_terminal_probe(report: Path) -> None:
+    """Report terminal state from the command and its ordinary child."""
+    record_terminal_probe("command")
+    subprocess.run(  # nosec B603
+        [sys.executable, "-B", str(SMOKE), "--terminal-child"],
+        check=True,
+        timeout=8,
+    )
+    print(PROBE_STDERR, file=sys.stderr, flush=True)
+    write_leak_report(report)
+
+
+def run_pid_probe(marker: Path, delay: float, report: Path) -> None:
+    """Record the target PID and stay alive for inspection by the smoke driver."""
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    with marker.open("a", encoding="utf-8") as handle:
+        handle.write(f"{os.getpid()}\n")
+    time.sleep(delay)
+    write_leak_report(report)
+
+
+def write_leak_report(report: Path) -> None:
+    """Write the fixture report with the worker's environment leakage count."""
+    leak_count = sum(key.startswith("PF_LEAK_TEST") for key in os.environ)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(f"- leak_keys: `{leak_count}`\n", encoding="utf-8")
+
+
+def assert_terminal_logs(project: Path, task_id: str, host_window: int) -> None:
+    """Check both terminal probes and both prepared log streams after collection."""
+    paths = read_json(command_path(project, task_id))["paths"]
+    stdout = (project / paths["stdout"]).read_text(encoding="utf-8")
+    stderr = (project / paths["stderr"]).read_text(encoding="utf-8")
+    probes = [json.loads(line) for line in stdout.splitlines()]
+    if [probe.get("role") for probe in probes] != ["command", "child"]:
+        raise AssertionError(f"{task_id}: missing command or child evidence: {probes}")
+    if any(
+        probe.get("visible") is not False
+        or not isinstance(probe.get("window"), int)
+        or (host_window != 0 and probe["window"] == host_window)
+        or probe.get("stdin_hex") != ""
+        for probe in probes
+    ):
+        raise AssertionError(
+            f"{task_id}: terminal or stdin isolation failed; "
+            f"host_window={host_window}, probes={probes}"
+        )
+    if PROBE_STDERR not in stderr:
+        raise AssertionError(f"{task_id}: missing probe output in stderr log")
+
+
+def smoke_environment_isolation(project: Path, driver: Path, host_window: int) -> None:
     """Exercise environment isolation."""
     task_id = "env-isolation"
     create_task(project, task_id, title="Environment isolation")
-    driver = driver_yaml_path(
-        project, "regression-env-isolation", sleep_seconds=2, inherit_environment=False
-    )
     report_path = project / ".pf/artifacts/env-isolation-report.md"
 
-    start_task(task_id, project, driver=driver, detach=False)
+    start_terminal_task(project, task_id, driver, detach=False)
     pf(
         "worker-run",
         "collect",
@@ -362,6 +473,7 @@ def smoke_environment_isolation(project: Path) -> None:
         task_id,
         expect=0,
     )
+    assert_terminal_logs(project, task_id, host_window)
     command = read_json(command_path(project, task_id))
     env = command["command"]["environment"]
     if "PF_LEAK_TEST_SECRET" in env:
@@ -606,63 +718,14 @@ def smoke_direct_path_recovery(project: Path, *, driver_root: Path) -> str:
     return direct_task
 
 
-def smoke_durable_exit_reconciliation(project: Path) -> str:
+def smoke_durable_exit_reconciliation(
+    project: Path, driver: Path, host_window: int
+) -> str:
     """Exercise durable exit reconciliation."""
     task_id = "durable-exit-reconciliation"
     create_task(project, task_id, title="Durable exit reconciliation")
-    report_path = project / f".pf/artifacts/{task_id}-report.md"
-    driver_path = (
-        project
-        / ".pf"
-        / "runtime"
-        / "regression-drivers"
-        / "durable-exit-reconciliation.yaml"
-    )
-    script = (
-        "import pathlib\n"
-        f"path = pathlib.Path(r'{report_path}')\n"
-        "path.parent.mkdir(parents=True, exist_ok=True)\n"
-        "path.write_text('- durable exit: `collected`\\n', encoding='utf-8')\n"
-    )
-    driver_path.write_text(
-        "\n".join(
-            [
-                "schema_version: 1",
-                "id: durable-exit-reconciliation",
-                "title: Durable Exit Reconciliation Driver",
-                "kind: shell",
-                "prepared_lifecycle_wrapper: true",
-                "command:",
-                "  executable: '{python_executable}'",
-                "  args:",
-                "    - '-c'",
-                f"    - {json.dumps(script)}",
-                "working_directory: '{project_root}'",
-                "environment:",
-                "  inherit: false",
-                "  variables: {}",
-                "io:",
-                "  stdin: none",
-                "  stdout: '.pf/runtime/agent-runs/{run_id}/{task_id}/stdout.log'",
-                "  stderr: '.pf/runtime/agent-runs/{run_id}/{task_id}/stderr.log'",
-                "heartbeat:",
-                "  mode: file",
-                "  path: '.pf/runtime/agent-runs/{run_id}/{task_id}/heartbeat.json'",
-                "  optional: true",
-                "limits:",
-                "  timeout_seconds: 30",
-                "  max_retries: 0",
-                "security:",
-                "  allow_shell: false",
-                "  require_explicit_executable: false",
-                "  allow_network: false",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
 
-    start_task(task_id, project, driver=driver_path)
+    start_terminal_task(project, task_id, driver, detach=True)
     # Only the installed wrapper writes the identity-bearing exit receipt.
     exit_path = project / read_json(command_path(project, task_id))["paths"]["exit"]
     deadline = time.time() + 8.0
@@ -701,11 +764,49 @@ def smoke_durable_exit_reconciliation(project: Path) -> str:
     )
     if "DONE:" not in (collect.stdout + collect.stderr):
         raise AssertionError("worker-run collect did not finish a reconciled worker")
+    assert_terminal_logs(project, task_id, host_window)
     return task_id
+
+
+def run_with_terminal_fixture() -> int:
+    """Supply synthetic caller input and retain its terminal while the suite runs."""
+    command = [sys.executable, "-B", str(SMOKE), "--terminal-fixture"]
+    if sys.platform == "win32":
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+        return subprocess.run(  # nosec B603
+            command,
+            input=INPUT_MARKER,
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            startupinfo=startup,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+            check=False,
+        ).returncode
+
+    import pty
+
+    master, slave = pty.openpty()
+    try:
+        os.write(master, INPUT_MARKER)
+        return subprocess.run(command, stdin=slave, check=False).returncode  # nosec B603
+    finally:
+        os.close(slave)
+        os.close(master)
 
 
 def main() -> int:
     """Verify `worker-run` lifecycle and inspector behavior."""
+    host_window = 0
+    if sys.platform == "win32":
+        window = check_worker_terminal()["window"]
+        if not isinstance(window, int) or window == 0:
+            raise AssertionError("terminal smoke requires a hidden caller console")
+        host_window = window
+    elif not os.isatty(0):
+        raise AssertionError("terminal smoke requires live caller stdin from a PTY")
+
     temp_parent = Path(tempfile.mkdtemp(prefix="pf-worker-shell-"))
     project = None
     cleanup_roots = []
@@ -715,14 +816,21 @@ def main() -> int:
         driver_root = make_temporary_root("pf-worker-shell-driver", temp_parent)
         cleanup_roots.append(driver_root)
         project = make_project(temp_root)
+        driver = write_driver_yaml(
+            project,
+            "regression-generic-terminal",
+            ["-B", str(SMOKE), "--terminal-probe", "{expected_report_path}"],
+            inherit_environment=False,
+            timeout_seconds=30,
+        )
 
-        smoke_environment_isolation(project)
+        smoke_environment_isolation(project, driver, host_window)
 
         smoke_duplicate_start_sequential(project)
         smoke_duplicate_start_parallel(project)
         smoke_prepare_while_running(project)
         smoke_direct_path_recovery(project, driver_root=driver_root)
-        smoke_durable_exit_reconciliation(project)
+        smoke_durable_exit_reconciliation(project, driver, host_window)
     finally:
         primary_error = sys.exception()
         cleanup_errors: list[Exception] = []
@@ -768,4 +876,14 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    match sys.argv[1:]:
+        case ["--terminal-probe", report_path]:
+            run_terminal_probe(Path(report_path))
+        case ["--terminal-child"]:
+            record_terminal_probe("child")
+        case ["--pid-probe", marker, delay, report_path]:
+            run_pid_probe(Path(marker), float(delay), Path(report_path))
+        case ["--terminal-fixture"]:
+            raise SystemExit(main())
+        case _:
+            raise SystemExit(run_with_terminal_fixture())

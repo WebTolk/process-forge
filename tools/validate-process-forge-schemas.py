@@ -565,6 +565,7 @@ REQUIRED_FILES = [
     "tools/smoke_first_run.py",
     "tools/smoke_runtime_driver_registry.py",
     "tools/smoke_worker_run_shell.py",
+    "tools/worker_terminal_smoke_helpers.py",
     "tools/smoke_worker_workspace_access.py",
     "tools/smoke_process_supervisor_tick.py",
     "tools/smoke_agent_ledger.py",
