@@ -673,7 +673,6 @@ class AdapterTests(NormalizedTests):
             ),
             patch.object(host, "project_for_session", return_value=root),
             patch.object(host, "route_project", return_value={"project_id": "fixture"}),
-            patch.object(host, "stage_obligations_payload", return_value={}),
             patch.object(host, "active_execution_records", return_value=[]),
             patch.object(host, "journal_events", return_value=[]),
             patch(
@@ -685,6 +684,18 @@ class AdapterTests(NormalizedTests):
             self.assertEqual(
                 payload["current_work_state"]["process_execution"], service.state()
             )
+            self.assertEqual(
+                payload["current_work_state"]["last_relevant_activity"], ""
+            )
+            self.assertEqual(
+                payload["projections"]["stage_obligations"],
+                {
+                    "status": "missing",
+                    "path": ".pf/artifacts/projections/stage-obligations.json",
+                    "obligations": [],
+                },
+            )
+            self.assertFalse((root / ".pf" / "artifacts" / "projections").exists())
             factory.assert_called_once_with(root, workplace, core)
         completed = next(r for r in records if r["code"] == "work.state.completed")
         self.assertEqual(completed["identity"]["request_id"], "host-request")

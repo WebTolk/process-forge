@@ -462,6 +462,16 @@ reader напрямую в десяти местах чтения presence. Им
 attendance mutations и наблюдательный обход organized sessions остаются
 явными следующими областями миграции.
 
+`runtime.work_state.project_current_work_state` формирует `current_work_state`
+по данным Runtime Host. Функция отбирает обязательства по процессу, запуску,
+назначению и стадии. Если в старом назначении нет стадии, её можно взять
+только из записи об исполнении той же Work. Вычисление не выполняет ввод-вывод.
+Маршрутизация, проверка привязки и авторизация остаются в Host и HTTP.
+Для чтения опубликованных обязательств Host использует `ProjectMetadataReader`,
+`WorkerAssignmentService`, `WorkOutputPolicy` и `common.paths.rel`. Если
+проекции нет, чтение возвращает `missing`. За публикацию и физическое
+исполнение отвечают прежние компоненты.
+
 `chat.transcripts.ChatTranscriptReader` владеет существующими путями transcripts
 и живым чтением сообщений точно выбранной сессии. Его конкретный стандартный
 `common.ndjson.NdjsonReader` владеет общим разбором NDJSON, включая исходные номера

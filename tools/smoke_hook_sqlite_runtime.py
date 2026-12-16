@@ -160,7 +160,7 @@ def main():
         assert journal.count(path) == baseline + 1
         assert raw_journal.count(raw_path) == 1
         host.refresh_stage_obligations(project, core)
-        projection = host.stage_obligations_path(project, core)
+        projection = host.stage_obligations_path(project)
         before = projection.read_bytes()
         with patch.object(
             host,

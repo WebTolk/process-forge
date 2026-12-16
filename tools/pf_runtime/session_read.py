@@ -162,7 +162,7 @@ def session_context_payload(
     execution_readiness = (
         execution_readiness_value if isinstance(execution_readiness_value, dict) else {}
     )
-    obligations_projection = host.stage_obligations_payload(project_root, core)
+    obligations_projection = host.stage_obligations_payload(project_root)
     obligations_value = obligations_projection.get("obligations")
     obligations = obligations_value if isinstance(obligations_value, list) else []
     active_obligation = next(
