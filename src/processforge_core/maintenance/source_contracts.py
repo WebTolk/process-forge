@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 from processforge_core.common.checks import Check, check
 from processforge_core.common.values import as_dict, as_list
@@ -51,12 +51,29 @@ class UpdateSourceContractPolicy:
             return bool(defaults.get("require_https"))
         return True
 
+    @staticmethod
+    def _has_remote_host(parsed: ParseResult) -> bool:
+        """Require a hostname and a usable port when one is specified."""
+        try:
+            port = parsed.port
+        except ValueError:
+            return False
+        return bool(
+            parsed.hostname
+            and parsed.hostname.strip(".")
+            and "\\" not in parsed.netloc
+            and not parsed.netloc.endswith(":")
+            and port != 0
+        )
+
     def remote_url_shape(self, url: str, *, require_https: bool) -> tuple[bool, str]:
         """Check the scheme and host of a published remote provider location."""
         if CONTROL_CHAR_RE.search(url) or any(char.isspace() for char in url):
             return False, "must not contain whitespace or control characters"
         parsed = urlparse(url)
-        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        if parsed.scheme.lower() not in {"http", "https"} or not self._has_remote_host(
+            parsed
+        ):
             return False, "must be a valid remote URL with scheme and host"
         if require_https and parsed.scheme.lower() != "https":
             return (
@@ -77,7 +94,7 @@ class UpdateSourceContractPolicy:
                 return True, ""
             return False, "file URL must include a path"
         if parsed.scheme.lower() in {"http", "https"}:
-            if not parsed.netloc:
+            if not self._has_remote_host(parsed):
                 return False, "remote URL must include a host"
             if self.requires_https(artifact) and parsed.scheme.lower() != "https":
                 return (

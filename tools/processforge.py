@@ -208,7 +208,10 @@ from processforge_core.evolution.candidates import (
     KnowledgeCandidateTargetingPolicy,
 )
 from processforge_core.maintenance.presentation import UpdateAssessmentRenderer
-from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
+from processforge_core.maintenance.versions import (
+    OfferedChannels,
+    UpdateVersionSelectionPolicy,
+)
 from processforge_core.process_catalog.coordination import (
     process_coordination_requirements,
 )
@@ -351,6 +354,11 @@ from processforge_core.authoring.plans import (
     AuthoringWrite,
 )
 from processforge_core.common.status import aggregate_status
+from processforge_core.maintenance.candidate_publication import (
+    UpdateCandidatePublicationError,
+    UpdateCandidatePublisher,
+    UpdateNotificationPublisher,
+)
 from processforge_core.maintenance.candidate_read import UpdateCandidateReader
 from processforge_core.process_catalog.examples import (
     ProcessAuthoringExampleBuilder,
@@ -361,6 +369,10 @@ _authoring_plan_renderer = AuthoringPlanRenderer()
 _authoring_input_service = AuthoringInputService()
 _process_authoring_example_builder = ProcessAuthoringExampleBuilder()
 _update_candidate_reader = UpdateCandidateReader(ROOT)
+_update_notification_publisher = UpdateNotificationPublisher(_update_document_reader)
+_update_candidate_publisher = UpdateCandidatePublisher(
+    _update_document_reader, _update_notification_publisher
+)
 from processforge_core.common.text import COLON_WS
 from processforge_core.configuration.specializations import SpecializationCatalogReader
 from processforge_core.evolution.validation import (
@@ -20593,11 +20605,14 @@ def _update_requires_signature(trust: dict[str, Any]) -> bool:
 
 def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     """Resolve update offers from the selected sites and record policy conflicts."""
+    from processforge_core.maintenance.transfer import UpdateManifestError
+
     workplace_root = update_workplace_root(args.workplace)
     channel = args.channel
     selected_core = getattr(args, "core_root", None)
     target = Path(selected_core).expanduser() if selected_core else None
     pack_id = getattr(args, "install_pack", None)
+    target_site = None
     checks: list[Check]
     if pack_id is not None:
         if target is not None and target.resolve() != ROOT.resolve():
@@ -20606,14 +20621,19 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             )
             return 1
         try:
-            sites = [_official_install_site(workplace_root, pack_id)]
-        except (ValueError, OSError) as error:
+            target_site = _official_install_site(workplace_root, pack_id)
+        except OSError as error:
+            print(
+                f"FAIL: official process pack: bootstrap source I/O error (errno={error.errno})"
+            )
+            return 1
+        except ValueError as error:
             print(f"FAIL: official process pack: {error}")
             return 1
-        if not sites[0]["enabled"]:
+        if not target_site["enabled"]:
             print("FAIL: official process pack bootstrap source is disabled")
             return 1
-        derived, checks = {"sites": sites}, []
+        derived, checks = {"sites": [target_site]}, []
     else:
         derived, checks = build_installed_update_sites(workplace_root, core_root=target)
     failures = [item for item in checks if item.level == "FAIL"]
@@ -20630,6 +20650,7 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
     installed = _update_registry_reader.installed_subjects(workplace_root)
     candidates: list[dict[str, Any]] = []
     conflicts: list[dict[str, Any]] = []
+    offered_channels: OfferedChannels = frozenset()
     for site in as_list(derived.get("sites")):
         if not isinstance(site, dict) or not bool(site.get("enabled", False)):
             continue
@@ -20638,19 +20659,38 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             continue
         source = as_dict(site.get("source"))
         effective_channel = str(source.get("channel") or channel)
-        raw_manifest, warnings = _update_transfer_service.manifest(
-            source, workplace_root
-        )
-        if not raw_manifest:
-            conflicts.append(
-                {
-                    "site_id": site.get("site_id"),
-                    "reason": "; ".join(warnings) or "manifest fetch failed",
-                }
+        if target_site is not None:
+            try:
+                raw_manifest = _update_transfer_service.required_manifest(
+                    source, workplace_root
+                )
+            except UpdateManifestError as error:
+                print(f"FAIL: official process pack: {error}")
+                return 1
+            reason = _update_document_validation_service.official_pack_manifest_error(
+                raw_manifest, str(subject["id"]), effective_channel
             )
-            continue
+            if reason:
+                print(f"FAIL: official process pack: {reason}")
+                return 1
+            warnings: list[str] = []
+        else:
+            raw_manifest, warnings = _update_transfer_service.manifest(
+                source, workplace_root
+            )
+            if not raw_manifest:
+                conflicts.append(
+                    {
+                        "site_id": site.get("site_id"),
+                        "reason": "; ".join(warnings) or "manifest fetch failed",
+                    }
+                )
+                continue
         versions = _update_version_selection_policy.normalize(
-            raw_manifest, site, effective_channel
+            raw_manifest,
+            site,
+            effective_channel,
+            include_catalog=target_site is not None,
         )
         installed_subject = installed.get(
             (str(subject.get("type")), str(subject.get("id"))), {}
@@ -20671,6 +20711,11 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         )
         warnings.extend(compare_warnings)
         if conflict_reason is not None:
+            if target_site is not None and conflict_reason in compare_warnings:
+                print(
+                    f"FAIL: official process pack: manifest rejected: {conflict_reason}"
+                )
+                return 1
             conflicts.append(
                 {"site_id": site.get("site_id"), "reason": conflict_reason}
             )
@@ -20682,6 +20727,11 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
             release_subject.get("id") != subject["id"]
             or release_subject.get("type") != "process_package"
         ):
+            if target_site is not None:
+                print(
+                    "FAIL: official process pack: manifest rejected: subject mismatch"
+                )
+                return 1
             conflicts.append(
                 {
                     "site_id": site.get("site_id"),
@@ -20702,6 +20752,11 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         trust = as_dict(source.get("trust"))
         core = _update_site_policy.core_subject(subject)
         if (managed_pack or core) and _update_requires_signature(trust):
+            if target_site is not None:
+                print(
+                    "FAIL: official process pack: manifest rejected: signature verification unavailable"
+                )
+                return 1
             conflicts.append(
                 {
                     "site_id": site.get("site_id"),
@@ -20713,6 +20768,16 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
                 }
             )
             continue
+        if target_site is not None:
+            reason = _update_document_validation_service.official_pack_artifact_error(
+                selected, source
+            )
+            if reason:
+                print(f"FAIL: official process pack: {reason}")
+                return 1
+            offered_channels = _update_version_selection_policy.offered_channels(
+                raw_manifest, selected
+            )
         require_sha = bool(
             trust.get(
                 "require_sha256",
@@ -20768,15 +20833,23 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         "conflicts": conflicts,
     }
     if args.dry_run:
-        print(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True))
+        try:
+            print(json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True))
+        except (TypeError, ValueError):
+            if target_site is None:
+                raise
+            print(
+                "FAIL: official process pack: manifest rejected: invalid candidate metadata"
+            )
+            return 1
         return 0
-    path = _update_document_reader.candidates_path(workplace_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    create_update_notifications_from_candidates(workplace_root, candidates)
+    try:
+        path = _update_candidate_publisher.publish(
+            workplace_root, cache, target_site, offered_channels=offered_channels
+        )
+    except UpdateCandidatePublicationError as error:
+        print(f"FAIL: {error}")
+        return 1
     print(f"CANDIDATES: {len(candidates)}")
     print(f"TARGET: {rel(path, workplace_root)}")
     print(
@@ -20857,86 +20930,14 @@ def create_update_notifications_from_candidates(
     workplace_root: Path, candidates: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """Create update notifications for the supplied candidate records."""
-    path = _update_document_reader.notifications_path(workplace_root)
-    existing = {}
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            for item in (
-                data.get("notifications", [])
-                if isinstance(data, dict)
-                and isinstance(data.get("notifications"), list)
-                else []
-            ):
-                if isinstance(item, dict) and item.get("id"):
-                    existing[str(item["id"])] = item
-        except json.JSONDecodeError:
-            existing = {}
-    now = _core_common_clock.now_utc()
-    for candidate in candidates:
-        if candidate.get("status") != "available":
-            continue
-        subject = as_dict(candidate.get("subject"))
-        notification_id = f"notification-{candidate.get('id')}"
-        previous = existing.get(notification_id, {})
-        if previous.get("status") == "acknowledged":
-            continue
-        existing[notification_id] = {
-            "id": notification_id,
-            "type": "update_available",
-            "candidate_id": candidate.get("id"),
-            "subject": subject,
-            "channel": candidate.get("channel") or "stable",
-            "version": candidate.get("available_version"),
-            "current_version": candidate.get("installed_version")
-            or candidate.get("current_version"),
-            "available_version": candidate.get("available_version"),
-            "source_id": candidate.get("source_id"),
-            "changelog_url": candidate.get("changelog_url"),
-            "message": f"Update available: {subject.get('id')} {candidate.get('installed_version') or 'unknown'} -> {candidate.get('available_version')}",
-            "first_seen_at": previous.get("first_seen_at") or now,
-            "last_notified_at": now,
-            "status": "notified",
-            "acknowledged_at": None,
-            "snoozed_until": None,
-        }
-    result = {
-        "schema_version": 1,
-        "updated_at": now,
-        "notifications": sorted(
-            existing.values(), key=lambda item: str(item.get("id"))
-        ),
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    mirror_update_notifications_to_director(workplace_root, result)
-    return result
+    return _update_notification_publisher.publish(workplace_root, candidates)
 
 
 def mirror_update_notifications_to_director(
     workplace_root: Path, notifications: dict[str, Any]
 ) -> None:
     """Copy update notifications to the configured director inbox."""
-    office = workplace_root / "director" / "inbox"
-    if not office.is_dir():
-        return
-    for item in (
-        notifications.get("notifications", [])
-        if isinstance(notifications.get("notifications"), list)
-        else []
-    ):
-        if not isinstance(item, dict) or item.get("status") == "acknowledged":
-            continue
-        target = office / f"{safe_id(str(item.get('id')))}.json"
-        if target.exists():
-            continue
-        target.write_text(
-            json.dumps(item, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
+    _update_notification_publisher.mirror(workplace_root, notifications)
 
 
 def command_update_notifications_create(args: argparse.Namespace) -> int:
@@ -21113,6 +21114,8 @@ def command_update_stage(args: argparse.Namespace) -> int:
         print(f"FAIL: candidate is not installable: {candidate.get('status')}")
         return 1
     reason = _update_version_selection_policy.cached_candidate_error(candidate)
+    if not reason:
+        reason = _update_document_validation_service.cached_artifact_error(candidate)
     if reason:
         print(f"FAIL: {reason}")
         return 1

@@ -1141,6 +1141,13 @@ consumers use canonical models/input owners after their existing local bootstrap
 assertions, fixtures and failure-injection matrices are preserved. This source
 slice adds no feature and leaves OOP epics and later delivery layers open.
 
+`maintenance.candidate_publication.UpdateCandidatePublisher` serializes full
+and targeted refreshes. For a single site it reads the latest cache under the
+writer lock and replaces only that site's offers and conflicts. Once the cache
+is published, `UpdateNotificationPublisher` delivers notifications. The
+`update notifications create` command uses the same service. A delivery error
+leaves the new cache available for a retry. The CLI reports which operation failed.
+
 ## Session reads, specialization catalog, candidate validation and update transfer
 
 ProjectSessionReadService owns the original report regex, recent-file ordering

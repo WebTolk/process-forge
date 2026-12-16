@@ -51,6 +51,30 @@ python bin/pf.py update apply --workplace <workplace> --candidate <candidate-id>
 python bin/pf.py pack-activate --workplace <workplace> --id processforge.official.joomla-content-management --apply
 ```
 
+With `--install-pack`, refresh updates only the selected pack and source.
+`CANDIDATES` counts offers from that source for the pack. Use `candidates list`
+to see all cached offers. You can still verify an archive staged for a different
+pack with its original candidate ID. If the manifest is unavailable, empty or
+invalid, refresh reports `FAIL`, returns a nonzero exit code and keeps the cache.
+A valid catalog with no eligible version clears only that site's offer and
+returns `CANDIDATES: 0`. Catalogs with `subjects` require `schema_version: 1`,
+`product.id`, `generated_at` and an ID, type and version list for each subject.
+The selected artifact in a normalized catalog must have a valid URL.
+Only the compact channel format also accepts a workplace-relative archive path.
+
+If notification delivery fails after the cache is published, repeat the same
+refresh to retry delivery. If PF reports invalid notifications, it leaves the
+stored notifications unchanged. Restore valid records for the affected offers
+before retrying. PF preserves acknowledgements on retry.
+Switching channels for the same pack, version and source keeps the candidate
+ID and the original notification, including its first-seen time and any
+acknowledgement. PF checks the previous channel against the cached offer,
+the release declarations or a matching fingerprint of the preceding offer.
+When a targeted refresh replaces or withdraws an offer, the optional
+`notification_origins` map in the cache can retain one fingerprint per site.
+It binds the previous scope and channel to the site, source, subject and
+version. A retry can use it even if the old channel left the catalog.
+
 PF verifies the archive and publishes it in the running Core's
 `packs/official/joomla-content-management/`. The installed-subject registry records
 the version and manifest path. Activation is scoped to the selected Workplace.

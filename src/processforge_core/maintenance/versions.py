@@ -10,6 +10,8 @@ from processforge_core.common.release_identity import ReleaseKey, release_key
 from processforge_core.common.values import as_dict, as_list
 from processforge_core.maintenance.sites import UpdateSitePolicy
 
+OfferedChannels = frozenset[tuple[str, str]]
+
 
 class UpdateVersionSelectionPolicy:
     """Select existing update records without fetching or applying updates."""
@@ -42,9 +44,14 @@ class UpdateVersionSelectionPolicy:
         return None
 
     def normalize(
-        self, raw: dict[str, Any], site: dict[str, Any], channel: str
+        self,
+        raw: dict[str, Any],
+        site: dict[str, Any],
+        channel: str,
+        *,
+        include_catalog: bool = False,
     ) -> list[dict[str, Any]]:
-        """Combine channel and subject entries into the update candidate format."""
+        """Normalize releases, optionally keeping catalog facts for pack refresh."""
         subject = as_dict(site.get("subject"))
         manifest_subject = as_dict(raw.get("subject"))
         subject_type = str(manifest_subject.get("type") or subject.get("type") or "")
@@ -69,6 +76,7 @@ class UpdateVersionSelectionPolicy:
                             "id": subject_id,
                             "scope": str(subject.get("scope") or "global"),
                         },
+                        **({"channel_catalog": True} if include_catalog else {}),
                         "version": item.get("version"),
                         "source_id": source_id,
                         "manifest_url": manifest_url,
@@ -147,6 +155,47 @@ class UpdateVersionSelectionPolicy:
                     }
                 )
         return versions
+
+    @staticmethod
+    def offered_channels(
+        manifest: dict[str, Any], selected: dict[str, Any]
+    ) -> OfferedChannels:
+        """Collect (scope, channel) declarations for the same subject and release."""
+        version = selected["version"]
+        subject = selected["subject"]
+        source_id = selected["source_id"]
+
+        def matches(item: Any) -> bool:
+            row = as_dict(item)
+            return (
+                row.get("version") == version
+                and row.get("source_id", source_id) == source_id
+                and as_dict(row.get("source")).get("id", source_id) == source_id
+            )
+
+        # A channel can be in a separate row filtered out during selection.
+        declarations = {
+            (subject["scope"], name)
+            for name, catalog in as_dict(manifest.get("channels")).items()
+            if isinstance(name, str)
+            and any(matches(item) for item in as_list(as_dict(catalog).get("versions")))
+        }
+        for owner in as_list(manifest.get("subjects")):
+            if not isinstance(owner, dict) or any(
+                owner.get(key, subject[key]) != subject[key] for key in ("type", "id")
+            ):
+                continue
+            scope = owner.get("scope", subject["scope"])
+            if not isinstance(scope, str):
+                continue
+            for item in as_list(owner.get("versions")):
+                if matches(item):
+                    declarations.update(
+                        (scope, name)
+                        for name in as_list(item.get("channels"))
+                        if isinstance(name, str)
+                    )
+        return frozenset(declarations)
 
     def select(
         self, versions: list[dict[str, Any]], installed: str | None

@@ -136,17 +136,32 @@ class UpdateDocumentReader:
                 return data if isinstance(data, dict) else {}
         return {}
 
-    def file_url_path(self, value: str, base: Path | None = None) -> Path:
-        """Resolve a file URL or a path relative to the supplied base."""
+    @staticmethod
+    def remote_artifact_name(path: str) -> str:
+        """Return the file component used to stage an HTTP artifact."""
+        # HTTP endpoints may use a trailing slash after the archive name.
+        name = path.rstrip("/").rsplit("/", 1)[-1]
+        if name in {"", ".", ".."} or "\\" in name or Path(name).name != name:
+            raise ValueError("remote artifact URL must include a file name")
+        return name
+
+    @staticmethod
+    def local_file_reference(value: str) -> tuple[str, bool]:
+        """Decode a local reference before validating or resolving its path."""
         text = value.strip()
         if text.startswith("file://"):
             parsed = urlparse(text)
             raw = url2pathname(parsed.path or "")
             if os.name == "nt" and re.match(r"^/[A-Za-z]:/", raw):
                 raw = raw[1:]
-            return Path(raw).expanduser().resolve()
+            return raw, True
+        return text, False
+
+    def file_url_path(self, value: str, base: Path | None = None) -> Path:
+        """Resolve a file URL or a path relative to the supplied base."""
+        text, is_url = self.local_file_reference(value)
         path = Path(text).expanduser()
-        if not path.is_absolute() and base is not None:
+        if not is_url and not path.is_absolute() and base is not None:
             path = base / path
         return path.resolve()
 
