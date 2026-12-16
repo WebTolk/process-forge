@@ -717,6 +717,7 @@ def _main_in_operation() -> int:
                 # before CreateProcess, within the same suspended Job fence.
                 native = spawn_owned(
                     command,
+                    worker_role="target",
                     stdin=subprocess.PIPE,
                     stdout=receipt,
                     env=child_environment,

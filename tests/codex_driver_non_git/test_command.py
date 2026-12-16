@@ -141,6 +141,7 @@ def test_prepared_argv_preserves_guards_and_permissions(launch, git_marker):
         "-",
     ]
     assert kwargs["env"]["PF_PREPARED_INPUT_SHA256"] == "sha256:" + "a" * 64
+    assert kwargs["worker_role"] == "target"
     assert launch.payloads == ["prepared payload: Проверка".encode("utf8")]
 
 

@@ -16327,7 +16327,7 @@ def _sql_worker_run_start(
                     stdout=stdout,
                     stderr=stderr,
                     shell=False,
-                    isolate_worker_terminal=True,
+                    worker_role="root",
                 )
             except OSError:
                 _publish_sql_locked(project_root, repository, run_id, task_id)
@@ -16565,7 +16565,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
                     stdout=stdout,
                     stderr=stderr,
                     shell=False,
-                    isolate_worker_terminal=True,
+                    worker_role="root",
                 )
             except OSError:
                 current = load_agent_run_state(project_root, run_id, task_id)

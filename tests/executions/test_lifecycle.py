@@ -328,12 +328,16 @@ def test_private_cancel_before_reservation_has_no_physical_history(
         )
 
 
-@pytest.mark.parametrize("descendant", [False, True])
+@pytest.mark.parametrize(
+    "scenario",
+    ["single", "descendant"] + (["headless"] if sys.platform == "win32" else []),
+)
 def test_native_wrapper_authenticated_tree_receipts(
-    isolated_path: Path, descendant: bool
+    isolated_path: Path, scenario: str
 ) -> None:
-    """Keep authenticated tree receipts available while a descendant stays alive."""
+    """Keep tree receipts valid with descendants and consoleless wrappers."""
     import hashlib
+    import subprocess
     import sys
     import time
     from uuid import uuid4
@@ -386,7 +390,23 @@ def test_native_wrapper_authenticated_tree_receipts(
             )
         )
     )
+    descendant = scenario == "descendant"
+    flags = 0
+    interpreter = sys.executable
     script = "import time; time.sleep(0.2)"
+    if sys.platform == "win32" and scenario == "headless":
+        # Model a GUI wrapper without requiring pythonw or a venv launcher.
+        flags = subprocess.DETACHED_PROCESS
+        interpreter = getattr(sys, "_base_executable", sys.executable)
+        script = (
+            "import ctypes, sys\n"
+            "window = ctypes.windll.kernel32.GetConsoleWindow\n"
+            "window.restype = ctypes.c_void_p\n"
+            "assert not ctypes.windll.user32.IsWindowVisible(ctypes.c_void_p(window()))\n"
+            "assert sys.stdin.buffer.read(1) == b''\n"
+            "print('output')\n"
+            "print('diagnostic', file=sys.stderr)\n"
+        )
     descendant_ready = attempt / "descendant-ready"
     descendant_release = attempt / "descendant-release"
     if descendant:
@@ -413,7 +433,7 @@ def test_native_wrapper_authenticated_tree_receipts(
         )
     wrapper = Path(prepared_executor.__file__)
     argv = [
-        sys.executable,
+        interpreter,
         "-B",
         str(wrapper),
         "--prepared-input",
@@ -439,7 +459,13 @@ def test_native_wrapper_authenticated_tree_receipts(
         from pf_native_control import spawn_owned
 
         child = spawn_owned(
-            argv, token=token, env=environment, stdout=stdout, stderr=stderr
+            argv,
+            token=token,
+            env=environment,
+            creationflags=flags,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=stderr,
         )
         try:
             if descendant:
@@ -479,6 +505,9 @@ def test_native_wrapper_authenticated_tree_receipts(
             if child.poll() is None:
                 child.kill()
                 child.wait()
+    if scenario == "headless":
+        assert (attempt / "wrapper.stdout").read_text().strip() == "output"
+        assert (attempt / "wrapper.stderr").read_text().strip() == "diagnostic"
     hroot = root / "sql"
     hroot.mkdir()
     harness = make_harness(hroot)

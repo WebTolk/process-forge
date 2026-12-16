@@ -367,7 +367,7 @@ def test_worker_console_rejects_conflicting_flags(flag: str) -> None:
     with pytest.raises(NativeControlError):
         spawn_owned(
             ["must-not-execute"],
-            isolate_worker_terminal=True,
+            worker_role="root",
             creationflags=getattr(subprocess, flag),
         )
 
@@ -380,7 +380,7 @@ def test_timeout_waits_for_cmd_native_grandchild(
     process = spawn_owned(
         _chain(native_root),
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-        isolate_worker_terminal=worker,
+        worker_role="root" if worker else None,
     )
     job = getattr(process, "native_job")
     try:
