@@ -211,6 +211,11 @@ def _selected_store_id(registry: HostRegistry) -> str | None:
         raise NotificationStoreError(
             "notification_store_unavailable", "unbound_host_registry"
         )
+    # Match HostRegistry.ensure even when the entire Host directory is gone.
+    from ..history.migration import has_workplace_history_backup
+
+    if has_workplace_history_backup(registry.workplace):
+        raise MaintenanceError("history_workplace_registry_missing")
     registry.require_fresh()
     return None
 
@@ -228,6 +233,17 @@ def _schema_ready(
     if host_version not in status.versions:
         raise NotificationStoreError(
             "notification_store_unavailable", "unsupported_host_schema"
+        )
+    host_ddl = {
+        row[0]
+        for row in con.execute(
+            "SELECT sql FROM main.sqlite_schema "
+            "WHERE tbl_name GLOB 'host_*' AND sql IS NOT NULL"
+        )
+    }
+    if not host_ddl.issuperset(_HOST_SCHEMA.statements):
+        raise NotificationStoreError(
+            "notification_store_unsupported_schema", "incomplete_host_schema"
         )
     publication = con.execute(
         "SELECT singleton, published FROM host_control LIMIT 2"

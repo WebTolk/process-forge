@@ -112,7 +112,14 @@ class UpdateCandidatePublisher:
             ) from error
         try:
             yield path
-        finally:
+        except BaseException as primary:
+            # Give the registry lock the original failure for its cleanup notes.
+            try:
+                stack.__exit__(type(primary), primary, primary.__traceback__)
+            except OSError as cleanup:
+                primary.add_note(f"cache_unlock_failed:{type(cleanup).__name__}")
+            raise
+        else:
             try:
                 stack.close()
             except OSError as error:

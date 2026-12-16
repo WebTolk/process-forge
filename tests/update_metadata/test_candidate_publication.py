@@ -24,7 +24,10 @@ with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
     )
     from processforge_core.maintenance.documents import UpdateDocumentReader
     from processforge_core.maintenance.notification_store import NotificationStore
-    from processforge_core.maintenance.notifications import UpdateNotifications
+    from processforge_core.maintenance.notifications import (
+        NotificationError,
+        UpdateNotifications,
+    )
     from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
     from processforge_core.runtime import execution_admission
 
@@ -81,6 +84,76 @@ class CandidatePublication(unittest.TestCase):
 
     def _save(self, document: dict[str, Any]) -> None:
         self.assertTrue(self.store.save(self.store.read(), document))
+
+    def test_missing_host_with_history_checkpoint_preserves_cache(self) -> None:
+        """A lost registry is not an empty Workplace, even after losing its folder."""
+        checkpoint = self.workplace / "maintenance/history-v1"
+        checkpoint.mkdir(parents=True)
+        self.cache.write_bytes(b"retained")
+        inbox = UpdateNotifications(self.workplace, self.documents)
+        with self.assertRaisesRegex(
+            NotificationError, "notification_store_unavailable"
+        ):
+            inbox.read()
+        with self.assertRaisesRegex(
+            NotificationError, "notification_store_unavailable"
+        ):
+            self.publisher.clear(self.workplace)
+        self.assertEqual(self.cache.read_bytes(), b"retained")
+        self.assertFalse(inbox.database_path.exists())
+
+    def test_unlock_failure_keeps_the_publication_error(self) -> None:
+        """The real registry lock must see the primary failure before cleanup."""
+        marker, _ = execution_admission._registry_lock_paths(self.cache)
+        original = Path.unlink
+
+        def deny_marker(path: Path, missing_ok: bool = False) -> None:
+            if path == marker:
+                raise PermissionError(errno.EACCES, "private marker")
+            original(path, missing_ok=missing_ok)
+
+        failure = UpdateCandidatePublicationError("cache_publish_failed", "primary")
+        with (
+            patch.object(Path, "unlink", deny_marker),
+            patch.object(
+                UpdateCandidatePublisher, "_publish_locked", side_effect=failure
+            ),
+            self.assertRaises(UpdateCandidatePublicationError) as caught,
+        ):
+            self.publisher.publish(self.workplace, self.refresh, self.site)
+        self.assertIs(caught.exception, failure)
+        self.assertIn(
+            "registry_lock_owner_cleanup_failed:PermissionError", failure.__notes__
+        )
+
+    def test_unexpected_release_error_preserves_interrupt_or_reports_code(self) -> None:
+        """Keep signals primary and classify release failures after success."""
+
+        @contextmanager
+        def broken_unlock(path: Path, *, deadline: float) -> Iterator[None]:
+            try:
+                yield
+            finally:
+                raise PermissionError(errno.EACCES, "private marker")
+
+        with (
+            patch.object(execution_admission, "wait_registry_file_lock", broken_unlock),
+            self.assertRaises(UpdateCandidatePublicationError) as caught,
+        ):
+            self.publisher.clear(self.workplace)
+        self.assertEqual(caught.exception.code, "cache_unlock_failed")
+        self.assertEqual(caught.exception.errno, errno.EACCES)
+        self.assertNotIn("private marker", str(caught.exception))
+
+        signal = KeyboardInterrupt()
+        with (
+            patch.object(execution_admission, "wait_registry_file_lock", broken_unlock),
+            patch.object(UpdateNotifications, "clear", side_effect=signal),
+            self.assertRaises(KeyboardInterrupt) as interrupted,
+        ):
+            self.publisher.clear(self.workplace)
+        self.assertIs(interrupted.exception, signal)
+        self.assertIn("cache_unlock_failed:PermissionError", signal.__notes__)
 
     def test_merge_reads_the_last_commit_under_the_writer_lock(self) -> None:
         """A writer that publishes while we wait must keep its own candidate."""

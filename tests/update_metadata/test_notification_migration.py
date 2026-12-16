@@ -21,6 +21,7 @@ with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
         NotificationError,
         UpdateNotifications,
     )
+    from processforge_core.runtime.host_registry import HostRegistry
 
 
 class NotificationMigration(unittest.TestCase):
@@ -134,6 +135,23 @@ class NotificationMigration(unittest.TestCase):
         self.assertEqual(inbox.migrate(apply=False, offline_confirmed=False), "resume")
         self.assertEqual(self.apply(), "migrated")
         self.assertEqual(inbox.read(), committed)
+
+    def test_damaged_host_does_not_accept_or_retire_legacy_data(self) -> None:
+        """A valid schema receipt cannot stand in for the actual Host tables."""
+        inbox = self.inbox
+        registry = HostRegistry(inbox.workplace)
+        registry.initialize_new_workplace()
+        with registry._open(registry._marker(), write=True) as con:
+            con.execute("DROP TABLE host_projects")
+        before = registry.path.read_bytes()
+        for apply in (False, True):
+            with self.assertRaisesRegex(
+                NotificationError, "notification_store_unsupported_schema"
+            ):
+                inbox.migrate(apply=apply, offline_confirmed=apply)
+            self.assertEqual(registry.path.read_bytes(), before)
+            self.assertEqual(inbox.source.read_bytes(), self.raw)
+            self.assertFalse(inbox.backup.exists())
 
     def test_old_writer_cannot_replace_a_live_sql_inbox(self) -> None:
         """An old Core publishing after the new one creates a conflict."""
