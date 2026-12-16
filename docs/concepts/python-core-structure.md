@@ -1148,6 +1148,15 @@ is published, `UpdateNotificationPublisher` delivers notifications. The
 `update notifications create` command uses the same service. A delivery error
 leaves the new cache available for a retry. The CLI reports which operation failed.
 
+The same candidate lock orders standalone creation and clearing with refresh.
+`maintenance.notifications.UpdateNotifications` validates the inbox, applies
+acknowledgements, retries a lost revision comparison and owns explicit offline
+import. `maintenance.notification_store.NotificationStore` reads and writes
+the Host-bound Workplace registry under its own schema namespace. A write
+compares the revision and commits changed rows and metadata together. The
+import digest survives clearing. Candidate selection and Director delivery
+run outside SQL transactions.
+
 ## Session reads, specialization catalog, candidate validation and update transfer
 
 ProjectSessionReadService owns the original report regex, recent-file ordering

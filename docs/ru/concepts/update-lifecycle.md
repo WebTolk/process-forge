@@ -89,7 +89,7 @@ bin/pf.py update apply --workplace <workplace> --candidate <candidate-id> --conf
 
 ```text
 runtime/update/candidates.json
-runtime/update/notifications.json
+runtime/pf-runtime-host/registry.sqlite3
 runtime/update/staged/
 runtime/update/applied/
 runtime/update/backups/
@@ -101,12 +101,23 @@ runtime/update/rollbacks/
 для определения типа файлов старого обновления, которое создало цель.
 
 Интеграция с Director необязательна. Если в рабочем месте есть
-`director/inbox/`, уведомления об обновлениях могут дублироваться туда как
-`type=update_available`; при этом CLI и файловые записи остаются основным
-простым способом работы.
+`director/inbox/`, после записи в базу PF может доставить туда копию с
+`type=update_available`. Читайте и подтверждайте уведомления в базе рабочего
+места через CLI.
 
 Ядро ProcessForge и проектная `.pf` обновляются по разным правилам. Ядро - это
 заменяемый дистрибутив инструмента. Проектная `.pf` - рабочее состояние
 конкретного проекта; она не перезаписывается архивом ядра. Для неё сначала
 создаётся оценка обновления, затем оператор решает, нужны ли миграции,
 обновление снимка контекста или ручные изменения проектных файлов.
+
+## Уведомления об обновлениях
+
+Очередь рабочего места хранится в пространстве `update_notifications` базы
+`runtime/pf-runtime-host/registry.sqlite3`. Команда `update notifications list`
+с `--json` возвращает документ версии 1. Для подтверждения используйте
+`update notifications acknowledge --notification <id>`. Обе команды требуют
+`--workplace <workplace>`. Публикация сохраняет полученные подтверждения.
+`update candidates clear` очищает список кандидатов и активную очередь.
+Подготовленные пакеты, доставленные сообщения Director и запись о переносе
+сохраняются. См. [перенос и восстановление](../getting-started/update-system.md#перенесите-уведомления-из-прежних-версий).

@@ -346,6 +346,13 @@ _resource_record_service = ResourceRecordService()
 _knowledge_package_validation_service = KnowledgePackageValidationService(ROOT)
 _knowledge_resource_index_service = KnowledgeResourceIndexService(ROOT)
 _worker_assignment_service = WorkerAssignmentService()
+from pf_cli.commands.update_notifications import (
+    AcknowledgeUpdateNotificationCommand,
+    CreateUpdateNotificationsCommand,
+    ListUpdateNotificationsCommand,
+    MigrateUpdateNotificationsCommand,
+)
+
 from processforge_core.authoring.inputs import AuthoringInputService
 from processforge_core.authoring.plans import (
     AuthoringEffect,
@@ -360,6 +367,10 @@ from processforge_core.maintenance.candidate_publication import (
     UpdateNotificationPublisher,
 )
 from processforge_core.maintenance.candidate_read import UpdateCandidateReader
+from processforge_core.maintenance.notifications import (
+    NotificationError,
+    UpdateNotifications,
+)
 from processforge_core.process_catalog.examples import (
     ProcessAuthoringExampleBuilder,
     process_yaml_content,
@@ -20163,6 +20174,10 @@ def update_workplace_root(raw: str) -> Path:
     return path
 
 
+def _update_notifications(raw: str) -> UpdateNotifications:
+    return UpdateNotifications(update_workplace_root(raw), _update_document_reader)
+
+
 def print_update_source_list(data: dict[str, Any], *, json_output: bool = False) -> int:
     """Print registered update sources in the requested output format."""
     sources = _update_source_contract_policy.sorted_sources(data)
@@ -20853,9 +20868,8 @@ def command_update_candidates_refresh(args: argparse.Namespace) -> int:
         return 1
     print(f"CANDIDATES: {len(candidates)}")
     print(f"TARGET: {rel(path, workplace_root)}")
-    print(
-        f"NOTIFICATIONS: {rel(_update_document_reader.notifications_path(workplace_root), workplace_root)}"
-    )
+    database = _update_notifications(args.workplace).database_path
+    print(f"NOTIFICATIONS: {rel(database, workplace_root)}")
     return 0
 
 
@@ -20912,119 +20926,17 @@ def command_update_candidates_show(args: argparse.Namespace) -> int:
 
 def command_update_candidates_clear(args: argparse.Namespace) -> int:
     """Clear cached update candidates and their generated reports."""
-    workplace_root = update_workplace_root(args.workplace)
-    for path in [
-        _update_document_reader.candidates_path(workplace_root),
-        _update_document_reader.notifications_path(workplace_root),
-    ]:
-        if path.is_file() and not args.dry_run:
-            path.unlink()
+    if not args.dry_run:
+        try:
+            _update_candidate_publisher.clear(update_workplace_root(args.workplace))
+        except (NotificationError, UpdateCandidatePublicationError) as error:
+            print(f"FAIL: {error}")
+            return 1
     print(
         "CLEARED: update candidates and notifications"
         if not args.dry_run
         else "DRY_RUN: would clear update candidates and notifications"
     )
-    return 0
-
-
-def create_update_notifications_from_candidates(
-    workplace_root: Path, candidates: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Create update notifications for the supplied candidate records."""
-    return _update_notification_publisher.publish(workplace_root, candidates)
-
-
-def mirror_update_notifications_to_director(
-    workplace_root: Path, notifications: dict[str, Any]
-) -> None:
-    """Copy update notifications to the configured director inbox."""
-    _update_notification_publisher.mirror(workplace_root, notifications)
-
-
-def command_update_notifications_create(args: argparse.Namespace) -> int:
-    """Create workplace notifications from current update candidates."""
-    workplace_root = update_workplace_root(args.workplace)
-    data = _update_candidate_reader.read(workplace_root)
-    candidates = as_list(data.get("candidates"))
-    notifications = create_update_notifications_from_candidates(
-        workplace_root, [item for item in candidates if isinstance(item, dict)]
-    )
-    print(f"NOTIFICATIONS: {len(notifications.get('notifications', []))}")
-    return 0
-
-
-def command_update_notifications_list(args: argparse.Namespace) -> int:
-    """List the notifications recorded for the workplace."""
-    workplace_root = update_workplace_root(args.workplace)
-    path = _update_document_reader.notifications_path(workplace_root)
-    data = {}
-    if path.is_file():
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            data = {}
-    notifications = as_list(data.get("notifications"))
-    if args.json:
-        print(
-            json.dumps(
-                {"schema_version": 1, "notifications": notifications},
-                ensure_ascii=False,
-                indent=2,
-                sort_keys=True,
-            )
-        )
-        return 0
-    print("ID\tSTATUS\tSUBJECT_ID\tCURRENT\tAVAILABLE\tCHANGELOG")
-    for item in notifications:
-        if not isinstance(item, dict):
-            continue
-        subject = as_dict(item.get("subject"))
-        print(
-            "\t".join(
-                [
-                    str(item.get("id", "")),
-                    str(item.get("status", "")),
-                    str(subject.get("id", "")),
-                    str(item.get("current_version") or ""),
-                    str(item.get("available_version") or item.get("version") or ""),
-                    str(item.get("changelog_url") or ""),
-                ]
-            )
-        )
-    return 0
-
-
-def command_update_notifications_acknowledge(args: argparse.Namespace) -> int:
-    """Record acknowledgement of the selected update notification."""
-    workplace_root = update_workplace_root(args.workplace)
-    path = _update_document_reader.notifications_path(workplace_root)
-    if not path.is_file():
-        print(f"FAIL: notifications cache not found: {path}")
-        return 1
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        print(f"FAIL: notifications cache invalid JSON: {exc}")
-        return 1
-    changed = False
-    for item in (
-        data.get("notifications", [])
-        if isinstance(data.get("notifications"), list)
-        else []
-    ):
-        if isinstance(item, dict) and item.get("id") == args.notification:
-            item["status"] = "acknowledged"
-            item["acknowledged_at"] = _core_common_clock.now_utc()
-            changed = True
-    if not changed:
-        print(f"FAIL: notification not found: {args.notification}")
-        return 1
-    data["updated_at"] = _core_common_clock.now_utc()
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    print(f"ACKNOWLEDGED: {args.notification}")
     return 0
 
 
@@ -21821,23 +21733,14 @@ def command_update_doctor(args: argparse.Namespace) -> int:
         "update-candidates.schema.json",
         str(_update_document_reader.candidates_path(workplace_root)),
     )
-    notifications = {}
-    if _update_document_reader.notifications_path(workplace_root).is_file():
-        try:
-            notifications = json.loads(
-                _update_document_reader.notifications_path(workplace_root).read_text(
-                    encoding="utf-8"
-                )
-            )
-        except json.JSONDecodeError:
-            notifications = {}
-    if notifications:
-        _update_schema_checks.append(
-            checks,
-            notifications,
-            "update-notifications.schema.json",
-            str(_update_document_reader.notifications_path(workplace_root)),
-        )
+    inbox = _update_notifications(args.workplace)
+    try:
+        notifications = inbox.read().document
+    except NotificationError as error:
+        checks.append(check("FAIL", str(error)))
+    else:
+        if notifications is not None:
+            checks.append(check("PASS", "update notifications match the schema"))
     staged_root = _update_document_reader.runtime_root(workplace_root) / "staged"
     checks.append(
         check(
@@ -25065,9 +24968,18 @@ def build_parser() -> argparse.ArgumentParser:
         update_entity_sources_list=command_update_entity_sources_list,
         update_entity_sources_rebuild=command_update_entity_sources_rebuild,
         update_manifest_validate=command_update_manifest_validate,
-        update_notifications_acknowledge=command_update_notifications_acknowledge,
-        update_notifications_create=command_update_notifications_create,
-        update_notifications_list=command_update_notifications_list,
+        update_notifications_acknowledge=AcknowledgeUpdateNotificationCommand(
+            _update_notifications
+        ).execute,
+        update_notifications_create=CreateUpdateNotificationsCommand(
+            update_workplace_root, _update_candidate_publisher
+        ).execute,
+        update_notifications_list=ListUpdateNotificationsCommand(
+            _update_notifications
+        ).execute,
+        update_notifications_migrate=MigrateUpdateNotificationsCommand(
+            _update_notifications
+        ).execute,
         update_rollback=command_update_rollback,
         update_sources=command_update_sources,
         update_stage=command_update_stage,

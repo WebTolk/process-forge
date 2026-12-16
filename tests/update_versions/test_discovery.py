@@ -30,7 +30,7 @@ MANIFEST = Path("updates/manifest.json")
 CHANGELOG = Path("updates/CHANGELOG.md")
 DERIVED_SITES = Path("runtime/update/installed-update-sites.json")
 CANDIDATES = Path("runtime/update/candidates.json")
-NOTIFICATIONS = Path("runtime/update/notifications.json")
+NOTIFICATIONS = Path("runtime/pf-runtime-host/registry.sqlite3")
 INBOX_ENTRY = Path("director/inbox/existing.txt")
 
 
@@ -92,7 +92,6 @@ subjects:
 """,
     )
     write_yaml(workplace / CHANGELOG, "# Fixture changelog")
-    write_json(workplace / NOTIFICATIONS, {"schema_version": 1, "notifications": []})
     write_yaml(workplace / INBOX_ENTRY, "Existing director inbox entry.")
 
 
@@ -433,10 +432,21 @@ class UpdateCandidateDiscoveryTests(unittest.TestCase):
             site["source"]["manifest_url"], (workplace / MANIFEST).as_uri()
         )
 
-        self.assertNotEqual(
-            after[NOTIFICATIONS.as_posix()], before[NOTIFICATIONS.as_posix()]
+        self.assertNotIn(NOTIFICATIONS.as_posix(), before)
+        self.assertIn(NOTIFICATIONS.as_posix(), after)
+        self.assertNotIn("runtime/update/notifications.json", after)
+        listed = require_ok(
+            run_pf(
+                "update",
+                "notifications",
+                "list",
+                "--workplace",
+                str(workplace),
+                "--json",
+            )
         )
-        notifications = _read_json(workplace / NOTIFICATIONS)["notifications"]
+        notifications = json.loads(listed)["notifications"]
+        self.assertEqual(_file_hashes(workplace), after)
         self.assertEqual(len(notifications), 1)
         notification = notifications[0]
         self.assertEqual(notification["candidate_id"], candidate["id"])

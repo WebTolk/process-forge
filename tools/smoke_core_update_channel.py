@@ -392,7 +392,6 @@ def main() -> None:
         return ident, staged
 
     registered = yaml.safe_load(source.read_bytes())
-    source.unlink()
     registry = workplace / "registries/update-sources.yaml"
     registry.parent.mkdir(exist_ok=True)
     declared = {
@@ -412,6 +411,57 @@ def main() -> None:
             ),
             encoding="utf-8",
         )
+
+    # The published release writes JSON. Finish its scenario before the first
+    # SQL publication in this Workplace, as an operator upgrading in place would.
+    configure(True)
+    old_id, _ = stage("published", version, legacy=True)
+    old_result = run(
+        "published-verify",
+        published_client,
+        "update",
+        "verify",
+        "--candidate",
+        old_id,
+        "--workplace",
+        workplace,
+        expected=1,
+    )
+    assert "artifact subject id mismatch" in old_result
+    source.unlink()
+
+    legacy = workplace / "runtime/update/notifications.json"
+    notices = json.loads(legacy.read_bytes())["notifications"]
+    [notice] = [row for row in notices if row["candidate_id"] == old_id]
+    run(
+        "published-acknowledge",
+        published_client,
+        "update",
+        "notifications",
+        "acknowledge",
+        "--workplace",
+        workplace,
+        "--notification",
+        notice["id"],
+    )
+    original = legacy.read_bytes()
+    imported = json.loads(original)["notifications"]
+    [confirmed] = [row for row in imported if row["id"] == notice["id"]]
+    assert confirmed["status"] == "acknowledged" and confirmed["acknowledged_at"]
+    inbox = ("update", "notifications")
+    where = ("--workplace", workplace)
+    listing = (*inbox, "list", *where, "--json")
+    import_command = (*inbox, "migrate", *where)
+    assert "migration_required" in run("pending-list", client, *listing, expected=1)
+    assert "NOTIFICATIONS: pending" in run("import-plan", client, *import_command)
+    assert legacy.read_bytes() == original
+    run("import", client, *import_command, "--apply", "--offline-confirmed")
+    assert not legacy.exists()
+    assert legacy.with_suffix(".json.migrated").read_bytes() == original
+    assert json.loads(run("imported-list", client, *listing)) == {
+        "schema_version": 1,
+        "notifications": imported,
+    }
 
     configure(False)
     disabled = refresh("disabled", version)
@@ -457,22 +507,9 @@ def main() -> None:
     assert "FAIL: core_version_mismatch:" in wrong
     assert snapshot(channel) == initial and snapshot(workplace) == before_refusal
 
-    source.write_text(yaml.safe_dump(registered), encoding="utf-8")
-    old_id, _ = stage("published", version, legacy=True)
-    old_result = run(
-        "published-verify",
-        published_client,
-        "update",
-        "verify",
-        "--candidate",
-        old_id,
-        "--workplace",
-        workplace,
-        expected=1,
-    )
-    assert "artifact subject id mismatch" in old_result
-    source.unlink()
     ident, staged = stage("core", version)
+    refreshed = json.loads(run("refreshed-list", client, *listing))["notifications"]
+    assert confirmed in refreshed and not legacy.exists()
     selection = ("--candidate", ident, "--workplace", workplace)
     apply = ("update", "apply", *selection, "--core-root", channel)
     run("fixed-verify", client, "update", "verify", *selection, "--core-root", channel)

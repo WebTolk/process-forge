@@ -71,7 +71,7 @@ Runtime state is not public archive content:
 
 ```text
 runtime/update/candidates.json
-runtime/update/notifications.json
+runtime/pf-runtime-host/registry.sqlite3
 runtime/update/staged/
 runtime/update/applied/
 runtime/update/backups/
@@ -82,4 +82,17 @@ Keep applied records and their backups together for rollback. The staged record
 can also be needed to recover an interrupted application or to determine the
 payload type of an older update that created the destination.
 
-Director inbox integration is optional. When a workplace has `director/inbox/`, update notifications can be mirrored as `type=update_available`; the CLI and files remain the canonical simple-mode notification path.
+Director integration is optional. When a Workplace has `director/inbox/`,
+PF can deliver a copy with `type=update_available` after the database commit.
+Use the CLI to read and acknowledge notifications in the Workplace database.
+
+## Update notifications
+
+The Workplace inbox uses the `update_notifications` namespace in
+`runtime/pf-runtime-host/registry.sqlite3`. Use `update notifications list`
+with `--json` for the version-one document and `update notifications acknowledge`
+with `--notification <id>` to acknowledge an item. Both require
+`--workplace <workplace>`. Publication preserves existing acknowledgements.
+`update candidates clear` clears the candidate list and the active inbox.
+Staged packages, Director deliveries and the import receipt remain intact.
+See [import and recovery](../getting-started/update-system.md#import-older-update-notifications).

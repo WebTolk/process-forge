@@ -6,7 +6,8 @@ import hashlib
 import json
 import os
 import time
-from contextlib import ExitStack
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,9 @@ from ..common import clock
 from ..common.checks import Check
 from ..common.ids import safe_id
 from ..common.values import as_dict, as_list
+from .candidate_read import UpdateCandidateReader
 from .documents import UpdateDocumentReader
+from .notifications import NotificationError, UpdateNotifications
 from .temporary_disposal import CleanupError, atomic_staging
 from .versions import OfferedChannels
 
@@ -23,11 +26,13 @@ from .versions import OfferedChannels
 class UpdateCandidatePublicationError(RuntimeError):
     """Report the failed operation without exposing paths or provider data."""
 
-    def __init__(self, code: str, message: str, cause: OSError | None = None) -> None:
+    def __init__(
+        self, code: str, message: str, cause: OSError | NotificationError | None = None
+    ) -> None:
         self.code = code
         self.errno = cause.errno if cause is not None else None
         self.winerror = getattr(cause, "winerror", None)
-        if cause is not None:
+        if self.errno is not None or self.winerror is not None:
             message += f" (errno={self.errno}, winerror={self.winerror})"
         super().__init__(message)
 
@@ -75,34 +80,79 @@ class UpdateCandidatePublisher:
         offered_channels: OfferedChannels = frozenset(),
     ) -> Path:
         """Switch the cache, then notify for this refresh under the same lock."""
+        with self._writer(workplace_root) as path:
+            self._publish_locked(workplace_root, path, refresh, site, offered_channels)
+        return path
+
+    @contextmanager
+    def _writer(self, workplace_root: Path) -> Iterator[Path]:
+        """Order candidate mutations and create before the short inbox write."""
         from ..runtime import execution_admission
 
-        path = self.documents.candidates_path(workplace_root)
+        inbox = UpdateNotifications(workplace_root, self.documents)
         try:
-            with ExitStack() as stack:
-                try:
-                    stack.enter_context(
-                        execution_admission.wait_registry_file_lock(
-                            path, deadline=time.monotonic() + 30.0
-                        )
-                    )
-                except execution_admission.RegistryLockTimeout as error:
-                    raise UpdateCandidatePublicationError(
-                        "cache_lock_timeout", f"candidate cache lock: {error}"
-                    ) from error
-                except OSError as error:
-                    raise UpdateCandidatePublicationError(
-                        "cache_lock_failed", "candidate cache lock failed", error
-                    ) from error
-
-                self._publish_locked(
-                    workplace_root, path, refresh, site, offered_channels
+            inbox.require_current()
+        except NotificationError as error:
+            raise UpdateCandidatePublicationError(error.code, str(error)) from error
+        path = self.documents.candidates_path(workplace_root)
+        stack = ExitStack()
+        try:
+            stack.enter_context(
+                execution_admission.wait_registry_file_lock(
+                    path, deadline=time.monotonic() + 30.0
                 )
+            )
+        except execution_admission.RegistryLockTimeout as error:
+            raise UpdateCandidatePublicationError(
+                "cache_lock_timeout", f"candidate cache lock: {error}"
+            ) from error
         except OSError as error:
             raise UpdateCandidatePublicationError(
-                "cache_unlock_failed", "candidate cache lock release failed", error
+                "cache_lock_failed", "candidate cache lock failed", error
             ) from error
-        return path
+        try:
+            yield path
+        except BaseException as primary:
+            # Give the registry lock the original failure for its cleanup notes.
+            try:
+                stack.__exit__(type(primary), primary, primary.__traceback__)
+            except OSError as cleanup:
+                primary.add_note(f"cache_unlock_failed:{type(cleanup).__name__}")
+            raise
+        else:
+            try:
+                stack.close()
+            except OSError as error:
+                raise UpdateCandidatePublicationError(
+                    "cache_unlock_failed", "candidate cache lock release failed", error
+                ) from error
+
+    def create_notifications(self, workplace_root: Path) -> dict[str, Any]:
+        """Read candidates under their publishing lock before creating notices."""
+        with self._writer(workplace_root):
+            try:
+                reader = UpdateCandidateReader(self.documents.distribution_root)
+                rows = as_list(reader.read(workplace_root).get("candidates"))
+                return self.notifications.publish(
+                    workplace_root, [row for row in rows if isinstance(row, dict)]
+                )
+            except OSError as error:
+                raise UpdateCandidatePublicationError(
+                    "notifications_failed", "update notifications failed", error
+                ) from error
+
+    def clear(self, workplace_root: Path) -> None:
+        """Clear the SQL inbox before removing the replaceable offer cache."""
+        with self._writer(workplace_root) as path:
+            UpdateNotifications(workplace_root, self.documents).clear()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                raise UpdateCandidatePublicationError(
+                    "cache_clear_failed",
+                    "notifications cleared, retry clearing the candidate cache",
+                    error,
+                ) from error
 
     def _publish_locked(
         self,
@@ -150,6 +200,17 @@ class UpdateCandidatePublisher:
                     offered_channels=offered_channels,
                     origins=as_dict(cache.get("notification_origins")),
                 )
+            except NotificationError as error:
+                if error.code == "invalid_notifications":
+                    raise UpdateCandidatePublicationError(
+                        error.code,
+                        "candidate cache published, update notifications are invalid",
+                    ) from error
+                raise UpdateCandidatePublicationError(
+                    error.code,
+                    f"candidate cache published, update notifications failed ({error.code})",
+                    error,
+                ) from error
             except (ValueError, RecursionError) as error:
                 raise UpdateCandidatePublicationError(
                     "invalid_notifications",
@@ -243,38 +304,6 @@ class UpdateNotificationPublisher:
     """Deliver cached offers for refresh and the standalone notifications command."""
 
     documents: UpdateDocumentReader
-
-    def _existing(self, path: Path, *, targeted: bool) -> dict[str, dict[str, Any]]:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        except json.JSONDecodeError:
-            if targeted:
-                raise
-            return {}
-        if targeted:
-            checks: list[Check] = []
-            self.documents.schema_checks.append(
-                checks, data, "update-notifications.schema.json", "update notifications"
-            )
-            if (
-                any(item.level == "FAIL" for item in checks)
-                or data["schema_version"] != 1
-            ):
-                raise ValueError("invalid update notifications")
-        rows = as_dict(data).get("notifications")
-        if not isinstance(rows, list):
-            return {}
-        existing: dict[str, dict[str, Any]] = {}
-        for item in rows:
-            notice = as_dict(item)
-            key = notice.get("id")
-            if targeted and key in existing:
-                raise ValueError("invalid update notifications")
-            if key:
-                existing[str(key)] = notice
-        return existing
 
     @staticmethod
     def _matches_offer(notice: dict[str, Any], candidate: dict[str, Any]) -> bool:
@@ -372,16 +401,52 @@ class UpdateNotificationPublisher:
         origins: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Create update notifications for the supplied candidate records."""
-        path = self.documents.notifications_path(workplace_root)
-        existing = self._existing(path, targeted=targeted)
+        inbox = UpdateNotifications(workplace_root, self.documents)
+        selected_ids = {
+            f"notification-{candidate.get('id')}"
+            for candidate in candidates
+            if candidate.get("status") == "available"
+        }
+
+        def calculate(data: dict[str, Any] | None) -> dict[str, Any] | None:
+            return self._offers(
+                data,
+                workplace_root,
+                candidates,
+                targeted,
+                prior,
+                offered_channels,
+                origins,
+            )
+
+        result = inbox.change(calculate) or {"schema_version": 1, "notifications": []}
+        delivery = result
+        if targeted:
+            delivery = {
+                "notifications": [
+                    row for row in result["notifications"] if row["id"] in selected_ids
+                ]
+            }
+        self.mirror(workplace_root, delivery, atomic=targeted)
+        return result
+
+    def _offers(
+        self,
+        data: dict[str, Any] | None,
+        workplace_root: Path,
+        candidates: list[dict[str, Any]],
+        targeted: bool,
+        prior: dict[str, dict[str, Any]] | None,
+        offered_channels: OfferedChannels,
+        origins: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        existing = {row["id"]: row for row in (data or {}).get("notifications", [])}
         now = clock.now_utc()
-        selected_ids: set[str] = set()
         changed = False
         for candidate in candidates:
             if candidate.get("status") != "available":
                 continue
             notification_id = f"notification-{candidate.get('id')}"
-            selected_ids.add(notification_id)
             previous = existing.get(notification_id, {})
             channel = candidate.get("channel") or "stable"
             if targeted and previous:
@@ -410,6 +475,7 @@ class UpdateNotificationPublisher:
             subject = as_dict(candidate.get("subject"))
             changed = True
             existing[notification_id] = {
+                **previous,
                 "id": notification_id,
                 "type": "update_available",
                 "candidate_id": candidate.get("id"),
@@ -428,22 +494,16 @@ class UpdateNotificationPublisher:
                 "acknowledged_at": None,
                 "snoozed_until": None,
             }
-        result = {
+        if targeted and not changed:
+            return data
+        return {
+            **(data or {}),
             "schema_version": 1,
             "updated_at": now,
             "notifications": sorted(
                 existing.values(), key=lambda item: str(item.get("id"))
             ),
         }
-        if changed or not targeted:
-            _write_json(path, result, atomic=targeted)
-        delivery = result
-        if targeted:
-            delivery = {
-                "notifications": [existing[key] for key in sorted(selected_ids)]
-            }
-        self.mirror(workplace_root, delivery, atomic=targeted)
-        return result
 
     @staticmethod
     def mirror(

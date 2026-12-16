@@ -29,6 +29,7 @@ class UpdateCommandParser:
         update_notifications_acknowledge: Callable[[argparse.Namespace], int],
         update_notifications_create: Callable[[argparse.Namespace], int],
         update_notifications_list: Callable[[argparse.Namespace], int],
+        update_notifications_migrate: Callable[[argparse.Namespace], int],
         update_rollback: Callable[[argparse.Namespace], int],
         update_sources: Callable[[argparse.Namespace], int],
         update_stage: Callable[[argparse.Namespace], int],
@@ -52,6 +53,7 @@ class UpdateCommandParser:
         self._update_notifications_acknowledge = update_notifications_acknowledge
         self._update_notifications_create = update_notifications_create
         self._update_notifications_list = update_notifications_list
+        self._update_notifications_migrate = update_notifications_migrate
         self._update_rollback = update_rollback
         self._update_sources = update_sources
         self._update_stage = update_stage
@@ -271,6 +273,21 @@ class UpdateCommandParser:
         update_notifications_ack.set_defaults(
             func=self._update_notifications_acknowledge
         )
+        migration = update_notifications_sub.add_parser(
+            "migrate", help="Plan or apply an offline import of older notifications."
+        )
+        migration.add_argument(
+            "--workplace", required=True, help="Workplace root path or workplace.yaml."
+        )
+        migration.add_argument(
+            "--apply", action="store_true", help="Import notifications into Workplace."
+        )
+        migration.add_argument(
+            "--offline-confirmed",
+            action="store_true",
+            help="Confirm that older notification writers have stopped.",
+        )
+        migration.set_defaults(func=self._update_notifications_migrate)
 
         update_stage = update_sub.add_parser(
             "stage", help="Stage an installable update candidate."
