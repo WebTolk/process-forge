@@ -135,6 +135,23 @@ class NotificationMigration(unittest.TestCase):
         self.assertEqual(self.apply(), "migrated")
         self.assertEqual(inbox.read(), committed)
 
+    def test_old_writer_cannot_replace_a_live_sql_inbox(self) -> None:
+        """An old Core publishing after the new one creates a conflict."""
+        inbox = self.inbox
+        inbox.source.unlink()
+        inbox.change(lambda _: self.data)
+        inbox.acknowledge("notice-a")
+        current = inbox.read()
+        inbox.source.write_bytes(self.raw)
+        with self.assertRaisesRegex(NotificationError, "migration_required"):
+            inbox.read()
+        for apply in (False, True):
+            with self.assertRaisesRegex(NotificationError, "migration_conflict"):
+                inbox.migrate(apply=apply, offline_confirmed=apply)
+            self.assertEqual(inbox.store.read(), current)
+            self.assertEqual(inbox.source.read_bytes(), self.raw)
+            self.assertFalse(inbox.backup.exists())
+
     def test_resume_verifies_sql_content_before_retiring_the_source(self) -> None:
         """A valid but different list cannot prove that the import finished."""
         inbox = self.inbox
