@@ -198,8 +198,8 @@ class UpdateDocumentReader:
         """Locate the cache of update candidates for the selected Workplace."""
         return self.runtime_root(workplace_root) / "candidates.json"
 
-    def notifications_path(self, workplace_root: Path) -> Path:
-        """Locate the notifications written during candidate refresh."""
+    def legacy_notifications_path(self, workplace_root: Path) -> Path:
+        """Locate the previous notification format for explicit migration."""
         return self.runtime_root(workplace_root) / "notifications.json"
 
     def staged_path(self, workplace_root: Path, candidate_id: str) -> Path:

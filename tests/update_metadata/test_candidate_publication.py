@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import errno
 import json
-import os
 import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -23,6 +23,8 @@ with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
         UpdateNotificationPublisher,
     )
     from processforge_core.maintenance.documents import UpdateDocumentReader
+    from processforge_core.maintenance.notification_store import NotificationStore
+    from processforge_core.maintenance.notifications import UpdateNotifications
     from processforge_core.maintenance.versions import UpdateVersionSelectionPolicy
     from processforge_core.runtime import execution_admission
 
@@ -60,6 +62,7 @@ class CandidatePublication(unittest.TestCase):
         self.documents = UpdateDocumentReader(ROOT)
         self.notifications = UpdateNotificationPublisher(self.documents)
         self.publisher = UpdateCandidatePublisher(self.documents, self.notifications)
+        self.store = NotificationStore(self.workplace)
         self.cache = self.documents.candidates_path(self.workplace)
         self.cache.parent.mkdir(parents=True)
         self.office = self.workplace / "director" / "inbox"
@@ -70,6 +73,14 @@ class CandidatePublication(unittest.TestCase):
             "source": {"id": "provider"},
             "subject": self.refresh["candidates"][0]["subject"],
         }
+
+    def _document(self) -> dict[str, Any]:
+        document = self.store.read().document
+        assert document is not None
+        return document
+
+    def _save(self, document: dict[str, Any]) -> None:
+        self.assertTrue(self.store.save(self.store.read(), document))
 
     def test_merge_reads_the_last_commit_under_the_writer_lock(self) -> None:
         """A writer that publishes while we wait must keep its own candidate."""
@@ -97,7 +108,8 @@ class CandidatePublication(unittest.TestCase):
 
     def test_targeted_notifications_reject_corruption_without_losing_rows(self) -> None:
         """A targeted call cannot reconstruct notifications for other sites."""
-        path = self.documents.notifications_path(self.workplace)
+        path = self.documents.legacy_notifications_path(self.workplace)
+        inbox = UpdateNotifications(self.workplace, self.documents)
         for raw in (
             b"{",
             b'{"notifications":false}',
@@ -107,23 +119,25 @@ class CandidatePublication(unittest.TestCase):
         ):
             with self.subTest(raw=raw):
                 path.write_bytes(raw)
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "invalid_notifications"):
+                    inbox.migrate(apply=True, offline_confirmed=True)
+                with self.assertRaisesRegex(ValueError, "migration_required"):
                     self.notifications.publish(
                         self.workplace, self.refresh["candidates"], targeted=True
                     )
+                self.assertIsNone(self.store.read().document)
                 self.assertEqual(path.read_bytes(), raw)
                 self.assertEqual(list(self.office.iterdir()), [])
                 self.assertFalse(self.cache.exists())
 
     def test_targeted_retry_validates_saved_notice_before_delivery(self) -> None:
         """Only a complete notice for the same offer may reach the inbox."""
-        path = self.documents.notifications_path(self.workplace)
         with patch.object(UpdateNotificationPublisher, "mirror"):
             self.notifications.publish(
                 self.workplace, self.refresh["candidates"], targeted=True
             )
-        original = path.read_bytes()
-        doc = json.loads(original)
+        original = self.store.read()
+        doc = self._document()
         (notice,) = doc["notifications"]
         other = {**notice["subject"], "id": "other"}
         wrong_scope = {**notice["subject"], "scope": "unrelated"}
@@ -141,28 +155,31 @@ class CandidatePublication(unittest.TestCase):
             {"notifications": [{**notice, "available_version": "2.0.0"}]},
         ):
             with self.subTest(changes=changes):
-                damaged = json.dumps({**doc, **changes}).encode()
-                path.write_bytes(damaged)
-                with self.assertRaisesRegex(
-                    UpdateCandidatePublicationError,
-                    "candidate cache published, update notifications are invalid",
-                ) as caught:
+                damaged = replace(original, document={**doc, **changes})
+                with (
+                    patch.object(NotificationStore, "read", return_value=damaged),
+                    self.assertRaisesRegex(
+                        UpdateCandidatePublicationError,
+                        "candidate cache published, update notifications are invalid",
+                    ) as caught,
+                ):
                     self.publisher.publish(self.workplace, self.refresh, self.site)
                 self.assertEqual(caught.exception.code, "invalid_notifications")
                 self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
-                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(self.store.read(), original)
                 self.assertEqual(list(self.office.iterdir()), [])
 
         acknowledged = {**notice, "status": "acknowledged"}
         # Older records may lack the optional candidate_id field.
         del acknowledged["candidate_id"]
-        saved = json.dumps({**doc, "notifications": [acknowledged]}).encode()
-        path.write_bytes(saved)
+        self._save({**doc, "notifications": [acknowledged]})
+        saved = self.store.read()
         self.publisher.publish(self.workplace, self.refresh, self.site)
-        self.assertEqual(path.read_bytes(), saved)
+        self.assertEqual(self.store.read(), saved)
         self.assertEqual(list(self.office.iterdir()), [])
 
-        path.write_bytes(original)
+        self._save(doc)
+        restored = self.store.read()
         self.publisher.publish(self.workplace, self.refresh, self.site)
         delivered = self.office / "notification-b.json"
         self.assertEqual(json.loads(delivered.read_bytes()), notice)
@@ -170,17 +187,16 @@ class CandidatePublication(unittest.TestCase):
         delivered.write_bytes(b"handled")
         self.publisher.publish(self.workplace, self.refresh, self.site)
         self.assertEqual(delivered.read_bytes(), b"handled")
-        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.store.read(), restored)
 
     def test_channel_switch_requires_evidence_for_the_previous_channel(self) -> None:
         """Use the verified earlier site record even if it is no longer offered."""
         self.publisher.publish(self.workplace, self.refresh, self.site)
-        path = self.documents.notifications_path(self.workplace)
-        (notice,) = json.loads(path.read_bytes())["notifications"]
+        (notice,) = self._document()["notifications"]
         self.refresh["candidates"][0]["channel"] = "beta"
         self.publisher.publish(self.workplace, self.refresh, self.site)
         self.assertEqual(
-            json.loads(path.read_bytes())["notifications"],
+            self._document()["notifications"],
             [{**notice, "channel": "beta"}],
         )
         switched = json.loads(self.cache.read_bytes())
@@ -191,8 +207,7 @@ class CandidatePublication(unittest.TestCase):
     def test_channel_evidence_is_scoped_to_the_same_offer(self) -> None:
         """A different site, scope or version cannot prove the old channel."""
         self.publisher.publish(self.workplace, self.refresh, self.site)
-        path = self.documents.notifications_path(self.workplace)
-        old = path.read_bytes()
+        old = self.store.read()
         candidate = self.refresh["candidates"][0]
         candidate["channel"] = "beta"
         selected = {**candidate, "version": candidate["available_version"]}
@@ -217,26 +232,21 @@ class CandidatePublication(unittest.TestCase):
                 targeted=True,
                 offered_channels=channels,
             )
-        self.assertEqual(path.read_bytes(), old)
+        self.assertEqual(self.store.read(), old)
 
     def test_retry_channel_switch_after_notification_write_failure(self) -> None:
         """A missing old channel remains provable after repeated failures."""
         self.publisher.publish(self.workplace, self.refresh, self.site)
-        path = self.documents.notifications_path(self.workplace)
-        old = path.read_bytes()
-        (notice,) = json.loads(old)["notifications"]
+        old = self.store.read()
+        doc = self._document()
+        (notice,) = doc["notifications"]
         self.refresh["candidates"][0]["channel"] = "beta"
         channels = frozenset({("workplace", "beta")})
-        original_replace = os.replace
-
-        def fail_notifications(source: Path, target: Path) -> None:
-            if target == path:
-                raise OSError(errno.ENOSPC, "full")
-            original_replace(source, target)
-
         for _ in range(2):
             with (
-                patch.object(os, "replace", side_effect=fail_notifications),
+                patch.object(
+                    NotificationStore, "save", side_effect=OSError(errno.ENOSPC, "full")
+                ),
                 self.assertRaisesRegex(
                     UpdateCandidatePublicationError, "update notifications failed"
                 ),
@@ -248,24 +258,22 @@ class CandidatePublication(unittest.TestCase):
             origins = switched.pop("notification_origins")
             self.assertRegex(origins[self.site["site_id"]], "^[a-f0-9]{64}$")
             self.assertEqual(switched, self.refresh)
-            self.assertEqual(path.read_bytes(), old)
+            self.assertEqual(self.store.read(), old)
         # A receipt for stable does not authorize an arbitrary previous channel.
         bad = {**notice, "channel": "other"}
-        path.write_text(
-            json.dumps({"schema_version": 1, "notifications": [bad]}), encoding="utf-8"
-        )
+        self._save({"schema_version": 1, "notifications": [bad]})
         with self.assertRaisesRegex(
             UpdateCandidatePublicationError, "update notifications are invalid"
         ):
             self.publisher.publish(
                 self.workplace, self.refresh, self.site, offered_channels=channels
             )
-        path.write_bytes(old)
+        self._save(doc)
         self.publisher.publish(
             self.workplace, self.refresh, self.site, offered_channels=channels
         )
         self.assertEqual(
-            json.loads(path.read_bytes())["notifications"],
+            self._document()["notifications"],
             [{**notice, "channel": "beta"}],
         )
 
@@ -288,13 +296,12 @@ class CandidatePublication(unittest.TestCase):
         self.assertEqual(caught.exception.errno, errno.ENOSPC)
         self.assertNotIn("private fixture detail", str(caught.exception))
         self.assertEqual(json.loads(self.cache.read_bytes()), self.refresh)
-        path = self.documents.notifications_path(self.workplace)
-        before = path.read_bytes()
-        (notification,) = json.loads(before)["notifications"]
+        before = self.store.read()
+        (notification,) = self._document()["notifications"]
         self.assertEqual(list(self.office.iterdir()), [])
         with patch("processforge_core.common.clock.now_utc", return_value="later"):
             self.publisher.publish(self.workplace, self.refresh, self.site)
-        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.store.read(), before)
         self.assertEqual(
             json.loads((self.office / "notification-b.json").read_bytes()),
             notification,

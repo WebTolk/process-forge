@@ -13,10 +13,14 @@ import unittest
 import zipfile
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+with patch.object(sys, "path", [str(ROOT / "src"), *sys.path]):
+    from processforge_core.maintenance.notification_store import NotificationStore
+
 PACK_ID = "processforge.official.example-optional"
 PROCESS_ID = "example-optional"
 STAGED_PACK_ID = "fixture.staged-pack"
@@ -33,6 +37,8 @@ class OfficialProcessPacks(unittest.TestCase):
         self.core = self.root / "core"
         self.workplace = self.root / "wp"
         self.runtime = self.workplace / "runtime/update"
+        self.enterContext(patch.object(sys, "path", [str(ROOT / "src"), *sys.path]))
+        self.store = NotificationStore(self.workplace)
         self.project = self.root / "project"
         self.source = self.root / "release.json"
         inventory = ROOT / "checksums/processforge.sha256"
@@ -306,6 +312,16 @@ class OfficialProcessPacks(unittest.TestCase):
         policy["overrides"] = [{"site_id": BOOTSTRAP_SITE, **settings}]
         overrides.write_text(yaml.safe_dump(policy), encoding="utf-8")
 
+    def notices(self) -> dict[str, Any]:
+        """Read a detached document from the same SQL inbox as the CLI."""
+        data = self.store.read().document
+        assert data is not None
+        return data
+
+    def save_notices(self, data: dict[str, Any]) -> None:
+        """Set up an earlier release or a controlled publication boundary."""
+        self.assertTrue(self.store.save(self.store.read(), data))
+
     def acknowledge(self, notice_id: str) -> None:
         """Acknowledge the notification through the same CLI as an operator."""
         self.command(
@@ -322,9 +338,9 @@ class OfficialProcessPacks(unittest.TestCase):
         """Replace only the selected site and keep unrelated stage and notifications."""
         before, staged, stage, artifact = self.refresh_fixture()
         cache = self.runtime / "candidates.json"
-        notifications = self.runtime / "notifications.json"
+        previous = self.store.read()
         derived = self.runtime / "installed-update-sites.json"
-        paths = (cache, stage, artifact, notifications, derived)
+        paths = (cache, stage, artifact, derived)
         snapshots = [path.read_bytes() for path in paths]
         self.publish_release("1.1.0")
         manifest = json.loads(self.source.read_bytes())
@@ -341,6 +357,7 @@ class OfficialProcessPacks(unittest.TestCase):
             "manifest contains an invalid SemVer 2.0.0 release", offer["warnings"]
         )
         self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+        self.assertEqual(self.store.read(), previous)
 
         inbox = self.workplace / "director/inbox"
         inbox.mkdir(parents=True, exist_ok=True)
@@ -348,7 +365,10 @@ class OfficialProcessPacks(unittest.TestCase):
         refresh = self.refresh(*options)
         self.assertIn("CANDIDATES: 1", refresh)
         self.assertIn("TARGET: runtime/update/candidates.json", refresh)
-        self.assertIn("NOTIFICATIONS: runtime/update/notifications.json", refresh)
+        self.assertIn(
+            "NOTIFICATIONS: runtime/pf-runtime-host/registry.sqlite3", refresh
+        )
+        self.assertFalse((self.runtime / "notifications.json").exists())
         self.assertEqual(snapshots[1:3], [stage.read_bytes(), artifact.read_bytes()])
         self.verify_staged_pack(staged["id"])
         after = json.loads(cache.read_bytes())
@@ -371,8 +391,9 @@ class OfficialProcessPacks(unittest.TestCase):
             after["candidates"],
         )
         notice_id = f"notification-{offer['id']}"
-        after_notices = json.loads(notifications.read_bytes())
-        previous_notices = json.loads(snapshots[3])["notifications"]
+        after_notices = self.notices()
+        assert previous.document is not None
+        previous_notices = previous.document["notifications"]
         self.assertEqual(
             [row for row in after_notices["notifications"] if row["id"] != notice_id],
             previous_notices,
@@ -384,14 +405,14 @@ class OfficialProcessPacks(unittest.TestCase):
         for row in after_notices["notifications"]:
             if row["id"] == notice_id:
                 row["last_notified_at"] = "2026-01-01T00:00:00Z"
-        notifications.write_text(json.dumps(after_notices), encoding="utf-8")
-        notice_bytes = notifications.read_bytes()
+        self.save_notices(after_notices)
+        saved = self.store.read()
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
         self.assertEqual(
             json.loads(cache.read_bytes())["candidates"], after["candidates"]
         )
-        self.assertEqual(notifications.read_bytes(), notice_bytes)
-        self.assertEqual(derived.read_bytes(), snapshots[4])
+        self.assertEqual(self.store.read(), saved)
+        self.assertEqual(derived.read_bytes(), snapshots[3])
 
     def test_targeted_refresh_switches_channel_without_a_new_notification(self) -> None:
         """A channel override changes neither offer identity nor acknowledgment."""
@@ -404,7 +425,6 @@ class OfficialProcessPacks(unittest.TestCase):
         manifest["subjects"][0]["versions"][0]["channels"] = ["stable", "beta"]
         self.source.write_text(json.dumps(manifest), encoding="utf-8")
         options = ("--install-pack", PACK_ID)
-        notices = self.runtime / "notifications.json"
         cache = self.runtime / "candidates.json"
         inbox = self.workplace / "director/inbox"
         inbox.mkdir(parents=True, exist_ok=True)
@@ -415,9 +435,7 @@ class OfficialProcessPacks(unittest.TestCase):
 
         def saved_notice() -> dict[str, Any]:
             (notice,) = [
-                row
-                for row in json.loads(notices.read_bytes())["notifications"]
-                if row["id"] == notice_id
+                row for row in self.notices()["notifications"] if row["id"] == notice_id
             ]
             return notice
 
@@ -457,13 +475,12 @@ class OfficialProcessPacks(unittest.TestCase):
     ) -> None:
         """Fail the notice write, then verify the cache and two native retries."""
         cache = self.runtime / "candidates.json"
-        notices = self.runtime / "notifications.json"
-        previous = notices.read_bytes()
+        previous = self.store.read()
         self.check_refresh_failure(
-            notices.name,
+            "notifications",
             "candidate cache published, update notifications failed",
         )
-        self.assertEqual(notices.read_bytes(), previous)
+        self.assertEqual(self.store.read(), previous)
         (current,) = [
             row
             for row in json.loads(cache.read_bytes())["candidates"]
@@ -475,9 +492,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(current["channel"], saved["channel"])
         for _ in range(2):
             self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
-            self.assertEqual(
-                json.loads(notices.read_bytes())["notifications"], expected
-            )
+            self.assertEqual(self.notices()["notifications"], expected)
             self.assertEqual({path: path.read_bytes() for path in protected}, protected)
 
     def test_targeted_refresh_recovers_split_channel_declarations(self) -> None:
@@ -500,7 +515,6 @@ class OfficialProcessPacks(unittest.TestCase):
         ]
         self.source.write_text(json.dumps(manifest), encoding="utf-8")
         options = ("--install-pack", PACK_ID)
-        notices = self.runtime / "notifications.json"
         cache = self.runtime / "candidates.json"
         inbox = self.workplace / "director/inbox"
         inbox.mkdir(parents=True, exist_ok=True)
@@ -512,8 +526,8 @@ class OfficialProcessPacks(unittest.TestCase):
             with self.subTest(channel=channel, acknowledged=acknowledged):
                 if acknowledged:
                     self.acknowledge(notice_id)
-                previous = notices.read_bytes()
-                expected = json.loads(previous)["notifications"]
+                previous = self.store.read()
+                expected = self.notices()["notifications"]
                 (saved,) = [row for row in expected if row["id"] == notice_id]
                 self.assertEqual(saved["status"] == "acknowledged", acknowledged)
                 self.assertNotEqual(saved["channel"], channel)
@@ -523,7 +537,7 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertIn("CANDIDATES: 0", self.refresh(*options))
                 rows = json.loads(cache.read_bytes())["candidates"]
                 self.assertNotIn(offer["id"], {row["id"] for row in rows})
-                self.assertEqual(notices.read_bytes(), previous)
+                self.assertEqual(self.store.read(), previous)
                 self.override_site(channel=channel)
                 self.check_notice_recovery(offer["id"], expected, protected)
         self.verify_staged_pack(staged["id"])
@@ -558,8 +572,7 @@ class OfficialProcessPacks(unittest.TestCase):
         ]
         notice_id = f"notification-{offer['id']}"
         cache = self.runtime / "candidates.json"
-        notices = self.runtime / "notifications.json"
-        original = (cache.read_bytes(), notices.read_bytes())
+        original = (cache.read_bytes(), self.notices())
         target = inbox / f"{notice_id}.json"
         protected = {path: path.read_bytes() for path in (stage, archive, target)}
         manifest = self.split_scope_catalog(offer["source_id"])
@@ -571,11 +584,11 @@ class OfficialProcessPacks(unittest.TestCase):
         ):
             with self.subTest(acknowledged=acknowledged, channel=channel):
                 cache.write_bytes(original[0])
-                notices.write_bytes(original[1])
+                self.save_notices(original[1])
                 if acknowledged:
                     self.acknowledge(notice_id)
-                previous = notices.read_bytes()
-                expected = json.loads(previous)["notifications"]
+                previous = self.store.read()
+                expected = self.notices()["notifications"]
                 (saved,) = [row for row in expected if row["id"] == notice_id]
                 self.assertEqual(saved["status"] == "acknowledged", acknowledged)
                 self.assertEqual(saved["subject"]["scope"], "workplace")
@@ -587,7 +600,7 @@ class OfficialProcessPacks(unittest.TestCase):
                         self.assertIn(
                             "CANDIDATES: 0", self.refresh("--install-pack", PACK_ID)
                         )
-                        self.assertEqual(notices.read_bytes(), previous)
+                    self.assertEqual(self.store.read(), previous)
                     self.override_site(channel=channel)
                     saved["channel"] = channel
                 self.check_notice_recovery(offer["id"], expected, protected)
@@ -603,7 +616,6 @@ class OfficialProcessPacks(unittest.TestCase):
         ]
         notice_id = f"notification-{offer['id']}"
         cache = self.runtime / "candidates.json"
-        notices = self.runtime / "notifications.json"
         target = inbox / f"{notice_id}.json"
         protected = {path: path.read_bytes() for path in (stage, archive, target)}
         manifest = self.split_scope_catalog(offer["source_id"])
@@ -622,15 +634,15 @@ class OfficialProcessPacks(unittest.TestCase):
         self.source.write_text(json.dumps(manifest), encoding="utf-8")
         options = ("--install-pack", PACK_ID)
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
-        original = (cache.read_bytes(), notices.read_bytes())
+        original = (cache.read_bytes(), self.notices())
         for kind, catalog in catalogs.items():
             for acknowledged in (False, True):
                 with self.subTest(catalog=kind, acknowledged=acknowledged):
                     cache.write_bytes(original[0])
-                    notices.write_bytes(original[1])
+                    self.save_notices(original[1])
                     if acknowledged:
                         self.acknowledge(notice_id)
-                    expected = json.loads(notices.read_bytes())["notifications"]
+                    expected = self.notices()["notifications"]
                     (saved,) = [row for row in expected if row["id"] == notice_id]
                     self.assertEqual(saved["subject"]["scope"], "global")
                     self.assertEqual(saved["channel"], "stable")
@@ -726,16 +738,120 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertEqual({path: path.read_bytes() for path in files}, protected)
         self.verify_staged_pack(staged["id"])
 
+    def test_acknowledgement_survives_both_orders_of_publication(self) -> None:
+        """Force a competing CLI commit between a real inbox read and save."""
+        _, staged, stage, artifact = self.refresh_fixture()
+        original = self.notices()
+        notice_id = f"notification-{staged['id']}"
+        by_id = {row["id"]: row for row in original["notifications"]}
+        self.assertEqual(by_id[notice_id]["status"], "notified")
+        self.publish_release("1.1.0")
+        ack = ["notifications", "acknowledge", "--notification", notice_id]
+        refresh = ["candidates", "refresh"]
+        barrier = textwrap.dedent("""
+            import json
+            import subprocess
+            import sys
+            from pathlib import Path
+            from unittest.mock import patch
+
+            core, workplace, outer, nested, notice_id = sys.argv[1:]
+            sys.path[:0] = [str(Path(core) / name) for name in ("tools", "src")]
+            import processforge as cli
+            from processforge_core.maintenance.notification_store import NotificationStore
+
+            def command(encoded):
+                return ["update", *json.loads(encoded), "--workplace", workplace]
+
+            outcomes = []
+            save = NotificationStore.save
+
+            def paused(store, expected, document, **options):
+                if not outcomes:
+                    child = subprocess.run(
+                        [sys.executable, str(Path(core) / "bin/pf.py"), *command(nested)],
+                        capture_output=True, encoding="utf-8", timeout=90, check=True,
+                    )
+                    print(child.stdout)
+                    state = store.read()
+                    assert state.revision == expected.revision + 1
+                    if "acknowledge" in command(nested):
+                        notice, = [item for item in state.document["notifications"]
+                                   if item["id"] == notice_id]
+                        assert notice["status"] == "acknowledged"
+                        assert notice["acknowledged_at"]
+                        print("CONFIRMED:", notice["acknowledged_at"])
+                won = save(store, expected, document, **options)
+                outcomes.append(won)
+                return won
+
+            with patch.object(NotificationStore, "save", paused):
+                code = cli.main(command(outer))
+            print("COMMITS:", outcomes)
+            sys.exit(code)
+            """)
+        for publish in (
+            [*refresh, "--install-pack", PACK_ID],
+            refresh,
+            ["notifications", "create"],
+        ):
+            for outer, nested in ((publish, ack), (ack, publish)):
+                with self.subTest(publish=publish, paused=outer):
+                    # Restore the same pre-acknowledgement inbox for each ordering.
+                    # The cache contains the new offer before standalone create.
+                    self.save_notices(original)
+                    saved = stage.read_bytes(), artifact.read_bytes()
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            barrier,
+                            str(self.core),
+                            str(self.workplace),
+                            json.dumps(outer),
+                            json.dumps(nested),
+                            notice_id,
+                        ],
+                        capture_output=True,
+                        encoding="utf-8",
+                        timeout=150,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                    self.assertIn("COMMITS: [False, True]", result.stdout)
+                    self.assertIn(f"ACKNOWLEDGED: {notice_id}", result.stdout)
+                    notices = self.notices()["notifications"]
+                    (confirmed,) = [row for row in notices if row["id"] == notice_id]
+                    self.assertEqual(confirmed["status"], "acknowledged")
+                    self.assertTrue(confirmed["acknowledged_at"])
+                    if nested == ack:
+                        self.assertIn(
+                            f"CONFIRMED: {confirmed['acknowledged_at']}", result.stdout
+                        )
+                    cache = json.loads((self.runtime / "candidates.json").read_bytes())
+                    (offer,) = [
+                        row
+                        for row in cache["candidates"]
+                        if row["site_id"] == BOOTSTRAP_SITE
+                    ]
+                    self.assertEqual(offer["available_version"], "1.1.0")
+                    self.assertEqual(
+                        sum(row["candidate_id"] == offer["id"] for row in notices), 1
+                    )
+                    self.assertEqual(saved, (stage.read_bytes(), artifact.read_bytes()))
+                    self.verify_staged_pack(staged["id"])
+
     def test_notifications_create_preserves_acknowledged_targeted_offer(self) -> None:
         """An explicit rebuild must keep the acknowledged offer and candidate cache."""
         self.publish_release("1.1.0")
         self.assertIn("CANDIDATES: 1", self.refresh("--install-pack", PACK_ID))
         cache = self.runtime / "candidates.json"
         before = cache.read_bytes()
-        path = self.runtime / "notifications.json"
-        (notice,) = json.loads(path.read_bytes())["notifications"]
+        (notice,) = self.notices()["notifications"]
         self.acknowledge(notice["id"])
-        (saved,) = json.loads(path.read_bytes())["notifications"]
+        (saved,) = self.notices()["notifications"]
         self.assertEqual(saved["status"], "acknowledged")
         self.assertIn(
             "NOTIFICATIONS: 1",
@@ -743,7 +859,7 @@ class OfficialProcessPacks(unittest.TestCase):
                 "update", "notifications", "create", "--workplace", self.workplace
             ),
         )
-        self.assertEqual(json.loads(path.read_bytes())["notifications"], [saved])
+        self.assertEqual(self.notices()["notifications"], [saved])
         self.assertEqual(cache.read_bytes(), before)
 
     def test_targeted_refresh_reports_unavailable_or_rejected_manifest(self) -> None:
@@ -751,11 +867,11 @@ class OfficialProcessPacks(unittest.TestCase):
         _, staged, stage, artifact = self.refresh_fixture()
         paths = (
             self.runtime / "candidates.json",
-            self.runtime / "notifications.json",
             stage,
             artifact,
         )
         snapshots = [path.read_bytes() for path in paths]
+        original = self.store.read()
         valid = json.loads(self.source.read_bytes())
         invalid_url = json.loads(self.source.read_bytes())
         invalid_url["subjects"][0]["versions"][0]["artifacts"][0]["url"] = {"bad": 1}
@@ -843,6 +959,7 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertIn("FAIL: official process pack:", output)
                 self.assertIn(reason, output)
                 self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+                self.assertEqual(self.store.read(), original)
         registry_path = self.workplace / "registries/update-sources.yaml"
         registry = yaml.safe_load(registry_path.read_bytes())
         registry["sources"][0]["enabled"] = False
@@ -852,6 +969,7 @@ class OfficialProcessPacks(unittest.TestCase):
             self.refresh("--install-pack", PACK_ID, expected=1),
         )
         self.assertEqual(snapshots, [path.read_bytes() for path in paths])
+        self.assertEqual(self.store.read(), original)
         self.verify_staged_pack(staged["id"])
 
     def test_targeted_refresh_accepts_empty_catalog_and_channel_format(self) -> None:
@@ -901,9 +1019,8 @@ class OfficialProcessPacks(unittest.TestCase):
         self.verify_staged_pack(offer["id"])
 
         # Model a completed cache switch followed by a notification write failure.
-        notices = self.runtime / "notifications.json"
-        original = notices.read_bytes()
-        (notice,) = json.loads(original)["notifications"]
+        original = self.notices()
+        (notice,) = original["notifications"]
         self.override_site(channel="beta")
         options = ("--install-pack", PACK_ID)
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
@@ -911,12 +1028,12 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertIn(BOOTSTRAP_SITE, switched["notification_origins"])
         for version in ("1.0.0", "2.0.0"):
             with self.subTest(stable_version=version):
-                notices.write_bytes(original)
+                self.save_notices(original)
                 catalog["channels"]["stable"]["versions"][0]["version"] = version
                 self.source.write_text(json.dumps(catalog), encoding="utf-8")
                 self.assertIn("CANDIDATES: 1", self.refresh(*options))
                 self.assertEqual(
-                    json.loads(notices.read_bytes())["notifications"],
+                    self.notices()["notifications"],
                     [{**notice, "channel": "beta"}],
                 )
                 self.verify_staged_pack(offer["id"])
@@ -932,12 +1049,11 @@ class OfficialProcessPacks(unittest.TestCase):
         (offer,) = cache["candidates"]
         self.assertEqual(offer["channel"], "beta")
 
-        notices = self.runtime / "notifications.json"
-        document = json.loads(notices.read_bytes())
+        document = self.notices()
         (notice,) = document["notifications"]
         document["notifications"] = [{**notice, "channel": "stable"}]
-        original = json.dumps(document).encode()
-        notices.write_bytes(original)
+        self.save_notices(document)
+        original = self.store.read()
         inbox = self.workplace / "director/inbox"
         inbox.mkdir(parents=True, exist_ok=True)
         target = inbox / f"{notice['id']}.json"
@@ -947,21 +1063,21 @@ class OfficialProcessPacks(unittest.TestCase):
         stable["version"] = "2.0.0"
         self.source.write_text(json.dumps(catalog), encoding="utf-8")
         self.assertIn("notifications are invalid", self.refresh(*options, expected=1))
-        self.assertEqual(notices.read_bytes(), original)
+        self.assertEqual(self.store.read(), original)
         self.assertFalse(target.exists())
 
         stable["version"] = "1.0.0"
         self.source.write_text(json.dumps(catalog), encoding="utf-8")
         self.assertIn("CANDIDATES: 1", self.refresh(*options))
-        self.assertEqual(json.loads(notices.read_bytes())["notifications"], [notice])
+        self.assertEqual(self.notices()["notifications"], [notice])
         self.assertEqual(json.loads(target.read_bytes()), notice)
 
     def test_targeted_refresh_distinguishes_no_offer_and_damaged_cache(self) -> None:
         """Withdraw only the selected site's offer after a valid empty result."""
         before, staged, stage, artifact = self.refresh_fixture()
         cache = self.runtime / "candidates.json"
-        notifications = self.runtime / "notifications.json"
-        protected = (stage, artifact, notifications)
+        original = self.store.read()
+        protected = (stage, artifact)
         snapshots = [path.read_bytes() for path in protected]
         options = ("--install-pack", PACK_ID)
         for damaged in (
@@ -976,6 +1092,7 @@ class OfficialProcessPacks(unittest.TestCase):
                 )
                 self.assertEqual(cache.read_bytes(), damaged)
                 self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+                self.assertEqual(self.store.read(), original)
         cache.write_text(json.dumps(before), encoding="utf-8")
         overrides = self.workplace / "registries/update-site-overrides.yaml"
         original_overrides = overrides.read_bytes()
@@ -1003,6 +1120,7 @@ class OfficialProcessPacks(unittest.TestCase):
         )
         self.assertEqual(after["conflicts"], before["conflicts"])
         self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+        self.assertEqual(self.store.read(), original)
         self.verify_staged_pack(staged["id"])
 
         (self.workplace / "packages/knowledge.yaml").unlink()
@@ -1029,6 +1147,7 @@ class OfficialProcessPacks(unittest.TestCase):
             core, workplace, pack, failing_name = sys.argv[1:]
             sys.path[:0] = [str(Path(core) / name) for name in ('tools', 'src')]
             import processforge as cli
+            from processforge_core.maintenance.notification_store import NotificationStore
             from processforge_core.runtime import execution_admission
 
             replace = os.replace
@@ -1039,6 +1158,10 @@ class OfficialProcessPacks(unittest.TestCase):
                     print("INJECTED: replace")
                     raise OSError(errno.ENOSPC, "fixture full disk")
                 return replace(source, target)
+
+            def fail_inbox(*args, **kwargs):
+                print("INJECTED: notification SQL write")
+                raise OSError(errno.ENOSPC, "fixture full disk")
 
             def short_wait(path, *, deadline):
                 return wait_lock(path, deadline=min(deadline, time.monotonic() + 0.1))
@@ -1053,6 +1176,8 @@ class OfficialProcessPacks(unittest.TestCase):
                         patch.object(execution_admission, "wait_registry_file_lock", short_wait)
                     )
                     print("INJECTED: cache guard contention")
+                elif failing_name == "notifications":
+                    stack.enter_context(patch.object(NotificationStore, "save", fail_inbox))
                 else:
                     stack.enter_context(patch.object(os, "replace", failing_replace))
                 sys.exit(cli.command_update_candidates_refresh(args))
@@ -1085,8 +1210,8 @@ class OfficialProcessPacks(unittest.TestCase):
         self.publish_release("1.1.0")
         cache = self.runtime / "candidates.json"
         before = cache.read_bytes()
-        notifications = self.runtime / "notifications.json"
-        protected = (stage, artifact, notifications)
+        original = self.store.read()
+        protected = (stage, artifact)
         snapshots = [path.read_bytes() for path in protected]
         if sys.platform == "win32":
             # A native Python reader holds the old file without FILE_SHARE_DELETE.
@@ -1096,18 +1221,20 @@ class OfficialProcessPacks(unittest.TestCase):
                 self.assertEqual(held.read(), before)
             self.assertEqual(cache.read_bytes(), before)
             self.assertEqual(snapshots, [path.read_bytes() for path in protected])
+            self.assertEqual(self.store.read(), original)
         for name, reason in (
             ("lock", "candidate cache lock: registry_lock_timeout"),
             (cache.name, "candidate cache publication failed"),
             (
-                notifications.name,
+                "notifications",
                 "candidate cache published, update notifications failed",
             ),
         ):
             with self.subTest(name=name):
                 self.check_refresh_failure(name, reason)
                 self.assertEqual(snapshots, [path.read_bytes() for path in protected])
-                if name != notifications.name:
+                self.assertEqual(self.store.read(), original)
+                if name != "notifications":
                     self.assertEqual(cache.read_bytes(), before)
         (updated,) = [
             row
@@ -1120,7 +1247,7 @@ class OfficialProcessPacks(unittest.TestCase):
         self.assertEqual(
             sum(
                 row["candidate_id"] == updated["id"]
-                for row in json.loads(notifications.read_bytes())["notifications"]
+                for row in self.notices()["notifications"]
             ),
             1,
         )

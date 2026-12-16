@@ -12,6 +12,38 @@ agents must not update Core or repair optional infrastructure as a task workarou
 | Verified ZIP supplied directly | Go to [Core installation](#update-the-installed-core) and use the explicit archive procedure |
 | Optional process pack | [Install and activate the pack](#install-an-optional-official-process-pack) |
 
+## Import older update notifications
+
+New Workplaces use the Workplace database on the first write. When the old
+`runtime/update/notifications.json` exists, `migration_required` blocks the inbox
+and candidate publication. Run the following commands with the new Core.
+The first command only checks the source and reports the plan.
+
+```bash
+python bin/pf.py update notifications migrate --workplace <workplace>
+```
+
+For `pending` or `resume`, stop all writers to this Workplace, including older
+Core versions. Take a consistent offline backup of the Workplace, including
+the Host registry, its identity files and the old notification file. Keep
+writers stopped until you have checked the imported list and acknowledgements.
+
+```bash
+python bin/pf.py update notifications migrate --workplace <workplace> --apply --offline-confirmed
+python bin/pf.py update notifications list --workplace <workplace> --json
+python bin/pf.py update doctor --workplace <workplace>
+```
+
+The importer verifies the SQL copy before retiring the original. It preserves
+the exact bytes in `runtime/update/notifications.json.migrated`. Retry the same
+command after an interruption. A matching import receipt protects subsequent
+acknowledgements and clears. A changed source, conflicting backup or an
+unverified database requires investigation with writers stopped. Preserve
+both copies. Restore the complete offline backup only if no later Workplace
+changes would be lost. Once new writes exist, keep the current database and
+resolve the conflict before resuming. Running the old Core against the same
+Workplace can create a conflicting file.
+
 ## Discover and review an update
 
 On a fresh Workplace, candidate refresh uses the Update URL declared by the
