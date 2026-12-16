@@ -1096,6 +1096,30 @@ class StdioBridgeTest(unittest.TestCase):
                 self.assertEqual(self.client.process.pid, pid)
                 self.assertIsNone(self.client.process.poll())
 
+    def test_garage_worker_request_uses_only_the_bridge_pipes(self) -> None:
+        """Check the intermediate backend before a request can launch a worker."""
+        self.client.exchange("initialize")
+        entry = self.source / "tools/pf_runtime/mcp_server.py"
+        entry.write_text(
+            """import json, sys
+request = json.loads(sys.stdin.readline())
+result = {"tty": any(f.isatty() for f in (sys.stdin, sys.stdout, sys.stderr))}
+if sys.platform == "win32":
+    import ctypes
+    kernel = ctypes.windll.kernel32
+    kernel.GetConsoleWindow.restype = ctypes.c_void_p
+    result["console"] = bool(kernel.GetConsoleWindow())
+print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}))
+""",
+            encoding="utf-8",
+        )
+        response, _ = self.client.exchange(
+            "tools/call", {"name": "pf.worker.start", "arguments": {}}
+        )
+        self.assertIs(response["result"]["tty"], False)
+        if sys.platform == "win32":
+            self.assertIs(response["result"]["console"], False)
+
     def test_unicode_response_and_opaque_stderr(self) -> None:
         """Preserve Unicode responses and keep backend stderr opaque."""
         # Wait for the real transport parent before replacing only its backend.

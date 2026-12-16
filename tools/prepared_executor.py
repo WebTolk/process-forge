@@ -679,10 +679,13 @@ def _run_target_in_operation(
 
             process = spawn_owned(
                 target,
+                worker_role="target",
                 shell=False,
-                stdin=None,
-                stdout=None,
-                stderr=None,
+                # Bind the wrapper's streams even when the target acquires
+                # a console of its own under a Windows GUI interpreter.
+                stdin=0,
+                stdout=1,
+                stderr=2,
                 cwd=None,
                 env=child_environment,
             )

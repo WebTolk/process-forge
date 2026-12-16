@@ -232,6 +232,7 @@ def _garage_exchange(
         input=(line.rstrip("\r\n") + "\n").encode("utf-8"),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=False,
         timeout=timeout_seconds,
     )

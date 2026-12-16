@@ -361,10 +361,26 @@ def _chain(root: Path, *, root_exits: bool = False) -> list[str]:
     return [sys.executable, "-B", str(controller)]
 
 
-def test_timeout_waits_for_cmd_native_grandchild(native_root: Path) -> None:
+@pytest.mark.parametrize("flag", ["CREATE_NO_WINDOW", "DETACHED_PROCESS"])
+def test_worker_console_rejects_conflicting_flags(flag: str) -> None:
+    """Reject flags that would override or conflict with the hidden console."""
+    with pytest.raises(NativeControlError):
+        spawn_owned(
+            ["must-not-execute"],
+            worker_role="root",
+            creationflags=getattr(subprocess, flag),
+        )
+
+
+@pytest.mark.parametrize("worker", [False, True])
+def test_timeout_waits_for_cmd_native_grandchild(
+    native_root: Path, worker: bool
+) -> None:
     """Wait for the retained native grandchild when the command times out."""
     process = spawn_owned(
-        _chain(native_root), env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        _chain(native_root),
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        worker_role="root" if worker else None,
     )
     job = getattr(process, "native_job")
     try:

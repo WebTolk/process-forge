@@ -67,6 +67,18 @@ heartbeat and exit state. `codex-exec` uses its existing wrapper with the same
 verified manifest. Prepared execution can run without MCP; the executable's
 actual network/filesystem access still depends on its operating-system sandbox.
 
+On Windows, PF Shell gives console workers a hidden console by default.
+Ordinary child processes inherit it. If the wrapper has no console, PF also
+starts its console command hidden. On Linux the worker starts without a
+controlling terminal. PF gives the attempt root empty standard input and
+captures its stdout and stderr in attempt logs. The generic command inherits
+its wrapper's streams. The Codex wrapper sends the prepared instructions to
+Codex over a separate UTF-8 pipe. Waiting for the worker, starting it in the
+background, and starting it through MCP use the same policy.
+
+The caller's terminal, worker status and stop controls remain available.
+Programs that explicitly open their own window or terminal control its visibility.
+
 Starting a ready worker reuses its prepared attempt. A changed preference or
 blocked attempt requires explicit preparation again. Collection checks output
 attribution and writes a receipt; repetition and dead-owner recovery must not
