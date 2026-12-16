@@ -44,6 +44,7 @@ if TYPE_CHECKING:
         WorkRecordReadPort,
     )
     from .presentation.work_summaries import WorkSummaryRenderer
+    from .process_catalog.models import ProcessDefinitionRef
     from .process_catalog.pin import ProcessPinReadService
     from .process_catalog.selection import ProcessSelectionService
     from .project.context_read import ExecutionProjectReadService
@@ -546,9 +547,7 @@ class ProcessExecutionService:
         if not selected_process:
             return selection_result
         try:
-            definition = self.core.resolve_process_definition(
-                self.project_root, selected_process
-            )
+            definition = self._resolve_definition(self.project_root, selected_process)
         except (
             OSError,
             SystemExit,
@@ -1314,15 +1313,23 @@ class ProcessExecutionService:
     def _project_process_selection(self) -> dict[str, Any]:
         return project_process_selection(self._manifest())
 
+    def _resolve_definition(
+        self, project_root: Path, process_or_path: str
+    ) -> ProcessDefinitionRef:
+        from .composition import build_process_catalog_read_service
+
+        catalog = build_process_catalog_read_service(
+            project_root, distribution_root=getattr(self.core, "ROOT", None)
+        )
+        return catalog.resolve_definition(process_or_path)
+
     def _process_selection_service(self) -> ProcessSelectionService:
         from .composition import build_process_selection_service
 
         return build_process_selection_service(
             project_root=self.project_root,
             stable_ids=_stable_ids,
-            resolve_definition=lambda root, process_id: (
-                self.core.resolve_process_definition(root, process_id)
-            ),
+            resolve_definition=self._resolve_definition,
             blocked=self._blocked,
             candidates=self._process_candidates,
         )

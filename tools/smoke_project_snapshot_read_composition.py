@@ -17,7 +17,7 @@ from pathlib import Path
 from textwrap import dedent
 from types import ModuleType, SimpleNamespace
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from processforge_core import process_execution as execution
@@ -171,14 +171,15 @@ class SnapshotTests(unittest.TestCase):
             now_utc=lambda: "now",
             safe_id=lambda *args: "a",
             project_id=lambda _: "p",
-            resolve_process_definition=lambda *args: SimpleNamespace(
-                process={"id": "p"}, path=Path("p.yaml")
-            ),
             validate_assignment_scope_overlaps=lambda *args, **kwargs: {
                 "status": "pass"
             },
         )
         service = ProcessExecutionService(Path("p"), None, core, snapshots=reader)
+        resolve = Mock(
+            return_value=SimpleNamespace(process={"id": "p"}, path=Path("p.yaml"))
+        )
+        object.__setattr__(service, "_resolve_definition", resolve)
         object.__setattr__(service, "_clock", vars(core)["now_utc"])
         pin = dict(
             process_id="p",
@@ -252,7 +253,22 @@ class SnapshotTests(unittest.TestCase):
                 service._start_locked(
                     objective="snapshot slice", scope_intent={"assignment": {}}
                 )
+            resolve.assert_called_once_with(Path("p"), "p")
             self.assertIs(capture.call_args.args[3], reader.document)
+            for error in (
+                OSError("missing"),
+                SystemExit("inactive"),
+                ValueError("invalid"),
+            ):
+                resolve.side_effect = error
+                result = service._start_locked(objective="snapshot slice")
+                self.assertEqual(result["reason"], "process_definition_unavailable")
+            failure = RuntimeError("resolver failure")
+            resolve.side_effect = failure
+            with self.assertRaises(RuntimeError) as raised:
+                service._start_locked(objective="snapshot slice")
+            self.assertIs(raised.exception, failure)
+            self.assertEqual(capture.call_count, 1)
         self.assertEqual(reader.calls, [("load", None)])
 
     def test_live_reads_and_raw_checksums_equal_size_mtime(self):
