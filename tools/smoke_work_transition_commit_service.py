@@ -111,20 +111,6 @@ class RecordingOperations:
             name, args, kwargs, lambda: effect(*args, **kwargs)
         )
 
-    def atomic_yaml(self, path, document):
-        """Record a simulated atomic write of a run or assignment."""
-        name = "assignment-write" if path.name == "assignment.yaml" else "run-write"
-        return self.call(
-            name,
-            (path, document),
-            {},
-            lambda: self.documents.update({path.name: copy.deepcopy(document)}),
-        )
-
-    def emit(self, event_type, *args, **kwargs):
-        """Record emission of a fixture process event."""
-        return self.call(event_type, args, kwargs, lambda: None)
-
     def dependencies(self):
         """Supply recording callbacks to the transition service."""
         return {
@@ -132,15 +118,6 @@ class RecordingOperations:
             "set_run_task_status": self.callback(
                 "task-status",
                 lambda run, _id, status: run.update({"task_status": status}),
-            ),
-            "assignment_path": self.callback(
-                "assignment-path", lambda _id: Path("assignment.yaml")
-            ),
-            "run_path": self.callback("run-path", lambda _id: Path("run.yaml")),
-            "atomic_yaml": self.atomic_yaml,
-            "write_task_index": self.callback(
-                "task-index",
-                lambda run: self.documents.update({"index": copy.deepcopy(run)}),
             ),
             "build_completion_intent": self.callback(
                 "build-intent", lambda *args, **kwargs: self.intent
@@ -169,13 +146,6 @@ class RecordingOperations:
                     "selectors": selectors,
                 },
             ),
-            "write_projection": self.callback(
-                "projection",
-                lambda state: self.documents.update(
-                    {"projection": copy.deepcopy(state)}
-                ),
-            ),
-            "emit": self.emit,
             "next_work_advisory": self.callback(
                 "advisory", lambda *args: {"next": {"advisory": True}}
             ),
@@ -299,14 +269,16 @@ class WorkTransitionCommitTests(unittest.TestCase):
     def test_construction_is_frozen_keyword_only_and_performs_no_operations(self):
         """Verify construction is frozen keyword only and performs no operations."""
         ops = RecordingOperations()
-        service = build_work_transition_commit_service(**ops.dependencies())
+        dependencies = ops.dependencies()
+        service = build_work_transition_commit_service(**dependencies)
         self.assertFalse(ops.calls)
         self.assertEqual(repr(service), "WorkTransitionCommitService()")
+        factory_signature = inspect.signature(build_work_transition_commit_service)
+        parameters = inspect.signature(type(service)).parameters
+        self.assertEqual(tuple(factory_signature.parameters), tuple(dependencies))
+        self.assertEqual(tuple(parameters), tuple(dependencies))
         self.assertTrue(
-            all(
-                p.kind == inspect.Parameter.KEYWORD_ONLY
-                for p in inspect.signature(type(service)).parameters.values()
-            )
+            all(p.kind == inspect.Parameter.KEYWORD_ONLY for p in parameters.values())
         )
         with self.assertRaises(FrozenInstanceError):
             setattr(service, "state", lambda **kwargs: {})
