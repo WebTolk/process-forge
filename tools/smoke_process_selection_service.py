@@ -18,6 +18,7 @@ ROOT = next(
 )
 sys.path.insert(0, str(ROOT / "src"))
 from processforge_core import process_execution as module  # noqa: E402
+from processforge_core.composition import build_process_execution_service  # noqa: E402
 
 
 def retained(path):
@@ -40,15 +41,16 @@ def retained(path):
     return old.ProcessExecutionService
 
 
-def fixture(cls, root, **dependencies):
-    """Create isolated state for the scenario."""
-    svc = cls(root, None, SimpleNamespace())
-    for key, value in dependencies.items():
-        object.__setattr__(svc, key, value)
+def fixture(cls, root, resolve, *, baseline):
+    """Supply the resolver at the dependency seam of the selected implementation."""
+    core = SimpleNamespace(resolve_process_definition=resolve) if baseline else object()
+    svc = cls(root, None, core)
+    if not baseline:
+        object.__setattr__(svc, "_resolve_definition", resolve)
     return svc
 
 
-def suite(cls, root):
+def suite(cls, root, *, baseline=False):
     """Collect results for the scenario matrix."""
     rows = []
     calls = []
@@ -63,6 +65,7 @@ def suite(cls, root):
     }
 
     def resolve(project, pid):
+        assert project == root
         calls.append(pid)
         if pid == "missing":
             raise OSError("missing")
@@ -72,7 +75,7 @@ def suite(cls, root):
             raise ValueError("invalid")
         return SimpleNamespace(process=definitions.get(pid, {}))
 
-    svc = cls(root, None, SimpleNamespace(resolve_process_definition=resolve))
+    svc = fixture(cls, root, resolve, baseline=baseline)
     for selection, requested, identifier, reason in [
         ({"allowed": ["a"]}, "", "a", None),
         ({"allowed": ["a", "b"], "default": "a"}, "", "", "process_choice_required"),
@@ -110,7 +113,7 @@ def suite(cls, root):
     def fail(*a):
         raise error
 
-    svc = cls(root, None, SimpleNamespace(resolve_process_definition=fail))
+    svc = fixture(cls, root, fail, baseline=baseline)
     try:
         svc._select_process({"allowed": ["a"]}, "b")
     except RuntimeError as e:
@@ -121,6 +124,53 @@ def suite(cls, root):
     # An allowed explicit id is not resolved by the selection policy.
     assert svc._select_process({"allowed": ["a"]}, "a") == ("a", {})
     return rows
+
+
+def live_catalog(root):
+    """Read each project's current definitions and its locally admitted pack."""
+    distribution = root / "distribution"
+    pack = distribution / "packs/official/example"
+    (pack / "processes").mkdir(parents=True)
+    (pack / "package.yaml").write_text(
+        "kind: processforge.pack\norigin: official\nid: example\n", encoding="utf-8"
+    )
+    (pack / "processes/pack-process.yaml").write_text(
+        "id: pack-process\nname: From pack\n", encoding="utf-8"
+    )
+    core = SimpleNamespace(ROOT=distribution)
+    projects = (root / "alpha", root / "bravo")
+    for project in projects:
+        definition = project / ".pf/processes/user/shared.yaml"
+        definition.parent.mkdir(parents=True)
+        (project / ".pf/process-forge.yaml").write_text("{}\n", encoding="utf-8")
+        definition.write_text(f"id: shared\nname: {project.name}\n", encoding="utf-8")
+
+    alpha, bravo = projects
+    reader_a = build_process_execution_service(alpha, None, core)
+    reader_b = module.ProcessExecutionService(bravo, None, core)
+
+    def titles(reader):
+        return [
+            item["title"]
+            for item in reader._process_candidates(["shared", "pack-process"])
+        ]
+
+    assert titles(reader_a) == ["alpha", "pack-process"]
+    assert titles(reader_b) == ["bravo", "pack-process"]
+    workplace = root / "workplace"
+    (workplace / "registries").mkdir(parents=True)
+    (workplace / "workplace.yaml").write_text("{}\n", encoding="utf-8")
+    (workplace / "registries/process-packs.yaml").write_text(
+        "process_packs: [{id: example, status: active}]\n", encoding="utf-8"
+    )
+    (alpha / ".pf/process-forge.local.yaml").write_text(
+        "workplace:\n  manifest: ../../workplace/workplace.yaml\n", encoding="utf-8"
+    )
+    (alpha / ".pf/processes/user/shared.yaml").write_text(
+        "id: shared\nname: delta\n", encoding="utf-8"
+    )
+    assert titles(reader_a) == ["delta", "From pack"]
+    assert titles(reader_b) == ["bravo", "pack-process"]
 
 
 def direct(root):
@@ -160,8 +210,9 @@ def main():
         root = Path(tmp)
         current = suite(module.ProcessExecutionService, root)
         if a.baseline:
-            assert current == suite(retained(a.baseline), root)
+            assert current == suite(retained(a.baseline), root, baseline=True)
         direct(root)
+        live_catalog(root)
         print(
             json.dumps(
                 {"status": "pass", "cases": len(current), "results": current},

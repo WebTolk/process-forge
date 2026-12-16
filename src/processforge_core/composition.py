@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from .prepared.resource_selection import PreparedResourceSelectionPolicy
     from .prepared.snapshot_read import PreparedResourceSnapshotReader
     from .presentation.work_summaries import WorkSummaryRenderer
+    from .process_catalog.catalog_read import ProcessCatalogReadService
     from .process_catalog.definition_read import ProcessDefinitionReadService
     from .process_catalog.pin import ProcessPinReadService
     from .process_catalog.selection import (
@@ -1213,6 +1214,17 @@ def build_work_context_read_service(project_root: Path) -> WorkContextReadServic
     from .work.context_read import WorkContextReadService
 
     return WorkContextReadService(project_root)
+
+
+def build_process_catalog_read_service(
+    project_root: Path, *, distribution_root: Path | None = None
+) -> ProcessCatalogReadService:
+    """Bind the project catalog without retaining a snapshot across requests."""
+    from .process_catalog.catalog_read import ProcessCatalogReadService
+
+    if distribution_root is None:
+        return ProcessCatalogReadService(project_root)
+    return ProcessCatalogReadService(project_root, distribution_root=distribution_root)
 
 
 def build_process_definition_read_service(
