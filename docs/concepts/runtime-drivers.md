@@ -9,6 +9,8 @@ Built-in drivers:
 - `manual`: prepares state and never starts a process.
 - `generic-shell`: starts an explicit executable with configured arguments.
 - `codex-exec`: starts a Codex CLI worker with verified prepared input.
+- `agy-exec`: starts a Google Antigravity CLI (`agy`) worker with verified
+  prepared input ([details](agy-exec.md)).
 - `test-echo-worker`: local smoke-test worker that writes the expected report.
 - `test-shell-agent`: local smoke-test shell agent that writes report,
   stdout/stderr, process, heartbeat, and exit proof artifacts.

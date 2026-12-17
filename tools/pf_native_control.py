@@ -1703,6 +1703,7 @@ def _snapshot_origin(
         "tools/migrate-hook-journals.py",
         "tools/prepared_executor.py",
         "tools/codex_exec_worker.py",
+        "tools/agy_exec_worker.py",
         "src/processforge_core/__init__.py",
     ):
         path = root / relative
