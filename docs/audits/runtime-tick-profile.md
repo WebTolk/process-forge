@@ -12,7 +12,7 @@ In a clean checkout with Python 3.11 or later, install the project dependencies 
 python -B tests/runtime_profile/profile_ticks.py --repeats 2
 ```
 
-Keep Python assertions enabled. Use a temporary directory that supports private permissions. In WSL use the native Linux filesystem. All data is generated locally. No existing Workplace or running service is required. The fixture uses the regular onboarding entry point to create an isolated SQL project and an offline Python test driver. After validation it prints one JSON document with aggregates. Increase `--repeats` for a longer series.
+Keep Python assertions enabled. Use a temporary directory that supports private permissions. In WSL use the native Linux filesystem. All data is generated locally. The profiler and the WTAICC test redirect `LOCALAPPDATA` and `XDG_CONFIG_HOME` to temporary paths before setup. Child commands inherit these settings. The previous environment is restored on exit. No existing Workplace or running service is required. The fixture uses the regular onboarding entry point to create an isolated SQL project and an offline Python test driver. After validation it prints one JSON document with aggregates. Increase `--repeats` for a longer series.
 
 Each of four projects goes through three phases. Two projects have no targets. The other two have local targets `exact` for `supervisor.tick.completed` and `wildcard` for `*`. Each setting gets a timing run and a separate instrumented run.
 

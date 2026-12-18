@@ -18,7 +18,7 @@ from smoke_runtime_inspector_history import make_fixture
 from processforge_core.agents.hook_outbox import delivery_key
 from processforge_core.runtime.inspector import InspectorObservations
 
-from .profile_ticks import EVENT, last_admission
+from .profile_ticks import EVENT, isolated_device, last_admission
 
 
 def default_delivery(
@@ -66,27 +66,27 @@ def default_delivery(
 
 def test_default_outbox(tmp_path: Path) -> None:
     """Retain the generated hooks and disable only optional history halfway."""
-    fixture = make_fixture(tmp_path, 0)
-    database = event_path(fixture.project)
-    assert database == fixture.project / ".pf/data/pf.sqlite3"
-    observer = InspectorObservations()
-    for history in (True, False):
-        if not history:
-            core.configuration_service(fixture.workplace / "configuration.yaml").update(
-                {"logging.events": False}
-            )
-        for _ in range(2):
-            cursor = last_admission(database)
-            result, status = host.tick_payload(
-                fixture.workplace,
-                [fixture.project],
-                core,
-                inspector=True,
-                projection=False,
-                presence=False,
-                inspector_observations=observer,
-            )
-            assert status == 0 and result["scheduler_status"] == "ok"
-            expected = result["projects"][0]["inspector_result"]
-            sizes = default_delivery(fixture.project, cursor, expected, history)
-            print(json.dumps({"history": history, **sizes}, sort_keys=True))
+    with isolated_device(tmp_path):
+        fixture = make_fixture(tmp_path, 0)
+        database = event_path(fixture.project)
+        assert database == fixture.project / ".pf/data/pf.sqlite3"
+        observer = InspectorObservations()
+        for history in (True, False):
+            if not history:
+                config = fixture.workplace / "configuration.yaml"
+                core.configuration_service(config).update({"logging.events": False})
+            for _ in range(2):
+                cursor = last_admission(database)
+                result, status = host.tick_payload(
+                    fixture.workplace,
+                    [fixture.project],
+                    core,
+                    inspector=True,
+                    projection=False,
+                    presence=False,
+                    inspector_observations=observer,
+                )
+                assert status == 0 and result["scheduler_status"] == "ok"
+                expected = result["projects"][0]["inspector_result"]
+                sizes = default_delivery(fixture.project, cursor, expected, history)
+                print(json.dumps({"history": history, **sizes}, sort_keys=True))

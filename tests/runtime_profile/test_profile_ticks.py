@@ -10,9 +10,32 @@ from pathlib import Path
 
 import pytest
 
+from processforge_core.configuration.device import DeviceConfigurationSource
 from processforge_core.process_event_journal import SCHEMA
 
+from . import profile_ticks
 from .profile_ticks import EVENT, Sample, summarize, tick_event
+
+
+def test_device_path_restored_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Isolate device resolution before setup and restore it even on failure."""
+    for name in ("LOCALAPPDATA", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "outside"))
+    original = DeviceConfigurationSource.default_path()
+
+    def fail_setup(root: Path, **options: object) -> None:
+        """Check the device path at the first fixture operation."""
+        assert DeviceConfigurationSource.default_path().is_relative_to(root)
+        raise RuntimeError("fixture failed")
+
+    monkeypatch.setattr(profile_ticks, "run_scenario", fail_setup)
+    with pytest.raises(RuntimeError, match="fixture failed"):
+        profile_ticks.profile(
+            tmp_path / "fixture", repeats=1, subscribed=False, instrumented=False
+        )
+    assert DeviceConfigurationSource.default_path() == original
 
 
 def test_tick_requires_fresh_complete_admission(tmp_path: Path) -> None:

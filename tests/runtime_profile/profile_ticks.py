@@ -5,15 +5,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 import tempfile
 from collections import Counter
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from platform import python_version, system
 from typing import Any
+from unittest.mock import patch
 
 if __name__ == "__main__":
     ROOT = Path(__file__).resolve().parents[2]
@@ -38,6 +41,18 @@ class Sample:
     counters: dict[str, int]
     data: bytes
     report: bytes
+
+
+@contextmanager
+def isolated_device(root: Path) -> Iterator[None]:
+    """Keep device settings local to the fixture, including child commands."""
+    root = root.resolve()
+    with patch.dict(
+        os.environ,
+        LOCALAPPDATA=str(root / "localappdata"),
+        XDG_CONFIG_HOME=str(root / "config"),
+    ):
+        yield
 
 
 def last_admission(database: Path) -> int:
@@ -140,7 +155,8 @@ def profile(
         )
         return result
 
-    run_scenario(root, repeats=repeats, subscribed=subscribed, observe=observe)
+    with isolated_device(root):
+        run_scenario(root, repeats=repeats, subscribed=subscribed, observe=observe)
     assert all(len(series) == repeats + 1 for series in samples.values())
     return {
         "subscribed": subscribed,
