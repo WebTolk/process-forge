@@ -7,6 +7,10 @@ It observes `.pf/runs/`, `.pf/assignments/`, and `.pf/runtime/agent-runs/`.
 It can prepare worker state, start neutral shell drivers, observe detached
 workers, collect required outputs, and write supervisor state.
 
+The [repeated tick profile](../audits/runtime-tick-profile.md) measures file
+and SQL operations when collection fails and shows what subscribers receive
+after recovery.
+
 The execution inspector must not grant leases, write workplace agent ledger
 events, route processes, accept or finalize handoffs, select agents, or decide
 project/run ownership. See
