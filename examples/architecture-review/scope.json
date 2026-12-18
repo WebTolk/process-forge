@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "assignment": {
+    "execution_mode": "planning_only",
+    "required_sources": [
+      "architecture-proposal.md"
+    ],
+    "allowed_read_files": [
+      "architecture-proposal.md",
+      ".pf/artifacts/architecture-review/**"
+    ],
+    "allowed_files": [
+      ".pf/artifacts/architecture-review/**"
+    ],
+    "allowed_actions": [
+      "read",
+      "write_artifact"
+    ],
+    "forbidden_actions": [
+      "write_product"
+    ],
+    "required_outputs": [
+      {
+        "id": "review-brief",
+        "path": ".pf/artifacts/architecture-review/review-brief.md",
+        "required": true
+      },
+      {
+        "id": "review-verdict",
+        "path": ".pf/artifacts/architecture-review/verdict.md",
+        "required": true
+      }
+    ],
+    "expected_report": {
+      "artifact": ".pf/artifacts/architecture-review/verdict.md",
+      "format": "markdown",
+      "language": "en"
+    }
+  }
+}

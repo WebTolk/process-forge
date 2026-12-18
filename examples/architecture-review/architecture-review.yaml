@@ -1,0 +1,70 @@
+schema_version: 1
+id: architecture-review
+name: Architecture Review
+version: "1.0.0"
+status: active
+description: An opt-in process for reviewing an architecture proposal and recording a decision.
+execution_mode: single_agent
+initial_stage: frame-review
+
+roles:
+  - id: reviewer
+    title: Architecture Reviewer
+    responsibility: Confirm the review criteria, assess the proposal, and justify the verdict.
+
+stages:
+  - id: frame-review
+    title: Frame the Review
+    required_role: reviewer
+    goal: >-
+      Confirm the review question from architecture-proposal.md and record the
+      question and applicable criteria in the review brief.
+    produced_artifacts: [review-brief]
+    exit_gates: [criteria-confirmed]
+  - id: decide-review
+    title: Decide the Review
+    required_role: reviewer
+    goal: >-
+      Assess the proposal against the confirmed criteria and record the findings,
+      rationale, and a single verdict. Choose approve when the proposal meets the
+      applicable criteria and no blocking finding remains. Choose request-changes
+      when the proposal needs revision.
+    required_inputs: [review-brief]
+    entry_gates: [criteria-confirmed]
+    produced_artifacts: [review-verdict]
+    exit_gates: [review-verified]
+    outcomes:
+      - id: approve
+        title: Approve the Proposal
+      - id: request-changes
+        title: Request Changes
+
+artifact_definitions:
+  - id: review-brief
+    title: Review Brief
+    owner_role: reviewer
+    lifecycle: [draft, final]
+  - id: review-verdict
+    title: Review Verdict
+    owner_role: reviewer
+    lifecycle: [draft, final]
+
+gates:
+  - id: criteria-confirmed
+    description: Confirm that the brief states the review question and the applicable criteria.
+    type: checklist
+    blocking: true
+    required: true
+  - id: review-verified
+    description: Confirm that the verdict explains the findings against the criteria and matches the selected outcome.
+    type: checklist
+    blocking: true
+    required: true
+
+stage_completion:
+  evidence_required: true
+  handoff_note_required: true
+run_completion:
+  summary_required: true
+  handoff_artifact_required: true
+evolution_policy: {}

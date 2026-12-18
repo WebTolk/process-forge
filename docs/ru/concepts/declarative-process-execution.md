@@ -16,6 +16,9 @@ context snapshot и immutable Assignment capsule. Изменение Process YAM
 возвращается `process_choice_required`: выберите предложенный `process_id` и
 повторите start. `default` — рекомендация, а не автоматический выбор.
 
+В [примере архитектурного ревью](../../../examples/architecture-review/README.ru.md)
+первая стадия задаёт вопрос и критерии, а вторая требует явного вердикта.
+
 В Workplace с режимом Forge команды CLI `work-start`, `work-state`,
 `work-transition`, `work-cancel`, `work-search`, `work-resolve` и операции
 продолжения с точной привязкой к Work обслуживает запущенный Runtime. CLI
