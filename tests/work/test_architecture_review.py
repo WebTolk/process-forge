@@ -26,9 +26,7 @@ def test_architecture_review(tmp_path: Path, outcome: str) -> None:
     initialize_sql_project(project, workplace)
     definition = project / "processes/custom/architecture-review.yaml"
     definition.parent.mkdir(parents=True, exist_ok=True)
-    definition.write_bytes(
-        (EXAMPLE / "processes/architecture-review.yaml").read_bytes()
-    )
+    definition.write_bytes((EXAMPLE / "architecture-review.yaml").read_bytes())
     manifest = project / ".pf/process-forge.yaml"
     data = yaml.safe_load(manifest.read_bytes())
     data["processes"] = {"allowed": ["architecture-review"]}

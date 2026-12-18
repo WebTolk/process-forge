@@ -10,7 +10,7 @@ The `planning_only` assignment grants no product edits.
 
 1. Write the question, constraints and proposed design in `architecture-proposal.md`
    at the project root. Keep this input unchanged for the duration of the review.
-2. Copy [the definition](processes/architecture-review.yaml) to
+2. Copy [the definition](architecture-review.yaml) to
    `processes/custom/architecture-review.yaml` in the project. Add
    `architecture-review` to `processes.allowed` in `.pf/process-forge.yaml`,
    preserving the existing processes and default.
@@ -58,8 +58,9 @@ matches the outcome before submitting this evidence.
 ]
 ```
 
-Save each array as a separate JSON file under the review directory. Adjust the paths if you changed the scope. Pass that file, the
-stage outcome and an actual handoff note to the same command.
+Save each array as a separate JSON file under the review directory.
+Adjust the paths if you changed the scope. Pass that file, the stage outcome
+and an actual handoff note to the same command.
 
 ```text
 python bin/pf.py work-transition --project-root "<project>" --workplace "<workplace>" --run "<run_id>" --assignment "<assignment_id>" --context-id "<context.id>" --outcome "<outcome>" --evidence-file "<evidence.json>" --notes "<handoff>" --json

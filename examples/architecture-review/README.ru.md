@@ -11,7 +11,7 @@
 1. В корне проекта создайте `architecture-proposal.md`. Опишите вопрос,
    ограничения и предлагаемое решение. Сохраните этот вход неизменным до
    завершения ревью.
-2. Скопируйте [определение](processes/architecture-review.yaml) в
+2. Скопируйте [определение](architecture-review.yaml) в
    `processes/custom/architecture-review.yaml` проекта. Добавьте
    `architecture-review` в список `processes.allowed` в `.pf/process-forge.yaml`.
    Сохраните остальные процессы и прежний выбор по умолчанию.
