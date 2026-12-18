@@ -7,6 +7,10 @@ director или agent manager.
 подготавливает worker state, запускает нейтральные shell driver-ы, собирает
 required outputs и пишет supervisor state.
 
+[Профиль повторного прохода](../audits/runtime-tick-profile.md) показывает,
+сколько операций с файлами и SQL выполняет Inspector при отказе сбора
+и что получают подписчики после восстановления.
+
 Execution Inspector не выдает leases, не пишет workplace agent ledger events,
 не выбирает process routes, не принимает и не финализирует handoffs, не
 назначает agents и не решает ownership project/run. См.
