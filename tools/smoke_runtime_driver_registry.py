@@ -33,6 +33,7 @@ def main() -> int:
         "manual",
         "generic-shell",
         "codex-exec",
+        "agy-exec",
         "test-echo-worker",
         "test-shell-agent",
     ]:

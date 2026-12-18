@@ -16260,8 +16260,10 @@ def _sql_worker_run_start(
         # Only installed native wrappers have the required receipt/tree protocol.
         wrapper = Path(__file__).with_name("prepared_executor.py").resolve()
         codex_wrapper = Path(__file__).with_name("codex_exec_worker.py").resolve()
+        agy_wrapper = Path(__file__).with_name("agy_exec_worker.py").resolve()
         if not any(
-            Path(str(item)).resolve() in {wrapper, codex_wrapper} for item in argv[1:2]
+            Path(str(item)).resolve() in {wrapper, codex_wrapper, agy_wrapper}
+            for item in argv[1:2]
         ):
             output.write("FAIL: execution_receipt_capability_required")
             return 1
@@ -17054,9 +17056,15 @@ def _collect_worker_run_plan(
         attempt = str(state.get("attempt") or 1)
         expected_report = _work_output_policy.expected_report(task)
         session_id = f"pf-worker:{run_id}:{task_id}:attempt:{attempt}"
+        if state.get("driver_id") == "agy-exec":
+            report_adapter = "pf-agy-exec-worker"
+            report_source_kind = "pf_agy_exec_output"
+        else:
+            report_adapter = "pf-codex-exec-worker"
+            report_source_kind = "pf_codex_exec_output"
         envelope = {
             "provider": "processforge",
-            "adapter": "pf-codex-exec-worker",
+            "adapter": report_adapter,
             "native_event_type": "WorkerExpectedReportCaptured",
             "native_event_id": f"worker-output:{run_id}:{task_id}:attempt:{attempt}:{report_hash}",
             "native_id_scope": "project",
@@ -17086,9 +17094,9 @@ def _collect_worker_run_plan(
                     "turn_id": f"worker-turn:{run_id}:{task_id}:attempt:{attempt}",
                     "content": report_content,
                     "content_source": {
-                        "kind": "pf_codex_exec_output",
+                        "kind": report_source_kind,
                         "provider": "processforge",
-                        "adapter": "pf-codex-exec-worker",
+                        "adapter": report_adapter,
                         "native_event_type": "WorkerExpectedReportCaptured",
                         "content_provenance": "pf_owned_output_file",
                     },

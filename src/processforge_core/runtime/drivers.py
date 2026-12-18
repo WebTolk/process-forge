@@ -145,6 +145,54 @@ class RuntimeDriverDefinitionPolicy:
                     "network_reason": "Codex CLI requires network access to reach its configured model provider.",
                 },
             },
+            "agy-exec": {
+                "schema_version": 1,
+                "id": "agy-exec",
+                "title": "Antigravity Exec Worker",
+                "kind": "shell",
+                "command": {
+                    "executable": "{python_executable}",
+                    "args": [
+                        "{processforge_root}/tools/agy_exec_worker.py",
+                        "--worker-prompt",
+                        "{worker_prompt_path}",
+                        "--capsule",
+                        "{capsule_path}",
+                        "--workspace-access",
+                        "{workspace_access_path}",
+                        "--output",
+                        "{expected_report_path}",
+                        "--heartbeat",
+                        "{heartbeat_path}",
+                    ],
+                    "model_args": [],
+                },
+                "working_directory": "{project_root}",
+                "environment": {
+                    "inherit": True,
+                    "variables": {
+                        "PF_AGY_REASONING_EFFORT": "{agent_reasoning_effort}",
+                        "PF_AGY_SANDBOX": "{agent_sandbox}",
+                    },
+                },
+                "io": {
+                    "stdin": "none",
+                    "stdout": ".pf/runtime/agent-runs/{run_id}/{task_id}/stdout.log",
+                    "stderr": ".pf/runtime/agent-runs/{run_id}/{task_id}/stderr.log",
+                },
+                "heartbeat": {
+                    "mode": "file",
+                    "path": ".pf/runtime/agent-runs/{run_id}/{task_id}/heartbeat.json",
+                    "optional": True,
+                },
+                "limits": {"timeout_seconds": 3600, "max_retries": 0},
+                "security": {
+                    "allow_shell": False,
+                    "require_explicit_executable": False,
+                    "allow_network": True,
+                    "network_reason": "Antigravity CLI and optional Google GenAI fallback require network access to reach model endpoints.",
+                },
+            },
             "test-echo-worker": {
                 "schema_version": 1,
                 "id": "test-echo-worker",
@@ -245,6 +293,7 @@ class RuntimeDriverDefinitionPolicy:
                     "manual",
                     "generic-shell",
                     "codex-exec",
+                    "agy-exec",
                     "test-echo-worker",
                     "test-shell-agent",
                 ]
