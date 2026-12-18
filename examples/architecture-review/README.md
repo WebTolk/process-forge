@@ -13,21 +13,39 @@ The `planning_only` assignment grants no product edits.
 2. Copy [the definition](architecture-review.yaml) to
    `processes/custom/architecture-review.yaml` in the project. Add
    `architecture-review` to `processes.allowed` in `.pf/process-forge.yaml`,
-   preserving the existing processes and default.
+   preserving the existing processes and default. If only `process` is set,
+   keep that ID in the list and use it as the default. If neither setting
+   exists, make the implicit selection explicit when adding the review.
+
+   ```yaml
+   processes:
+     allowed: [task-batch-execution, architecture-review]
+     default: task-batch-execution
+   ```
+
+   An explicit `task-batch-execution` default requires an active resource
+   profile that provides `process_coordination`, `repository_read`, `reporting`
+   and `artifact_review`. Check this before changing an implicit default.
+   With multiple allowed processes, starting a new Work without a process ID
+   returns `process_choice_required`. The default is a recommendation.
 3. Check [the scope](scope.json). The example uses an English verdict and a
    fresh `.pf/artifacts/architecture-review/` directory. For another review,
    choose a distinct objective and replace that directory throughout a copy of
    the scope. Use the copy in the command. Leave earlier evidence intact.
 
 Run from the PF distribution root. Replace the placeholders with actual paths.
+Start Work only after the context refresh succeeds. If the profile lacks a
+required capability, restore the previous settings and refresh the context
+before continuing.
 
 ```text
 python bin/pf.py project-context-refresh --project-root "<project>" --workplace "<workplace>" --reason "Enable architecture review" --apply
 python bin/pf.py work-start --project-root "<project>" --workplace "<workplace>" --process-id architecture-review --scope-file examples/architecture-review/scope.json --objective "Review the proposed design" --json
 ```
 
-Read `pf.work.state` with the returned `run_id`, `assignment_id` and
-`context.id` (as `context_id`). Check the pinned version, capsule, readiness,
+Call `pf.work.state` with `project_root` set to the project path and the
+returned `run_id`, `assignment_id` and `context.id` (as `context_id`).
+Check the pinned version, capsule, readiness,
 permissions and current stage. Compare the proposal with the required source
 checksum before reviewing. If the proposal changes, start a new review with
 a fresh scope. State alone cannot confirm that the file still matches.
@@ -66,8 +84,9 @@ and an actual handoff note to the same command.
 python bin/pf.py work-transition --project-root "<project>" --workplace "<workplace>" --run "<run_id>" --assignment "<assignment_id>" --context-id "<context.id>" --outcome "<outcome>" --evidence-file "<evidence.json>" --notes "<handoff>" --json
 ```
 
-Both decisions close the review with `run_completed`. Check the final
-`stage_history` outcome and the verdict file to learn the decision.
+Both decisions close the review with `run_completed`. Check
+`stage_history[-1].outcome` in the selected Assignment and compare it with
+the verdict file. The state response omits the stage history.
 PF accepts evidence entries without paths. Include paths so PF can check
 the file and record its digest. The reviewer judges the reasoning.
 See [evidence and retries](../../docs/concepts/declarative-process-execution.md).

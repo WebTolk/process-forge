@@ -7,11 +7,14 @@ from pathlib import Path
 
 import processforge as core
 import pytest
-import yaml
 from process_execution_smoke_support import assignment, stage_evidence
 from smoke_sql_project import initialize_sql_project
+from specialization_smoke_helpers import read_yaml, write_specialization, write_yaml
 
-from processforge_core.process_execution import ProcessExecutionService
+from processforge_core.process_execution import (
+    ProcessExecutionService,
+    project_process_selection,
+)
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/architecture-review"
 
@@ -28,9 +31,28 @@ def test_architecture_review(tmp_path: Path, outcome: str) -> None:
     definition.parent.mkdir(parents=True, exist_ok=True)
     definition.write_bytes((EXAMPLE / "architecture-review.yaml").read_bytes())
     manifest = project / ".pf/process-forge.yaml"
-    data = yaml.safe_load(manifest.read_bytes())
-    data["processes"] = {"allowed": ["architecture-review"]}
-    manifest.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    data = read_yaml(manifest)
+    # An explicit default activates the batch process's resource requirements.
+    spec_id = "fixture-batch"
+    write_specialization(workplace, spec_id)
+    profile = workplace / "specializations" / f"{spec_id}.yaml"
+    spec = read_yaml(profile)
+    spec["provides_capabilities"] = [
+        "process_coordination",
+        "repository_read",
+        "reporting",
+        "artifact_review",
+    ]
+    write_yaml(profile, spec)
+    data["specializations"] = [spec_id]
+    previous = project_process_selection(data)
+    assert previous["allowed"] == ["task-batch-execution"]
+    assert previous["default"] == "task-batch-execution"
+    data["processes"] = {
+        "allowed": [*previous["allowed"], "architecture-review"],
+        "default": previous["default"],
+    }
+    write_yaml(manifest, data)
     refreshed = core.main(
         [
             "project-context-refresh",
@@ -47,13 +69,17 @@ def test_architecture_review(tmp_path: Path, outcome: str) -> None:
     assert isinstance(service, ProcessExecutionService)
     scope = json.loads((EXAMPLE / "scope.json").read_bytes())
 
-    def start():
+    def start(process_id: str = "architecture-review"):
         return service.start(
-            process_id="architecture-review",
+            process_id=process_id,
             objective="Review the preview design",
             scope_intent=scope,
         )
 
+    choice = start("")
+    assert choice["action"] == "process_choice_required"
+    assert choice["default_process"] == previous["default"]
+    assert [item["id"] for item in choice["candidates"]] == data["processes"]["allowed"]
     missing = start()
     assert missing["action"] == "blocked"
     assert "required_source_missing" in {b["code"] for b in missing["blockers"]}
@@ -70,7 +96,7 @@ def test_architecture_review(tmp_path: Path, outcome: str) -> None:
     assert task["execution_mode"]["kind"] == "planning_only"
     pin = task["process_execution"]
     assert pin["process_version"] == "1.0.0"
-    capsule = yaml.safe_load((project / pin["assignment_capsule"]).read_bytes())
+    capsule = read_yaml(project / pin["assignment_capsule"])
     assert set(capsule["scope"]["allowed_actions"]) == {"read", "write_artifact"}
     folder = ".pf/artifacts/architecture-review"
     assert capsule["scope"]["allowed_files"] == [folder + "/**"]
