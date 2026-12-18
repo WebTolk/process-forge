@@ -17,6 +17,9 @@ If a project authorizes more than one Process, `pf.work.start` can return
 `process_choice_required` candidates; the caller must choose one of the offered
 process ids. `default` is a recommendation only.
 
+The [architecture review example](../../examples/architecture-review/README.md)
+shows how to require a brief and an explicit verdict in two stages.
+
 In a Forge workplace, the CLI sends `work-start`, `work-state`,
 `work-transition`, `work-cancel`, `work-search`, `work-resolve` and exact Work
 continuation requests to the running Runtime. The CLI reads operator files
