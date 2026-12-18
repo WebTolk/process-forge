@@ -68,10 +68,12 @@ def projection_path(project_root: Path, core: Any) -> Path:
     )
 
 
-def stage_obligations_path(project_root: Path, core: Any) -> Path:
+def stage_obligations_path(project_root: Path) -> Path:
     """Locate the derived stage-obligations record for the project."""
+    from processforge_core.project.metadata import ProjectMetadataReader
+
     return (
-        core.locate_flow_root(project_root)
+        ProjectMetadataReader(project_root).flow_root()
         / "artifacts"
         / "projections"
         / "stage-obligations.json"
@@ -86,13 +88,12 @@ def content_hash(payload: Any) -> str:
     return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def output_fact(
-    project_root: Path, output: dict[str, Any], core: Any
-) -> dict[str, Any]:
+def output_fact(project_root: Path, output: dict[str, Any]) -> dict[str, Any]:
     """Build a readiness fact for the declared output."""
-    output_id = str(output.get("id") or "output")
+    from processforge_core.common.paths import rel
     from processforge_core.work.outputs import WorkOutputPolicy
 
+    output_id = str(output.get("id") or "output")
     path = WorkOutputPolicy().task_path(project_root, output)
     if path is None:
         return {
@@ -105,13 +106,13 @@ def output_fact(
         return {
             "id": output_id,
             "status": "missing",
-            "path": core.rel(path, project_root),
+            "path": rel(path, project_root),
         }
     stat = path.stat()
     return {
         "id": output_id,
         "status": "present",
-        "path": core.rel(path, project_root),
+        "path": rel(path, project_root),
         "size": stat.st_size,
         "sha256": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
     }
@@ -304,13 +305,13 @@ def declared_stage_obligations(
 
 
 def required_outputs_for_task(
-    project_root: Path, task: dict[str, Any], core: Any
+    project_root: Path, task: dict[str, Any]
 ) -> list[dict[str, Any]]:
     """Read the outputs required by the task's context."""
     from processforge_core.work.context_documents import ContextContractInputs
 
     required = [
-        output_fact(project_root, output, core)
+        output_fact(project_root, output)
         for output in ContextContractInputs().normalize_required_outputs(
             task.get("required_outputs")
         )
@@ -322,9 +323,7 @@ def required_outputs_for_task(
     expected_path = str(expected.get("artifact") or "")
     if expected_path:
         required.append(
-            output_fact(
-                project_root, {"id": "expected-report", "path": expected_path}, core
-            )
+            output_fact(project_root, {"id": "expected-report", "path": expected_path})
         )
     return required
 
@@ -353,7 +352,7 @@ def build_required_output_readiness(
 ) -> dict[str, Any]:
     """Evaluate the task's required outputs against recorded evidence."""
     task = item["task"]
-    required = required_outputs_for_task(project_root, task, core)
+    required = required_outputs_for_task(project_root, task)
     statuses = {str(output.get("status") or "") for output in required}
     readiness = (
         "invalid"
@@ -400,7 +399,7 @@ def build_verification_state(
         if isinstance(obligation.get("verification"), dict)
         else {}
     )
-    required = required_outputs_for_task(project_root, task, core)
+    required = required_outputs_for_task(project_root, task)
     event = declared_verification_event(
         project_root, str(task["id"]), verification, core
     )
@@ -494,7 +493,7 @@ def rebuild_stage_obligations(project_root: Path, core: Any) -> Path:
         },
         "obligations": rows,
     }
-    out = stage_obligations_path(project_root, core)
+    out = stage_obligations_path(project_root)
     write_json(out, payload)
     return out
 
@@ -538,7 +537,7 @@ def refresh_stage_obligations(project_root: Path, core: Any) -> Path:
     """
     key = str(project_root.resolve())
     cached = STAGE_PROJECTION_CACHE.get(key)
-    out = stage_obligations_path(project_root, core)
+    out = stage_obligations_path(project_root)
     if (
         cached is not None
         and out.is_file()
@@ -587,13 +586,18 @@ def refresh_stage_obligations(project_root: Path, core: Any) -> Path:
     return out
 
 
-def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
+def stage_obligations_payload(project_root: Path) -> dict[str, Any]:
     """Read and validate the published stage-obligations projection."""
-    path = stage_obligations_path(project_root, core)
+    from processforge_core.common.paths import rel
+    from processforge_core.runtime.work_state import stage_obligations_freshness
+    from processforge_core.work.outputs import WorkOutputPolicy
+    from processforge_core.work.worker_assignment import WorkerAssignmentService
+
+    path = stage_obligations_path(project_root)
     if not path.is_file():
         return {
             "status": "missing",
-            "path": core.rel(path, project_root),
+            "path": rel(path, project_root),
             "obligations": [],
         }
     try:
@@ -601,7 +605,7 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError):
         return {
             "status": "invalid",
-            "path": core.rel(path, project_root),
+            "path": rel(path, project_root),
             "obligations": [],
         }
     if str(stored.get("kind") or "") != "stage-obligations" or not isinstance(
@@ -609,7 +613,7 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
     ):
         return {
             "status": "invalid",
-            "path": core.rel(path, project_root),
+            "path": rel(path, project_root),
             "obligations": [],
         }
     projected: list[dict[str, Any]] = []
@@ -619,10 +623,7 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
         readiness = str(row.get("readiness") or "invalid")
         freshness = "current" if readiness == "ready" else readiness
         try:
-            from processforge_core.work.worker_assignment import WorkerAssignmentService
-
-            _worker_assignment_service = WorkerAssignmentService()
-            task = _worker_assignment_service.load(
+            task = WorkerAssignmentService().load(
                 project_root, str(row.get("task_id") or "")
             )
             for output in (
@@ -634,7 +635,6 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
                     current = output_fact(
                         project_root,
                         {"id": output.get("id"), "path": output.get("path")},
-                        core,
                     )
                     if current.get("status") != output.get("status") or current.get(
                         "sha256"
@@ -643,8 +643,6 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
             verification = (
                 row["verification"] if isinstance(row.get("verification"), dict) else {}
             )
-            from processforge_core.work.outputs import WorkOutputPolicy
-
             if verification and str(
                 verification.get("input_fingerprint") or ""
             ) != WorkOutputPolicy().fingerprint(project_root, task):
@@ -652,16 +650,9 @@ def stage_obligations_payload(project_root: Path, core: Any) -> dict[str, Any]:
         except (OSError, SystemExit, ValueError):
             freshness = "stale"
         projected.append({**row, "freshness": freshness})
-    status = "current"
-    if any(row.get("freshness") == "invalid" for row in projected):
-        status = "invalid"
-    elif any(row.get("freshness") == "missing" for row in projected):
-        status = "missing"
-    elif any(row.get("freshness") == "stale" for row in projected):
-        status = "stale"
     return {
-        "status": status,
-        "path": core.rel(path, project_root),
+        "status": stage_obligations_freshness(projected),
+        "path": rel(path, project_root),
         "generated_at": stored.get("generated_at"),
         "obligations": projected,
     }
@@ -1288,7 +1279,7 @@ def _ingest_derived_event(
             )
             save_state(workplace_root, state, core)
         projection = projection_path(project_root, core)
-        stage_projection = stage_obligations_path(project_root, core)
+        stage_projection = stage_obligations_path(project_root)
         payload = {
             "event_id": HookDispatchPolicy().event_id_value(event),
             "duplicate": duplicate,
@@ -2602,106 +2593,27 @@ def work_state_payload(
     )
     handle = route_project(str(project_root), workplace_root, core)
     from processforge_core.runtime.supervisor_inputs import SupervisorStateInputs
+    from processforge_core.runtime.work_state import project_current_work_state
     from processforge_core.work.consistency import RunTaskInputReader
 
     events_path, _outbox = RunTaskInputReader().event_runtime_paths(project_root)
     from processforge_core.common.json_io import json_read
 
     supervisor = json_read(SupervisorStateInputs().supervisor_state_path(project_root))
-    projection = stage_obligations_payload(project_root, core)
-    raw_obligations = projection.get("obligations")
-    obligations = raw_obligations if isinstance(raw_obligations, list) else []
+    projection = stage_obligations_payload(project_root)
     execution = active_execution_records(project_root, core)
-    active = execution[0] if execution else {}
     declarative_state = build_process_execution_service(
         project_root, workplace_root, core
     ).state(session_id=str(session or ""))
-    if declarative_state.get("action") != "start_recommended":
-        selected = {
-            "process_id": str(declarative_state.get("process", {}).get("id") or ""),
-            "run_id": str(declarative_state.get("run", {}).get("id") or ""),
-            "task_id": str(declarative_state.get("assignment", {}).get("id") or ""),
-        }
-        selected_stage = str(declarative_state.get("stage", {}).get("id") or "")
-        # Older assignments may omit stage. Reuse only the same Work's
-        # declared runtime mapping, never another assignment's stage.
-        active = next(
-            (
-                row
-                for row in execution
-                if all(row.get(key) == value for key, value in selected.items())
-                and (not selected_stage or row.get("stage_id") == selected_stage)
-            ),
-            {**selected, "stage_id": selected_stage},
-        )
-    active_stage = active["stage"] if isinstance(active.get("stage"), dict) else {}
-    obligations = [
-        row
-        for row in obligations
-        if isinstance(row, dict)
-        and active.get("stage_id")
-        and all(
-            row.get(key) == active.get(key)
-            for key in ("process_id", "run_id", "task_id", "stage_id")
-        )
-    ]
-    freshness = projection.get("status")
-    if freshness not in {"missing", "invalid"}:
-        freshness = next(
-            (
-                status
-                for status in ("invalid", "missing", "stale")
-                if any(row.get("freshness") == status for row in obligations)
-            ),
-            "current",
-        )
     event_rows = journal_events(project_root, core)
-    current_work_state = {
-        "project": handle["project_id"],
-        "active_sessions": [
-            str(item.get("session_id") or "")
-            for item in AgentPresenceReader(workplace_root).records()
-            if str(item.get("project_id") or "") == handle["project_id"]
-        ],
-        "active_process": str(active.get("process_id") or ""),
-        "active_stage": str(active.get("stage_id") or ""),
-        "run": str(active.get("run_id") or ""),
-        "task": str(active.get("task_id") or ""),
-        "assignment": str(active.get("task_id") or ""),
-        "workers": [
-            {
-                "task_id": str(row.get("task_id") or ""),
-                "run_id": str(row.get("run_id") or ""),
-                "status": str(row.get("worker_status") or ""),
-            }
-            for row in execution
-        ],
-        "stage_contract": {
-            "entry_gates": list(active_stage.get("entry_gates") or [])
-            if isinstance(active_stage.get("entry_gates"), list)
-            else [],
-            "exit_gates": list(active_stage.get("exit_gates") or [])
-            if isinstance(active_stage.get("exit_gates"), list)
-            else [],
-        }
-        if active_stage
-        else {},
-        "automation_bindings": obligations,
-        "blockers": [],
-        "execution": execution,
-        "freshness": freshness,
-        "last_relevant_activity": str(event_rows[-1].get("time") or "")
-        if event_rows
-        else "",
-    }
-    if declarative_state.get("action") != "start_recommended":
-        if selected_stage or not active_stage:
-            current_work_state["stage_contract"] = {
-                "entry_gates": declarative_state.get("gates", {}).get("entry", []),
-                "exit_gates": declarative_state.get("gates", {}).get("exit", []),
-            }
-        current_work_state["blockers"] = declarative_state.get("blockers", [])
-        current_work_state["process_execution"] = declarative_state
+    current_work_state = project_current_work_state(
+        project_id=handle["project_id"],
+        execution=execution,
+        declarative_state=declarative_state,
+        projection=projection,
+        presence_records=AgentPresenceReader(workplace_root).records(),
+        latest_event=event_rows[-1] if event_rows else {},
+    )
     return {
         "project": handle,
         "current_session": core.read_current_project_session(project_root),
@@ -2986,7 +2898,7 @@ def command_projection_doctor(args: argparse.Namespace, core: Any) -> int:
     ]
     checks: list[Any] = []
     for project_root in project_roots:
-        payload = stage_obligations_payload(project_root, core)
+        payload = stage_obligations_payload(project_root)
         label = core.project_id(project_root)
         rows = (
             payload["obligations"]

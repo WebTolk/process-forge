@@ -460,6 +460,15 @@ reads remain separate live reads. CLI presence wrappers, bounded metrics,
 attendance mutations and the observational organized-session scan remain
 explicit migration work.
 
+`runtime.work_state.project_current_work_state` builds `current_work_state`
+from facts supplied by the Runtime Host. It matches obligations by process,
+run, assignment and stage. When an older assignment omits its stage, only a
+matching Work can supply it. The function performs no I/O. The Host and HTTP
+layer still route requests, check bindings and authorize access. The Host reads
+published obligations using `ProjectMetadataReader`, `WorkerAssignmentService`,
+`WorkOutputPolicy` and `common.paths.rel`. Reading a missing projection returns
+`missing`. Publication and physical execution keep their existing owners.
+
 `chat.transcripts.ChatTranscriptReader` owns the existing transcript paths and live
 exact-session message reads. Its concrete default `common.ndjson.NdjsonReader`
 owns the shared NDJSON parser, including original line numbers and parse-error
