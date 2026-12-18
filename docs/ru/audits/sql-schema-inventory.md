@@ -14,11 +14,19 @@
 1. Оператор [сверяет ZIP с внешним манифестом](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/ru/getting-started/installation.md#L11-L88) по имени,
    размеру и SHA-256, распаковывает его в отдельный каталог, готовит Python
    и проверяет `version`. Файловое обновление [предполагает установленный Core](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/file_update.py#L163-L178) с собственным манифестом и отдельный установщик.
-2. [workplace-init](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L1903-L1979) сначала строит план. При `--apply` он вызывает
-   [HostRegistry.initialize_new_workplace](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L207-L227), записывает файлы и
-   запускает диагностику. Только отсутствие прежних признаков и проверка
-   под допуском Workplace позволяют создать новый реестр. Повторный запуск
-   настройки не доказывает, что база новая.
+2. [workplace-init](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L1903-L1979) сначала строит план. При `--apply`
+   [HostRegistry.initialize_new_workplace](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L207-L227) создаёт пустой реестр,
+   если нет признаков прежнего состояния и это подтверждено под допуском
+   Workplace. При наличии `workplace.yaml` этот путь пропускается.
+   До записи запланированных файлов настройка сохраняет событие
+   [workplace.initialization.started](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/resources/workplace_events.py#L64-L71). При записи без действующего
+   SQL-селектора [History](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/history/store.py#L77-L163) может вызвать
+   [HostRegistry.ensure](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L325-L393) под допуском. Метод может опубликовать
+   реестр из проверенного прежнего состояния JSON при полном охвате проектов.
+   Если сохранилось свидетельство идентичности ранее установленного реестра,
+   а база утрачена, настройка блокируется. При наличии отдельной прежней
+   истории возможен отказ `history_migration_required` уже после публикации
+   реестра. Перед продолжением сверить привязку и оставшуюся историю.
 3. [project-onboard](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L3895-L3925) передаёт управление
    [инициализации проекта](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project/initialization.py#L276-L315). До первого обращения к журналам
    [публикуются идентичность и привязка](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L3648-L3684).
@@ -135,6 +143,22 @@ JSON-представление имени, версии и упорядочен
   Этот допуск не распространяется автоматически на импорт запусков.
   При [неизвестной активности](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/remediation.py#L221-L249) вид и область остаются
   неопределёнными.
+
+### Доказательства за пределами текущей схемы
+
+[План консолидации](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/project_database.py#L156-L176) закрепляет сумму объявления
+`project_journals`. При [обычной записи](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/first_write.py#L89-L114) без квитанции
+свежего создания [expected_journal_id](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project_journals.py#L136-L183) сверяет проект и сумму
+из плана с текущим объявлением, затем получает UUID каждого источника.
+После смены объявления даже успешно завершённый DDL может привести
+к отказу `project_journal_plan_conflict`.
+
+При включённом архивировании [объединённая база проекта](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L201-L220)
+[хранит ссылку](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L263-L283) на каждый сохранённый пакет хука.
+[Чтение записи](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L350-L379) разрешает [ссылку по SHA-256](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project_journals.py#L344-L371).
+Отсутствие объекта может привести к `raw_archive_unavailable`, подмена
+содержимого к `raw_archive_content_changed`. Сохранять [архив проекта](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/ru/concepts/hook-journal-sqlite.md#L11-L16)
+и [архив Workplace](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/ru/concepts/hook-journal-sqlite.md#L98-L107) вместе с данными их владельцев.
 
 ## Изменения относительно 1.4.0
 

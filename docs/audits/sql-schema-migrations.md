@@ -156,6 +156,12 @@ CREATE INDEX notes_by_rank ON notes(rank, id);
    dependencies first, ordering available steps by namespace and number.
    A dependency on another database requires a separate readiness check.
    Repeat checks under reservation. Return a changed plan to the operator.
+   Verify that the new Core can still validate old bindings. For example,
+   a consolidated project can [pin an older checksum](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project_journals.py#L136-L183) in its
+   immutable plan. Before upgrading `project_journals`, require a supported
+   proof linking that plan and both original domain UUIDs to the target
+   declaration and steps. Keep the original plan intact. Reject the
+   transition before DDL if the new admission path cannot verify this link.
 3. Rehearse SQL on a disposable copy using the target engine version.
    Restrict operations and objects. Forbid script-level transaction control,
    attaching databases, external extensions and altering the step journal.
@@ -190,8 +196,12 @@ Unknown activity alone cannot establish that migration is needed.
    remains the subject of [#210](https://github.com/WebTolk/process-forge/issues/210).
 2. After rechecking, take a [consistent backup](https://www.sqlite.org/backup.html)
    and retain the binding, permissions, configuration, original package
-   and checksums. Verify the backup at a separate path. Copying just the
-   main file of an open WAL database is insufficient. Publish a durable
+   and checksums. Preserve a [complete recovery set](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/releases/1.4.0-migration.md#L24-L28)
+   including side files, owner receipts and referenced external data
+   such as raw hook archives. Reopen at a separate path and resolve each
+   required reference against the copy, verifying its bytes and digest.
+   SQLite integrity alone cannot establish that these objects are present.
+   Copying just the main file of an open WAL database is insufficient. Publish a durable
    maintenance marker before the first schema change. Preserve it if the
    executor disappears. Keep clients unable to honor the marker stopped.
 3. Under the reservation run `BEGIN IMMEDIATE` for each supported SQLite
@@ -207,11 +217,14 @@ Unknown activity alone cannot establish that migration is needed.
    cannot authorize writes.
 
 `pf_schema_versions` tracks the current declaration. Recovery also needs a
-step journal. The following fragment illustrates a record in that database.
+step journal. In this example
+the operation has its own UUID. The store uses the
+[DatabaseIdentity format](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/database/contracts.py#L80-L112) of 32 lowercase hexadecimal digits.
+The following fragment illustrates a record in that database.
 
 ```yaml
 operation: 57d4da72-5b64-44f1-b7be-ced830cadb4b
-store_id: 0c1a31ce-8372-49e7-9173-4733d4d69f1b
+store_id: 0c1a31ce837249e791734733d4d69f1b
 scope: project
 namespace: example_notes
 step: 3
@@ -276,6 +289,8 @@ Return uncertainty if safe inspection is impossible.
 | After commit before response | Journal and target fingerprint match | Skip DDL. Finish admission checks, then open. |
 | Partial change or structural drift | No permitted state matches, even if the version matches | Blocked. Preserve the affected state, restore the backup or use a separately verified repair. |
 | Restore | Backup, UUID, permissions, contents, binding and previous Core compatibility agree | Blocked until verified at a separate path and switched under control. Reconcile any subsequent writes first. Replacing Core files cannot roll back a database. |
+| Missing or changed external object | Check the reference, archive and digest against the verified recovery set | Block dependent writes. Preserve conflicting bytes and restore the verified object before switching. |
+| Historical binding incompatible with the new schema | Check the immutable plan, both domain UUIDs and the proof linking schema versions | Reject before DDL. Keep the old plan and require a compatible admission path. |
 | Missing bound file, foreign UUID or owner | Check path, binding and permissions without file creation | Blocked. Restore access or the original store. Never claim a foreign database. |
 | Missing script, changed applied hash, ambiguous path or wrong dialect | Match package and journal before modification | Reject the transition. Recover the exact verified package. Block dependent writes by the new client. |
 | Client newer or older than schema | Check supported read and write ranges, generation and format | Block incompatible writes. Service the old database or replace the old client. Read only with confirmed compatibility. |
@@ -295,7 +310,8 @@ Return uncertainty if safe inspection is impossible.
 **Next decisions.** After A0, define ownership, versions, writers and
 admission in A1 of [#235](https://github.com/WebTolk/process-forge/issues/235).
 Agree on the earliest supported schema, structural proof format and step
-journal bootstrap for older stores. Verify #210 before promising service
+journal bootstrap for older stores. Include the risk of invalidating older
+binding evidence in A1. Verify #210 before promising service
 without a shared outage. With separate approval, implement package checks
 and prototype one SQLite namespace with fault tests. Qualify space for
 copies and large table rebuilds, interruption at every boundary and stale

@@ -15,11 +15,19 @@ points were traced in source without updating a live installation.
    by name, size and SHA-256, extracts into a separate directory, prepares
    Python and checks `version`. File update [expects an installed Core](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/file_update.py#L163-L178)
    with a manifest and a separate installer.
-2. [workplace-init](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L1903-L1979) builds a plan first. With `--apply` it calls
-   [HostRegistry.initialize_new_workplace](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L207-L227), writes files and
-   runs diagnostics. Creation of a new registry requires absence of prior
-   state and verification under Workplace admission. Repeating setup
-   cannot establish that the database is new.
+2. [workplace-init](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L1903-L1979) plans first. With `--apply`,
+   [HostRegistry.initialize_new_workplace](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L207-L227) establishes an empty
+   registry only after checking for prior state and rechecking under
+   Workplace admission. An existing `workplace.yaml` skips this path.
+   Before writing planned files, setup records
+   [workplace.initialization.started](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/resources/workplace_events.py#L64-L71). On a write without an
+   established selector [History](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/history/store.py#L77-L163) can call
+   [HostRegistry.ensure](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/runtime/host_registry.py#L325-L393) under admission. It can publish a
+   registry from verified legacy JSON state with complete project
+   coverage. A missing previously established database with an identity
+   witness blocks setup. A separate legacy history can cause
+   `history_migration_required` after registry publication. Inspect both
+   the binding and the remaining history before resuming setup.
 3. [project-onboard](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L3895-L3925) calls [project initialization](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project/initialization.py#L276-L315).
    It [publishes identity and enrollment](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/tools/processforge.py#L3648-L3684) before first journal
    access. [Confirmed new storage](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/fresh_project.py#L475-L514) can be created or completed
@@ -132,6 +140,23 @@ structure require separate checks.
   Ownership of cutover stays with the store owner. [Single event journal maintenance](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/project_event_coordinator.py#L649-L688) is available under [specific conditions](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/concepts/execution-storage.md#L182-L219).
   This authority does not automatically cover execution import.
   [Unknown activity](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/remediation.py#L221-L249) leaves scope and kind undetermined.
+
+### Evidence outside the current schema
+
+The [consolidation plan](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/project_database.py#L156-L176) pins the declaration checksum of
+`project_journals`. On [ordinary write admission](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/maintenance/first_write.py#L89-L114), when
+there is no fresh creation receipt, [expected_journal_id](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project_journals.py#L136-L183)
+compares the project and pinned checksum with the current declaration
+before using each source UUID. A changed declaration can therefore
+cause `project_journal_plan_conflict` even after successful DDL.
+
+With optional raw retention, the [combined project database](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L201-L220)
+[stores a reference](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L263-L283) for each archived hook.
+[Reading the record](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/raw_hook_journal.py#L350-L379) resolves its
+[SHA-256 reference](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/src/processforge_core/project_journals.py#L344-L371). An absent object can cause
+`raw_archive_unavailable`, different bytes can cause
+`raw_archive_content_changed`. Back up the [project archive](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/concepts/hook-journal-sqlite.md#L12-L16)
+and [Workplace archive](https://github.com/WebTolk/process-forge/blob/b32ba6e7a7ffd2699335a4eadca98fd5a99056a3/docs/concepts/hook-journal-sqlite.md#L98-L102) with their owners.
 
 ## Differences from 1.4.0
 
