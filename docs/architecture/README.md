@@ -71,6 +71,10 @@ records later changes and open findings against a fixed revision.
 
 ## Storage and configuration
 
+The [proposal for versioned SQL schema changes](../audits/sql-schema-migrations.md)
+compares installation and upgrade paths under D14–D17 and D19.
+Implementation requires a separate decision.
+
 - **D09 — Event journals.** Project events and raw hook records use SQLite.
   Preserve admission, pending-delivery and verification facts independently of
   optional history. Garage hooks are opt-in. Forge retains the checks required
