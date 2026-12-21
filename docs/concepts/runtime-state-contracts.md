@@ -52,9 +52,72 @@ stale revision raises `StaleRevision(key, expected, actual)`. Reread the key
 and reconsider the operation. An unknown message or wrong receipt target
 raises `UnknownDelivery`. Rejections have no side effects and reserve no ID.
 
+## State in a prepared Workplace registry
+
+The internal [Workplace adapter](../../src/processforge_core/runtime/workplace_state.py)
+supports Ledger presence and Director leases. The Host registry already holds
+Workplace history. One operation uses one connection to that registry, with its
+existing SQLite journal mode. The adapter opens an existing file in read-only
+or read-write mode. Only the [disposable fixture](../../tests/runtime_state/workplace.py)
+installs the new namespace and seeds a binding. Existing readers and writers
+remain in service until the migration and integration steps in #235.
+
+The caller supplies an admitted operation, a pinned database and a source.
+A writer enters Workplace admission before opening a SQL transaction. The
+adapter checks the selected target, physical identity, Host publication,
+history readiness, required schema versions and owner generation. A different
+owner can have a separate stream in the same file. Selecting a source does
+not authorize a protected operation.
+
+- Reads share a transaction. The current index points to the latest history
+  row per key. A deadline index selects only scheduled keys. Ordered key
+  components are hex-encoded UTF-8 separated by a character that sorts before
+  every hex digit. Prefixes and embedded separators retain tuple order.
+- A writer takes `BEGIN IMMEDIATE` before deciding. Each accepted change
+  appends one `runtime_state` fact to the owner's stream in `history_records`.
+  Its position is independent of the global history row ID. The current pointer,
+  the revision index, the addressed pending entry and any owner projection
+  commit with the fact.
+  Keep external work outside this block. Let exceptions escape the context
+  so that the operation rolls back.
+- The revision index stores one reference per accepted change, keyed by stream,
+  object key and revision. A current read checks its pointer against the last
+  revision of that key. Ledger and Director can check a transition against
+  the immediately preceding revision, even on a retry of an older message.
+  This catches an incorrect inherited task or a renewal at the old deadline
+  without replaying the stream. These checks cover one transition at a time.
+- Acknowledgement checks the exact history row before removing the pending
+  entry. The fact remains available by message ID for retries. Each change
+  page checks its starting position and continuity. A missing position
+  requires a fresh snapshot.
+
+### Ledger presence and Director access
+
+[PresenceRepository](../../src/processforge_core/agents/presence_repository.py)
+uses the agent and session as its key. With no agent ID, lookup takes at most
+two rows from the session index after filtering by project. Zero matches
+return `None`. Two matches raise `AmbiguousPresence`. Admission authenticates
+the observation before the call. A heartbeat inherits an omitted task. An
+explicit change of task in the same second is a new fact. An equivalent
+heartbeat for the same tick and deadline returns `None` without consuming a
+new message ID. A retry of that request must still match the current revision.
+Only a newer admitted generation can reopen a checked-out session.
+
+[DirectorLeases](../../src/processforge_core/agents/director_leases.py)
+binds a lease to the project, process, run, assignment and lease ID. The
+holder includes the agent, session and pinned access ID. Renewal advances
+the revision. A grant after a terminal transition also advances the issue
+number. The caller checks the capsule and ACL and supplies the admitted
+key and holder to `authorized`. The guard verifies the current issuance,
+revision and clock after acquiring the transaction. Access ends at
+`expires_at`, even when the last recorded status is still active. Use the
+connection for a short local SQL operation inside that guard. The caller
+must leave transaction control to the adapter. A recovered grant or a fresh
+heartbeat cannot authorize an action by itself.
+
 ## Ownership for B1–B8
 
-The following names reserve implementation boundaries under
+The following modules define ownership boundaries under
 `src/processforge_core/`. Each owner provides its own schema descriptor where
 needed. The project owns Work and execution in its selected project store.
 Workplace owns coordination and bounded summaries in its registry. Files retain
@@ -63,8 +126,8 @@ Search remains derived. Keep separate owners in their existing databases.
 
 | Slice and module | Identity and admission rule |
 | --- | --- |
-| B1 · `agents/presence.py`, new `agents/presence_repository.py` | Ledger, Workplace + agent + exact session. Track source, generation, confirmed time and freshness deadline. Distinguish online, stale, checked out and unknown. Session-only lookup must be unambiguous. Coalesce only equivalent accepted signals within the same second. Keep an explicit change of task. Silence is no heartbeat. Reject late, replayed or refused signals that would reopen a closed generation. |
-| B2 · new `agents/director_leases.py` | Director, Workplace + scope + lease ID. Bind holder and issue version to grant, renew, release, revoke and expiry. Check expiry at the protected operation even if the sweep is late. Activity cannot extend rights. A stale check cannot overwrite renewal or a new issue. Core update leases have a separate purpose. |
+| B1 · `agents/presence.py`, `agents/presence_repository.py` | Ledger, Workplace + agent + exact session. Track source, generation, confirmed time and freshness deadline. Distinguish online, stale, checked out and unknown. Session-only lookup must be unambiguous. Coalesce only equivalent accepted signals within the same second. Keep an explicit change of task. Silence is no heartbeat. Reject late, replayed or refused signals that would reopen a closed generation. |
+| B2 · `agents/director_leases.py` | Director, Workplace + scope + lease ID. Bind holder and issue version to grant, renew, release, revoke and expiry. Check expiry at the protected operation even if the sweep is late. Activity cannot extend rights. A stale check cannot overwrite renewal or a new issue. Core update leases have a separate purpose. |
 | B3 · `work/schema.py`, `work/repository.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
 | B4 · new `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
 | B5 · new `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
@@ -240,18 +303,20 @@ export PYTHONPATH=src:tools
 export TMPDIR=/tmp
 ```
 
-Run the first command for A1 alone or the second to include Host, scheduler
-and Inspector tests.
+The first command covers the A1 contracts, the Workplace adapter, Ledger
+presence (B1) and Director leases (B2). The second also runs the Host,
+scheduler and Inspector tests.
 
 ```sh
 python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state
 python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
 ```
 
-The fixture in `tests/runtime_state/conftest.py` combines the four ports for
-tests only. Replace its store with an isolated candidate bound to the fixture
-source to reuse the suite. The in-memory example retains every fact, assumes
-sequential calls and may scan all entries. It demonstrates semantics, including lost
-acknowledgement and an expiry observation racing renewal. It cannot establish
-SQL atomicity, retention, sender fairness, process safety, restart behavior or
-performance at 400,000 historical attempts.
+The fixture in `tests/runtime_state/conftest.py` runs each example against
+the in-memory reference and a disposable SQL registry bound to the same test
+identity. The reference keeps all facts and allows scans. The separate
+[Workplace tests](../../tests/runtime_state/test_workplace_state.py) exercise
+rollback after a writer exits before commit, indexed lookups, stale bindings,
+missing positions, concurrent writers and a reader during an uncommitted write.
+Retention, sender fairness, production cutover and performance at 400,000
+historical attempts need separate evidence.
