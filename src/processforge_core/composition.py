@@ -199,6 +199,7 @@ def build_storage_migration_host(
         StorageMigrationContext,
         StoreTarget,
     )
+    from .maintenance.diagnostics import maintenance_origin
     from .maintenance.event_ingress import ordinary_journal_lock
     from .maintenance.execution_migration import ExecutionMigrationService, _hash, _read
     from .maintenance.project_event_maintenance import (
@@ -292,9 +293,10 @@ def build_storage_migration_host(
                     unqualified.append((workplace_kind, workplace / path))
             origin = _safe(workplace / "data/accounting/identity.json")
             if origin.exists():
-                origin_id = _read(origin).get("origin_id")
-                if not isinstance(origin_id, str) or not origin_id.strip():
-                    raise MaintenanceError("owner_identity_required")
+                with maintenance_origin("workplace"):
+                    origin_id = _read(origin).get("origin_id")
+                    if not isinstance(origin_id, str) or not origin_id.strip():
+                        raise MaintenanceError("owner_identity_required")
                 path = "data/accounting/accounting.sqlite3"
                 targets.append(
                     StoreTarget(
@@ -461,14 +463,16 @@ def build_storage_migration_host(
             flow / "maintenance/storage-migrations" / MIGRATION_ID / "execution.json"
         )
         if binding.exists():
-            pins = _read(binding)
+            with maintenance_origin("project"):
+                pins = _read(binding)
             if (
                 pins.get("project_id"),
                 pins.get("profile_id"),
                 pins.get("target_relative_path"),
             ) != (target.owner_id, profile_id, relative):
                 raise MaintenanceError("execution_binding_conflict")
-            store_id = _uuid(pins.get("store_id"))
+            with maintenance_origin("project"):
+                store_id = _uuid(pins.get("store_id"))
         elif selected.exists():
             checksum = _read(selected).get("plan_checksum")
             if (

@@ -16,6 +16,7 @@ from processforge_core.database import DatabaseError
 from processforge_core.documents.parse_cache import YamlParseCache
 from processforge_core.executions.model import ExecutionError
 from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.diagnostics import ScopedMaintenanceError
 from processforge_core.runtime.health import RuntimeHealth, TickObservation
 from processforge_core.runtime.inspector import InspectorObservations
 from processforge_core.runtime.schedule import RuntimeSchedule
@@ -259,7 +260,8 @@ def test_host_skips_optional_jobs_without_skipping_routing_admission(
 @pytest.mark.parametrize(
     "error",
     [
-        MaintenanceError("execution_source_invalid"),
+        ScopedMaintenanceError("execution_source_invalid", origin="project"),
+        ScopedMaintenanceError("storage_identity_conflict", origin="project"),
         MaintenanceError("execution_storage_not_ready"),
         MaintenanceError("journal_migration_incomplete"),
         MaintenanceError("journal_migration_required"),
@@ -304,6 +306,12 @@ def test_project_storage_failure_survives_partial_coverage_and_stale_reads(
         ("director", MaintenanceError("journal_migration_incomplete")),
         ("director", OSError("private lease failure")),
         ("inspector", DatabaseError("database_busy")),
+        ("inspector", MaintenanceError("execution_source_invalid")),
+        ("inspector", MaintenanceError("storage_identity_conflict")),
+        (
+            "inspector",
+            ScopedMaintenanceError("storage_activity_unknown", origin="workplace"),
+        ),
         ("inspector", MaintenanceError("history_workplace_registry_missing")),
         ("inspector", MaintenanceError("journal_unknown")),
         ("projection", RuntimeError("private unknown failure")),
@@ -485,8 +493,9 @@ def test_director_refusal_and_pending_dispatch_recover_separately(
     assert "last_scheduler_error" not in state
 
 
+@pytest.mark.parametrize("scenario", ["page", "interrupted", "replacement"])
 def test_dispatch_warning_survives_other_pages_and_stays_private(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
 ) -> None:
     """Only delivery of the failed page can clear a scheduled warning."""
     from processforge_core.agents.process_events import ProcessEventRecorder
@@ -503,12 +512,15 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     assert journal.append_many(path, events, queue_dispatch=True) == 201
     attempts: list[str] = []
     errors = {"private-0"}
+    interrupted = scenario == "interrupted"
 
     def deliver(_project, owner, target, event):
         key = event["event_id"]
         attempts.append(key)
         if key in errors:
             raise OSError("private dispatch detail")
+        if interrupted and key in {"private-1", "manual-db"} and errors:
+            raise DatabaseError("database_busy")
         owner.complete_dispatch(target, key)
         return []
 
@@ -546,35 +558,67 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     monkeypatch.setattr(runtime, "known_project_roots", lambda: [project])
     monkeypatch.setattr(runtime, "observe_temporary_files", lambda _: {})
 
-    def tick(stamp: float) -> list[str]:
+    def tick(stamp: float, *, database_failure: bool = False) -> list[str]:
         now[0] = stamp
         runtime.scheduler_pass()
         snapshot = runtime._snapshot()
-        assert snapshot["health"] == "ready"
+        if database_failure:
+            assert snapshot["health"] == "degraded"
+            assert "dispatch: dispatch_failed" in snapshot["last_scheduler_error"]
+        else:
+            assert snapshot["health"] == "ready"
+            assert "last_scheduler_error" not in snapshot
         assert "private-" not in str(snapshot)
         assert "private dispatch detail" not in str(snapshot)
         return [w["code"] for w in snapshot["project_warnings"]]
 
-    assert tick(0) == ["dispatch_pending"]
-    assert attempts == [e["event_id"] for e in events[:100]]
+    assert tick(0, database_failure=interrupted) == ["dispatch_pending"]
+    first = 2 if interrupted else 100
+    assert attempts == [e["event_id"] for e in events[:first]]
     service.save_service_state(tmp_path, core, runtime._snapshot())
     saved = RuntimeServiceStateStore().read(service.service_path(tmp_path))
-    (report,) = saved["last_scheduler_result"]["projects"]
-    assert report["dispatch_failure_count"] == 1
+    if interrupted:
+        assert saved["health"] == "degraded"
+        assert "dispatch: dispatch_failed" in saved["last_scheduler_error"]
+    else:
+        (report,) = saved["last_scheduler_result"]["projects"]
+        assert report["dispatch_failure_count"] == 1
+    assert saved["project_warnings"][0]["code"] == "dispatch_pending"
     assert "private-" not in str(saved) and "private dispatch detail" not in str(saved)
     errors.clear()
-    assert tick(5) == ["dispatch_pending"]
-    assert attempts == [e["event_id"] for e in events[:200]]
+    due = 5
+    if scenario == "replacement":
+        # The first attempt to verify a receipt cannot access the original store.
+        parked = path.rename(tmp_path / "source.sqlite3")
+        assert tick(due) == ["dispatch_io_failed"]
+        assert not path.exists()
+        assert journal.append(path, {"event_id": "different-store"})
+        assert tick(due + 5) == ["journal_dispatch_identity_changed"]
+        path.rename(tmp_path / "replacement.sqlite3")
+        parked.rename(path)
+        due += 10
+
+    assert tick(due) == ["dispatch_pending"]
+    assert attempts[first:] == [e["event_id"] for e in events[100:200]]
     assert journal.pending_dispatch(path, event_id="private-0") == [events[0]]
-    assert tick(10) == []
-    assert attempts[-2:] == ["private-0", "private-200"]
+    if interrupted:
+        # The original page stopped at the second event. Its unvisited tail
+        # follows the end of the current cursor window.
+        assert tick(due + 5) == ["dispatch_pending"]
+        assert attempts[-1] == "private-200"
+        due += 5
+    assert tick(due + 5) == []
+    if interrupted:
+        assert attempts[-100:] == [e["event_id"] for e in events[:100]]
+    else:
+        assert attempts[-2:] == ["private-0", "private-200"]
     assert not journal.pending_dispatch(path)
 
     # A healthy pass needs no recovery query. Manual ticks keep their own detail.
     monkeypatch.setattr(
         journal, "dispatch_boundary", lambda *a, **kw: pytest.fail("unexpected probe")
     )
-    assert tick(15) == []
+    assert tick(due + 10) == []
     assert journal.append(path, {"event_id": "manual"}, queue_dispatch=True)
     errors.add("manual")
     payload, code = host.tick_payload(
@@ -584,6 +628,12 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     assert payload["projects"][0]["dispatch_failures"] == [
         {"event_id": "manual", "reason": "private dispatch detail"}
     ]
+    if interrupted:
+        assert journal.append(path, {"event_id": "manual-db"}, queue_dispatch=True)
+        with pytest.raises(DatabaseError, match="^database_busy$"):
+            host.tick_payload(
+                tmp_path, [project], core, projection=False, presence=False
+            )
 
 
 def test_dispatch_boundary_tracks_failures_not_newer_work(tmp_path: Path) -> None:
@@ -597,17 +647,15 @@ def test_dispatch_boundary_tracks_failures_not_newer_work(tmp_path: Path) -> Non
     events = [{"event_id": key} for key in ("first", "second", "newer")]
     for store in (path, other):
         journal.append_many(store, events, queue_dispatch=True)
-    boundary = journal.dispatch_boundary(path, None, last_failed="second")
-    assert boundary is not None
-    assert journal.dispatch_boundary(path, boundary, last_failed="first") == boundary
+    positions = dict(journal.next_dispatch_page(path))
+    boundary = positions["second"]
+    assert positions["first"].with_previous(boundary) == boundary
     with pytest.raises(FileNotFoundError):
-        journal.dispatch_boundary(
-            tmp_path / "absent.sqlite3", boundary, last_failed=None
-        )
+        journal.dispatch_boundary(tmp_path / "absent.sqlite3", boundary)
     with pytest.raises(JournalError, match="journal_dispatch_identity_changed"):
-        journal.dispatch_boundary(other, boundary, last_failed=None)
+        journal.dispatch_boundary(other, boundary)
     journal.complete_dispatch(path, "second")
-    assert journal.dispatch_boundary(path, boundary, last_failed=None) == boundary
+    assert journal.dispatch_boundary(path, boundary) == boundary
     journal.complete_dispatch(path, "first")
-    assert journal.dispatch_boundary(path, boundary, last_failed=None) is None
+    assert journal.dispatch_boundary(path, boundary) is None
     assert journal.pending_dispatch(path) == [events[-1]]

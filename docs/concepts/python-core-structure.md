@@ -216,6 +216,7 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/resources/local_search.py` | Existing authorized local index, SQLite/FTS search, verified Work material search, coverage and indexing policy helpers. |
 | `src/processforge_core/runtime/host_registry.py` | `HostRegistry` reads the published Workplace registry and checks the key and root against the stored record. Publication and recovery require full route verification. |
 | `src/processforge_core/runtime/metrics.py` | Bounded metrics collection and shared route inspection. Reports verified roots, unavailable projects with a confirmed ID and registry faults separately. |
+| `src/processforge_core/maintenance/diagnostics.py` | A document reader uses `maintenance_origin` to identify a project or Workplace failure. `ScopedMaintenanceError` keeps the public error code. |
 | `src/processforge_core/runtime/health.py` | `RuntimeHealth` separates [service failures and project warnings](runtime-model.md). `TickObservation` records operations actually attempted during a pass. Operation owners retain admission checks. |
 | `src/processforge_core/runtime/state_contracts.py` | Internal [Runtime state contracts](runtime-state-contracts.md) for reads, due keys, conditional writes and delivery receipts. |
 | `src/processforge_core/runtime/workplace_state.py` | Internal [Workplace state adapter](runtime-state-contracts.md) for conditional writes, history, deadlines and pending deliveries in a prepared Host registry. |

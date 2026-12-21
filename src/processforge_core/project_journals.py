@@ -22,6 +22,7 @@ from .maintenance.contracts import (
     StorageMigrationContext,
     StoreTarget,
 )
+from .maintenance.diagnostics import maintenance_origin
 from .maintenance.execution_migration import _hash, _read
 from .maintenance.project_event_publication import _sync_parent, publish_immutable_bytes
 from .maintenance.storage_migration import _safe, _uuid
@@ -81,7 +82,8 @@ def bound_database(
         if main.target.exists():
             raise MaintenanceError("execution_storage_not_ready")
         return None
-    binding = _read(path)
+    with maintenance_origin("project"):
+        binding = _read(path)
     marker = _fresh_initialization(flow)
     if marker is not None and (
         marker["state"] != "ready" or marker["binding"] != binding
@@ -144,6 +146,8 @@ def creation_journal_id(
         return None
     if receipt["state"] != "ready":
         raise MaintenanceError("execution_storage_not_ready")
+    # A binding mismatch leaves ownership unresolved. Only the matching
+    # receipt's own domain can prove a local target conflict.
     if receipt["project_id"] != target.owner_id or receipt["workplace"] != str(
         context.workplace_root or ""
     ):
@@ -159,13 +163,15 @@ def expected_journal_id(context: StorageMigrationContext, target: StoreTarget) -
     if created is not None:
         return created
     flow = ProjectMetadataReader(_project_root(context)).flow_root()
-    plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
+    with maintenance_origin("project"):
+        plan = _read(_safe(flow / "maintenance/project-database-v1/plan.json"))
     if (
         plan.get("project") != target.owner_id
         or plan.get("namespace") != PROJECT_JOURNALS.checksum
     ):
         raise MaintenanceError("project_journal_plan_conflict")
-    return _uuid(plan["sources"][target.kind]["store_id"])
+    with maintenance_origin("project"):
+        return _uuid(plan["sources"][target.kind]["store_id"])
 
 
 def inventory(
@@ -241,6 +247,7 @@ def require_execution(connection: sqlite3.Connection, database: Database) -> Non
         raise MaintenanceError("execution_storage_not_ready")
 
 
+@maintenance_origin("project")
 def require_domains(
     connection: sqlite3.Connection, expected: Mapping[str, str] | None = None
 ) -> dict[str, str]:

@@ -153,13 +153,18 @@ reason (`code`), observation time (`observed_at`) and suggested response
 A successful retry of the same operation clears its warning. Project warnings
 and shared failures can appear together. For example, `journal_migration_incomplete`
 identifies an incomplete import in the affected project. Checking status leaves
-the import untouched.
+the import untouched. The scope of `execution_source_invalid` depends on the
+source. A damaged project journal binding triggers a project warning. A
+damaged Workplace identity sets service health to `degraded`.
 
-The scheduler reports the number of failed deliveries in
-`dispatch_failure_count`. A manual tick returns individual failure details.
-After a failure, a successful page of other events leaves `dispatch_pending`
-in place until the journal confirms delivery of every pending event through
-the last failed position. Later arrivals do not delay recovery.
+After processing a batch, the scheduler reports the number of failed
+deliveries in `dispatch_failure_count`. A manual tick returns individual
+failure details. If a shared database error interrupts the batch after a
+delivery failure, status shows both the project warning and the service fault.
+The original journal must confirm delivery of every pending event through
+the last failed position to clear `dispatch_pending`. A successful page of
+other events or an empty replacement journal cannot confirm recovery. Later
+arrivals do not delay recovery.
 
 The `runtime status --json` response describes the source and coverage separately.
 

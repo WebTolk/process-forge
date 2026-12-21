@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import patch
 
 import pf_native_control as native
 import pytest
@@ -19,9 +20,16 @@ from pf_runtime import service
 from smoke_runtime_scheduler_failure_isolation import pf
 
 from processforge_core.agents.presence import AgentPresenceReader
+from processforge_core.agents.process_events import ProcessEventRecorder
 from processforge_core.common.yaml_io import write_yaml_file
+from processforge_core.configuration import ConfigurationProvider, PFConfig
+from processforge_core.maintenance import fresh_project
+from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.diagnostics import ScopedMaintenanceError
 from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.runtime.execution_admission import ExecutionAdmission
 from processforge_core.runtime.health import project_error
+from processforge_core.runtime.host_registry import HostRegistry
 from processforge_core.sqlite_storage import metadata, set_metadata
 
 
@@ -263,6 +271,143 @@ def test_last_event_isolates_corrupt_project_and_keeps_public_allowlist(
     assert {
         p: p.read_bytes() for root in roots for p in root.rglob("*") if p.is_file()
     } == before
+
+
+def test_last_event_maintenance_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Distinguish shared and local refusals from the same document reader."""
+    monkeypatch.setenv(
+        "LOCALAPPDATA" if os.name == "nt" else "XDG_CONFIG_HOME", str(tmp_path)
+    )
+    workplace = tmp_path / "workplace"
+    write_yaml_file(workplace / "workplace.yaml", {"workplace": {"id": "fixture"}})
+    good, bad = tmp_path / "good", tmp_path / "bad"
+    provider = ConfigurationProvider.pinned(PFConfig())
+    routes = []
+    for root in (good, bad):
+        root.mkdir()
+        assert fresh_project.create_project_storage_root(root)
+        write_yaml_file(root / ".pf/process-forge.yaml", {"project": {"id": root.name}})
+        assert fresh_project.initialize_project_storage(
+            root, workplace, configuration=provider
+        )
+        routes.append({"project_root": str(root), "project_id": root.name})
+    with ExecutionAdmission().workplace(workplace):
+        HostRegistry(workplace).merge({"projects": routes})
+    journal = ProcessEventRecorder().event_journal_for_project(good, workplace)
+    assert journal.append(
+        good / ".pf/runtime/events/events.sqlite3", {"event_id": "available"}
+    )
+    runtime = service.RuntimeProcess(workplace, SimpleNamespace(), interval=1)
+    state = runtime.state
+    state.update(status="ready", health="ready")
+
+    def observe() -> dict[Path, Exception | None]:
+        """Capture real read results alongside the published diagnostics."""
+        data: dict[str, Any] = {}
+        with patch.object(runtime, "last_event", wraps=runtime.last_event) as read:
+            runtime._refresh_status(time.perf_counter(), data)
+        read.assert_called_once()
+        assert read.call_args is not None
+        outcomes: dict[Path, Exception | None] = read.call_args.args[2]
+        assert set(outcomes) == {good, bad}
+        if any(outcomes.values()):
+            assert data["observation_status"] == "partial"
+        if outcomes[good] is None:
+            assert data["last_event"]["project_id"] == good.name
+            assert data["last_event"]["event_id"] == "available"
+        else:
+            assert data["last_event"] is None
+        return outcomes
+
+    def healthy() -> None:
+        """Require successful checks for both registered projects."""
+        assert observe() == {good: None, bad: None}
+        assert state["health"] == "ready" and not state["project_warnings"]
+        assert "last_scheduler_error" not in state
+
+    def local(code: str) -> dict[str, str]:
+        """Check the only warning against the original project failure."""
+        outcomes = observe()
+        assert outcomes[good] is None
+        error = outcomes[bad]
+        assert isinstance(error, ScopedMaintenanceError)
+        assert error.origin == "project"
+        assert error.code == str(error) == code
+        assert state["health"] == "ready" and "last_scheduler_error" not in state
+        (warning,) = state["project_warnings"]
+        assert warning["project_id"] == bad.name
+        assert warning["operation"] == "last_event" and warning["code"] == code
+        assert warning["observed_at"] and warning["next_action"]
+        return warning.copy()
+
+    def shared() -> None:
+        """Check that the shared document blocks both reads before local checks."""
+        for error in observe().values():
+            assert isinstance(error, ScopedMaintenanceError)
+            assert error.origin == "workplace"
+            assert error.code == str(error) == "execution_source_invalid"
+        assert state["health"] == "degraded"
+        assert "last_event_failed" in state["last_scheduler_error"]
+
+    identity = workplace / "data/accounting/identity.json"
+    identity.parent.mkdir(parents=True, exist_ok=True)
+    original = b'{"origin_id":"fixture"}'
+    identity.write_bytes(b"{")
+    shared()
+    assert not state["project_warnings"]
+    identity.write_bytes(original)
+    healthy()
+    binding = bad / ".pf/data/execution-storage.json"
+    saved = binding.read_bytes()
+    binding.write_bytes(b"{")
+    previous = local("execution_source_invalid")
+    assert binding.read_bytes() == b"{"
+
+    # Even restoring the binding cannot prove recovery while its check is blocked.
+    identity.write_bytes(b"{")
+    shared()
+    assert state["project_warnings"] == [previous]
+    assert identity.read_bytes() == binding.read_bytes() == b"{"
+    binding.write_bytes(saved)
+    shared()
+    assert state["project_warnings"] == [previous]
+    identity.write_bytes(original)
+    healthy()
+
+    receipt = bad / ".pf" / fresh_project.RECEIPT
+    saved_receipt = receipt.read_bytes()
+    document = json.loads(saved_receipt)
+    del document["schema_version"]
+    receipt.write_text(json.dumps(document), encoding="utf-8")
+    local("storage_fresh_receipt_invalid")
+    document = json.loads(saved_receipt)
+    event = next(item for item in document["domains"] if item["kind"] == "events")
+    scope = event.pop("scope")
+    broken = json.dumps(document).encode()
+    receipt.write_bytes(broken)
+    local("storage_fresh_receipt_invalid")
+    assert receipt.read_bytes() == broken
+    event["scope"] = scope
+    document["domains"].append(event)
+    receipt.write_text(json.dumps(document), encoding="utf-8")
+    local("storage_fresh_target_conflict")
+    receipt.write_bytes(saved_receipt)
+    healthy()
+
+    document = json.loads(saved_receipt)
+    document["workplace"] = str(tmp_path / "other")
+    receipt.write_text(json.dumps(document), encoding="utf-8")
+    outcomes = observe()
+    assert outcomes[good] is None
+    conflict = outcomes[bad]
+    assert isinstance(conflict, MaintenanceError)
+    assert conflict.code == "storage_fresh_target_conflict"
+    assert not isinstance(conflict, ScopedMaintenanceError)
+    assert state["health"] == "degraded" and not state["project_warnings"]
+    receipt.write_bytes(saved_receipt)
+    healthy()
 
 
 def _admit_event(workplace: Path, project: Path, event_id: str) -> dict[str, Any]:

@@ -15,7 +15,14 @@ from .database import SQLiteDriver
 
 if TYPE_CHECKING:
     from .maintenance.storage_migration import StorageMigrationHost
-from .sqlite_storage import JournalError, database, metadata, set_metadata, transaction
+from .sqlite_storage import (
+    JournalError,
+    JournalSelection,
+    database,
+    metadata,
+    set_metadata,
+    transaction,
+)
 
 APPLICATION_ID = 0x50464556
 _LEGACY_ADMISSION_TIME = "legacy_admission_time."
@@ -106,30 +113,16 @@ class DispatchBoundary:
     store_id: str | None = None
     through: int | None = None
 
-
-def _dispatch_store(connection: sqlite3.Connection, path: Path) -> str:
-    """Read the identity on the same connection used for pending delivery."""
-    from .project_journals import is_project_database
-
-    if is_project_database(connection):
-        row = connection.execute(
-            "SELECT store_id FROM project_journal_domains WHERE kind='events'"
-        ).fetchone()
-    elif connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE name='pf_store_meta'"
-    ).fetchone():
-        row = connection.execute(
-            "SELECT store_id FROM pf_store_meta WHERE singleton=1"
-        ).fetchone()
-    else:
-        # Standalone journals from before store identities have no domain UUID.
-        info = path.stat()
-        if not info.st_ino:
-            raise JournalError("journal_dispatch_identity_unknown")
-        return f"file:{info.st_dev}:{info.st_ino}"
-    if row is None or not isinstance(row[0], str) or not row[0]:
-        raise JournalError("journal_dispatch_identity_unknown")
-    return row[0]
+    def with_previous(self, previous: DispatchBoundary | None) -> DispatchBoundary:
+        """Retain the original store and its furthest failed admission on wrap."""
+        # A newly unidentified failure cannot be certified by an older store.
+        if previous is None or self.store_id is None:
+            return self
+        if previous.store_id != self.store_id or previous.through is None:
+            return previous
+        if self.through is not None and self.through <= previous.through:
+            return previous
+        return self
 
 
 class ProcessEventJournal:
@@ -157,6 +150,7 @@ class ProcessEventJournal:
         migrating: bool = False,
         driver: SQLiteDriver | None = None,
         storage_host: StorageMigrationHost | None = None,
+        selection: JournalSelection | None = None,
     ):
         """Open the project journal using the requested native access mode."""
         return database(
@@ -168,6 +162,7 @@ class ProcessEventJournal:
             legacy_path=path.with_suffix(".ndjson"),
             driver=driver,
             storage_host=storage_host,
+            selection=selection,
         )
 
     def append(
@@ -468,47 +463,29 @@ class ProcessEventJournal:
             return []
 
     def dispatch_boundary(
-        self,
-        path: Path,
-        previous: DispatchBoundary | None,
-        *,
-        last_failed: str | None,
+        self, path: Path, previous: DispatchBoundary
     ) -> DispatchBoundary | None:
-        """Confirm outstanding delivery through the last failed admission.
-
-        A page visits increasing sequence numbers, but may wrap between ticks.
-        Acknowledgement removes the pending row, never the admission. A new
-        failure therefore extends an earlier boundary without losing it.
-        """
-        if previous is None and last_failed is None:
-            return None
+        """Keep a failed page until its own journal confirms delivery through it."""
+        if not previous.store_id:
+            raise JournalError("journal_dispatch_identity_unknown")
+        if previous.through is None:
+            raise JournalError("journal_dispatch_admission_unknown")
+        selection = JournalSelection()
         with self.connection(
-            path, driver=self.driver, storage_host=self.storage_host
+            path,
+            driver=self.driver,
+            storage_host=self.storage_host,
+            selection=selection,
         ) as connection:
-            store = _dispatch_store(connection, path)
-            if previous is not None and previous.store_id not in (None, store):
+            if not selection.store_id:
+                raise JournalError("journal_dispatch_identity_unknown")
+            if previous.store_id != selection.store_id:
                 raise JournalError("journal_dispatch_identity_changed")
-            through = 0
-            if previous is not None:
-                if previous.through is None:
-                    # An earlier failure prevented reading the boundary. Take
-                    # one conservative, finite upper bound when access returns.
-                    through = connection.execute(
-                        "SELECT COALESCE(MAX(seq),0) FROM pending_dispatch"
-                    ).fetchone()[0]
-                else:
-                    through = previous.through
-            if last_failed is not None:
-                row = connection.execute(
-                    "SELECT seq FROM admissions WHERE event_id=?", (last_failed,)
-                ).fetchone()
-                if row is None:
-                    raise JournalError("journal_dispatch_admission_unknown")
-                through = max(through, row[0])
             pending = connection.execute(
-                "SELECT 1 FROM pending_dispatch WHERE seq <= ? LIMIT 1", (through,)
+                "SELECT 1 FROM pending_dispatch WHERE seq <= ? LIMIT 1",
+                (previous.through,),
             ).fetchone()
-            return DispatchBoundary(store, through) if pending is not None else None
+            return previous if pending is not None else None
 
     def complete_dispatch(self, path: Path, event_id: str) -> None:
         """Record the disposition of a selected pending dispatch."""
@@ -522,29 +499,51 @@ class ProcessEventJournal:
 
     def next_dispatch_batch(self, path: Path, *, limit: int = 100) -> list[str]:
         """Select a bounded retry page without changing admission or acknowledging it."""
+        return [event_id for event_id, _ in self.next_dispatch_page(path, limit=limit)]
+
+    def next_dispatch_page(
+        self, path: Path, *, limit: int = 100
+    ) -> list[tuple[str, DispatchBoundary]]:
+        """Pair each retry with its position in the store that supplied the page."""
         if type(limit) is not int or not 1 <= limit <= 1000:
             raise ValueError("journal_limit_invalid")
+        selection = JournalSelection()
         try:
             with self.connection(
-                path, driver=self.driver, storage_host=self.storage_host
+                path,
+                driver=self.driver,
+                storage_host=self.storage_host,
+                selection=selection,
             ) as connection:
-                first = connection.execute(
-                    "SELECT event_id FROM pending_dispatch ORDER BY seq LIMIT ?",
+                rows = connection.execute(
+                    "SELECT seq, event_id FROM pending_dispatch ORDER BY seq LIMIT ?",
                     (limit + 1,),
                 ).fetchall()
         except FileNotFoundError:
             return []
-        if len(first) <= limit:
-            return [row[0] for row in first]
+        if len(rows) > limit:
+            rows = self._reserve_dispatch_page(path, limit, selection)
+        return [
+            (event_id, DispatchBoundary(selection.store_id, seq))
+            for seq, event_id in rows
+        ]
 
-        # Reserve a page only when the queue spans multiple ticks. A fixed upper
-        # bound lets older failed rows get another turn even as new events arrive.
+    def _reserve_dispatch_page(
+        self, path: Path, limit: int, selection: JournalSelection
+    ) -> list[sqlite3.Row]:
+        """Reserve a bounded page and capture the writable connection's store."""
+        # A fixed upper bound lets older failed rows get another turn even as
+        # new events arrive.
         page = (
             "SELECT seq, event_id FROM pending_dispatch WHERE seq > ? AND seq <= ? "
             "ORDER BY seq LIMIT ?"
         )
         with self.connection(
-            path, writable=True, driver=self.driver, storage_host=self.storage_host
+            path,
+            writable=True,
+            driver=self.driver,
+            storage_host=self.storage_host,
+            selection=selection,
         ) as connection:
             with transaction(connection):
                 after = int(
@@ -572,7 +571,7 @@ class ProcessEventJournal:
                         str(through),
                         domain="events",
                     )
-        return [row[1] for row in rows]
+        return rows
 
     def contains(self, path: Path, event_id: str, *, event_id_value=None) -> bool:
         """Check whether an event with the selected identifier exists."""

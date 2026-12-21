@@ -12,6 +12,7 @@ from ..configuration import ConfigurationError
 from ..database import DatabaseError
 from ..executions.model import ExecutionError
 from ..maintenance.contracts import MaintenanceError
+from ..maintenance.diagnostics import ScopedMaintenanceError
 from ..sqlite_storage import JournalError
 
 if TYPE_CHECKING:
@@ -63,21 +64,37 @@ def project_error(operation: str, error: BaseException) -> str | None:
         "execution_identity_conflict",
     }:
         return error.code
-    if isinstance(error, MaintenanceError) and error.code in {
-        "execution_source_invalid",
-        "execution_storage_not_ready",
-        "journal_migration_incomplete",
-        "journal_migration_required",
-        "migration_source_manifest_invalid",
-        "project_journal_migration_required",
-        "project_journal_plan_conflict",
-        "storage_activity_unknown",
-        "storage_identity_conflict",
-        "storage_migration_required",
-        "storage_project_event_maintenance_busy",
-        "storage_resume_required",
-    }:
-        return error.code
+    if isinstance(error, MaintenanceError):
+        origin = error.origin if isinstance(error, ScopedMaintenanceError) else None
+        if origin == "workplace":
+            return None
+        # The same readers validate project and Workplace documents. A call
+        # on behalf of one project does not identify the failing document.
+        if error.code in {
+            "execution_source_invalid",
+            "execution_source_too_large",
+            "migration_source_changed",
+            "migration_source_not_regular",
+            "migration_source_unavailable",
+            "storage_fresh_receipt_invalid",
+            "storage_fresh_target_conflict",
+            "storage_identity_conflict",
+        }:
+            return error.code if origin == "project" else None
+        if error.code in {
+            "execution_storage_not_ready",
+            "journal_migration_incomplete",
+            "journal_migration_required",
+            "migration_source_manifest_invalid",
+            "project_journal_migration_required",
+            "project_journal_plan_conflict",
+            "storage_activity_unknown",
+            "storage_migration_required",
+            "storage_project_event_maintenance_busy",
+            "storage_resume_required",
+        }:
+            return error.code
+        return None
     if isinstance(error, JournalError):
         code = str(error).partition(":")[0]
         if code.startswith(("journal_", "storage_")):
@@ -205,6 +222,14 @@ class RuntimeHealth:
         current = observation.current
         results = observation.results
         if observation.dispatch is not None:
+            # One page can fail a delivery and then stop on a shared error.
+            # Keep the first fact even though dispatch did not finish.
+            if (
+                error is not None
+                and current == "dispatch"
+                and observation.dispatch != self._dispatch.get((root, project_id))
+            ):
+                self.project(root, project_id, "dispatch", "dispatch_pending")
             self._dispatch[root, project_id] = observation.dispatch
         elif "dispatch" in results and results["dispatch"] is None:
             self._dispatch.pop((root, project_id), None)
@@ -216,6 +241,10 @@ class RuntimeHealth:
                 # exit cannot be attributed to this project alone.
                 self.shared(operation, result, root)
             else:
+                if operation == "dispatch" and result == "dispatch_pending":
+                    # The page ran to completion. The previous database fault
+                    # has recovered even if earlier deliveries remain pending.
+                    self.shared(operation, None, root)
                 self.project(root, project_id, operation, result)
         if error is not None:
             if current is None:

@@ -13,7 +13,7 @@ import os
 import re
 import threading
 from collections.abc import Iterator
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -707,6 +707,20 @@ def load_state(
     return payload
 
 
+@contextmanager
+def _registration_errors() -> Iterator[None]:
+    """Keep typed maintenance diagnostics when normalizing coverage refusals."""
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.maintenance.contracts import MaintenanceError
+
+    try:
+        yield
+    except MaintenanceError:
+        raise
+    except (ValueError, TimeoutError) as error:
+        raise ExecutionError("execution_activity_unknown") from error
+
+
 def save_state(
     workplace_root: Path,
     state: dict[str, Any],
@@ -717,7 +731,6 @@ def save_state(
     """Persist rebuilt host state with its timestamp and Core identity."""
     from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
-    from processforge_core.executions.model import ExecutionError
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     properties = build_core_properties()
@@ -730,10 +743,8 @@ def save_state(
     )
     with ExecutionAdmission().workplace(workplace_root):
         registry = host_registry(workplace_root)
-        try:
+        with _registration_errors():
             registry.merge(state, budget=budget)
-        except (ValueError, TimeoutError) as error:
-            raise ExecutionError("execution_activity_unknown") from error
 
 
 def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
@@ -846,7 +857,7 @@ def registration_admission(
     workplace_root: Path, project_roots: list[Path]
 ) -> AbstractContextManager[None]:
     """Fence routing publication before taking the host's memory lock."""
-    from contextlib import ExitStack, contextmanager
+    from contextlib import ExitStack
 
     from processforge_core.project.metadata import ProjectMetadataReader
     from processforge_core.runtime.execution_admission import ExecutionAdmission
@@ -1170,8 +1181,6 @@ def rebuild_projection(project_root: Path, core: Any) -> Path:
 
 def command_init(args: argparse.Namespace, core: Any) -> int:
     """Initialize host registration for the selected projects."""
-    from processforge_core.executions.model import ExecutionError
-
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -1179,11 +1188,9 @@ def command_init(args: argparse.Namespace, core: Any) -> int:
         args, project_roots[0] if project_roots else None, core
     )
     with registration_admission(workplace_root, project_roots), state_lock():
-        try:
+        # Import or recovery can refuse coverage before the first merge.
+        with _registration_errors():
             state = load_state(workplace_root, prepare=True)
-        except (ValueError, TimeoutError) as error:
-            # Import or recovery can refuse coverage before the first merge.
-            raise ExecutionError("execution_activity_unknown") from error
         for project_root in project_roots:
             remember_project(
                 state, route_project(str(project_root), workplace_root, core)
@@ -2768,24 +2775,16 @@ def command_tick(args: argparse.Namespace, core: Any) -> int:
 
 
 def _check_dispatch_recovery(
-    workplace_root: Path,
-    project_root: Path,
-    check: TickObservation,
-    failed_id: str | None,
+    workplace_root: Path, project_root: Path, check: TickObservation
 ) -> None:
-    """Verify a previous failure without treating a different page as a receipt."""
-    from processforge_core.process_event_journal import DispatchBoundary
+    """Only the journal that selected the failed delivery can confirm recovery."""
+    if check.dispatch is None:
+        return
     from processforge_core.work.consistency import RunTaskInputReader
 
-    previous = check.dispatch
-    if failed_id is None and previous is None:
-        return
-    if failed_id is not None:
-        # Keep uncertainty if even the journal probe fails.
-        check.dispatch = DispatchBoundary(previous.store_id if previous else None)
     journal = event_journal(project_root, workplace_root)
     path, _ = RunTaskInputReader().event_runtime_paths(project_root)
-    check.dispatch = journal.dispatch_boundary(path, previous, last_failed=failed_id)
+    check.dispatch = journal.dispatch_boundary(path, check.dispatch)
 
 
 def tick_payload(
@@ -2890,24 +2889,25 @@ def tick_payload(
                     # Dispatch can scan journals and run hooks. Journal completion
                     # owns its readiness checks; the native operation remains live.
                     check.current = "dispatch"
-                    failed_id = None
+                    interrupted = None
                     try:
                         core.flush_pending_event_dispatches(project_root)
                     except PendingDispatchError as error:
-                        failed_id = error.failures[-1]["event_id"]
+                        # Keep the original page even if a later row aborted the
+                        # pass. Never infer its identity by reopening the path.
+                        check.dispatch = error.boundary.with_previous(check.dispatch)
+                        interrupted = error.interrupted
                         if _observation is None:
                             item["dispatch_failures"] = error.failures
                         else:
                             item["dispatch_failure_count"] = len(error.failures)
                         status = status or 1
-                    if _observation is not None:
-                        _check_dispatch_recovery(
-                            workplace_root, project_root, check, failed_id
-                        )
+                    else:
+                        _check_dispatch_recovery(workplace_root, project_root, check)
+                    if interrupted is not None:
+                        raise interrupted
                     check.finish(
-                        "dispatch_pending"
-                        if failed_id is not None or check.dispatch is not None
-                        else None
+                        "dispatch_pending" if check.dispatch is not None else None
                     )
                     if projection:
                         check.current = "projection"

@@ -294,6 +294,34 @@ def test_unavailable_neighbor_blocks_new_routes_and_legacy_import(first_start_pr
     assert _publication(registry) == before
 
 
+def test_init_and_merge_keep_missing_registry_diagnostic(first_start_project):
+    """Report retained migration evidence before trying to publish a new route."""
+    from processforge_core.maintenance.contracts import MaintenanceError
+
+    driver, project, workplace = first_start_project
+    registry = HostRegistry(workplace)
+    previous = workplace / "maintenance/history-v1"
+    previous.mkdir(parents=True)
+    response = driver.native_action_result(
+        [
+            "runtime-host",
+            "init",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(project),
+        ]
+    )
+    assert response.exit_code == 1
+    assert response.output.strip() == "FAIL: history_workplace_registry_missing"
+    with pytest.raises(MaintenanceError, match="^history_workplace_registry_missing$"):
+        host.save_state(workplace, {"projects": [], "sessions": {}}, driver)
+    assert previous.is_dir()
+    assert not any(
+        path.exists() for path in (registry.path, registry.selector, registry.witness)
+    )
+
+
 def test_init_and_partial_merge_require_the_whole_registry(first_start_project):
     """Block an alternate registration until every published route is available."""
     driver, project, workplace = first_start_project
