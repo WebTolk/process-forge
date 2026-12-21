@@ -29,10 +29,16 @@
 
 ## Сверка P37
 
-- **F01** остаётся актуальным. Фабрика принимает legacy `core`, а coordinator обращается к `assignment_capsule_path`, `project_context_check_result` и `registry_file_lock`. Выбрать один путь с существующим concrete owner и проверить его паритет. [Фабрика](../../../src/processforge_core/composition.py#L1385) · [Coordinator](../../../src/processforge_core/process_execution.py#L278)
-- **F02** актуален для конкретной операции. `WorkSelectionService.find_by_objective` нормализует objective и запрашивает записи с `include_historical=True`. Широкий cache добавляется только при измеримой пользе и строгом доказательстве сортировки и exact identity. [Поиск](../../../src/processforge_core/work/selection.py#L78)
-- **F03** подтверждён по классу. Из 14 зависимостей `commit` не обращается к `assignment_path`, `run_path`, `atomic_yaml`, `write_task_index`, `write_projection` и `emit`. Перед снятием сверить фабрику, прямых потребителей и сохранённое тестовое конструирование. Replay продолжает владеть публикацией. [Commit](../../../src/processforge_core/work/transition_commit.py#L13)
-- **F04** требует измерения ожидания writer lock отдельно от работы и длительности commit/replay. Параллельный отказ и повтор обязаны сохранять порядок и pending intent. Открыт в #108. [Публикация старта](../../../src/processforge_core/work/start_publication.py#L43)
+**Результаты на 21 декабря 2026 года.** Зависимость от CLI уменьшена в [F01](https://github.com/WebTolk/process-forge/pull/251), шесть лишних зависимостей удалены в [F03](https://github.com/WebTolk/process-forge/pull/252), для архитектурных ревью проверен [короткий процесс F05](https://github.com/WebTolk/process-forge/pull/256). В [F02 и F04](../../ru/audits/work-start-profile.md) сопоставлены результаты поиска по цели и измерены границы публикации Work. Переключение чтения на SQL и перенос файловых операций за пределы транзакции требуют отдельной проверки.
+
+### Выводы исходного аудита на `336b61d4`
+
+Оценки и ссылки на строки ниже относятся к исходному срезу. [Текущий план](README.md) учитывает принятые изменения.
+
+- **F01** остаётся актуальным. Фабрика принимает legacy `core`, а coordinator обращается к `assignment_capsule_path`, `project_context_check_result` и `registry_file_lock`. Выбрать один путь с существующим concrete owner и проверить его паритет. [Фабрика](https://github.com/WebTolk/process-forge/blob/336b61d470c2a68b4091e6667921a22ecf135ce5/src/processforge_core/composition.py#L1385) · [Coordinator](https://github.com/WebTolk/process-forge/blob/336b61d470c2a68b4091e6667921a22ecf135ce5/src/processforge_core/process_execution.py#L278)
+- **F02** актуален для конкретной операции. `WorkSelectionService.find_by_objective` нормализует objective и запрашивает записи с `include_historical=True`. Широкий cache добавляется только при измеримой пользе и строгом доказательстве сортировки и exact identity. [Поиск](https://github.com/WebTolk/process-forge/blob/336b61d470c2a68b4091e6667921a22ecf135ce5/src/processforge_core/work/selection.py#L78)
+- **F03** подтверждён по классу. Из 14 зависимостей `commit` не обращается к `assignment_path`, `run_path`, `atomic_yaml`, `write_task_index`, `write_projection` и `emit`. Перед снятием сверить фабрику, прямых потребителей и сохранённое тестовое конструирование. Replay продолжает владеть публикацией. [Commit](https://github.com/WebTolk/process-forge/blob/336b61d470c2a68b4091e6667921a22ecf135ce5/src/processforge_core/work/transition_commit.py#L13)
+- **F04** требует измерения ожидания writer lock отдельно от работы и длительности commit/replay. Параллельный отказ и повтор обязаны сохранять порядок и pending intent. Открыт в #108. [Публикация старта](https://github.com/WebTolk/process-forge/blob/336b61d470c2a68b4091e6667921a22ecf135ce5/src/processforge_core/work/start_publication.py#L43)
 - **F05** остаётся отдельной квалификацией версии planning-only процесса. Текущий аудит применяет действующий pinned process. [P37 #24](https://github.com/WebTolk/process-forge/issues/24) · [Открытые F01–F05](https://github.com/WebTolk/process-forge/issues/108)
 
 ## Наблюдаемые дефекты, риски и незакрытые вопросы

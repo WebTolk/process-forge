@@ -34,9 +34,9 @@
 
 ### 1.5.0 — Core вместо обратных вызовов фасада
 
-В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты шесть задач и закрыты двенадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
+В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты пять задач и закрыты тринадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
 
-Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [Контракты и проверки](../../ru/concepts/runtime-state-contracts.md) описывают выборку метаданных активных Work (B3) и очередь повторных проверок (B4). Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
+Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [PR № 263](https://github.com/WebTolk/process-forge/pull/263) добавил [выборку активных метаданных Work и очередь повторных проверок](../../ru/concepts/runtime-state-contracts.md). Пункт B3 выполнен частично, B4 принят на уровне хранилища. Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
 
 #### Открытые задачи
 
@@ -46,7 +46,6 @@
 | [#230](https://github.com/WebTolk/process-forge/issues/230) | Изоляция неисправного проекта в Workplace | Отказ воспроизведён. Предстоит сохранить работу исправных проектов и отдельно показать причину сбоя. |
 | [#244](https://github.com/WebTolk/process-forge/issues/244) | Получение метрик Runtime отдельно от отчёта | Входит в B8 плана #235. Показывать неполноту данных по каждому проекту. |
 | [#237](https://github.com/WebTolk/process-forge/issues/237) | Учёт основной сессии Codex | Показывать активное время и доступные счётчики токенов вместе с работой исполнителей. |
-| [#108](https://github.com/WebTolk/process-forge/issues/108) | Архитектурные доработки P37 | Остались измерения поиска по цели Work (F02) и задержек публикации (F04). Приняты F01, F03 и [F05](https://github.com/WebTolk/process-forge/issues/108#issuecomment-7838934776). |
 | [#125](https://github.com/WebTolk/process-forge/issues/125) | Проверка незавершённых публикаций при запуске Work | Для [PR #207](https://github.com/WebTolk/process-forge/pull/207) проверить замечания к предыдущей ревизии и повторить приёмку на текущей базе. |
 
 #### Закрытые задачи
@@ -54,6 +53,7 @@
 | Задача | Принятый результат |
 | --- | --- |
 | [#72](https://github.com/WebTolk/process-forge/issues/72) | Измерения повторных чтений в CLI, MCP и Runtime [по статическим декларациям](https://github.com/WebTolk/process-forge/issues/72#issuecomment-7837077275). |
+| [#108](https://github.com/WebTolk/process-forge/issues/108) | Архитектурные доработки P37. Приняты F01, F03 и [F05](https://github.com/WebTolk/process-forge/issues/108#issuecomment-7838934776). Для F02 и F04 [измерены поиск по цели и публикация Work](../../ru/audits/work-start-profile.md) на Windows и Linux. |
 | [#124](https://github.com/WebTolk/process-forge/issues/124) | Сохранена доступность запуска исполнителей при большой истории сессий. |
 | [#135](https://github.com/WebTolk/process-forge/issues/135) | Проверку контекста при поиске по проекту выполняет Core (RF15-SEARCH-CONTEXT). |
 | [#136](https://github.com/WebTolk/process-forge/issues/136) | Проекция `/work-state` перенесена в Core (RF15-HOST-STATE, [PR #254](https://github.com/WebTolk/process-forge/pull/254)). |
