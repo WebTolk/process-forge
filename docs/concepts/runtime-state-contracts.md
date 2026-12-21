@@ -1,0 +1,167 @@
+# Runtime state contracts
+
+[A1 in #235](https://github.com/WebTolk/process-forge/issues/235) fixes the
+internal [Python ports](../../src/processforge_core/runtime/state_contracts.py)
+and their [conformance tests](../../tests/runtime_state/test_contracts.py).
+The [tick profile](../audits/runtime-tick-profile.md) explains why readers need
+current state independently of history. A1 leaves existing storage, scheduling,
+CLI, MCP and Runtime behavior in place. Garage remains usable without a server.
+
+## One source, two counters
+
+A repository instance is bound to one ordered stream. Its `Source` contains a
+stable owner ID including scope, the physical database UUID in canonical
+lowercase hyphenated form and a positive binding generation. Compare all three.
+A database can host several owners. One owner changing its binding invalidates
+only that source. An adapter verifies the native binding before translating
+the UUID or assigning a stream generation. Keep the existing execution storage
+generation (including legacy zero), session generation, lease issue and process
+identity separate.
+
+A `Key` is a kind and a nonempty tuple of opaque strings within that source.
+Keep component boundaries, case and order. The owner defines the compact state
+value and admits each transition before constructing a `Change`. The ports
+convey no permission to operate on an object. Deadlines are UTC epoch seconds
+supplied by the caller. Use a monotonic clock for measuring elapsed work.
+
+- **Revision** belongs to a key. An absent key reads as `None` with expected
+  revision zero. Translate an absent `ExpectedEntity.revision` in Work at its
+  adapter boundary. An accepted new change increments only this key's revision
+  and replaces its deadline, including clearing it with `None`.
+- **Cursor** belongs to the source. Its position starts at zero and advances by
+  one per admitted fact across all keys. Preserve A → B → A and two mandatory
+  facts with equal values. Times, PIDs, file names and positions from another
+  journal are unsuitable as cursors.
+
+| Port | Required behavior |
+| --- | --- |
+| `StateReader` | `read` returns the latest state of one key. `snapshot` returns all current states in (kind, parts) order and their inclusive high-water cursor in one consistent read. `changes` returns the next facts strictly after it in ascending position order. |
+| `DueReader` | `due(now, limit)` reads states with a present deadline at or before now, ordered by deadline, kind and parts. The caller still needs to claim work and recheck the observed revision and authority. |
+| `StateWriter` | `apply` commits the current state, mandatory fact and addressed delivery intent together. Check source, then source-wide message ID, then expected key revision. |
+| `Delivery` | `pending` lists unconfirmed facts for one target in position order. `acknowledge` accepts a receipt only for the bound source, message and target, returning true once and false on a repeat. Confirmation leaves state, revision and cursor intact. |
+
+Changes, due reads and pending deliveries accept a positive page limit.
+A nonpositive limit raises `ValueError`. A negative, future, foreign or lost
+cursor raises `CursorExpired`. Reload just that source's snapshot and resume
+from its cursor. Keep the last complete page boundary on interruption.
+
+A foreign change or receipt raises `ForeignSource`. An identical retry returns
+the original fact even after later writes or confirmation. Changing any request
+field under the same message ID raises `MessageConflict`. A new ID against a
+stale revision raises `StaleRevision(key, expected, actual)`. Reread the key
+and reconsider the operation. An unknown message or wrong receipt target
+raises `UnknownDelivery`. Rejections have no side effects and reserve no ID.
+
+## Ownership for B1–B8
+
+The following names reserve implementation boundaries under
+`src/processforge_core/`. Each owner provides its own schema descriptor where
+needed. The project owns Work and execution in its selected project store.
+Workplace owns coordination and bounded summaries in its registry. Files retain
+manifests, process definitions, immutable capsules, inputs and reports.
+Search remains derived. Keep separate owners in their existing databases.
+
+| Slice and module | Identity and admission rule |
+| --- | --- |
+| B1 · `agents/presence.py`, new `agents/presence_repository.py` | Ledger, Workplace + agent + exact session. Track source, generation, confirmed time and freshness deadline. Distinguish online, stale, checked out and unknown. Session-only lookup must be unambiguous. Coalesce only equivalent accepted signals within the same second. Keep an explicit change of task. Silence is no heartbeat. Reject late, replayed or refused signals that would reopen a closed generation. |
+| B2 · new `agents/director_leases.py` | Director, Workplace + scope + lease ID. Bind holder and issue version to grant, renew, release, revoke and expiry. Check expiry at the protected operation even if the sweep is late. Activity cannot extend rights. A stale check cannot overwrite renewal or a new issue. Core update leases have a separate purpose. |
+| B3 · `work/schema.py`, `work/repository.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
+| B4 · new `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
+| B5 · new `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
+| B6 · new `runtime/tick_summary.py`, existing `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
+| B7 · `resources/project_packages.py`, new `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
+| B8 · `runtime/metrics.py` | Workplace summary by Runtime instance + project + metric group. Expose age, coverage, lag and failed projects. Separate server health, project availability, ingress and delivery. A partial count is a lower bound. Reauthorize actions at the owner. |
+
+## Writers and replay to account for before a switch
+
+This inventory describes repository entry points at the
+[A0 baseline](https://github.com/WebTolk/process-forge/tree/a11bde5717b1ca0da5f2fddce036087ad934cba6).
+CLI handlers below live in `tools/processforge.py`. Host and Runtime adapters
+live in `tools/pf_runtime/`. Check external writers separately at migration.
+
+| Area | Existing publication paths and limits |
+| --- | --- |
+| B1 | Check-in, heartbeat, checkout and `update_stale_agent_presence` use `write_agent_presence` and `write_current_session_refs`. Agent status and the scheduler can mark stale. Hook ingress via `ledger_from_event` and a bound MCP heartbeat reach native handlers. `AgentWorkplaceRegistry.agent_heartbeat_recorded` checks duplicates. `remember_session`, registration and legacy import also populate `HostRegistry` routes. A route can outlive checkout. Direct heartbeat needs the closed-generation guard before adoption. |
+| B2 | Grant (including handoff and batch assignment), release and revoke call `save_lease`. `mark_expired_agent_leases` writes stale directly after rereading. Runtime reaches the Director tick. Include `ContinuationRecordReader.writer_check` when switching authority. Today's lease file alone does not provide issue fencing. |
+| B3 | CLI and MCP reach `ProcessExecutionService`. Start uses `WorkStartPublicationService` including replay. Transition evidence, `WorkTransitionCommitService` and `CompletionIntentReplayService` publish assignments and Runs. Include `CancellationReplayService`, `ContinuationPublicationService`, session selections and the legacy continuation path. Also cover run create/complete, task create/start/complete and driver selection during preparation. `SqlWorkRepository.apply` and the schema exist. Their presence does not establish active SQL ownership of Work. |
+| B4–B5 | `RuntimeSchedule` tracks completion in memory per job and scope. CLI and MCP worker operations, status reconciliation and `supervisor_tick_result` can write observations or collection. Include `write_agent_run_state`, preparation retry, `SQLiteExecutionRepository` reservation, observation, stop and collection, migration import and recovery. Confirm which representation owns each attempt before use. |
+| B6 | `supervisor_tick_result` writes the report and emits the tick. Worker preparation and recovery emit the prepared event. `ProcessEventRecorder` admits and dispatches, `RuntimeHookDispatcher` calls `publish_outbox` for selected routes, and the Host retries pending events. Raw ingress uses `RawHookJournal.accept/finish`. Deferred capture uses `HostRegistry.put_capture/acknowledge` and a separate raw receipt. |
+| B7 | `PackageManifestWriter` publishes package records. `build_project_context_snapshot` resolves the catalog. Setup, repair, mode changes, refresh and session refresh can reach `write_project_context_snapshot_outputs` and `SessionMetadataWriter`. Updates can mark projects stale. `project_context_check_result` and prepared input authorization verify current dependencies at use, including collection. Keep the operation's pinned configuration separate from live access checks. |
+| B8 | `RuntimeProcess.metrics_loop` calls `registered_projects` and `publish_metrics`. Core `collect` builds the snapshot. `RuntimeServiceStateStore.write` publishes service state. Monitor `collect_snapshot` and metrics `project` check freshness and instance identity. A successful job may yield partial coverage. Neither readiness nor a current heartbeat proves fresh project metrics or completed delivery. |
+
+## Delivery and recovery requirements
+
+Preserve `supervisor.tick.completed` and `worker.run.prepared` from the
+[supervisor process](../../processes/core/process-supervisor.yaml). Optional
+event history and raw logging cannot suppress admission, required verification,
+receipts, rights changes, pending delivery or transitions. Keep first and last
+observation, count, reason and result reference for a repeated observation.
+Before compacting a heartbeat, confirm cadence and payload with every consumer,
+including wildcard subscribers. Track rows, bytes, outbox growth and report
+frequency separately. Keep full diagnostics available. A1 authorizes no deletion.
+
+`ProcessEventJournal.append_for_dispatch` can persist admission and one
+`pending_dispatch` record with fixed routes. Local receipts are per event and
+target. Partial dispatch can retry the whole event. The normal duplicate path
+and event-wide completion have different semantics from A1 conflict and receipt
+checks. Work already has transactional `work_events` and `work_outbox` steps.
+Verify the actual consumer and acknowledgement path before reuse or adding any
+journal. A sender's retry scan, a raw receipt and a file publication receipt
+each establish different facts.
+
+A1 models one addressed intent per change. For fan-out, B6 must keep one domain
+transition and persist the route set with distinct stable message IDs and
+receipts per target. Do not call `apply` once per subscriber on the same key.
+A single receipt cannot clear outstanding targets. A change cursor covers a
+source's complete ordered stream. A target-filtered pending page may have gaps.
+Never advance another target's progress or discard an earlier unconfirmed item
+on the strength of the highest position seen.
+
+Across project and Workplace databases use at-least-once delivery. In one
+destination transaction deduplicate by source binding and message ID, record
+the outcome and advance that consumer's safe position. Transfer a bounded
+summary and a reference. Acknowledge only after commit. If the recipient
+crashes before commit, redeliver. If confirmation is lost after commit, repeat
+the receipt without repeating the effect. External effects need their own
+idempotency mechanism. Separate SQLite databases in WAL mode do not provide
+one atomic commit across both owners.
+
+Wake on change or the nearest deadline. Combine repeated checks per key.
+Reserve a small batch, leave the transaction before file, process or network
+I/O, and reject stale results. A change during a claim leaves a further check
+due. Recover expired claims and outstanding work by index on restart or lost
+wake-up. Use bounded reconciliation, per-project budgets and fair rotation.
+Back off an identical failed collection until the deadline, changed dependency
+or explicit action. Never defer revocation while backing off.
+
+## Cutover and verification
+
+1. B owners test adapters independently. Preserve Garage and the current
+   [ownership decisions](../architecture/README.md) D01, D02, D08, D09,
+   D11, D14–D17 and D19. Changing Work authority requires explicit D01/D15
+   agreement and a file-client compatibility decision. The
+   [schema migration proposal](../audits/sql-schema-migrations.md) is not
+   an installed migration facility.
+2. C1 checks access, identity, generations, schema readiness, external edits,
+   old writers and restorable backups per owner. Fence mutations before import.
+   Preserve stable IDs, ordering, links, values, checksums, receipts and pending
+   intents. Checkpoint and reconcile before switching. Until then the existing
+   authority and its recovery rules apply.
+3. Commit one authority switch per owner. Refuse an obsolete writer or replay
+   against a new binding. After interruption resume from the durable checkpoint
+   on the recorded side of the switch. Any rollback after new writes requires
+   explicit reconciliation. Treat compatible file output as a projection only
+   after cutover. No dual writers or automatic switch on ordinary reads.
+4. C2 owns composition, host wiring, CLI/MCP and shared schema registration.
+   C3 checks platform behavior, upgrade, recovery, load, delivery and concurrent
+   writers on actual stores. Repeat the profile with isolated project failures,
+   missed notifications, stale claims and subscriber retries.
+
+Run `python -m pytest -q tests/runtime_state` in the contributor environment.
+The fixture in `tests/runtime_state/conftest.py` combines the four ports for
+tests only. Replace its store with an isolated candidate bound to the fixture
+source to reuse the suite. The in-memory example retains every fact, serializes
+calls and may scan all entries. It demonstrates semantics, including lost
+acknowledgement and an expiry observation racing renewal. It cannot establish
+SQL atomicity, retention, sender fairness, process safety, restart behavior or
+performance at 400,000 historical attempts.

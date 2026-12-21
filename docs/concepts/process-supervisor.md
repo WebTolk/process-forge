@@ -11,6 +11,9 @@ The [repeated tick profile](../audits/runtime-tick-profile.md) measures file
 and SQL operations when collection fails and shows what subscribers receive
 after recovery.
 
+[Runtime state contracts](runtime-state-contracts.md) define ownership,
+revisions, cursors, delivery and the checks required before a storage switch.
+
 The execution inspector must not grant leases, write workplace agent ledger
 events, route processes, accept or finalize handoffs, select agents, or decide
 project/run ownership. See

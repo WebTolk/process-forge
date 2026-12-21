@@ -11,6 +11,9 @@ required outputs и пишет supervisor state.
 сколько операций с файлами и SQL выполняет Inspector при отказе сбора
 и что получают подписчики после восстановления.
 
+[Контракты состояния Runtime](runtime-state-contracts.md) определяют владельцев,
+ревизии, курсоры, доставку и проверки перед переключением хранилищ.
+
 Execution Inspector не выдает leases, не пишет workplace agent ledger events,
 не выбирает process routes, не принимает и не финализирует handoffs, не
 назначает agents и не решает ownership project/run. См.
