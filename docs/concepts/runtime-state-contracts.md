@@ -85,9 +85,41 @@ live in `tools/pf_runtime/`. Check external writers separately at migration.
 | B2 | Grant (including handoff and batch assignment), release and revoke call `save_lease`. `mark_expired_agent_leases` writes stale directly after rereading. Runtime reaches the Director tick. Include `ContinuationRecordReader.writer_check` when switching authority. Today's lease file alone does not provide issue fencing. |
 | B3 | CLI and MCP reach `ProcessExecutionService`. Start uses `WorkStartPublicationService` including replay. Transition evidence, `WorkTransitionCommitService` and `CompletionIntentReplayService` publish assignments and Runs. Include `CancellationReplayService`, `ContinuationPublicationService`, session selections and the legacy continuation path. Also cover run create/complete, task create/start/complete and driver selection during preparation. `SqlWorkRepository.apply` and the schema exist. Their presence does not establish active SQL ownership of Work. |
 | B4–B5 | `RuntimeSchedule` tracks completion in memory per job and scope. CLI and MCP worker operations, status reconciliation and `supervisor_tick_result` can write observations or collection. Include `write_agent_run_state`, preparation retry, `SQLiteExecutionRepository` reservation, observation, stop and collection, migration import and recovery. Confirm which representation owns each attempt before use. |
-| B6 | `supervisor_tick_result` writes the report and emits the tick. Worker preparation and recovery emit the prepared event. `ProcessEventRecorder` admits and dispatches, `RuntimeHookDispatcher` calls `publish_outbox` for selected routes, and the Host retries pending events. Raw ingress uses `RawHookJournal.accept/finish`. Deferred capture uses `HostRegistry.put_capture/acknowledge` and a separate raw receipt. |
-| B7 | `PackageManifestWriter` publishes package records. `build_project_context_snapshot` resolves the catalog. Setup, repair, mode changes, refresh and session refresh can reach `write_project_context_snapshot_outputs` and `SessionMetadataWriter`. Updates can mark projects stale. `project_context_check_result` and prepared input authorization verify current dependencies at use, including collection. Keep the operation's pinned configuration separate from live access checks. |
+| B6 | `supervisor_tick_result` writes the report and emits the tick. Worker preparation and recovery emit the prepared event. `ProcessEventRecorder` admits and dispatches, `RuntimeHookDispatcher` calls `publish_outbox` in the outbox publication branch, and the Host retries pending events. Raw ingress uses `RawHookJournal.accept/finish`. Deferred capture uses `HostRegistry.put_capture/acknowledge` and a separate raw receipt. |
+| B7 | `PackageManifestWriter` publishes package records. `build_project_context_snapshot` resolves the catalog. Setup, repair, mode changes, refresh and session refresh can reach `write_project_context_snapshot_outputs` and `SessionMetadataWriter`. `project-context-mark-stale`, update apply and rollback can call `mark_project_context_stale` for affected snapshots. The writer clears the marker after writing the new snapshot and report. Honor a manual stale marker on cache hits even if package membership and contents are unchanged. `project_context_check_result` and prepared input authorization verify current dependencies at use, including collection. Keep the operation's pinned configuration separate from live access checks. |
 | B8 | `RuntimeProcess.metrics_loop` calls `registered_projects` and `publish_metrics`. Core `collect` builds the snapshot. `RuntimeServiceStateStore.write` publishes service state. Monitor `collect_snapshot` and metrics `project` check freshness and instance identity. A successful job may yield partial coverage. Neither readiness nor a current heartbeat proves fresh project metrics or completed delivery. |
+
+### Work mutations outside the main transition
+
+Follow aliases and recovery paths to the same writer. Include these B3
+operations in the cutover even when the command appears to produce a report.
+
+- `iteration-add` and `iteration-complete` call `save_task`. Adding an active
+  iteration can also set the assignment to `debugging` or `in_progress`.
+  This does not refresh the task status embedded in the Run.
+- `orchestrator-plan apply` and its aliases, including
+  `orchestrator-shell-plan-apply`, can create missing documents and save
+  `run.runtime`, the assignment driver, access, dependencies and policies.
+  `materialize_plan_overlap_policy` can separately save `non_overlap`.
+- `run-summary` updates `final_artifacts` and the emitted-event list through
+  `save_run_locked`.
+- On the compatibility path, `supervisor_tick_result` can call
+  `sync_failed_worker_lifecycle` to record a failed assignment and update its
+  status in the Run. It leaves terminal assignments alone and skips this
+  synchronization when either document contains `process_execution`.
+- Collection via CLI, MCP or Inspector calls `command_task_complete` only
+  for a compatibility pair without `process_execution`. Governed Work uses
+  the result as evidence for a separate transition. Inspector can collect
+  results and synchronize failures even when starting a worker is disabled.
+- `handoff-start-target-run` calls `command_run_create` if the target Run file
+  is missing. It records the binding in the handoff in either case.
+- For drivers other than Codex Exec, preparation can save model and reasoning
+  settings before checking capsule freshness. Plan application can also write
+  before failing. Cover completion intent replay and evidence saved during
+  incomplete transitions.
+- Initialization and `project-init-repair` with `restore_deterministic_artifacts`
+  can publish the `first-assignment.yaml` template. When repair preserves a
+  differing file, it writes the proposed version with a `.candidate` suffix.
 
 ## Delivery and recovery requirements
 
@@ -101,13 +133,34 @@ including wildcard subscribers. Track rows, bytes, outbox growth and report
 frequency separately. Keep full diagnostics available. A1 authorizes no deletion.
 
 `ProcessEventJournal.append_for_dispatch` can persist admission and one
-`pending_dispatch` record with fixed routes. Local receipts are per event and
-target. Partial dispatch can retry the whole event. The normal duplicate path
-and event-wide completion have different semantics from A1 conflict and receipt
-checks. Work already has transactional `work_events` and `work_outbox` steps.
-Verify the actual consumer and acknowledgement path before reuse or adding any
-journal. A sender's retry scan, a raw receipt and a file publication receipt
-each establish different facts.
+`pending_dispatch` record with fixed routes. Selection by subscription can
+include a `command` hook. For example, an outbox route and a command can yield
+one envelope with a local publication receipt keyed by event and target,
+plus one `skipped` result in `.skipped.json`. The latter runs no command.
+A normal return from the dispatcher completes the pending event as a whole,
+even with a skip. A partial failure can cause a retry of the entire event.
+Neither a skip nor a local receipt confirms that a recipient applied an effect.
+
+On a duplicate event ID, ordinary journal admission returns without comparing
+the stored payload hash. Dispatch can still retry the original pending event.
+Migration checks that hash for conflicts. A1 requires a conflict check on every
+reused message ID and a separate acknowledgement for each target.
+
+With outbox enabled, even `webhook` and `webhook_future` routes produce local
+envelopes. A `written` receipt binds the route and envelope contents. A retry
+checks both. For legacy records without targets, the first retry binds the
+selected routes. An empty selection at that point raises an error.
+
+`chat-export --target wtaicc --outbox` writes its file directly without a
+paired receipt and records the source event with `dispatch=False`. The
+subsequent `hook.dispatched` event uses normal routing. The `hooks-dispatch`
+command can also emit this event with skipped actions. Check the actual outcome
+for each target.
+
+Work also has transactional `work_events` and `work_outbox` steps. Verify actual
+consumers, duplicate handling and confirmation paths before reusing or adding
+a journal. Distinguish the retry scan position, raw ingress receipt and local
+publication receipt.
 
 A1 models one addressed intent per change. For fan-out, B6 must keep one domain
 transition and persist the route set with distinct stable message IDs and
@@ -144,6 +197,8 @@ or explicit action. Never defer revocation while backing off.
    an installed migration facility.
 2. C1 checks access, identity, generations, schema readiness, external edits,
    old writers and restorable backups per owner. Fence mutations before import.
+   For B3, fence all paths above, including compatibility commands and
+   recovery. Redirect them to the new owner only at cutover.
    Preserve stable IDs, ordering, links, values, checksums, receipts and pending
    intents. Checkpoint and reconcile before switching. Until then the existing
    authority and its recovery rules apply.
@@ -157,7 +212,35 @@ or explicit action. Never defer revocation while backing off.
    writers on actual stores. Repeat the profile with isolated project failures,
    missed notifications, stale claims and subscriber retries.
 
-Run `python -m pytest -q tests/runtime_state` in the contributor environment.
+## Running the contract suite
+
+Start at the root of a clean checkout in a fresh shell. Activate an isolated
+Python 3.11+ test environment. Install the project dependencies and pytest in
+that environment with `python -m pip install -r requirements.txt pytest==9.1.1`.
+Keep pytest out of the runtime requirements.
+
+In Windows PowerShell, set the import path for this shell.
+
+```powershell
+$env:PYTHONPATH = 'src;tools'
+```
+
+On Linux use a native filesystem for pytest fixtures. On WSL, a Windows
+mount can round the file timestamps used by the Inspector tests.
+
+```sh
+export PYTHONPATH=src:tools
+export TMPDIR=/tmp
+```
+
+Run the first command for A1 alone or the second to include Host, scheduler
+and Inspector tests.
+
+```sh
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
+```
+
 The fixture in `tests/runtime_state/conftest.py` combines the four ports for
 tests only. Replace its store with an isolated candidate bound to the fixture
 source to reuse the suite. The in-memory example retains every fact, serializes

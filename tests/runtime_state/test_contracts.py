@@ -269,7 +269,7 @@ def test_replay_and_acknowledgment_preserve_history(store: ContractStore) -> Non
     assert store.acknowledge(receipt) is True
     assert store.pending("worker", 1) == (current,)
     assert store.acknowledge(receipt) is False
-    assert store.apply(ORIGINAL_CHANGE) == original
+    assert store.apply(replace(ORIGINAL_CHANGE)) == original
     assert store.pending("worker", 3) == (current,)
     assert store.pending("observer", 1) == (other,)
     assert store.read(LEASE) == current.state
