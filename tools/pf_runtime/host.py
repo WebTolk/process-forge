@@ -2811,6 +2811,7 @@ def tick_payload(
 
     from processforge_core.agents.process_events import PendingDispatchError
     from processforge_core.maintenance.contracts import MaintenanceError
+    from processforge_core.maintenance.diagnostics import observe_workplace_identity
     from processforge_core.maintenance.project_event_maintenance import (
         PROJECT_EVENT_MAINTENANCE_BUSY,
     )
@@ -2889,26 +2890,31 @@ def tick_payload(
                     # Dispatch can scan journals and run hooks. Journal completion
                     # owns its readiness checks; the native operation remains live.
                     check.current = "dispatch"
-                    interrupted = None
-                    try:
-                        core.flush_pending_event_dispatches(project_root)
-                    except PendingDispatchError as error:
-                        # Keep the original page even if a later row aborted the
-                        # pass. Never infer its identity by reopening the path.
-                        check.dispatch = error.boundary.with_previous(check.dispatch)
-                        interrupted = error.interrupted
-                        if _observation is None:
-                            item["dispatch_failures"] = error.failures
+                    with observe_workplace_identity(check.dispatch_identity):
+                        interrupted = None
+                        try:
+                            core.flush_pending_event_dispatches(project_root)
+                        except PendingDispatchError as error:
+                            # Keep the original page even if a later row aborted the
+                            # pass. Never infer its identity by reopening the path.
+                            check.dispatch = error.boundary.with_previous(
+                                check.dispatch
+                            )
+                            interrupted = error.interrupted
+                            if _observation is None:
+                                item["dispatch_failures"] = error.failures
+                            else:
+                                item["dispatch_failure_count"] = len(error.failures)
+                            status = status or 1
                         else:
-                            item["dispatch_failure_count"] = len(error.failures)
-                        status = status or 1
-                    else:
-                        _check_dispatch_recovery(workplace_root, project_root, check)
-                    if interrupted is not None:
-                        raise interrupted
-                    check.finish(
-                        "dispatch_pending" if check.dispatch is not None else None
-                    )
+                            _check_dispatch_recovery(
+                                workplace_root, project_root, check
+                            )
+                        if interrupted is not None:
+                            raise interrupted
+                        check.finish(
+                            "dispatch_pending" if check.dispatch is not None else None
+                        )
                     if projection:
                         check.current = "projection"
                         stage_projection = refresh_stage_obligations(project_root, core)

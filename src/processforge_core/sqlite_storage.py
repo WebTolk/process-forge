@@ -23,6 +23,10 @@ class JournalError(RuntimeError):
     """A private journal could not be used safely."""
 
 
+class JournalMissing(FileNotFoundError):
+    """The selected standalone journal has not been created yet."""
+
+
 class JournalMigrationRequired(JournalError):
     """The legacy journal needs an explicit, completed import."""
 
@@ -231,7 +235,7 @@ def _database(
                 "journal_migration_required: run tools/migrate-hook-journals.py"
             )
         if not writable:
-            raise FileNotFoundError(path.name)
+            raise JournalMissing(path.name)
         path.parent.mkdir(parents=True, exist_ok=True)
     target = str(path) if writable else path.resolve().as_uri() + "?mode=ro"
     try:

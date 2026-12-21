@@ -12,7 +12,13 @@ from ..configuration import ConfigurationError
 from ..database import DatabaseError
 from ..executions.model import ExecutionError
 from ..maintenance.contracts import MaintenanceError
-from ..maintenance.diagnostics import ScopedMaintenanceError, workplace_failure
+from ..maintenance.diagnostics import (
+    IdentityObservation,
+    ScopedMaintenanceError,
+    WorkplaceDocument,
+    workplace_document,
+    workplace_failure,
+)
 from ..sqlite_storage import JournalError
 
 if TYPE_CHECKING:
@@ -26,6 +32,7 @@ class TickObservation:
     current: str | None = None
     results: dict[str, str | None] = field(default_factory=dict)
     dispatch: DispatchBoundary | None = None
+    dispatch_identity: IdentityObservation = field(default_factory=IdentityObservation)
 
     def finish(self, code: str | None = None) -> None:
         """Record the outcome of the current project check, if one was entered."""
@@ -116,13 +123,16 @@ class RuntimeHealth:
 
     def __init__(self) -> None:
         """Start with no recorded failures for this Runtime instance."""
-        self._shared: dict[tuple[str, Path | None], str] = {}
+        self._shared: dict[tuple[str, Path | WorkplaceDocument | None], str] = {}
         self._warnings: dict[tuple[str, Path], dict[str, str]] = {}
         self._dispatch: dict[tuple[Path, str], DispatchBoundary] = {}
 
     def begin_tick(self, root: Path, project_id: str) -> TickObservation:
         """Carry the previous delivery boundary outside the Runtime state lock."""
-        return TickObservation(dispatch=self._dispatch.get((root, project_id)))
+        return TickObservation(
+            dispatch=self._dispatch.get((root, project_id)),
+            dispatch_identity=IdentityObservation(scheduled_dispatch=True),
+        )
 
     def shared(
         self, operation: str, code: str | None, root: Path | None = None
@@ -133,6 +143,13 @@ class RuntimeHealth:
             self._shared.pop(key, None)
         else:
             self._shared[key] = code
+
+    def recovered_documents(
+        self, operation: str, observation: IdentityObservation
+    ) -> None:
+        """Clear only failures for documents actually read by the same check."""
+        for document in observation.verified:
+            self._shared.pop((operation, document), None)
 
     def project(
         self, root: Path, project_id: str, operation: str, code: str | None
@@ -195,18 +212,18 @@ class RuntimeHealth:
                 if project_ids.get(root) != project_id:
                     del self._dispatch[root, project_id]
             for operation, scope in list(self._shared):
-                if scope is not None and scope not in project_ids:
+                if isinstance(scope, Path) and scope not in project_ids:
                     del self._shared[operation, scope]
 
     def failure(
         self, root: Path, project_id: str, operation: str, error: BaseException
     ) -> None:
         """Localize known causes and keep unknown service faults visible."""
-        if operation == "last_event" and workplace_failure(error):
-            # One Workplace identity is shared by all roots. It has a separate
-            # recovery signal from each project's journal or any unscoped fault.
-            self.shared("last_event", "last_event_failed")
-            return
+        if operation in {"last_event", "dispatch"}:
+            document = workplace_document(error)
+            if document is not None:
+                self._shared[operation, document] = f"{operation}_failed"
+                return
         code = project_error(operation, error)
         if code is None:
             self.shared(operation, f"{operation}_failed", root)
@@ -224,6 +241,7 @@ class RuntimeHealth:
         error: BaseException | None = None,
     ) -> None:
         """Apply host evidence independently of Inspector task outcomes."""
+        self.recovered_documents("dispatch", observation.dispatch_identity)
         current = observation.current
         results = observation.results
         if observation.dispatch is not None:
@@ -299,7 +317,7 @@ class RuntimeHealth:
         for (operation, scope), code in self._shared.items():
             message = f"{operation}: {code}"
             common.append(message)
-            key = str(scope) if scope is not None else operation
+            key = str(scope) if isinstance(scope, Path) else operation
             errors[key] = "; ".join(filter(None, (errors.get(key), message)))
         for (operation, root), warning in self._warnings.items():
             code = warning["code"]

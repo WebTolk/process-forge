@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 from ..configuration import ConfigurationProvider, PFConfig
 from ..database import DatabaseFactory
-from ..maintenance.diagnostics import workplace_failure
+from ..maintenance.diagnostics import interrupt_dispatch
 from ..process_event_journal import DispatchBoundary, ProcessEventJournal
 from ..project.configuration_inputs import (
     ProjectConfigurationReader,
@@ -135,7 +135,7 @@ class ProcessEventRecorder:
                     self.deliver_pending_event(project_root, journal, path, pending)
             except Exception as error:
                 local = isinstance(error, (JournalError, OSError, ValueError))
-                if local and not workplace_failure(error):
+                if local and not interrupt_dispatch(error):
                     failures.append({"event_id": event_id, "reason": str(error)})
                     # A page is ordered by admission, even after cursor wrap.
                     boundary = position

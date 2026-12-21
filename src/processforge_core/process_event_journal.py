@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .maintenance.storage_migration import StorageMigrationHost
 from .sqlite_storage import (
     JournalError,
+    JournalMissing,
     JournalSelection,
     database,
     metadata,
@@ -459,7 +460,7 @@ class ProcessEventJournal:
                     "SELECT record FROM pending_dispatch ORDER BY seq LIMIT ?", (limit,)
                 )
                 return [_pending_record(row[0])[0] for row in rows]
-        except FileNotFoundError:
+        except JournalMissing:
             return []
 
     def dispatch_boundary(
@@ -519,7 +520,7 @@ class ProcessEventJournal:
                     "SELECT seq, event_id FROM pending_dispatch ORDER BY seq LIMIT ?",
                     (limit + 1,),
                 ).fetchall()
-        except FileNotFoundError:
+        except JournalMissing:
             return []
         if len(rows) > limit:
             rows = self._reserve_dispatch_page(path, limit, selection)
@@ -585,7 +586,7 @@ class ProcessEventJournal:
                     ).fetchone()
                     is not None
                 )
-        except FileNotFoundError:
+        except JournalMissing:
             return False
 
     def get(self, path: Path, event_id: str) -> dict[str, Any] | None:
@@ -598,7 +599,7 @@ class ProcessEventJournal:
                     "SELECT record FROM events WHERE event_id = ?", (event_id,)
                 ).fetchone()
                 return json.loads(row[0]) if row else None
-        except FileNotFoundError:
+        except JournalMissing:
             return None
 
     def latest(self, path: Path) -> dict[str, Any] | None:
@@ -611,7 +612,7 @@ class ProcessEventJournal:
                     "SELECT record FROM events ORDER BY seq DESC LIMIT 1"
                 ).fetchone()
                 return json.loads(row[0]) if row else None
-        except FileNotFoundError:
+        except JournalMissing:
             return None
 
     def count(self, path: Path) -> int:
@@ -621,7 +622,7 @@ class ProcessEventJournal:
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
                 return int(metadata(connection, "history_count", domain="events") or 0)
-        except FileNotFoundError:
+        except JournalMissing:
             return 0
 
     def verification_revision(self, path: Path) -> int:
@@ -633,7 +634,7 @@ class ProcessEventJournal:
                 return int(
                     metadata(connection, "verification_revision", domain="events") or 0
                 )
-        except FileNotFoundError:
+        except JournalMissing:
             return 0
 
     def latest_assignment_event(
@@ -678,7 +679,7 @@ class ProcessEventJournal:
                         latest = max(candidates, key=lambda row: (row[0] or "", row[1]))
                         return json.loads(latest[2])
                 return None
-        except FileNotFoundError:
+        except JournalMissing:
             return None
 
     def page(
@@ -721,7 +722,7 @@ class ProcessEventJournal:
                     (*values, limit),
                 ).fetchall()
                 return [(row[0], json.loads(row[1])) for row in rows]
-        except FileNotFoundError:
+        except JournalMissing:
             return []
 
     def records(self, path: Path) -> Iterator[tuple[int, Any, str | None]]:
@@ -736,7 +737,7 @@ class ProcessEventJournal:
                         "SELECT seq, record FROM events WHERE seq > ? ORDER BY seq LIMIT 1000",
                         (after,),
                     ).fetchall()
-            except FileNotFoundError:
+            except JournalMissing:
                 return
             if not rows:
                 return

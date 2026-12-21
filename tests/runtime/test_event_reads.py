@@ -365,17 +365,33 @@ def test_last_event_maintenance_origin(
 
     def denied(path: Path, *args: Any, **kwargs: Any) -> Any:
         if path == protected:
+            if missing:
+                raise FileNotFoundError(2, "private vanished", str(path))
             raise PermissionError(13, "private denied", str(path))
         return original_open(path, *args, **kwargs)
 
-    for protected in (identity, binding):
+    manifest = workplace / "workplace.yaml"
+    for protected, missing in (
+        (manifest, False),
+        (identity, False),
+        (binding, False),
+        (identity, True),
+        (binding, True),
+    ):
+        expected = FileNotFoundError if missing else PermissionError
         with patch.object(Path, "open", denied):
             outcomes = observe()
+            if missing:
+                owner = ProcessEventRecorder().event_journal_for_project(bad, workplace)
+                path = bad / ".pf/runtime/events/events.sqlite3"
+                for select in (owner.pending_dispatch, owner.next_dispatch_page):
+                    with pytest.raises(FileNotFoundError):
+                        select(path)
         error = outcomes[bad]
-        assert isinstance(error, PermissionError) and error.errno == 13
+        assert isinstance(error, expected) and error.errno == (2 if missing else 13)
         assert error.filename == str(protected)
-        if protected == identity:
-            assert isinstance(outcomes[good], PermissionError)
+        if protected != binding:
+            assert isinstance(outcomes[good], expected)
             assert state["health"] == "degraded" and not state["project_warnings"]
             assert "last_event_failed" in state["last_scheduler_error"]
         else:
@@ -384,7 +400,17 @@ def test_last_event_maintenance_origin(
             assert warning["project_id"] == bad.name
             assert warning["code"] == "last_event_io_failed"
         assert "private denied" not in str(state)
+        assert "private vanished" not in str(state)
         healthy()
+
+    # A readable manifest is not evidence that accounting has recovered.
+    identity.write_bytes(b"{")
+    shared()
+    identity.unlink()
+    assert observe() == {good: None, bad: None}
+    assert state["health"] == "degraded" and not state["project_warnings"]
+    identity.write_bytes(original)
+    healthy()
 
     binding.write_bytes(b"{")
     previous = local("execution_source_invalid")

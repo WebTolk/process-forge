@@ -115,7 +115,11 @@ def make_fixture(root: Path, active_runs: int) -> Fixture:
     host.remember_project(state, host.route_project(str(project), workplace, core))
     host.save_state(workplace, state, core)
     # Prime the independent temporary-file policy before timing Inspector.
-    RuntimeProcess(workplace, core, interval=1).observe_temporary_files([project])
+    runtime = RuntimeProcess(workplace, core, interval=1)
+    roots = runtime.known_project_roots()
+    if roots != [project]:
+        raise AssertionError("Inspector fixture project registration failed")
+    runtime.observe_temporary_files(roots)
     return Fixture(workplace, project, driver, tuple(works))
 
 

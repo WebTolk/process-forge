@@ -16,7 +16,10 @@ from processforge_core.database import DatabaseError
 from processforge_core.documents.parse_cache import YamlParseCache
 from processforge_core.executions.model import ExecutionError
 from processforge_core.maintenance.contracts import MaintenanceError
-from processforge_core.maintenance.diagnostics import ScopedMaintenanceError
+from processforge_core.maintenance.diagnostics import (
+    ScopedMaintenanceError,
+    maintenance_origin,
+)
 from processforge_core.runtime.health import RuntimeHealth, TickObservation
 from processforge_core.runtime.inspector import InspectorObservations
 from processforge_core.runtime.schedule import RuntimeSchedule
@@ -518,7 +521,11 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     pending = journal.pending_dispatch
 
     def read(target, *, event_id=None):
-        if scenario == "workplace" and event_id == "private-1" and errors:
+        if (
+            scenario == "workplace"
+            and event_id in {"private-1", "manual-shared"}
+            and errors
+        ):
             raise ScopedMaintenanceError("execution_source_invalid", origin="workplace")
         return pending(target, event_id=event_id)
 
@@ -534,7 +541,16 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
         owner.complete_dispatch(target, key)
         return []
 
+    binding_unavailable = False
+
     def flush(root):
+        if scenario == "workplace" and not errors:
+            with maintenance_origin("workplace"):
+                pass
+            if binding_unavailable:
+                raise ScopedMaintenanceError(
+                    "execution_source_invalid", origin="project"
+                )
         recorder.flush_pending_dispatches(root, journal, path, limit=100)
 
     monkeypatch.setattr(recorder, "deliver_pending_event", deliver)
@@ -597,6 +613,12 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     assert "private-" not in str(saved) and "private dispatch detail" not in str(saved)
     errors.clear()
     due = 5
+    if scenario == "workplace":
+        # The shared identity is verified before the local binding fails.
+        binding_unavailable = True
+        assert tick(due) == ["execution_source_invalid"]
+        binding_unavailable = False
+        due += 5
     if scenario == "replacement":
         # The first attempt to verify a receipt cannot access the original store.
         parked = path.rename(tmp_path / "source.sqlite3")
@@ -638,6 +660,16 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     assert payload["projects"][0]["dispatch_failures"] == [
         {"event_id": "manual", "reason": "private dispatch detail"}
     ]
+    if scenario == "workplace":
+        assert journal.append(path, {"event_id": "manual-shared"}, queue_dispatch=True)
+        payload, code = host.tick_payload(
+            tmp_path, [project], core, projection=False, presence=False
+        )
+        assert code == 1
+        assert payload["projects"][0]["dispatch_failures"] == [
+            {"event_id": "manual", "reason": "private dispatch detail"},
+            {"event_id": "manual-shared", "reason": "execution_source_invalid"},
+        ]
     if interrupted:
         assert journal.append(path, {"event_id": "manual-db"}, queue_dispatch=True)
         with pytest.raises(DatabaseError, match="^database_busy$"):

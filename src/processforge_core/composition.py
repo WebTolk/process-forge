@@ -271,7 +271,10 @@ def build_storage_migration_host(
             workplace = _safe(workplace_root)
             from .project.metadata import declared_workplace_id
 
-            workplace_id = declared_workplace_id(_safe(workplace / "workplace.yaml"))
+            with maintenance_origin("workplace", document="manifest"):
+                workplace_id = declared_workplace_id(
+                    _safe(workplace / "workplace.yaml")
+                )
             # No new identity is minted to label an old workplace. An unknown
             # owner is an explicit routing diagnostic, never a root-name ID.
             workplace_targets: tuple[tuple[Literal["raw", "search"], str], ...] = (

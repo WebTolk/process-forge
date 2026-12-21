@@ -968,8 +968,7 @@ class RuntimeProcess:
             if not late:
                 self._health.shared("observation", None)
                 self._health.shared("presence", None)
-                if identity.verified:
-                    self._health.shared("last_event", None)
+                self._health.recovered_documents("last_event", identity)
             if sessions is None:
                 self._health.shared("presence", "presence_read_failed")
             for root, error in events.items():
