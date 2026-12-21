@@ -1,6 +1,8 @@
 """Exercise the state contracts across transactions in the real Host registry."""
 
 import json
+import multiprocessing
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -242,6 +244,7 @@ def test_lost_position_and_gap_require_a_snapshot(tmp_path: Path) -> None:
         for i in range(3):
             tx.apply(replace(_change(source, str(i)), expected=i))
         assert tx.acknowledge(Receipt(source, "1", "reader"))
+        tx.connection.execute("DELETE FROM runtime_state_revisions WHERE revision=2")
         tx.connection.execute(
             "DELETE FROM history_records WHERE kind='runtime_state' AND position=2"
         )
@@ -333,8 +336,9 @@ def test_consistency_of_indexed_deadline_and_delivery(tmp_path: Path) -> None:
             tx.pending("wrong", 1)
 
 
-def test_malformed_key_does_not_alias_an_existing_tuple(tmp_path: Path) -> None:
-    """Reject a string that tuple() would silently split into valid key parts."""
+@pytest.mark.parametrize("broken_json", [True, False])
+def test_malformed_history_record(tmp_path: Path, broken_json: bool) -> None:
+    """Reject invalid JSON and strings that tuple() would split into key parts."""
     db, source = prepared_workplace(tmp_path, "one")
     change = replace(_change(source), key=Key("key", ("i", "d")))
     with workplace_state(db, source, write=True) as tx:
@@ -346,10 +350,156 @@ def test_malformed_key_does_not_alias_an_existing_tuple(tmp_path: Path) -> None:
         record["parts"] = "id"
         tx.connection.execute(
             "UPDATE history_records SET record=? WHERE kind='runtime_state'",
-            (json.dumps(record),),
+            ("{" if broken_json else json.dumps(record),),
         )
     with workplace_state(db, source) as tx:
         with pytest.raises(DatabaseError, match="database_corrupt"):
             tx.read(change.key)
         with pytest.raises(DatabaseError, match="database_corrupt"):
             tx.prior(change.message_id)
+
+
+def test_predecessor_is_local_to_the_historical_key(tmp_path: Path) -> None:
+    """Ignore interleaved facts and reject a missing or misdirected predecessor."""
+    db, source = prepared_workplace(tmp_path, "one")
+    change = _change(source)
+    other = replace(change, key=Key("key", ("another",)), message_id="other")
+    with workplace_state(db, source, write=True) as tx:
+        first = tx.apply(change)
+        tx.apply(other)
+        second = tx.apply(replace(change, expected=1, message_id="second"))
+        third = tx.apply(replace(change, expected=2, message_id="third"))
+        assert tx.previous(first.state) is None
+        assert tx.previous(second.state) == first.state
+        assert tx.previous(third.state) == second.state
+        tx.connection.execute(
+            "UPDATE runtime_state_revisions SET seq="
+            "(SELECT seq FROM history_records WHERE item_id='other') WHERE revision=1"
+        )
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.previous(second.state)
+        tx.connection.execute("DELETE FROM runtime_state_revisions WHERE revision=1")
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.previous(second.state)
+
+
+def test_same_deadline_cannot_hide_a_rolled_back_pointer(tmp_path: Path) -> None:
+    """Reject a valid older fact even when its key and due time still match."""
+    db, source = prepared_workplace(tmp_path, "one")
+    change = _change(source)
+    with workplace_state(db, source, write=True) as tx:
+        tx.apply(change)
+        tx.apply(replace(change, expected=1, message_id="new", value="changed"))
+        tx.connection.execute(
+            "UPDATE runtime_state_current SET seq="
+            "(SELECT seq FROM history_records WHERE item_id='first')"
+        )
+    with workplace_state(db, source) as tx:
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.read(change.key)
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.snapshot()
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.due(12, 1)
+
+
+def test_lost_current_pointer_is_not_a_new_key(tmp_path: Path) -> None:
+    """A missing projection cannot restart the revision count of an existing key."""
+    db, source = prepared_workplace(tmp_path, "one")
+    with workplace_state(db, source, write=True) as tx:
+        first = tx.apply(_change(source))
+        tx.connection.execute("DELETE FROM runtime_state_current")
+    with pytest.raises(DatabaseError, match="database_corrupt"):
+        with workplace_state(db, source, write=True) as tx:
+            tx.apply(_change(source, "again"))
+    with workplace_state(db, source) as tx:
+        assert tx.pending("reader", 3) == (first,)
+        assert tx.prior("again") is None
+
+
+def test_replayed_receipt_cannot_clear_a_displaced_intent(tmp_path: Path) -> None:
+    """Keep the other message if its pending position points to the first one."""
+    db, source = prepared_workplace(tmp_path, "one")
+    receipt = Receipt(source, "first", "reader")
+    with workplace_state(db, source, write=True) as tx:
+        tx.apply(_change(source))
+        tx.apply(replace(_change(source, "next"), expected=1))
+        assert tx.acknowledge(receipt)
+        tx.connection.execute("UPDATE runtime_state_pending SET position=1")
+    with pytest.raises(DatabaseError, match="database_corrupt"):
+        with workplace_state(db, source, write=True) as tx:
+            tx.acknowledge(receipt)
+    with workplace_state(db, source) as tx:
+        rows = tx.connection.execute(
+            "SELECT p.position,h.item_id FROM runtime_state_pending p "
+            "JOIN history_records h ON h.seq=p.seq"
+        )
+        assert rows.fetchall() == [(1, "next")]
+
+
+def test_deadlines_and_revisions_use_indexed_queries(tmp_path: Path) -> None:
+    """Check actual query plans for both the deadline and predecessor paths."""
+    db, source = prepared_workplace(tmp_path, "one")
+    with workplace_state(db, source, write=True) as tx:
+        first = tx.apply(_change(source))
+        second = tx.apply(replace(_change(source, "next"), expected=1))
+    with workplace_state(db, source) as tx:
+        statements: list[str] = []
+        tx.connection.set_trace_callback(statements.append)
+        assert tx.due(12, 1) == (second.state,)
+        assert tx.previous(second.state) == first.state
+        tx.connection.set_trace_callback(None)
+        plan = [
+            row[3]
+            for sql in statements
+            for row in tx.connection.execute("EXPLAIN QUERY PLAN " + sql)
+        ]
+        assert any("runtime_state_due" in step for step in plan)
+        assert any("SEARCH v USING PRIMARY KEY" in step for step in plan)
+        assert any("SEARCH r USING PRIMARY KEY" in step for step in plan)
+        assert not any("SCAN " in step or "TEMP B-TREE" in step for step in plan)
+
+
+def _exit_before_commit(root: Path, change: Change) -> None:
+    """Abandon a physical rollback journal in an isolated child process."""
+    db = History(root, "workplace").database()
+    assert db is not None
+    with workplace_state(db, change.source, write=True) as tx:
+        tx.connection.execute("PRAGMA cache_size=1")
+        assert tx.acknowledge(Receipt(change.source, "first", "reader"))
+        assert tx.apply(change).cursor.position == 2
+        os._exit(73)
+
+
+def test_reopen_after_writer_dies_before_commit(tmp_path: Path) -> None:
+    """Roll back every projection and accept the interrupted message exactly once."""
+    db, source = prepared_workplace(tmp_path, "one")
+    with workplace_state(db, source, write=True) as tx:
+        first = tx.apply(_change(source))
+    change = replace(_change(source, "next"), expected=1, value="x" * 65536)
+    child = multiprocessing.get_context("spawn").Process(
+        target=_exit_before_commit, args=(tmp_path, change)
+    )
+    child.start()
+    try:
+        child.join(timeout=60)
+        assert child.exitcode == 73
+    finally:
+        if child.is_alive():
+            child.kill()
+            child.join(timeout=10)
+        child.close()
+    assert Path(str(db.target.path) + "-journal").is_file()
+    with workplace_state(db, source, write=True) as tx:
+        assert tx.snapshot().states == (first.state,)
+        assert tx.snapshot().cursor == first.cursor
+        assert tx.pending("reader", 2) == (first,)
+        assert tx.prior("next") is None
+        second = tx.apply(change)
+        assert second.cursor.position == 2
+    with workplace_state(db, source) as tx:
+        assert tx.previous(second.state) == first.state
+        assert tx.pending("reader", 3) == (first, second)
+        assert tx.prior("next") == second
+        assert tx.connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not tx.connection.execute("PRAGMA foreign_key_check").fetchall()

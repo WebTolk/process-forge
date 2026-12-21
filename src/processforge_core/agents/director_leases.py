@@ -113,7 +113,7 @@ class DirectorLeases:
             raise ValueError("expected a positive batch limit")
         with workplace_state(self._database, self._source) as tx:
             states = tx.due(now, limit)
-            return tuple(_decode(self._source, state)[0] for state in states)
+            return tuple(_decode_transition(tx, state)[0] for state in states)
 
     def grant(
         self,
@@ -216,7 +216,7 @@ class DirectorLeases:
                     or prior.change.target != DELIVERY_TARGET
                 ):
                     raise MessageConflict(message_id)
-                saved, saved_operation = _decode(self._source, prior.state)
+                saved, saved_operation = _decode_transition(tx, prior.state)
                 # The accepted holder and supplied deadline survive normalization.
                 # A grant has no expected issuance. Its result has a new one.
                 if (
@@ -229,30 +229,16 @@ class DirectorLeases:
                 return saved
 
             current = self._read_expected(tx, key, expected_revision)
-            now = self._now()
-            if current is not None and now < current.updated_at:
-                raise LeaseDenied("lease time precedes the last transition")
-            if operation == "grant":
-                if current is not None and current.status is LeaseStatus.ACTIVE:
-                    raise LeaseDenied("close the current issuance before regranting")
-                if expires_at is None:
-                    raise LeaseDenied("grant requires an expiry time")
-                if expires_at <= now:
-                    raise LeaseDenied("lease expires at or before issuance")
-                updated = Lease(
-                    self._source,
-                    key,
-                    holder,
-                    1 if current is None else current.issue + 1,
-                    expected_revision + 1,
-                    LeaseStatus.ACTIVE,
-                    now,
-                    expires_at,
-                    now,
-                )
-            else:
-                lease = _match_active(current, holder, issue)
-                updated = _transition(lease, operation, expires_at, now)
+            updated = _next_lease(
+                self._source,
+                key,
+                current,
+                holder,
+                operation=operation,
+                issue=issue,
+                expires_at=expires_at,
+                now=self._now(),
+            )
 
             tx.apply(
                 Change(
@@ -272,7 +258,7 @@ class DirectorLeases:
     def _read(self, tx: WorkplaceState, key: Key) -> Lease | None:
         """Decode the current record in the caller's transaction."""
         state = tx.read(key)
-        return None if state is None else _decode(self._source, state)[0]
+        return None if state is None else _decode_transition(tx, state)[0]
 
     def _read_expected(
         self, tx: WorkplaceState, key: Key, expected: int
@@ -342,6 +328,62 @@ def _transition(
         status=_TERMINAL_STATUS[operation],
         updated_at=now,
     )
+
+
+def _next_lease(
+    source: Source,
+    key: Key,
+    current: Lease | None,
+    holder: LeaseHolder,
+    *,
+    operation: str,
+    issue: int | None,
+    expires_at: int | None,
+    now: int,
+) -> Lease:
+    """Derive a legal lease from its predecessor and operation time."""
+    if current is not None and now < current.updated_at:
+        raise LeaseDenied("lease time precedes the last transition")
+    if operation != "grant":
+        lease = _match_active(current, holder, issue)
+        return _transition(lease, operation, expires_at, now)
+    if current is not None and current.status is LeaseStatus.ACTIVE:
+        raise LeaseDenied("close the current issuance before regranting")
+    if expires_at is None:
+        raise LeaseDenied("grant requires an expiry time")
+    if expires_at <= now:
+        raise LeaseDenied("lease expires at or before issuance")
+    return Lease(
+        source,
+        key,
+        holder,
+        1 if current is None else current.issue + 1,
+        1 if current is None else current.revision + 1,
+        LeaseStatus.ACTIVE,
+        now,
+        expires_at,
+        now,
+    )
+
+
+def _decode_transition(tx: WorkplaceState, state: State) -> tuple[Lease, str]:
+    """Validate the stored operation against its immediate predecessor."""
+    lease, operation = _decode(tx.source, state)
+    previous = tx.previous(state)
+    predecessor = None if previous is None else _decode(tx.source, previous)[0]
+    expected = _next_lease(
+        tx.source,
+        lease.key,
+        predecessor,
+        lease.holder,
+        operation=operation,
+        issue=lease.issue,
+        expires_at=lease.expires_at,
+        now=lease.updated_at,
+    )
+    if lease != expected:
+        raise LeaseDenied("stored lease does not match its transition")
+    return lease, operation
 
 
 def _encode(lease: Lease, operation: str) -> str:

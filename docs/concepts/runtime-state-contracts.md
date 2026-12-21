@@ -75,13 +75,21 @@ not authorize a protected operation.
   every hex digit. Prefixes and embedded separators retain tuple order.
 - A writer takes `BEGIN IMMEDIATE` before deciding. Each accepted change
   appends one `runtime_state` fact to the owner's stream in `history_records`.
-  Its position is independent of the global history row ID. A current pointer,
-  an addressed pending entry and any owner projection commit with the fact.
+  Its position is independent of the global history row ID. The current pointer,
+  the revision index, the addressed pending entry and any owner projection
+  commit with the fact.
   Keep external work outside this block. Let exceptions escape the context
   so that the operation rolls back.
-- Acknowledgement removes just the corresponding pending entry. The fact
-  remains available by message ID for retries. Each change page checks its
-  starting position and continuity. A missing position requires a fresh snapshot.
+- The revision index stores one reference per accepted change, keyed by stream,
+  object key and revision. A current read checks its pointer against the last
+  revision of that key. Ledger and Director can check a transition against
+  the immediately preceding revision, even on a retry of an older message.
+  This catches an incorrect inherited task or a renewal at the old deadline
+  without replaying the stream. These checks cover one transition at a time.
+- Acknowledgement checks the exact history row before removing the pending
+  entry. The fact remains available by message ID for retries. Each change
+  page checks its starting position and continuity. A missing position
+  requires a fresh snapshot.
 
 ### Ledger presence and Director access
 
@@ -295,8 +303,9 @@ export PYTHONPATH=src:tools
 export TMPDIR=/tmp
 ```
 
-Run the first command for A1 alone or the second to include Host, scheduler
-and Inspector tests.
+The first command covers the A1 contracts, the Workplace adapter, Ledger
+presence (B1) and Director leases (B2). The second also runs the Host,
+scheduler and Inspector tests.
 
 ```sh
 python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state
@@ -307,6 +316,7 @@ The fixture in `tests/runtime_state/conftest.py` runs each example against
 the in-memory reference and a disposable SQL registry bound to the same test
 identity. The reference keeps all facts and allows scans. The separate
 [Workplace tests](../../tests/runtime_state/test_workplace_state.py) exercise
-rollback, reopening, stale bindings, missing positions, concurrent writers
-and a reader during an uncommitted write. Retention, sender fairness, production
-cutover and performance at 400,000 historical attempts need separate evidence.
+rollback after a writer exits before commit, indexed lookups, stale bindings,
+missing positions, concurrent writers and a reader during an uncommitted write.
+Retention, sender fairness, production cutover and performance at 400,000
+historical attempts need separate evidence.

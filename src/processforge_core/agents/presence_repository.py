@@ -156,6 +156,7 @@ class _PresenceValue:
                 and task_id != observed_task
             )
             or (operation is _Operation.CHECK_OUT and observed_task is not None)
+            or (state.revision == 1 and operation is not _Operation.CHECK_IN)
             or not _valid_freshness(operation, observation.confirmed_at, state.due_at)
         ):
             raise DatabaseError("database_corrupt")
@@ -203,7 +204,7 @@ class PresenceRepository:
                 if indexed is not None:
                     raise DatabaseError("database_corrupt")
                 return None
-            value = _PresenceValue.from_state(state)
+            value = _decode_presence(tx, state)
             actual_project = value.observation.project_id
             if indexed is not None and indexed[1] != actual_project:
                 raise DatabaseError("database_corrupt")
@@ -334,7 +335,7 @@ class PresenceRepository:
         ) as tx:
             prior = tx.prior(message_id)
             if prior is not None:
-                prior_value = _PresenceValue.from_state(prior.state)
+                prior_value = _decode_presence(tx, prior.state)
                 if (
                     prior.change.value != prior.state.value
                     or prior.change.due_at != prior.state.due_at
@@ -355,7 +356,7 @@ class PresenceRepository:
             actual = 0 if current is None else current.revision
             if expected != actual:
                 raise StaleRevision(key, expected, actual)
-            previous = None if current is None else _PresenceValue.from_state(current)
+            previous = None if current is None else _decode_presence(tx, current)
             task_id = _next_task(operation, previous, observation)
             if not _valid_freshness(operation, observation.confirmed_at, fresh_until):
                 raise ValueError("presence freshness must follow confirmation")
@@ -414,6 +415,20 @@ def _next_task(
     if operation is _Operation.CHECK_OUT and observation.task_id is not None:
         raise InvalidPresenceTransition("check-out cannot change the session task")
     return previous.task_id if observation.task_id is None else observation.task_id
+
+
+def _decode_presence(tx: WorkplaceState, state: State) -> _PresenceValue:
+    """Validate a stored value against its immediate predecessor."""
+    value = _PresenceValue.from_state(state)
+    prior = tx.previous(state)
+    previous = None if prior is None else _PresenceValue.from_state(prior)
+    try:
+        task_id = _next_task(value.operation, previous, value.observation)
+    except InvalidPresenceTransition as error:
+        raise DatabaseError("database_corrupt") from error
+    if value.task_id != task_id:
+        raise DatabaseError("database_corrupt")
+    return value
 
 
 def _index_session(tx: WorkplaceState, key: Key, project_id: str | None) -> None:

@@ -22,6 +22,7 @@ from processforge_core.agents.presence_repository import (
 )
 from processforge_core.database import DatabaseError
 from processforge_core.runtime.state_contracts import (
+    Change,
     Cursor,
     ForeignSource,
     Key,
@@ -101,12 +102,21 @@ def test_heartbeat_coalesces_only_equivalent_confirmed_activity(
     opened = repository.check_in(
         "agent", "session", OBSERVATION, expected=0, message_id="entry", fresh_until=30
     )
+    other = repository.check_in(
+        "agent",
+        "another-session",
+        replace(OBSERVATION, task_id="other-task"),
+        expected=0,
+        message_id="other-entry",
+        fresh_until=30,
+    )
     omitted_task = replace(OBSERVATION, task_id=None)
     first = repository.heartbeat(
         "agent", "session", omitted_task, expected=1, message_id="hb", fresh_until=30
     )
     assert first is not None
-    assert first.cursor.position == opened.cursor.position + 1
+    assert first.state.revision == opened.state.revision + 1
+    assert first.cursor.position == other.cursor.position + 1
     assert (
         repository.heartbeat(
             "agent",
@@ -172,6 +182,10 @@ def test_heartbeat_coalesces_only_equivalent_confirmed_activity(
             message_id="coalesced",
             fresh_until=30,
         )
+
+    with workplace_state(repository.database, repository.source, schemas=SCHEMAS) as tx:
+        assert tx.snapshot().cursor == changed.cursor
+        assert tx.pending(PRESENCE_TARGET, 10) == (opened, other, changed)
 
 
 def test_session_generation_and_status(repository: PresenceRepository) -> None:
@@ -263,6 +277,8 @@ def test_session_generation_and_status(repository: PresenceRepository) -> None:
     [
         pytest.param("heartbeat", "task-a", "task-b", 10, 30, id="contradictory-task"),
         pytest.param("heartbeat", None, "", 10, 30, id="invalid-inherited-task"),
+        pytest.param("heartbeat", None, "task-b", 10, 30, id="wrong-inherited-task"),
+        pytest.param("check_out", None, "task-b", 10, None, id="wrong-exit-task"),
         pytest.param("check_out", None, "task-a", 10, 30, id="exit-with-deadline"),
         pytest.param("heartbeat", "task-a", "task-a", 10, None, id="missing-deadline"),
         pytest.param(
@@ -312,9 +328,9 @@ def test_rejects_corrupted_presence_without_writing(
     assert cursor.position == 2
     assert pending == (opened, corrupt)
 
-    with pytest.raises(DatabaseError):
+    with pytest.raises(DatabaseError, match="^database_corrupt$"):
         repository.find(session_id="session", now=10)
-    with pytest.raises(DatabaseError):
+    with pytest.raises(DatabaseError, match="^database_corrupt$"):
         if operation == "check_out":
             repository.check_out(
                 "agent", "session", observation, expected=1, message_id="corrupt"
@@ -328,7 +344,7 @@ def test_rejects_corrupted_presence_without_writing(
                 message_id="corrupt",
                 fresh_until=30 if due_at is None else due_at,
             )
-    with pytest.raises(DatabaseError):
+    with pytest.raises(DatabaseError, match="^database_corrupt$"):
         repository.heartbeat(
             "agent",
             "session",
@@ -344,6 +360,53 @@ def test_rejects_corrupted_presence_without_writing(
         assert tx.prior("next") is None
         assert tx.snapshot().cursor == cursor
         assert tx.pending(PRESENCE_TARGET, 10) == pending
+
+
+@pytest.mark.parametrize("after_exit", [False, True], ids=["first", "after-exit"])
+def test_rejects_stored_heartbeat_without_open_generation(
+    repository: PresenceRepository, after_exit: bool
+) -> None:
+    """Reject a well-formed heartbeat with no open predecessor."""
+    observation = replace(OBSERVATION, task_id=None)
+    expected = 0
+    if after_exit:
+        repository.check_in(
+            "agent",
+            "session",
+            OBSERVATION,
+            expected=0,
+            message_id="entry",
+            fresh_until=30,
+        )
+        exited = repository.check_out(
+            "agent", "session", observation, expected=1, message_id="exit"
+        )
+        expected = exited.state.revision
+
+    value = json.dumps(
+        {
+            "operation": "heartbeat",
+            "observation": asdict(observation),
+            "task_id": OBSERVATION.task_id if after_exit else None,
+        }
+    )
+    with workplace_state(
+        repository.database, repository.source, write=True, schemas=SCHEMAS
+    ) as tx:
+        tx.apply(
+            Change(
+                tx.source,
+                Key("presence", ("agent", "session")),
+                expected,
+                "corrupt-heartbeat",
+                value,
+                30,
+                PRESENCE_TARGET,
+            )
+        )
+
+    with pytest.raises(DatabaseError, match="^database_corrupt$"):
+        repository.find(agent_id="agent", session_id="session", now=10)
 
 
 def test_index_failure_rolls_back_fact_state_and_delivery(

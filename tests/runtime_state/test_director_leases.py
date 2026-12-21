@@ -22,7 +22,12 @@ from processforge_core.agents.director_leases import (
     LeaseStatus,
     lease_key,
 )
-from processforge_core.database import Database, SchemaDefinition, SQLiteDriver
+from processforge_core.database import (
+    Database,
+    DatabaseError,
+    SchemaDefinition,
+    SQLiteDriver,
+)
 from processforge_core.runtime.state_contracts import (
     Change,
     ForeignSource,
@@ -369,6 +374,33 @@ def test_rejected_new_mutations_leave_state_and_message_id_unchanged(
         pytest.param({"operation": "grant"}, 140, "operation time", id="late-grant"),
         pytest.param({"updated_at": 140}, 140, "operation time", id="late-renewal"),
         pytest.param(
+            {"updated_at": 120},
+            140,
+            "outside its valid term",
+            id="renewal-at-previous-deadline",
+        ),
+        pytest.param(
+            {"expires_at": 120}, 120, "renewal must extend", id="unchanged-term"
+        ),
+        pytest.param(
+            {"holder": asdict(replace(HOLDER, session_id="replacement"))},
+            140,
+            "expected issuance and holder",
+            id="renewal-changes-holder",
+        ),
+        pytest.param(
+            {"issue": 2}, 140, "expected issuance and holder", id="changed-issue"
+        ),
+        pytest.param(
+            {"issued_at": 101}, 140, "does not match its transition", id="changed-start"
+        ),
+        pytest.param(
+            {"operation": "grant", "issued_at": 110},
+            140,
+            "close the current issuance",
+            id="regrant-while-active",
+        ),
+        pytest.param(
             {"operation": "release", "status": "released", "updated_at": 140},
             None,
             "operation time",
@@ -449,6 +481,43 @@ def test_corrupt_state_denies_authority_and_mutation(
         assert tx.snapshot() == before
         assert tx.pending(DELIVERY_TARGET, 10) == pending
         assert tx.prior("revoke") is None
+
+
+def test_older_current_pointer_denies_original_holder(
+    leases: DirectorLeases, store: tuple[Database, Source], clock: Clock
+) -> None:
+    """Reject an older issuance projected as current with the same deadline."""
+    database, source = store
+    original = leases.grant(
+        KEY, HOLDER, expected_revision=0, message_id="grant", expires_at=120
+    )
+    clock.now = 110
+    revoked = leases.revoke(original, message_id="revoke")
+    replacement = leases.grant(
+        KEY,
+        replace(HOLDER, session_id="replacement"),
+        expected_revision=revoked.revision,
+        message_id="reissue",
+        expires_at=original.expires_at,
+    )
+    assert leases.read(KEY) == replacement
+
+    with workplace_state(database, source, write=True) as tx:
+        with closing(
+            tx.connection.execute(
+                "UPDATE runtime_state_current SET seq=("
+                "SELECT seq FROM history_records WHERE kind=? "
+                "AND stream=runtime_state_current.stream AND item_id=?)",
+                ("runtime_state", "grant"),
+            )
+        ) as cursor:
+            assert cursor.rowcount == 1
+
+    with (
+        pytest.raises(DatabaseError, match="database_corrupt"),
+        leases.authorized(original, key=KEY, holder=HOLDER),
+    ):
+        pytest.fail("guard admitted a superseded holder")
 
 
 def test_guarded_sql_commits_and_rolls_back(tmp_path: Path, clock: Clock) -> None:

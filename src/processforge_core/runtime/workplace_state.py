@@ -12,7 +12,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 from ..database import Database, DatabaseError, SchemaDefinition, SchemaManager
@@ -40,14 +39,22 @@ from .state_contracts import (
 
 _KIND = "runtime_state"
 _CURRENT = (
-    "SELECT h.kind,h.stream,h.position,h.item_id,h.record,c.token,c.due_at "
-    "FROM runtime_state_current c JOIN history_records h ON h.seq=c.seq "
+    "SELECT h.kind,h.stream,h.position,h.item_id,h.record,c.token,c.due_at,"
+    "c.seq,r.seq,r.revision "
+    "FROM runtime_state_current c LEFT JOIN history_records h ON h.seq=c.seq "
+    "LEFT JOIN runtime_state_revisions r ON r.stream=c.stream AND r.token=c.token "
+    "AND r.revision=(SELECT v.revision FROM runtime_state_revisions v "
+    "WHERE v.stream=c.stream AND v.token=c.token ORDER BY v.revision DESC LIMIT 1) "
     "WHERE c.stream=?"
 )
 _DDL = (
     "CREATE TABLE runtime_state_sources("
     "owner TEXT PRIMARY KEY NOT NULL, generation INTEGER NOT NULL CHECK(generation>0), "
     "position INTEGER NOT NULL DEFAULT 0 CHECK(position>=0))",
+    "CREATE TABLE runtime_state_revisions("
+    "stream TEXT NOT NULL, token TEXT NOT NULL, revision INTEGER NOT NULL, "
+    "seq INTEGER NOT NULL REFERENCES history_records(seq), "
+    "PRIMARY KEY(stream,token,revision)) WITHOUT ROWID",
     "CREATE TABLE runtime_state_current("
     "stream TEXT NOT NULL, token TEXT NOT NULL, due_at INTEGER, "
     "seq INTEGER NOT NULL REFERENCES history_records(seq), "
@@ -104,11 +111,17 @@ class WorkplaceState:
             raise ForeignSource()
         return Cursor(self.source, row[0])
 
-    def _decode(self, position: int, message_id: str, record: dict[str, Any]) -> Fact:
+    def _decode(self, position: int, message_id: str, raw: str) -> Fact:
         """Recover the original admitted request from a single history record."""
-        if not isinstance(record, dict) or not isinstance(record.get("parts"), list):
-            raise DatabaseError("database_corrupt")
         try:
+            record = json.loads(raw)
+            if (
+                type(position) is not int
+                or position < 1
+                or not isinstance(record, dict)
+                or not isinstance(record.get("parts"), list)
+            ):
+                raise DatabaseError("database_corrupt")
             change = Change(
                 self.source,
                 Key(record["kind"], tuple(record["parts"])),
@@ -122,27 +135,67 @@ class WorkplaceState:
             raise DatabaseError("database_corrupt") from error
         return _fact(change, position)
 
+    def _message(self, message_id: str) -> tuple[int, Fact] | None:
+        """Return the physical row ID and the fact at its stream position."""
+        row = self.connection.execute(
+            "SELECT seq,position,record FROM history_records "
+            "WHERE kind=? AND stream=? AND item_id=?",
+            (_KIND, self._stream, message_id),
+        ).fetchone()
+        if row is None:
+            return None
+        return row[0], self._decode(row[1], message_id, row[2])
+
     def prior(self, message_id: str) -> Fact | None:
         """Look up an accepted message independently of delivery and current state."""
-        row = History.find(self.connection, _KIND, self._stream, message_id)
-        return self._decode(row[0], message_id, row[1]) if row else None
+        entry = self._message(message_id)
+        return entry[1] if entry else None
+
+    def previous(self, state: State) -> State | None:
+        """Fetch the immediate predecessor of a current or historical revision."""
+        if state.revision == 1:
+            return None
+        row = self.connection.execute(
+            "SELECT h.kind,h.stream,h.position,h.item_id,h.record "
+            "FROM runtime_state_revisions r JOIN history_records h ON h.seq=r.seq "
+            "WHERE r.stream=? AND r.token=? AND r.revision=?",
+            (self._stream, _token(state.key), state.revision - 1),
+        ).fetchone()
+        if row is None or row[:2] != (_KIND, self._stream):
+            raise DatabaseError("database_corrupt")
+        prior = self._decode(row[2], row[3], row[4]).state
+        if prior.key != state.key or prior.revision != state.revision - 1:
+            raise DatabaseError("database_corrupt")
+        return prior
 
     def _states(self, rows: sqlite3.Cursor) -> Iterator[State]:
-        """Reject a projection that disagrees with its linked fact."""
-        for kind, stream, pos, message, record, token, due in rows:
-            if kind != _KIND or stream != self._stream:
+        """Check each current pointer against the last accepted revision of its key."""
+        for row in rows:
+            kind, stream, pos, message, record, token, due, seq, latest, revision = row
+            if kind != _KIND or stream != self._stream or seq != latest:
                 raise DatabaseError("database_corrupt")
-            state = self._decode(pos, message, json.loads(record)).state
-            if token != _token(state.key) or due != state.due_at:
+            state = self._decode(pos, message, record).state
+            if (
+                token != _token(state.key)
+                or due != state.due_at
+                or state.revision != revision
+            ):
                 raise DatabaseError("database_corrupt")
             yield state
 
     def read(self, key: Key) -> State | None:
         """Return the single latest fact's state for an exact key."""
-        rows = self.connection.execute(
-            _CURRENT + " AND c.token=?", (self._stream, _token(key))
-        )
-        return next(self._states(rows), None)
+        identity = (self._stream, _token(key))
+        rows = self.connection.execute(_CURRENT + " AND c.token=?", identity)
+        state = next(self._states(rows), None)
+        if state is None:
+            present = self.connection.execute(
+                "SELECT 1 FROM runtime_state_revisions WHERE stream=? AND token=? LIMIT 1",
+                identity,
+            ).fetchone()
+            if present:
+                raise DatabaseError("database_corrupt")
+        return state
 
     def snapshot(self) -> Snapshot:
         """Read the inclusive boundary and current states in one transaction."""
@@ -169,7 +222,7 @@ class WorkplaceState:
             "WHERE kind=? AND stream=? AND position>? ORDER BY position LIMIT ?",
             (_KIND, self._stream, after.position, size),
         )
-        page = tuple(self._decode(p, mid, json.loads(data)) for p, mid, data in rows)
+        page = tuple(self._decode(p, mid, data) for p, mid, data in rows)
         if len(page) != min(size, end - after.position) or any(
             fact.cursor.position != pos
             for pos, fact in enumerate(page, after.position + 1)
@@ -219,10 +272,16 @@ class WorkplaceState:
             item_id=change.message_id,
             position=position,
         )
+        token = _token(change.key)
+        self.connection.execute(
+            "INSERT INTO runtime_state_revisions(stream,token,revision,seq) "
+            "VALUES(?,?,?,?)",
+            (self._stream, token, change.expected + 1, seq),
+        )
         self.connection.execute(
             "INSERT INTO runtime_state_current(stream,token,due_at,seq) VALUES(?,?,?,?) "
             "ON CONFLICT(stream,token) DO UPDATE SET due_at=excluded.due_at,seq=excluded.seq",
-            (self._stream, _token(change.key), change.due_at, seq),
+            (self._stream, token, change.due_at, seq),
         )
         self.connection.execute(
             "INSERT INTO runtime_state_pending(stream,target,position,seq) VALUES(?,?,?,?)",
@@ -238,7 +297,7 @@ class WorkplaceState:
         """Read a target's remaining obligations in acceptance order."""
         rows = self.connection.execute(
             "SELECT h.kind,h.stream,h.position,h.item_id,h.record,p.position "
-            "FROM runtime_state_pending p JOIN history_records h ON h.seq=p.seq "
+            "FROM runtime_state_pending p LEFT JOIN history_records h ON h.seq=p.seq "
             "WHERE p.stream=? AND p.target=? ORDER BY p.position LIMIT ?",
             (self._stream, target, _limit(limit)),
         )
@@ -246,7 +305,7 @@ class WorkplaceState:
         for kind, stream, position, message, record, expected in rows:
             if kind != _KIND or stream != self._stream or position != expected:
                 raise DatabaseError("database_corrupt")
-            fact = self._decode(position, message, json.loads(record))
+            fact = self._decode(position, message, record)
             if fact.change.target != target:
                 raise DatabaseError("database_corrupt")
             page.append(fact)
@@ -256,12 +315,24 @@ class WorkplaceState:
         """Drop only the addressed intent, retaining the fact for exact retries."""
         if receipt.source != self.source:
             raise ForeignSource()
-        fact = self.prior(receipt.message_id)
-        if fact is None or fact.change.target != receipt.target:
+        entry = self._message(receipt.message_id)
+        if entry is None or entry[1].change.target != receipt.target:
             raise UnknownDelivery()
+        seq, fact = entry
+        address = (self._stream, receipt.target, fact.cursor.position)
+        row = self.connection.execute(
+            "SELECT seq FROM runtime_state_pending "
+            "WHERE stream=? AND target=? AND position=?",
+            address,
+        ).fetchone()
+        if row is None:
+            return False
+        if row[0] != seq:
+            raise DatabaseError("database_corrupt")
         result = self.connection.execute(
-            "DELETE FROM runtime_state_pending WHERE stream=? AND target=? AND position=?",
-            (self._stream, receipt.target, fact.cursor.position),
+            "DELETE FROM runtime_state_pending "
+            "WHERE stream=? AND target=? AND position=? AND seq=?",
+            (*address, seq),
         )
         return result.rowcount == 1
 
