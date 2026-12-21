@@ -12,7 +12,7 @@ from ..configuration import ConfigurationError
 from ..database import DatabaseError
 from ..executions.model import ExecutionError
 from ..maintenance.contracts import MaintenanceError
-from ..maintenance.diagnostics import ScopedMaintenanceError
+from ..maintenance.diagnostics import ScopedMaintenanceError, workplace_failure
 from ..sqlite_storage import JournalError
 
 if TYPE_CHECKING:
@@ -54,6 +54,8 @@ def _code(value: object, fallback: str) -> str:
 
 def project_error(operation: str, error: BaseException) -> str | None:
     """Return a known local failure, leaving mixed and unknown causes shared."""
+    if workplace_failure(error):
+        return None
     if isinstance(error, (DatabaseError, ConfigurationError)):
         return None
     # Director calls Workplace presence, Ledger and lease owners inside the tick.
@@ -66,8 +68,6 @@ def project_error(operation: str, error: BaseException) -> str | None:
         return error.code
     if isinstance(error, MaintenanceError):
         origin = error.origin if isinstance(error, ScopedMaintenanceError) else None
-        if origin == "workplace":
-            return None
         # The same readers validate project and Workplace documents. A call
         # on behalf of one project does not identify the failing document.
         if error.code in {
@@ -202,6 +202,11 @@ class RuntimeHealth:
         self, root: Path, project_id: str, operation: str, error: BaseException
     ) -> None:
         """Localize known causes and keep unknown service faults visible."""
+        if operation == "last_event" and workplace_failure(error):
+            # One Workplace identity is shared by all roots. It has a separate
+            # recovery signal from each project's journal or any unscoped fault.
+            self.shared("last_event", "last_event_failed")
+            return
         code = project_error(operation, error)
         if code is None:
             self.shared(operation, f"{operation}_failed", root)

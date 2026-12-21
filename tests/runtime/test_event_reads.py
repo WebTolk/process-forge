@@ -361,6 +361,31 @@ def test_last_event_maintenance_origin(
     healthy()
     binding = bad / ".pf/data/execution-storage.json"
     saved = binding.read_bytes()
+    original_open = Path.open
+
+    def denied(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == protected:
+            raise PermissionError(13, "private denied", str(path))
+        return original_open(path, *args, **kwargs)
+
+    for protected in (identity, binding):
+        with patch.object(Path, "open", denied):
+            outcomes = observe()
+        error = outcomes[bad]
+        assert isinstance(error, PermissionError) and error.errno == 13
+        assert error.filename == str(protected)
+        if protected == identity:
+            assert isinstance(outcomes[good], PermissionError)
+            assert state["health"] == "degraded" and not state["project_warnings"]
+            assert "last_event_failed" in state["last_scheduler_error"]
+        else:
+            assert outcomes[good] is None and state["health"] == "ready"
+            (warning,) = state["project_warnings"]
+            assert warning["project_id"] == bad.name
+            assert warning["code"] == "last_event_io_failed"
+        assert "private denied" not in str(state)
+        healthy()
+
     binding.write_bytes(b"{")
     previous = local("execution_source_invalid")
     assert binding.read_bytes() == b"{"
@@ -370,10 +395,29 @@ def test_last_event_maintenance_origin(
     shared()
     assert state["project_warnings"] == [previous]
     assert identity.read_bytes() == binding.read_bytes() == b"{"
+    identity.write_bytes(original)
+    previous = local("execution_source_invalid")
+    identity.write_bytes(b"{")
+    shared()
     binding.write_bytes(saved)
     shared()
     assert state["project_warnings"] == [previous]
     identity.write_bytes(original)
+    healthy()
+
+    binding.write_bytes(b"{")
+    local("execution_source_invalid")
+    parked = binding.rename(tmp_path / "binding.json")
+    outcomes = observe()
+    failure = outcomes[bad]
+    assert isinstance(failure, MaintenanceError)
+    assert failure.code == "execution_storage_not_ready"
+    assert outcomes[good] is None and state["health"] == "ready"
+    (warning,) = state["project_warnings"]
+    assert warning["code"] == failure.code and warning["project_id"] == bad.name
+    assert not binding.exists()
+    binding.write_bytes(saved)
+    assert parked.read_bytes() == b"{"
     healthy()
 
     receipt = bad / ".pf" / fresh_project.RECEIPT

@@ -915,6 +915,9 @@ class RuntimeProcess:
             with operation_lease():
                 from processforge_core.agents.presence import AgentPresenceReader
                 from processforge_core.common.clock import now_utc
+                from processforge_core.maintenance.diagnostics import (
+                    observe_workplace_identity,
+                )
 
                 observed = now_utc()
                 routes = self._read_routes()
@@ -926,7 +929,8 @@ class RuntimeProcess:
                 if self.stop_event.is_set():
                     return
                 events: dict[Path, Exception | None] = {}
-                latest = self.last_event(routes.roots, routes.project_ids, events)
+                with observe_workplace_identity() as identity:
+                    latest = self.last_event(routes.roots, routes.project_ids, events)
                 if self.stop_event.is_set():
                     return
                 try:
@@ -964,6 +968,8 @@ class RuntimeProcess:
             if not late:
                 self._health.shared("observation", None)
                 self._health.shared("presence", None)
+                if identity.verified:
+                    self._health.shared("last_event", None)
             if sessions is None:
                 self._health.shared("presence", "presence_read_failed")
             for root, error in events.items():

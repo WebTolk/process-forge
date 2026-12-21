@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 from ..configuration import ConfigurationProvider, PFConfig
 from ..database import DatabaseFactory
+from ..maintenance.diagnostics import workplace_failure
 from ..process_event_journal import DispatchBoundary, ProcessEventJournal
 from ..project.configuration_inputs import (
     ProjectConfigurationReader,
@@ -132,11 +133,13 @@ class ProcessEventRecorder:
             try:
                 for pending in journal.pending_dispatch(path, event_id=event_id):
                     self.deliver_pending_event(project_root, journal, path, pending)
-            except (JournalError, OSError, ValueError) as error:
-                failures.append({"event_id": event_id, "reason": str(error)})
-                # The page is ordered by admission, even after cursor wrap.
-                boundary = position
             except Exception as error:
+                local = isinstance(error, (JournalError, OSError, ValueError))
+                if local and not workplace_failure(error):
+                    failures.append({"event_id": event_id, "reason": str(error)})
+                    # A page is ordered by admission, even after cursor wrap.
+                    boundary = position
+                    continue
                 if boundary is None:
                     raise
                 raise PendingDispatchError(
@@ -202,7 +205,12 @@ class ProcessEventRecorder:
             not logical.is_file()
             and not (logical.parents[2] / "data/execution-storage.json").is_file()
         ):
-            return None
+            from ..project_journals import unified_layout
+
+            # The journal of an enrolled project lives in its main database.
+            # Losing its binding cannot turn a required read into an empty one.
+            if not unified_layout(project_root):
+                return None
         events_path, _config, journal = self._event_journal(
             project_root, workplace_root
         )

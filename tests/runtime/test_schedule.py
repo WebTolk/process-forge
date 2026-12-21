@@ -493,7 +493,9 @@ def test_director_refusal_and_pending_dispatch_recover_separately(
     assert "last_scheduler_error" not in state
 
 
-@pytest.mark.parametrize("scenario", ["page", "interrupted", "replacement"])
+@pytest.mark.parametrize(
+    "scenario", ["page", "interrupted", "workplace", "replacement"]
+)
 def test_dispatch_warning_survives_other_pages_and_stays_private(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
 ) -> None:
@@ -512,7 +514,15 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
     assert journal.append_many(path, events, queue_dispatch=True) == 201
     attempts: list[str] = []
     errors = {"private-0"}
-    interrupted = scenario == "interrupted"
+    interrupted = scenario in {"interrupted", "workplace"}
+    pending = journal.pending_dispatch
+
+    def read(target, *, event_id=None):
+        if scenario == "workplace" and event_id == "private-1" and errors:
+            raise ScopedMaintenanceError("execution_source_invalid", origin="workplace")
+        return pending(target, event_id=event_id)
+
+    monkeypatch.setattr(journal, "pending_dispatch", read)
 
     def deliver(_project, owner, target, event):
         key = event["event_id"]
@@ -573,7 +583,7 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
         return [w["code"] for w in snapshot["project_warnings"]]
 
     assert tick(0, database_failure=interrupted) == ["dispatch_pending"]
-    first = 2 if interrupted else 100
+    first = {"workplace": 1, "interrupted": 2}.get(scenario, 100)
     assert attempts == [e["event_id"] for e in events[:first]]
     service.save_service_state(tmp_path, core, runtime._snapshot())
     saved = RuntimeServiceStateStore().read(service.service_path(tmp_path))
