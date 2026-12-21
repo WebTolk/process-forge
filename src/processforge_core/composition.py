@@ -199,7 +199,11 @@ def build_storage_migration_host(
         StorageMigrationContext,
         StoreTarget,
     )
-    from .maintenance.diagnostics import maintenance_origin
+    from .maintenance.diagnostics import (
+        accounting_validation,
+        maintenance_origin,
+        verified_document,
+    )
     from .maintenance.event_ingress import ordinary_journal_lock
     from .maintenance.execution_migration import ExecutionMigrationService, _hash, _read
     from .maintenance.project_event_maintenance import (
@@ -267,14 +271,17 @@ def build_storage_migration_host(
                 targets.append(
                     StoreTarget("search", flow / path, path, "project", owner_id)
                 )
+        accounting_source: Path | None = None
         if workplace_root is not None and not project_events_only:
             workplace = _safe(workplace_root)
-            from .project.metadata import declared_workplace_id
+            from .project.metadata import read_workplace_identity
 
             with maintenance_origin("workplace", document="manifest"):
-                workplace_id = declared_workplace_id(
+                present, workplace_id = read_workplace_identity(
                     _safe(workplace / "workplace.yaml")
                 )
+                if present:
+                    verified_document("manifest")
             # No new identity is minted to label an old workplace. An unknown
             # owner is an explicit routing diagnostic, never a root-name ID.
             workplace_targets: tuple[tuple[Literal["raw", "search"], str], ...] = (
@@ -294,26 +301,28 @@ def build_storage_migration_host(
                     )
                 else:
                     unqualified.append((workplace_kind, workplace / path))
-            origin = _safe(workplace / "data/accounting/identity.json")
-            if origin.exists():
-                with maintenance_origin("workplace"):
+            with maintenance_origin("workplace"):
+                origin = _safe(workplace / "data/accounting/identity.json")
+                if origin.exists():
+                    accounting_source = origin
                     origin_id = _read(origin).get("origin_id")
                     if not isinstance(origin_id, str) or not origin_id.strip():
                         raise MaintenanceError("owner_identity_required")
-                path = "data/accounting/accounting.sqlite3"
-                targets.append(
-                    StoreTarget(
-                        "accounting", workplace / path, path, "workplace", origin_id
+                    path = "data/accounting/accounting.sqlite3"
+                    targets.append(
+                        StoreTarget(
+                            "accounting", workplace / path, path, "workplace", origin_id
+                        )
                     )
-                )
-            else:
-                unqualified.append(
-                    ("accounting", workplace / "data/accounting/accounting.sqlite3")
-                )
+                else:
+                    unqualified.append(
+                        ("accounting", workplace / "data/accounting/accounting.sqlite3")
+                    )
         context = StorageMigrationContext(
             project_root, workplace_root, device, tuple(targets), tuple(unqualified)
         )
-        validate_storage_context(context)
+        with accounting_validation(accounting_source):
+            validate_storage_context(context)
         if project_events_only:
             from dataclasses import replace
 

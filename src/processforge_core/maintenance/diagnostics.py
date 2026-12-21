@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal
 
 from .contracts import MaintenanceError
@@ -63,13 +64,21 @@ def workplace_failure(error: BaseException) -> bool:
     return False
 
 
+def shared_validation_failure(error: BaseException) -> bool:
+    """Keep ambiguous validation failures out of project-only diagnostics."""
+    return workplace_failure(error) or (
+        isinstance(error, OSError)
+        and getattr(error, "_pf_storage_origin", None) == "unknown"
+    )
+
+
 def interrupt_dispatch(error: BaseException) -> bool:
     """Stop a scheduled page on shared failure, preserving manual row reports."""
     observation = _identity.get()
     return (
         observation is not None
         and observation.scheduled_dispatch
-        and workplace_failure(error)
+        and shared_validation_failure(error)
     )
 
 
@@ -99,11 +108,52 @@ def maintenance_origin(
             error.code, origin=origin, document=document
         ) from error
     except OSError as error:
-        # Keep the exact OS exception, including its type, errno and filename.
-        error.__dict__.setdefault("_pf_storage_origin", origin)
-        if origin == "workplace":
-            error.__dict__.setdefault("_pf_workplace_document", document)
+        _mark_io_error(error, origin, document)
+        raise
+
+
+def _mark_io_error(
+    error: OSError, origin: StorageScope, document: WorkplaceDocument
+) -> None:
+    # Preserve the exact OS exception, including type, errno and filename.
+    error.__dict__.setdefault("_pf_storage_origin", origin)
+    if origin == "workplace":
+        error.__dict__.setdefault("_pf_workplace_document", document)
+
+
+def verified_document(document: WorkplaceDocument) -> None:
+    """Record a completed read only after the owner's final validation."""
+    if (observation := _identity.get()) is not None:
+        observation.verified.add(document)
+
+
+@contextmanager
+def accounting_validation(source: Path | None) -> Iterator[None]:
+    """Preserve ownership across the frozen validator's second identity read."""
+    if source is None:
+        yield
+        return
+    try:
+        yield
+    except OSError as error:
+        # This validator also checks project paths. A missing filename does
+        # not prove which owner failed, and another path is not this source.
+        if not isinstance(error.filename, (str, Path)):
+            error.__dict__.setdefault("_pf_storage_origin", "unknown")
+        elif Path(error.filename) == source:
+            _mark_io_error(error, "workplace", "identity")
+        raise
+    except MaintenanceError as error:
+        # Only the accounting target uses the bounded JSON reader here.
+        if type(error) is MaintenanceError and error.code in {
+            "execution_source_invalid",
+            "execution_source_too_large",
+            "migration_source_changed",
+            "migration_source_not_regular",
+            "migration_source_unavailable",
+            "owner_identity_required",
+        }:
+            raise ScopedMaintenanceError(error.code, origin="workplace") from error
         raise
     else:
-        if origin == "workplace" and (observation := _identity.get()) is not None:
-            observation.verified.add(document)
+        verified_document("identity")

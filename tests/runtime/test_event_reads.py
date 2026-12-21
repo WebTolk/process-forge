@@ -401,6 +401,43 @@ def test_last_event_maintenance_origin(
             assert warning["code"] == "last_event_io_failed"
         assert "private denied" not in str(state)
         assert "private vanished" not in str(state)
+        if protected == manifest:
+            contents = manifest.read_bytes()
+            manifest.unlink()
+            assert observe() == {good: None, bad: None}
+            assert state["health"] == "degraded" and not state["project_warnings"]
+            assert "last_event_failed" in state["last_scheduler_error"]
+            manifest.write_bytes(contents)
+        healthy()
+
+    # Each context reads the accounting ID, then validates it against its owner.
+    # Refuse only the second open while an earlier shared fault is still active.
+    opens = 0
+
+    def refuse_recheck(path: Path, *args: Any, **kwargs: Any) -> Any:
+        nonlocal opens
+        if path == identity:
+            opens += 1
+            if opens % 2 == 0:
+                if missing:
+                    raise FileNotFoundError(2, "private recheck", str(path))
+                raise PermissionError(13, "private recheck", str(path))
+        return original_open(path, *args, **kwargs)
+
+    for missing in (False, True):
+        identity.write_bytes(b"{")
+        shared()
+        identity.write_bytes(original)
+        opens = 0
+        with patch.object(Path, "open", refuse_recheck):
+            outcomes = observe()
+        assert opens == 4
+        for error in outcomes.values():
+            assert isinstance(error, FileNotFoundError if missing else PermissionError)
+            assert error.filename == str(identity)
+        assert state["health"] == "degraded" and not state["project_warnings"]
+        assert "last_event_failed" in state["last_scheduler_error"]
+        assert "private recheck" not in str(state)
         healthy()
 
     # A readable manifest is not evidence that accounting has recovered.

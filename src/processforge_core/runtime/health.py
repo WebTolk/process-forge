@@ -16,8 +16,8 @@ from ..maintenance.diagnostics import (
     IdentityObservation,
     ScopedMaintenanceError,
     WorkplaceDocument,
+    shared_validation_failure,
     workplace_document,
-    workplace_failure,
 )
 from ..sqlite_storage import JournalError
 
@@ -61,7 +61,7 @@ def _code(value: object, fallback: str) -> str:
 
 def project_error(operation: str, error: BaseException) -> str | None:
     """Return a known local failure, leaving mixed and unknown causes shared."""
-    if workplace_failure(error):
+    if shared_validation_failure(error):
         return None
     if isinstance(error, (DatabaseError, ConfigurationError)):
         return None

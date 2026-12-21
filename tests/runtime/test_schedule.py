@@ -18,7 +18,7 @@ from processforge_core.executions.model import ExecutionError
 from processforge_core.maintenance.contracts import MaintenanceError
 from processforge_core.maintenance.diagnostics import (
     ScopedMaintenanceError,
-    maintenance_origin,
+    verified_document,
 )
 from processforge_core.runtime.health import RuntimeHealth, TickObservation
 from processforge_core.runtime.inspector import InspectorObservations
@@ -545,8 +545,7 @@ def test_dispatch_warning_survives_other_pages_and_stays_private(
 
     def flush(root):
         if scenario == "workplace" and not errors:
-            with maintenance_origin("workplace"):
-                pass
+            verified_document("identity")
             if binding_unavailable:
                 raise ScopedMaintenanceError(
                     "execution_source_invalid", origin="project"
