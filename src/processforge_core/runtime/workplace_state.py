@@ -65,6 +65,7 @@ _DDL = (
     "stream TEXT NOT NULL, target TEXT NOT NULL, position INTEGER NOT NULL, "
     "seq INTEGER NOT NULL REFERENCES history_records(seq), "
     "PRIMARY KEY(stream,target,position)) WITHOUT ROWID",
+    "CREATE UNIQUE INDEX runtime_state_pending_seq ON runtime_state_pending(seq)",
 )
 SCHEMA = SchemaDefinition(
     _KIND,
@@ -201,7 +202,11 @@ class WorkplaceState:
         """Read the inclusive boundary and current states in one transaction."""
         cursor = self._cursor()
         rows = self.connection.execute(_CURRENT + " ORDER BY c.token", (self._stream,))
-        return Snapshot(cursor, tuple(self._states(rows)))
+        states = tuple(self._states(rows))
+        # One accepted fact advances one key and the stream by exactly one.
+        if sum(state.revision for state in states) != cursor.position:
+            raise DatabaseError("database_corrupt")
+        return Snapshot(cursor, states)
 
     def changes(self, after: Cursor, limit: int) -> tuple[Fact, ...]:
         """Read a contiguous page or force the caller to take a new snapshot."""
@@ -326,6 +331,12 @@ class WorkplaceState:
             address,
         ).fetchone()
         if row is None:
+            # A displaced intent is still outstanding, even at a different address.
+            elsewhere = self.connection.execute(
+                "SELECT 1 FROM runtime_state_pending WHERE seq=?", (seq,)
+            ).fetchone()
+            if elsewhere is not None:
+                raise DatabaseError("database_corrupt")
             return False
         if row[0] != seq:
             raise DatabaseError("database_corrupt")

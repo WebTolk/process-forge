@@ -413,12 +413,16 @@ def test_lost_current_pointer_is_not_a_new_key(tmp_path: Path) -> None:
         with workplace_state(db, source, write=True) as tx:
             tx.apply(_change(source, "again"))
     with workplace_state(db, source) as tx:
+        with pytest.raises(DatabaseError, match="database_corrupt"):
+            tx.snapshot()
+        assert tx.changes(Cursor(source, 0), 1) == (first,)
         assert tx.pending("reader", 3) == (first,)
         assert tx.prior("again") is None
 
 
-def test_replayed_receipt_cannot_clear_a_displaced_intent(tmp_path: Path) -> None:
-    """Keep the other message if its pending position points to the first one."""
+@pytest.mark.parametrize("message_id", ["first", "next"])
+def test_displaced_intent_rejects_receipts(tmp_path: Path, message_id: str) -> None:
+    """Reject the replay and the first confirmation of the displaced message."""
     db, source = prepared_workplace(tmp_path, "one")
     receipt = Receipt(source, "first", "reader")
     with workplace_state(db, source, write=True) as tx:
@@ -428,7 +432,7 @@ def test_replayed_receipt_cannot_clear_a_displaced_intent(tmp_path: Path) -> Non
         tx.connection.execute("UPDATE runtime_state_pending SET position=1")
     with pytest.raises(DatabaseError, match="database_corrupt"):
         with workplace_state(db, source, write=True) as tx:
-            tx.acknowledge(receipt)
+            tx.acknowledge(Receipt(source, message_id, "reader"))
     with workplace_state(db, source) as tx:
         rows = tx.connection.execute(
             "SELECT p.position,h.item_id FROM runtime_state_pending p "
@@ -437,17 +441,20 @@ def test_replayed_receipt_cannot_clear_a_displaced_intent(tmp_path: Path) -> Non
         assert rows.fetchall() == [(1, "next")]
 
 
-def test_deadlines_and_revisions_use_indexed_queries(tmp_path: Path) -> None:
-    """Check actual query plans for both the deadline and predecessor paths."""
+def test_indexed_deadlines_revisions_and_receipts(tmp_path: Path) -> None:
+    """Check the query plans for deadlines, predecessors and repeated receipts."""
     db, source = prepared_workplace(tmp_path, "one")
     with workplace_state(db, source, write=True) as tx:
         first = tx.apply(_change(source))
         second = tx.apply(replace(_change(source, "next"), expected=1))
-    with workplace_state(db, source) as tx:
+        receipt = Receipt(source, "first", "reader")
+        assert tx.acknowledge(receipt)
+    with workplace_state(db, source, write=True) as tx:
         statements: list[str] = []
         tx.connection.set_trace_callback(statements.append)
         assert tx.due(12, 1) == (second.state,)
         assert tx.previous(second.state) == first.state
+        assert not tx.acknowledge(receipt)
         tx.connection.set_trace_callback(None)
         plan = [
             row[3]
@@ -455,6 +462,7 @@ def test_deadlines_and_revisions_use_indexed_queries(tmp_path: Path) -> None:
             for row in tx.connection.execute("EXPLAIN QUERY PLAN " + sql)
         ]
         assert any("runtime_state_due" in step for step in plan)
+        assert any("runtime_state_pending_seq" in step for step in plan)
         assert any("SEARCH v USING PRIMARY KEY" in step for step in plan)
         assert any("SEARCH r USING PRIMARY KEY" in step for step in plan)
         assert not any("SCAN " in step or "TEMP B-TREE" in step for step in plan)
