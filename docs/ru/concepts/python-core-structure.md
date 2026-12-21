@@ -215,6 +215,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/project/initialization.py` | Прежние подготовка проекта, состояние и восстановление с использованием защищённых операций размещения инструкций. |
 | `src/processforge_core/resources/local_search.py` | Прежние локальный индекс, SQLite/FTS поиск, поиск проверенного материала Work, coverage и indexing policy helpers. |
 | `src/processforge_core/runtime/metrics.py` | Существующий сбор Runtime metrics с бюджетами, registered project roots, freshness и collection workers; импорт из `processforge_core.runtime.metrics`. |
+| `src/processforge_core/runtime/state_contracts.py` | Внутренние [контракты состояния Runtime](runtime-state-contracts.md) для чтения, отбора по сроку, записи с проверкой ревизии и подтверждения доставки. |
 | `src/processforge_core/maintenance/update.py` | Существующие plan, контролируемый apply, status и recovery Core update с прежними manifest и backup guards; импорт из `processforge_core.maintenance.update`. |
 | `src/processforge_core/prepared/input.py`, `prepared/resources.py` | Существующие immutable prepared inputs, манифесты worker attempts, авторизованные материалы ресурсов и collection receipts; импорты из `processforge_core.prepared.input` и `processforge_core.prepared.resources`. |
 | `src/processforge_core/prepared/snapshot_read.py` | Прежнее чтение закреплённого и текущего снимков prepared resources через обязательные отложенные зависимости. |
