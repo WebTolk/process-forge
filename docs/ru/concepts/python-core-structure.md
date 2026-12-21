@@ -215,7 +215,10 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/common/checks.py`, `common/ids.py`, `common/values.py` | Общие изменяемый Check и фабрика, примитивы идентификаторов, заголовков, списков и исходных словарей параметров. |
 | `src/processforge_core/project/initialization.py` | Прежние подготовка проекта, состояние и восстановление с использованием защищённых операций размещения инструкций. |
 | `src/processforge_core/resources/local_search.py` | Прежние локальный индекс, SQLite/FTS поиск, поиск проверенного материала Work, coverage и indexing policy helpers. |
-| `src/processforge_core/runtime/metrics.py` | Существующий сбор Runtime metrics с бюджетами, registered project roots, freshness и collection workers; импорт из `processforge_core.runtime.metrics`. |
+| `src/processforge_core/runtime/host_registry.py` | `HostRegistry` читает опубликованный реестр Workplace, проверяет связь ключа и корня с телом записи. Первичная публикация и восстановление требуют полной проверки маршрутов. |
+| `src/processforge_core/runtime/metrics.py` | Ограниченный сбор метрик и единая проверка зарегистрированных маршрутов. Отдельно возвращает доступные корни, недоступные проекты с подтверждённым ID и ошибки общего реестра. |
+| `src/processforge_core/maintenance/diagnostics.py` | При чтении документа `maintenance_origin` связывает отказ с проектом или рабочим местом. `ScopedMaintenanceError` сохраняет исходный код ошибки. |
+| `src/processforge_core/runtime/health.py` | `RuntimeHealth` разделяет [ошибки служб и предупреждения проектов](runtime-model.md). `TickObservation` отмечает операции, действительно выполненные за проход. Допуск проверяет владелец действия. |
 | `src/processforge_core/runtime/state_contracts.py` | Внутренние [контракты состояния Runtime](runtime-state-contracts.md) для чтения, отбора по сроку, записи с проверкой ревизии и подтверждения доставки. |
 | `src/processforge_core/runtime/workplace_state.py` | Внутренний [адаптер состояния Workplace](runtime-state-contracts.md) для условной записи, истории, сроков и ожидающих доставок в подготовленном реестре Host. |
 | `src/processforge_core/runtime/due_queue.py` | [Очередь повторных проверок](runtime-state-contracts.md) по сроку и проекту. Хранит резервы и порядок выдачи в подготовленном реестре Host. |

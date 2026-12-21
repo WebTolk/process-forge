@@ -30,7 +30,7 @@ from ..maintenance.project_event_publication import (
 )
 from ..runtime_service_state import RuntimeServiceStateWriter
 from ..sqlite_storage import transaction
-from .metrics import Budget, contained
+from .metrics import Budget, contained, inspect_registration
 
 _MARKER = "processforge-host-sqlite-v1"
 _FILES = (
@@ -39,6 +39,7 @@ _FILES = (
 )
 _INLINE = "pending_conversation_captures"
 _SLOT = "pending_conversation_captures_slot"
+_ProjectRow = tuple[str, str, str]  # SQL identity, root and serialized record.
 _DDL = (
     "CREATE TABLE host_control(singleton INTEGER PRIMARY KEY CHECK(singleton=1), source TEXT NOT NULL, sessions INTEGER NOT NULL DEFAULT 0, published INTEGER NOT NULL DEFAULT 0)",
     "CREATE TABLE host_properties(key TEXT PRIMARY KEY, record TEXT NOT NULL)",
@@ -79,11 +80,60 @@ def _unique(pairs):
     return result
 
 
-def _object(raw: bytes) -> dict[str, Any]:
-    value = json.loads(raw, object_pairs_hook=_unique)
+def _object(raw: bytes | str) -> dict[str, Any]:
+    try:
+        value = json.loads(raw, object_pairs_hook=_unique)
+    except RecursionError as error:
+        raise ValueError("invalid host registry") from error
     if not isinstance(value, dict):
         raise ValueError("invalid host registry")
     return value
+
+
+class _StoredRoute(dict[str, Any]):
+    """Carry the SQL key of a legacy record outside its serialized fields."""
+
+    def __init__(self, record: dict[str, Any], project_id: str):
+        super().__init__(record)
+        self.registered_id = project_id
+
+
+def route_identity(item: dict) -> tuple[Path, str | None]:
+    """Check a recorded identity without touching the registered filesystem."""
+    if not isinstance(item, dict) or not isinstance(item.get("project_root"), str):
+        raise ValueError("invalid host project route")
+    root = Path(item["project_root"])
+    if not root.is_absolute() or ".." in root.parts or "\0" in str(root):
+        raise ValueError("invalid host project root")
+    if isinstance(item, _StoredRoute):
+        key = item.registered_id
+        if item.get("project_id", key) != key:
+            raise ValueError("conflicting host project route")
+    elif "project_id" in item:
+        key = item["project_id"]
+    else:
+        return root, None
+    if not isinstance(key, str) or not key.strip() or "\0" in key:
+        raise ValueError("invalid host project identity")
+    return root, key
+
+
+def verify_routes(
+    state: dict, route: dict | None = None, *, budget: Budget
+) -> dict[Path, str]:
+    """Require full coverage of the supplied routes and any proposed addition."""
+    routes = state["projects"]
+    if not isinstance(routes, list) or len(routes) > 128:
+        raise ValueError("invalid host registration coverage")
+    candidate = route_identity(route) if route is not None else None
+    if candidate and all(route_identity(item)[0] != candidate[0] for item in routes):
+        routes = [*routes, route]
+    result = inspect_registration({**state, "projects": routes}, budget=budget)
+    if not result.complete or (
+        candidate and result.project_ids.get(candidate[0]) != candidate[1]
+    ):
+        raise ValueError("incomplete host project coverage")
+    return result.project_ids
 
 
 class HostRegistry:
@@ -123,7 +173,12 @@ class HostRegistry:
         if not raw.startswith(b'["processforge-host-sqlite-'):
             return None
         data = json.loads(raw)
-        if len(data) != 2 or data[0] != _MARKER or not isinstance(data[1], str):
+        if (
+            len(raw) > 128
+            or len(data) != 2
+            or data[0] != _MARKER
+            or not isinstance(data[1], str)
+        ):
             raise ValueError("invalid host registry selector")
         try:
             DatabaseIdentity(data[1], "workplace", str(self.workplace))
@@ -159,6 +214,13 @@ class HostRegistry:
         except DatabaseError as error:
             raise ValueError(error.code) from error
 
+    def _check_owner(self, state: dict) -> None:
+        owner = state.get("workplace_root")
+        if "workplace_root" in state and (
+            not isinstance(owner, str) or Path(owner) != self.workplace
+        ):
+            raise ValueError("foreign host registry")
+
     def _sources(self, *, legacy_ledger_migration: bool):
         sources = {}
 
@@ -180,11 +242,7 @@ class HostRegistry:
             state.get("sessions"), dict
         ):
             raise ValueError("invalid host registration coverage")
-        owner = state.get("workplace_root")
-        if owner is not None and (
-            not isinstance(owner, str) or Path(owner) != self.workplace
-        ):
-            raise ValueError("foreign host registry")
+        self._check_owner(state)
         slot = state.get(_SLOT, 0)
         if type(slot) is not int or slot not in (0, 1):
             raise ValueError("invalid pending capture selector")
@@ -264,20 +322,15 @@ class HostRegistry:
                 raise ValueError("missing host registry")
 
     @staticmethod
-    def _project(con, item):
-        from ..project.metadata import ProjectMetadataReader
-
-        root = Path(item["project_root"])
-        project_id = item.get("project_id") or ProjectMetadataReader(root).project_id()
-        record = _json(item)
+    def _project(con, project_id: str, root: str, record: str):
         size = len(record.encode())
         con.execute(
             "INSERT INTO host_projects VALUES(?,?,?,?) ON CONFLICT(project_id) DO UPDATE SET bytes=excluded.bytes,record=excluded.record WHERE host_projects.root=excluded.root AND host_projects.record!=excluded.record",
-            (project_id, str(root), size, record),
+            (project_id, root, size, record),
         )
         if con.execute(
             "SELECT root FROM host_projects WHERE project_id=?", (project_id,)
-        ).fetchone() != (str(root),):
+        ).fetchone() != (root,):
             raise ValueError("conflicting host project route")
 
     @staticmethod
@@ -328,7 +381,6 @@ class HostRegistry:
         """Publish a complete copy under the workplace gate; retry a prepared copy."""
         from ..maintenance.contracts import MaintenanceError
         from .execution_admission import ExecutionAdmission
-        from .metrics import registration_routes
 
         if not ExecutionAdmission.held(None, self.workplace):
             raise ValueError("host registration admission required")
@@ -338,13 +390,13 @@ class HostRegistry:
                 published = con.execute(
                     "SELECT published FROM host_control WHERE singleton=1"
                 ).fetchone()
+                if published == (0,):
+                    state, rows = self._snapshot(con, sessions=False, budget=Budget())
             if published == (0,):
-                with self._open(found, write=True) as con:
-                    updated = con.execute(
-                        "UPDATE host_control SET published=1 WHERE singleton=1 AND published=0"
-                    )
-                    if updated.rowcount != 1:
-                        raise MaintenanceError("history_workplace_registry_incomplete")
+                # A crash can leave a selected but uncommitted registry. Never
+                # turn a failed coverage check into authority for the next start.
+                verify_routes(state, route, budget=Budget())
+                self._publish(found, rows)
             elif published != (1,):
                 raise MaintenanceError("history_workplace_registry_incomplete")
             return found
@@ -364,16 +416,7 @@ class HostRegistry:
         state, queues, sources = self._sources(
             legacy_ledger_migration=legacy_ledger_migration
         )
-        routes = list(state["projects"])
-        if route is not None and not any(
-            isinstance(item, dict)
-            and item.get("project_root") == route["project_root"]
-            and item.get("project_id", route["project_id"]) == route["project_id"]
-            for item in routes
-        ):
-            routes.append(route)
-        if not registration_routes({**state, "projects": routes}, budget=Budget())[2]:
-            raise ValueError("incomplete host project coverage")
+        project_ids = verify_routes(state, route, budget=Budget())
         signature = _json({name: value[0] for name, value in sources.items()})
         self._safe(self.directory).mkdir(parents=True, exist_ok=True)
         for name, (digest, raw) in sources.items():
@@ -395,7 +438,8 @@ class HostRegistry:
                     )
                     self._properties(con, state)
                     for item in state["projects"]:
-                        self._project(con, item)
+                        root = Path(item["project_root"])
+                        self._project(con, project_ids[root], str(root), _json(item))
                     if con.execute("SELECT COUNT(*) FROM host_projects").fetchone() != (
                         len(state["projects"]),
                     ):
@@ -437,6 +481,17 @@ class HostRegistry:
             ).fetchone()
             if row != (signature, 0):
                 raise ValueError("host registry source changed or selector missing")
+            prepared, rows = self._snapshot(con, sessions=False, budget=Budget())
+            stored = prepared["projects"]
+            expected = {Path(item["project_root"]): item for item in state["projects"]}
+            if len(stored) != len(expected) or prepared["session_count"] != len(
+                state["sessions"]
+            ):
+                raise ValueError("host registry source changed")
+            for item in stored:
+                root, key = route_identity(item)
+                if expected.get(root) != item or project_ids.get(root) != key:
+                    raise ValueError("host registry source changed")
             store_id = con.execute("SELECT store_id FROM pf_store_meta").fetchone()[0]
         for name, (digest, _) in sources.items():
             with self._safe(self.directory / name).open("rb") as stream:
@@ -446,89 +501,231 @@ class HostRegistry:
         RuntimeServiceStateWriter().write_text(
             self.selector, _json([_MARKER, store_id]) + "\n"
         )
-        with self._open(store_id, write=True) as con:
-            con.execute("UPDATE host_control SET published=1 WHERE singleton=1")
+        self._publish(store_id, rows)
         return store_id
+
+    def _publish(self, identity: str, rows: list[_ProjectRow]) -> None:
+        """Complete an import or recovery only for the verified registry."""
+        from ..maintenance.contracts import MaintenanceError
+
+        with self._checked_write(identity, rows) as con:
+            updated = con.execute(
+                "UPDATE host_control SET published=1 WHERE singleton=1 AND published=0"
+            )
+            if updated.rowcount != 1:
+                raise MaintenanceError("history_workplace_registry_incomplete")
+
+    @staticmethod
+    def _project_rows(
+        con: sqlite3.Connection, budget: Budget | None
+    ) -> list[_ProjectRow]:
+        count, size, minimum = con.execute(
+            "SELECT COUNT(*),coalesce(sum(bytes),0),coalesce(min(bytes),0) "
+            "FROM host_projects"
+        ).fetchone()
+        if count > 128:
+            raise ValueError("too many host routes")
+        if type(size) is not int or minimum < 0:
+            raise ValueError("invalid host project size")
+        if budget is not None:
+            budget.bytes -= size
+            budget.check()
+        rows = con.execute(
+            "SELECT project_id,root,record FROM host_projects "
+            "WHERE typeof(bytes)='integer' AND bytes=length(CAST(record AS BLOB)) "
+            "AND length(CAST(root AS BLOB))<=bytes "
+            "AND length(CAST(project_id AS BLOB))<=131072 "
+            "ORDER BY project_id LIMIT 129"
+        ).fetchall()
+        if len(rows) != count:
+            raise ValueError("invalid host project size")
+        return rows
+
+    @staticmethod
+    def _projects(rows: list[_ProjectRow]) -> list[dict]:
+        projects: list[dict] = []
+        roots: set[Path] = set()
+        keys: set[str] = set()
+        for key, path, raw in rows:
+            if not isinstance(raw, str):
+                raise ValueError("invalid host project record")
+            item = _object(raw)
+            if "project_id" not in item:
+                item = _StoredRoute(item, key)
+            root, declared = route_identity(item)
+            if declared != key or str(root) != path or root in roots or key in keys:
+                raise ValueError("conflicting host project route")
+            roots.add(root)
+            keys.add(key)
+            projects.append(item)
+        return projects
+
+    def published_snapshot(
+        self, *, budget: Budget, sessions: bool = False
+    ) -> dict[str, Any] | None:
+        """Read only a previously published registry, without running recovery."""
+        identity = self._marker()
+        if identity is None:
+            return None
+        with self._open(
+            identity, deadline=None if sessions else budget.deadline
+        ) as con:
+            published = con.execute(
+                "SELECT published FROM host_control WHERE singleton=1"
+            ).fetchone()
+            if published == (0,):
+                return None
+            if published != (1,):
+                raise ValueError("invalid host registry publication")
+            state, _rows = self._snapshot(con, sessions=sessions, budget=budget)
+            return state
 
     def snapshot(
         self, *, sessions: bool = False, budget: Budget | None = None
     ) -> dict[str, Any]:
         """Read a bounded snapshot of the host registry."""
         budget = budget or Budget()
-        identity = self._marker()
-        if identity is None:
-            if self._safe(self.path).exists() or self._safe(self.witness).exists():
-                raise ValueError("host registry publication incomplete")
-            value = budget.read(self.selector, self.workplace, maximum=4 * 1024**2)
-            if not isinstance(value.get("sessions"), dict) or not isinstance(
-                value.get("projects"), list
-            ):
-                raise ValueError("invalid host registry")
-            value["session_count"] = len(value["sessions"])
-            if not sessions:
-                value["sessions"] = {}
-            return value
-        with self._open(
-            identity, deadline=None if sessions else budget.deadline
-        ) as con:
-            control = con.execute(
-                "SELECT sessions FROM host_control WHERE singleton=1"
-            ).fetchone()
-            if control is None or type(control[0]) is not int or control[0] < 0:
-                raise ValueError("invalid host registration count")
-            count = control[0]
-            # Hot observers do not deserialize arbitrary historical metadata.
-            if sessions:
-                fields = con.execute("SELECT key,record FROM host_properties")
-            else:
-                fields = con.execute(
-                    "SELECT key,substr(record,1,131073) FROM host_properties WHERE key IN (?,?,?,?,?,?,?)",
-                    (
-                        "updated_at",
-                        "status",
-                        "schema_version",
-                        "runtime_protocol_version",
-                        "processforge_core_version",
-                        "workplace_root",
-                        "core_identity",
-                    ),
-                )
-            state = {key: json.loads(value) for key, value in fields}
-            routes, size = con.execute(
-                "SELECT COUNT(*),coalesce(sum(bytes),0) FROM host_projects"
-            ).fetchone()
-            if routes > 128:
-                raise ValueError("too many host routes")
-            if not sessions:
-                budget.bytes -= size
-                budget.check()
-            state["projects"] = [
-                json.loads(row[0])
-                for row in con.execute(
-                    "SELECT record FROM host_projects ORDER BY project_id LIMIT 129"
-                )
-            ]
-            state["session_count"] = count
-            state["sessions"] = (
-                {
-                    key: json.loads(row)
-                    for key, row in con.execute(
-                        "SELECT session_id,record FROM host_sessions"
-                    )
-                }
-                if sessions
-                else {}
-            )
+        state = self.published_snapshot(budget=budget, sessions=sessions)
+        if state is not None:
             return state
+        if self._safe(self.path).exists() or self._safe(self.witness).exists():
+            raise ValueError("host registry publication incomplete")
+        value = budget.read(self.selector, self.workplace, maximum=4 * 1024**2)
+        if not isinstance(value.get("sessions"), dict) or not isinstance(
+            value.get("projects"), list
+        ):
+            raise ValueError("invalid host registry")
+        self._check_owner(value)
+        value["session_count"] = len(value["sessions"])
+        if not sessions:
+            value["sessions"] = {}
+        return value
 
-    def merge(self, state: dict[str, Any]) -> None:
-        """Merge the selected project and session records transactionally."""
-        identity = self.ensure()
+    def _metadata(self, con: sqlite3.Connection, *, sessions: bool) -> dict[str, Any]:
+        control = con.execute(
+            "SELECT sessions FROM host_control WHERE singleton=1"
+        ).fetchone()
+        if control is None or type(control[0]) is not int or control[0] < 0:
+            raise ValueError("invalid host registration count")
+        count = control[0]
+        # Hot observers do not deserialize arbitrary historical metadata.
+        if sessions:
+            fields = con.execute("SELECT key,record FROM host_properties")
+        else:
+            fields = con.execute(
+                "SELECT key,substr(record,1,131073) FROM host_properties "
+                "WHERE key IN (?,?,?,?,?,?,?)",
+                (
+                    "updated_at",
+                    "status",
+                    "schema_version",
+                    "runtime_protocol_version",
+                    "processforge_core_version",
+                    "workplace_root",
+                    "core_identity",
+                ),
+            )
+        state = {key: json.loads(value) for key, value in fields}
+        self._check_owner(state)
+        state["session_count"] = count
+        return state
+
+    def _snapshot(
+        self, con: sqlite3.Connection, *, sessions: bool, budget: Budget
+    ) -> tuple[dict[str, Any], list[_ProjectRow]]:
+        state = self._metadata(con, sessions=sessions)
+        rows = self._project_rows(con, None if sessions else budget)
+        state["projects"] = self._projects(rows)
+        state["sessions"] = (
+            {
+                key: json.loads(row)
+                for key, row in con.execute(
+                    "SELECT session_id,record FROM host_sessions"
+                )
+            }
+            if sessions
+            else {}
+        )
+        return state, rows
+
+    @contextmanager
+    def _checked_write(
+        self, identity: str, rows: list[_ProjectRow]
+    ) -> Iterator[sqlite3.Connection]:
+        """Pin the selected store and the exact SQL keys and bodies across file I/O."""
+        if self._marker() != identity:
+            raise ValueError("host registry selection changed")
         with self._open(identity, write=True) as con:
-            for item in state.get("projects", []):
-                self._project(con, item)
-            if con.execute("SELECT COUNT(*) FROM host_projects").fetchone()[0] > 128:
-                raise ValueError("too many host routes")
+            self._metadata(con, sessions=False)
+            if self._project_rows(con, Budget()) != rows:
+                raise ValueError("host registry source changed")
+            yield con
+
+    @staticmethod
+    def _project_changes(
+        current: list[dict], rows: list[_ProjectRow], items: list[dict], budget: Budget
+    ) -> list[_ProjectRow]:
+        """Check the actual union and retain only the records to publish."""
+        routes = {route_identity(item)[0]: item for item in current}
+        stored = {Path(row[1]): row for row in rows}
+        seen: set[Path] = set()
+        changes: list[_ProjectRow] = []
+        for item in items:
+            root, key = route_identity(item)
+            prior = stored.get(root)
+            if root in seen or (
+                prior is not None
+                and (key not in (None, prior[0]) or str(root) != prior[1])
+            ):
+                raise ValueError("conflicting host project route")
+            seen.add(root)
+            if "project_id" not in item:
+                # An unchanged legacy body retains its SQL key, even after a
+                # JSON round trip. It cannot replace or recreate a route.
+                if routes.get(root) != item:
+                    raise ValueError("conflicting host project route")
+                continue
+            if key is None or len(key.encode()) > 131072:
+                raise ValueError("invalid host project identity")
+            record = _json(item)
+            previous = prior[2] if prior is not None else ""
+            if previous == record:
+                continue
+            # The source snapshot has already charged the previous record.
+            budget.bytes += len(previous.encode()) - len(record.encode())
+            budget.check()
+            candidate = _object(record)
+            if route_identity(candidate) != (root, key):
+                raise ValueError("conflicting host project route")
+            routes[root] = candidate
+            changes.append((key, str(root), record))
+        budget.check()
+        if len(routes) != len(current):
+            verify_routes(
+                {"projects": list(routes.values()), "sessions": {}}, budget=budget
+            )
+        return changes
+
+    def merge(self, state: dict[str, Any], *, budget: Budget | None = None) -> None:
+        """Merge under workplace admission without holding SQL across manifest I/O."""
+        state = dict(state)
+        self._check_owner(state)
+        items = state.get("projects", [])
+        if not isinstance(items, list) or len(items) > 128:
+            raise ValueError("invalid host registration coverage")
+        identity = self.ensure()
+        budget = budget or Budget()
+        with self._open(identity, deadline=budget.deadline) as con:
+            source, rows = self._snapshot(con, sessions=False, budget=budget)
+        changes = self._project_changes(source["projects"], rows, items, budget)
+        with self._checked_write(identity, rows) as con:
+            if con.execute(
+                "SELECT published FROM host_control WHERE singleton=1"
+            ).fetchone() != (1,):
+                raise ValueError("invalid host registry publication")
+            budget.check()
+            for row in changes:
+                self._project(con, *row)
             self._sessions(con, state.get("sessions", {}))
             self._properties(con, state)
 

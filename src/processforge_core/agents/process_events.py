@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 
 from ..configuration import ConfigurationProvider, PFConfig
 from ..database import DatabaseFactory
-from ..process_event_journal import ProcessEventJournal
+from ..maintenance.diagnostics import interrupt_dispatch
+from ..process_event_journal import DispatchBoundary, ProcessEventJournal
 from ..project.configuration_inputs import (
     ProjectConfigurationReader,
     journal_operation_host,
@@ -31,9 +32,17 @@ from .telemetry import TelemetryEventService
 class PendingDispatchError(JournalError):
     """Report pending event dispatch failures by event ID and reason."""
 
-    def __init__(self, failures: list[dict[str, str]]) -> None:
-        """Record the errors found while dispatching pending process events."""
+    def __init__(
+        self,
+        failures: list[dict[str, str]],
+        *,
+        boundary: DispatchBoundary = DispatchBoundary(),
+        interrupted: Exception | None = None,
+    ) -> None:
+        """Keep delivery evidence separate from a later page interruption."""
         self.failures = failures
+        self.boundary = boundary
+        self.interrupted = interrupted
         first = failures[0]
         super().__init__(f"{first['event_id']}: {first['reason']}")
 
@@ -118,15 +127,26 @@ class ProcessEventRecorder:
         limit: int,
     ) -> None:
         """Replay pending events and report failures for the selected journal."""
-        failures = []
-        for event_id in journal.next_dispatch_batch(path, limit=limit):
+        failures: list[dict[str, str]] = []
+        boundary = None
+        for event_id, position in journal.next_dispatch_page(path, limit=limit):
             try:
                 for pending in journal.pending_dispatch(path, event_id=event_id):
                     self.deliver_pending_event(project_root, journal, path, pending)
-            except (JournalError, OSError, ValueError) as error:
-                failures.append({"event_id": event_id, "reason": str(error)})
-        if failures:
-            raise PendingDispatchError(failures)
+            except Exception as error:
+                local = isinstance(error, (JournalError, OSError, ValueError))
+                if local and not interrupt_dispatch(error):
+                    failures.append({"event_id": event_id, "reason": str(error)})
+                    # A page is ordered by admission, even after cursor wrap.
+                    boundary = position
+                    continue
+                if boundary is None:
+                    raise
+                raise PendingDispatchError(
+                    failures, boundary=boundary, interrupted=error
+                ) from error
+        if boundary is not None:
+            raise PendingDispatchError(failures, boundary=boundary)
 
     def admit_process_event(
         self,
@@ -185,7 +205,12 @@ class ProcessEventRecorder:
             not logical.is_file()
             and not (logical.parents[2] / "data/execution-storage.json").is_file()
         ):
-            return None
+            from ..project_journals import unified_layout
+
+            # The journal of an enrolled project lives in its main database.
+            # Losing its binding cannot turn a required read into an empty one.
+            if not unified_layout(project_root):
+                return None
         events_path, _config, journal = self._event_journal(
             project_root, workplace_root
         )

@@ -239,14 +239,13 @@ def test_runtime_http_status_refreshes_disk_and_keeps_its_boot_build(
     process.core = object()
     process.state_lock = threading.RLock()
     process.state = a.service.base_state(a.workplace, object(), status="ready")
-    process._project_errors = {}
+    process.stop_event = threading.Event()
     process.scheduler_thread = None
-    process.known_project_roots = lambda: []
-    process.active_worker_count = lambda roots: 0
-    process.last_event = lambda roots: None
+    process._init_diagnostics()
     loaded = a.properties.loaded
     write_distribution(a.root, commit="b" * 40)
     payload = process.status_payload()
+    assert payload["status_source"] == "live"
     assert payload["core_identity"]["loaded"] == loaded.record()
     assert payload["core_identity"]["installed"] == a.properties.installed().record()
     assert payload["core_identity"]["required_action"] == "restart"

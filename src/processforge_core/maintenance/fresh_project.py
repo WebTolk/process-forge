@@ -21,6 +21,7 @@ from ..database.sqlite import _failure
 from ..project.metadata import ProjectMetadataReader
 from ..runtime.execution_admission import ExecutionAdmission
 from .contracts import MaintenanceError, StoreTarget
+from .diagnostics import maintenance_origin
 from .execution_migration import _atomic, _hash, _read
 from .journal_scan import _exclusive_bytes
 from .storage_migration import (
@@ -74,6 +75,7 @@ def create_project_storage_root(project: Path) -> bool:
     return True
 
 
+@maintenance_origin("project")
 def _receipt(project: Path) -> dict[str, Any] | None:
     flow = _safe(ProjectMetadataReader(project).flow_root())
     path = _safe(flow / RECEIPT)
@@ -118,6 +120,7 @@ def _receipt(project: Path) -> dict[str, Any] | None:
     return value
 
 
+@maintenance_origin("project")
 def _domain(document: dict[str, Any], target: StoreTarget) -> dict[str, Any]:
     domains = document["domains"]
     if not isinstance(domains, list):
@@ -279,7 +282,8 @@ def _main_engine(
     marker = _fresh_initialization(flow)
     if marker is None or marker["state"] != "ready":
         raise MaintenanceError("execution_storage_not_ready")
-    binding = _read(_safe(flow / "data/execution-storage.json"))
+    with maintenance_origin("project"):
+        binding = _read(_safe(flow / "data/execution-storage.json"))
     if (
         binding != marker["binding"]
         or binding.get("project_id") != document["project_id"]

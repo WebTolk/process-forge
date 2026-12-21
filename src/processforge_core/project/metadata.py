@@ -15,10 +15,17 @@ PROJECT_FLOW_ROOT = ".pf"
 
 def declared_workplace_id(manifest: Path) -> str | None:
     """Read the explicit identifier from a workplace manifest."""
-    document = YamlDocumentReader(_parse_simple_yaml).load(manifest)
+    return read_workplace_identity(manifest)[1]
+
+
+def read_workplace_identity(manifest: Path) -> tuple[bool, str | None]:
+    """Distinguish a missing optional manifest from a read without an ID."""
+    if not manifest.is_file():
+        return False, None
+    document = YamlDocumentReader(_parse_simple_yaml).load_bytes(manifest.read_bytes())
     section = document.get("workplace")
     owner = section.get("id") if isinstance(section, dict) else document.get("id")
-    return owner if isinstance(owner, str) and owner.strip() else None
+    return True, owner if isinstance(owner, str) and owner.strip() else None
 
 
 @dataclass(frozen=True)

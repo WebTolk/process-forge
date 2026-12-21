@@ -7,6 +7,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing, contextmanager, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
@@ -20,6 +21,10 @@ from .database import DatabaseFactory, SQLiteDriver
 
 class JournalError(RuntimeError):
     """A private journal could not be used safely."""
+
+
+class JournalMissing(FileNotFoundError):
+    """The selected standalone journal has not been created yet."""
 
 
 class JournalMigrationRequired(JournalError):
@@ -230,7 +235,7 @@ def _database(
                 "journal_migration_required: run tools/migrate-hook-journals.py"
             )
         if not writable:
-            raise FileNotFoundError(path.name)
+            raise JournalMissing(path.name)
         path.parent.mkdir(parents=True, exist_ok=True)
     target = str(path) if writable else path.resolve().as_uri() + "?mode=ro"
     try:
@@ -493,6 +498,22 @@ def adapter_identity_access(
             yield None if store_id is None else (target, store_id)
 
 
+@dataclass
+class JournalSelection:
+    """Capture the store selected for one journal connection."""
+
+    store_id: str | None = None
+
+
+def _unbound_file_id(path: Path) -> str | None:
+    """Identify a standalone journal without an enrolled store UUID."""
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return f"file:{info.st_dev}:{info.st_ino}" if info.st_ino else None
+
+
 @contextmanager
 def database(
     path: Path,
@@ -504,6 +525,7 @@ def database(
     legacy_path: Path | None = None,
     driver: SQLiteDriver | None = None,
     storage_host: StorageMigrationHost | None = None,
+    selection: JournalSelection | None = None,
 ) -> Iterator[sqlite3.Connection]:
     """Open the host-selected project namespace or an explicit legacy journal."""
     from .maintenance.contracts import MaintenanceError
@@ -511,6 +533,8 @@ def database(
     from .project_journals import journal_database, open_journal, unified_layout
 
     path = Path(path)
+    if selection is not None:
+        selection.store_id = None
     host = storage_host or operation_storage_host(path, writable=writable)
     if host is not None:
         kind = "events" if legacy_path is not None else "raw"
@@ -590,6 +614,8 @@ def database(
                     migrating=migrating,
                     legacy_path=legacy_path,
                 ) as connection:
+                    if selection is not None:
+                        selection.store_id = store_id
                     yield connection
             return
     if host is None and not path.is_file():
@@ -608,6 +634,11 @@ def database(
     with adapter_identity_access(
         Path(path), storage_host, writable=writable, migrating=migrating
     ) as identity:
+        # A legacy path can be replaced while SQLite is opening it. Only
+        # accept the file identity if it agrees on both sides of the open.
+        unbound = None
+        if selection is not None and identity is None:
+            unbound = _unbound_file_id(path)
         with _database(
             path,
             application_id=application_id,
@@ -618,4 +649,9 @@ def database(
             driver=driver,
             identity=identity,
         ) as connection:
+            if selection is not None:
+                if identity is not None:
+                    selection.store_id = identity[1]
+                elif unbound is not None and unbound == _unbound_file_id(path):
+                    selection.store_id = unbound
             yield connection

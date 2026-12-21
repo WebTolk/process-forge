@@ -336,11 +336,15 @@ def test_public_offline_status_keeps_all_diagnostics(
     monkeypatch.setattr(
         service, "add_runtime_truth", lambda payload, _core, **_: payload
     )
-    assert service.status_payload(tmp_path, SimpleNamespace()) == state
+    assert service.status_payload(tmp_path, SimpleNamespace()) == {
+        **state,
+        "status_source": "snapshot",
+    }
 
 
+@pytest.mark.parametrize("code", [0, 503])
 def test_public_status_ipc_failure_preserves_saved_details(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
     """Preserve saved details when the live status transport fails."""
     state = snapshot(tmp_path)
@@ -357,10 +361,11 @@ def test_public_status_ipc_failure_preserves_saved_details(
         },
     )
     monkeypatch.setattr(service, "load_token", lambda *_: "fixture-token")
+    reason = "fixture-unavailable" if code else "timeout"
     monkeypatch.setattr(
         service,
         "http_json",
-        lambda *_args, **_kwargs: (503, {"error": "fixture-unavailable"}),
+        lambda *_args, **_kwargs: (code, {"error": reason}),
     )
     monkeypatch.setattr(
         service, "add_runtime_truth", lambda payload, _core, **_: payload
@@ -368,9 +373,247 @@ def test_public_status_ipc_failure_preserves_saved_details(
     expected = {
         **state,
         "health": "degraded",
-        "last_status_error": {"error": "fixture-unavailable"},
+        "last_status_error": {"error": reason},
+        "status_source": "snapshot",
     }
     assert service.status_payload(tmp_path, SimpleNamespace()) == expected
+
+
+@pytest.mark.parametrize("change", ["registry", "stopping", "stop"])
+def test_one_live_read_has_its_own_lease_and_cannot_publish_late(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Hold an event read past two replies, then supersede its result."""
+    from contextlib import contextmanager
+
+    from processforge_core.agents.process_events import ProcessEventRecorder
+
+    runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
+    runtime.state.update(status="ready", health="ready")
+    project = tmp_path / "registered"
+    (project / ".pf").mkdir(parents=True)
+    (project / ".pf/process-forge.yaml").write_text(
+        "project:\n  id: verified\n", encoding="utf-8"
+    )
+    entered = threading.Event()
+    release = threading.Event()
+    held: list[int] = []
+    calls: list[Path] = []
+
+    @contextmanager
+    def lease():
+        held.append(threading.get_ident())
+        try:
+            yield
+        finally:
+            held.remove(threading.get_ident())
+
+    def load(_workplace, *, sessions=False):
+        assert not sessions
+        return {
+            "projects": [{"project_root": str(project), "project_id": "verified"}],
+            "sessions": {},
+        }
+
+    def blocked(_self, root, _workplace):
+        calls.append(root)
+        entered.set()
+        assert release.wait(5)
+        return {"event_id": "too-late"}
+
+    monkeypatch.setattr(service, "operation_lease", lease)
+    monkeypatch.setattr(service.host, "load_state", load)
+    monkeypatch.setattr(ProcessEventRecorder, "latest_process_event", blocked)
+    started = time.monotonic()
+    try:
+        first = runtime.status_payload()
+        assert entered.wait(1)
+        second = runtime.status_payload()
+        assert time.monotonic() - started < 1.5
+        observer = runtime._status_thread
+        assert observer is not None and observer.is_alive()
+        assert held == [observer.ident] and observer.ident != threading.get_ident()
+        assert calls == [project]
+        for payload in (first, second):
+            assert payload["status_source"] == "live"
+            assert payload["observation_status"] == "pending"
+            assert payload["active_workers"] is None
+            assert payload["last_event"] is None
+            assert "last_status_error" not in payload
+        if change == "registry":
+
+            def refused(_workplace):
+                raise OSError("private registry failure")
+
+            monkeypatch.setattr(service.host, "load_state", refused)
+            assert not runtime.known_project_roots()
+            assert runtime.state["health"] == "degraded"
+            assert "host_cache" in runtime.state["project_errors"]
+        elif change == "stopping":
+            with runtime.state_lock:
+                runtime.state.update(status="stopping", health="stopping")
+        else:
+            runtime.stop_event.set()
+        before = copy.deepcopy(runtime.state)
+    finally:
+        release.set()
+        if runtime._status_thread:
+            runtime._status_thread.join(timeout=2)
+    assert not held and not observer.is_alive()
+    assert runtime.state == before and not runtime._status_data
+    if change == "registry":
+        monkeypatch.setattr(service.host, "load_state", load)
+        monkeypatch.setattr(
+            ProcessEventRecorder, "latest_process_event", lambda *_: {"event_id": "new"}
+        )
+        fresh = runtime.status_payload()
+        assert fresh["health"] == "ready" and "project_errors" not in fresh
+        assert fresh["last_event"]["event_id"] == "new"
+
+
+def test_status_is_not_serialized_behind_service_state_io(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hold a save past a live reply while the writer owns its own snapshot."""
+    runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
+    runtime.state.update(status="ready", health="ready")
+    entered = threading.Event()
+    release = threading.Event()
+    saved: list[str] = []
+
+    def blocked(_workplace, _core, state):
+        entered.set()
+        if release.wait(5):
+            saved.append(state["scheduler"]["jobs"]["inspector"]["last_result"])
+
+    monkeypatch.setattr(service, "save_service_state", blocked)
+    monkeypatch.setattr(
+        service.host, "load_state", lambda _: {"projects": [], "sessions": {}}
+    )
+    writer = threading.Thread(target=runtime.save)
+    writer.start()
+    try:
+        assert entered.wait(1)
+        assert runtime.status_payload()["status_source"] == "live"
+        with runtime.state_lock:
+            runtime.state["scheduler"]["jobs"]["inspector"]["last_result"] = "ok"
+        assert writer.is_alive()
+    finally:
+        release.set()
+        writer.join(timeout=2)
+    assert not writer.is_alive() and saved == ["not_started"]
+
+
+def test_status_observer_native_refusal_stops_without_read_or_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused native operation cannot publish a healthy empty sample."""
+    runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
+    runtime.state.update(status="ready", health="ready")
+    before = copy.deepcopy(runtime.state)
+
+    def refuse():
+        raise service.NativeControlError()
+
+    monkeypatch.setattr(service, "operation_lease", refuse)
+    monkeypatch.setattr(
+        service.host, "load_state", lambda _: pytest.fail("unleased registry read")
+    )
+    payload = runtime.status_payload()
+    assert runtime.stop_event.is_set() and runtime.state == before
+    assert payload["health"] == "degraded"
+    assert payload["observation_status"] == "unavailable"
+    assert payload["active_workers"] is None
+
+
+@pytest.mark.parametrize("presence_failure", [False, True])
+def test_repeated_partial_observations_do_not_reopen_failed_projects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, presence_failure: bool
+) -> None:
+    """An incomplete list cannot establish zero activity or authorize a root."""
+    from processforge_core.agents.presence import AgentPresenceReader
+
+    def unavailable(_self):
+        raise OSError("private presence failure")
+
+    if presence_failure:
+        monkeypatch.setattr(AgentPresenceReader, "records", unavailable)
+    runtime = service.RuntimeProcess(tmp_path, SimpleNamespace(), interval=1)
+    runtime.state.update(status="ready", health="ready")
+    missing = tmp_path / "unavailable"
+    reads: list[Path] = []
+
+    def load(workplace, *, sessions=False):
+        assert not sessions
+        reads.append(workplace)
+        return {
+            "projects": [{"project_root": str(missing), "project_id": "registered-b"}],
+            "sessions": {},
+        }
+
+    monkeypatch.setattr(service.host, "load_state", load)
+    monkeypatch.setattr(
+        service.host,
+        "resolve_project",
+        lambda *_: pytest.fail("unavailable route reopened"),
+    )
+    first = runtime.status_payload()
+    for payload in (first, runtime.status_payload()):
+        assert payload["active_workers"] is None
+        if presence_failure:
+            assert payload["health"] == "degraded"
+            assert payload["active_agent_sessions"] is None
+            assert "presence_read_failed" in payload["last_scheduler_error"]
+            assert "private presence" not in str(payload)
+        else:
+            assert payload["health"] == "ready"
+            assert "last_scheduler_error" not in payload
+        assert payload["observation_status"] in {"partial", "stale"}
+        assert payload["observed_at"] == first["observed_at"]
+        (warning,) = payload["project_warnings"]
+        assert warning["operation"] == "registration"
+        assert warning["project_id"] == "registered-b"
+        assert str(missing) in payload["project_errors"]
+        assert str(missing) not in str(warning)
+    assert reads == [tmp_path]
+
+
+def test_doctor_reports_registry_failure_and_continues_ledger_and_live_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed doctor registry read must not suppress the other checks."""
+    from contextlib import nullcontext
+
+    from processforge_core.history.store import History
+
+    def refused(_workplace):
+        raise ValueError("private registry error")
+
+    checks: list[tuple[str, str]] = []
+
+    def record_checks(items):
+        checks.extend(items)
+        return 1
+
+    core = SimpleNamespace(
+        resolve_workplace_root=lambda _: tmp_path,
+        check=lambda result, message: (result, message),
+        print_checks=record_checks,
+    )
+    monkeypatch.setattr(service, "active_service", lambda *_: (False, {}))
+    monkeypatch.setattr(service.host, "load_state", refused)
+    monkeypatch.setattr(History, "connection", lambda _: nullcontext(None))
+    monkeypatch.setattr(
+        service,
+        "status_payload",
+        lambda *_: {"health": "degraded", "last_status_error": {"error": "timeout"}},
+    )
+    assert service.command_doctor(argparse.Namespace(), core) == 1
+    assert ("FAIL", "project handle cache unavailable") in checks
+    assert ("WARN", "Agent Ledger awaits database initialization") in checks
+    assert ("WARN", "runtime health is degraded") in checks
+    assert any("saved Runtime snapshot" in message for _, message in checks)
+    assert "private" not in str(checks)
 
 
 def _status_files(root: Path) -> dict[str, bytes]:

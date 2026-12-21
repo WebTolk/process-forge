@@ -140,10 +140,53 @@ active documents with a second status check. The bounded YAML cache shares
 equivalent loader policies; its limits and caller mutation isolation are unchanged.
 Ordinary agents use the public Work operations without managing these caches.
 
-Runtime status reports scheduler liveness as `scheduler_alive`. A failed scheduler
-operation or malformed routing cache degrades health while other valid projects continue;
-a successful later pass restores health. A stopped scheduler is never reported
-as healthy merely because the IPC lifecycle status is still `ready`.
+The `scheduler_alive` flag reports whether the scheduler thread is running.
+A stopped scheduler, a Ledger failure or an untrusted routing registry
+sets `health=degraded` even if IPC is still `ready`. Failures with no verified
+local cause also require attention at the service level.
+
+When one registered project is inaccessible, `runtime status` and
+`runtime doctor` report a warning for that project. In JSON, each entry in
+`project_warnings` identifies the project (`project_id`), operation (`operation`),
+reason (`code`), observation time (`observed_at`) and suggested response
+(`next_action`). The existing `project_errors` field groups errors by scope.
+A successful retry of the same operation clears its warning. Project warnings
+and shared failures can appear together. For example, `journal_migration_incomplete`
+identifies an incomplete import in the affected project. Checking status leaves
+the import untouched. The scope of `execution_source_invalid` depends on the
+source. A damaged project journal binding triggers a project warning. A
+damaged Workplace identity sets service health to `degraded`.
+
+After processing a batch, the scheduler reports the number of failed
+deliveries in `dispatch_failure_count`. A manual tick returns individual
+failure details. If a shared database error interrupts the batch after a
+delivery failure, status shows both the project warning and the service fault.
+The original journal must confirm delivery of every pending event through
+the last failed position to clear `dispatch_pending`. A successful page of
+other events or an empty replacement journal cannot confirm recovery. Later
+arrivals do not delay recovery.
+
+The `runtime status --json` response describes the source and coverage separately.
+
+| Field | Meaning |
+| --- | --- |
+| `status_source` | `live` means the running instance replied, `snapshot` identifies saved state and `unavailable` indicates insufficient state. The `last_status_error` field describes a failed live request. |
+| `observation_status` | `complete` covers the entire sample, `partial` covers some of it, `pending` indicates an ongoing read, `stale` marks old data and `unavailable` indicates a missing result. The `observed_at` field records when the observation began. |
+| `active_workers`, `active_agent_sessions` | A `null` count is unknown. Concurrent status requests share one observation with a bounded wait. |
+
+When the process is running, a failed connection to `/readyz` produces
+`last_status_error.error=readyz_transport_failed`. A response other than
+HTTP 200 produces `readyz_http_error` and `http_status`. An HTTP 200 response
+with `ready=false` means the service is still unready.
+
+In Forge, a healthy project can start a worker using its unambiguous published
+registration. The service revalidates the selected project and admission for
+each operation. Before publishing a new registration, the registry verifies
+the entire resulting set of routes, including additions via `runtime-host init`
+and partial updates. Moves and guarded shutdown also require full coverage.
+Unknown activity preserves write restrictions in the affected
+project. Observation leaves project data and registration intact.
+
 Worker failures and collection recovery requirements remain task results, visible
 in each project's `inspector_result` under `last_scheduler_result`; they do not
 degrade a successfully operating service. `supervisor tick` and Runtime-host

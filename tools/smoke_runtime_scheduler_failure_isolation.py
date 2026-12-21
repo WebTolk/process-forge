@@ -19,6 +19,7 @@ from pf_runtime import host, service
 from processforge_subprocess import diagnostic_text, run_command
 
 from processforge_core.common.yaml_io import write_yaml_file
+from processforge_core.database import DatabaseError
 from processforge_core.executions.composition import select_execution_storage
 from processforge_core.executions.model import ExecutionObservation
 
@@ -182,18 +183,40 @@ def main() -> int:
             assert runtime.status_payload()["health"] == "degraded"
             host.state_path(workplace).write_bytes(valid_cache)
             wait_for(
-                lambda: "missing" in str(runtime.state.get("last_scheduler_error"))
+                lambda: (
+                    any(
+                        row["code"] == "assignment_not_found"
+                        for row in runtime.state.get("project_warnings", [])
+                    )
+                    and bool(
+                        runtime.state.get("last_scheduler_result", {}).get("projects")
+                    )
+                )
             )
+            status = runtime.status_payload()
+            assert status["health"] == "ready" and "last_scheduler_error" not in status
+            (warning,) = status["project_warnings"]
+            assert warning["operation"] == "inspector"
+            assert warning["project_id"] == "bad-project"
+            assert warning["code"] == "assignment_not_found"
+            assert warning["observed_at"] and warning["next_action"]
+            assert str(root) not in json.dumps(warning)
             payload = runtime.state["last_scheduler_result"]
             assert any(
                 item.get("project_id") == "good-project" for item in payload["projects"]
             ), payload
             assert thread.is_alive() and not escaped, escaped
-            assert runtime.status_payload()["health"] == "degraded"
+            assert runtime.status_payload()["project_warnings"]
             write_yaml_file(
                 bad_run, {"id": "broken", "status": "in_progress", "tasks": []}
             )
-            wait_for(lambda: runtime.status_payload()["health"] == "ready")
+            wait_for(
+                lambda: (
+                    not runtime.state["project_warnings"]
+                    and len(runtime.state["last_scheduler_result"]["projects"]) == 2
+                )
+            )
+            assert runtime.status_payload()["health"] == "ready"
             payload = runtime.state["last_scheduler_result"]
             assert {item["project_id"] for item in payload["projects"]} == {
                 p.name for p in projects
@@ -232,8 +255,12 @@ def main() -> int:
             assert runtime.status_payload()["health"] == "ready", runtime.state
             assert all(
                 runtime.state["scheduler"]["jobs"][job]["last_result"] == "ok"
-                for job in ("director", "inspector", "projection")
+                for job in ("inspector", "projection")
             )
+            assert (
+                runtime.state["scheduler"]["jobs"]["director"]["last_result"]
+                == "not_started"
+            )  # Both projects use simple coordination.
             with contextlib.redirect_stdout(io.StringIO()):
                 assert (
                     core.command_supervisor_tick(
@@ -266,13 +293,27 @@ def main() -> int:
             configuration = core.read_yaml_file(manifest)
             configuration["coordination"]["mode"] = "organized"
             write_yaml_file(manifest, configuration)
+            with patch.object(
+                core,
+                "mark_expired_agent_leases",
+                side_effect=DatabaseError("database_busy"),
+            ):
+                wait_for(
+                    lambda: "director" in runtime.state.get("last_scheduler_error", "")
+                )
+                status = runtime.status_payload()
+                assert status["health"] == "degraded" and not status["project_warnings"]
+            wait_for(lambda: runtime.status_payload()["health"] == "ready")
             with patch.object(core, "command_agent_director_tick", return_value=1):
                 wait_for(lambda: runtime.status_payload()["health"] == "degraded")
             wait_for(lambda: runtime.status_payload()["health"] == "ready")
             original_tick = host.tick_payload
             try:
-                host.tick_payload = lambda *_args, **_kwargs: ({"projects": []}, 1)
-                wait_for(lambda: runtime.status_payload()["health"] == "degraded")
+                host.tick_payload = lambda *_args, **_kwargs: ({"projects": []}, 7)
+                wait_for(
+                    lambda: "status 7" in runtime.state.get("last_scheduler_error", "")
+                )
+                assert runtime.status_payload()["health"] == "degraded"
             finally:
                 host.tick_payload = original_tick
             wait_for(lambda: runtime.status_payload()["health"] == "ready")
