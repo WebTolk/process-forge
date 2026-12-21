@@ -12,7 +12,11 @@ import pytest
 import yaml
 from pf_runtime import host, service
 
+from processforge_core.database import DatabaseError
 from processforge_core.documents.parse_cache import YamlParseCache
+from processforge_core.executions.model import ExecutionError
+from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.runtime.health import RuntimeHealth, TickObservation
 from processforge_core.runtime.inspector import InspectorObservations
 from processforge_core.runtime.schedule import RuntimeSchedule
 from processforge_core.work.consistency import RunTaskInputReader
@@ -134,14 +138,13 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
         update_stale_agent_presence=lambda *_: presence.append(now[0])
     )
     runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
-    runtime._scheduler_errors = {}
+    runtime._init_diagnostics()
     runtime._inspector_observations = InspectorObservations()
-    runtime._project_errors = {}
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
 
     def known() -> list[Path]:
-        runtime._project_errors = {}
+        runtime._project_ids = {root: root.name for root in roots}
         return roots
 
     monkeypatch.setattr(runtime, "known_project_roots", known)
@@ -151,21 +154,44 @@ def test_runtime_obeys_core_periods_and_keeps_fault_until_same_job_recovers(
 
     def tick(_workplace, selected, _core, **flags):
         calls.append((now[0], selected[0].name, flags))
-        if flags["projection"] and selected[0] == roots[0] and fail_projection[0]:
-            raise OSError("projection unavailable")
-        return {"projects": [], "scheduler_status": "ok"}, 1  # preserved task failure
+        observation = flags["_observation"]
+        for job in ("director", "inspector", "projection"):
+            if not flags[job]:
+                continue
+            if job == "projection" and selected[0] == roots[0] and fail_projection[0]:
+                observation.current = job
+                raise OSError("projection unavailable")
+            observation.results[job] = None
+        if flags["inspector"]:
+            item = {"inspector_result": {"failed": ["historical"]}}
+            return {"projects": [item], "scheduler_status": "ok"}, 1
+        return {"projects": [], "scheduler_status": "ok"}, 0
 
     monkeypatch.setattr(host, "tick_payload", tick)
     runtime.scheduler_pass()
-    assert runtime.state["health"] == "degraded"
+    assert runtime.state["health"] == "ready"
+    (warning,) = runtime.state["project_warnings"]
+    assert warning["project_id"] == "first" and warning["operation"] == "projection"
+    assert warning["code"] == "projection_io_failed"
+    assert warning["observed_at"] and warning["next_action"]
+    assert "projection unavailable" not in str(runtime.state)
+    assert "last_scheduler_error" not in runtime.state
     for tick_time in range(2, 31, 2):
         now[0] = float(tick_time)
         if tick_time == 30:
             fail_projection[0] = False
         runtime.scheduler_pass()
         if tick_time < 30:
-            assert runtime.state["health"] == "degraded"
-            assert runtime.state["scheduler"]["jobs"]["projection"]["last_run"]
+            assert runtime.state["health"] == "ready"
+            assert runtime.state["project_warnings"] == [warning]
+            jobs = runtime.state["scheduler"]["jobs"]
+            assert jobs["projection"]["last_run"]
+            assert jobs["projection"]["last_result"] == "failed"
+            assert jobs["inspector"]["last_result"] == "ok"
+            assert jobs["director"]["last_result"] == "ok"
+    assert runtime.state["scheduler"]["jobs"]["projection"]["last_result"] == "ok"
+    assert not runtime.state["project_warnings"]
+    assert "project_errors" not in runtime.state
     assert runtime.state["health"] == "ready"
     for name in ("first", "second"):
         rows = [flags for _, root, flags in calls if root == name]
@@ -228,3 +254,223 @@ def test_host_skips_optional_jobs_without_skipping_routing_admission(
         tmp_path, [tmp_path], core, projection=False, presence=False
     )
     assert code == 0 and result["scheduler_status"] == "ok" and len(routed) == 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        MaintenanceError("execution_source_invalid"),
+        MaintenanceError("storage_activity_unknown"),
+        ExecutionError("execution_storage_not_ready"),
+    ],
+)
+def test_project_storage_failure_survives_partial_coverage_and_stale_reads(
+    tmp_path: Path, error: MaintenanceError | ExecutionError
+) -> None:
+    """An inaccessible route proves neither recovery nor scheduler failure."""
+    health = RuntimeHealth()
+    state: dict[str, Any] = {"status": "ready"}
+    ids = {tmp_path: "registered"}
+    health.tick(
+        tmp_path, "registered", TickObservation(current="inspector"), error=error
+    )
+    health.registration([], ids, {tmp_path: "manifest_unavailable"}, None)
+    health.registration([tmp_path], ids, {}, None, fresh=False)
+    health.publish(state)
+    assert state["health"] == "ready"
+    assert {row["code"] for row in state["project_warnings"]} == {
+        "manifest_unavailable",
+        error.code,
+    }
+    health.registration([], {}, {}, "registration_budget_exceeded")
+    health.publish(state)
+    assert state["health"] == "degraded" and len(state["project_warnings"]) == 2
+    health.registration([tmp_path], ids, {}, None)
+    health.publish(state)
+    assert state["health"] == "ready"
+    assert [row["code"] for row in state["project_warnings"]] == [error.code]
+
+
+@pytest.mark.parametrize(
+    ("job", "error"),
+    [
+        ("director", DatabaseError("database_busy")),
+        ("director", OSError("private lease failure")),
+        ("inspector", MaintenanceError("history_workplace_registry_missing")),
+        ("projection", RuntimeError("private unknown failure")),
+    ],
+)
+def test_mixed_or_unknown_failure_requires_same_operation_recovery(
+    tmp_path: Path, job: str, error: Exception
+) -> None:
+    """A project call can fail in a shared owner."""
+    health = RuntimeHealth()
+    state: dict[str, Any] = {"status": "ready"}
+    health.tick(tmp_path, "id", TickObservation(current=job), error=error)
+    health.tick(tmp_path, "id", TickObservation(results={"dispatch": None}), payload={})
+    health.publish(state)
+    assert state["health"] == "degraded" and not state["project_warnings"]
+    assert job in state["last_scheduler_error"] and "private" not in str(state)
+    health.tick(tmp_path, "id", TickObservation(results={job: None}), payload={})
+    health.publish(state)
+    assert state["health"] == "ready" and "last_scheduler_error" not in state
+
+
+def test_unexplained_pass_and_project_refusal_recover_independently(
+    tmp_path: Path,
+) -> None:
+    """Neither an empty pass nor an unrelated success proves recovery."""
+    health = RuntimeHealth()
+    state: dict[str, Any] = {"status": "ready"}
+    health.project(tmp_path, "id", "projection", "storage_activity_unknown")
+    health.tick(tmp_path, "id", TickObservation(), payload={"projects": []}, status=7)
+    health.tick(tmp_path, "id", TickObservation(), payload={"projects": []})
+    health.publish(state)
+    assert "status 7" in state["last_scheduler_error"]
+    assert state["health"] == "degraded"
+    health.tick(
+        tmp_path, "id", TickObservation(results={"inspector": None}), payload={}
+    )
+    health.publish(state)
+    assert state["health"] == "ready"
+    assert state["project_warnings"][0]["code"] == "storage_activity_unknown"
+    health.project(tmp_path, "id", "projection", None)
+    health.publish(state)
+    assert not state["project_warnings"] and "project_errors" not in state
+
+
+def test_ledger_failure_outlives_successful_project_and_idle_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a successful Ledger retry can restore the workplace."""
+    now = [0.0]
+
+    def presence(_workplace):
+        if not now[0]:
+            raise DatabaseError("database_busy")
+
+    runtime = service.RuntimeProcess(
+        tmp_path, SimpleNamespace(update_stale_agent_presence=presence), interval=1
+    )
+    runtime.state.update(status="ready", health="ready")
+    runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
+    runtime._project_ids = {tmp_path: "registered"}
+    monkeypatch.setattr(runtime, "known_project_roots", lambda: [tmp_path])
+    monkeypatch.setattr(runtime, "observe_temporary_files", lambda _: {})
+
+    def tick(*_args, _observation, **_kwargs):
+        _observation.results["inspector"] = None
+        return {"scheduler_status": "ok", "projects": []}, 0
+
+    monkeypatch.setattr(host, "tick_payload", tick)
+    for stamp in (0, 1, 4):
+        now[0] = float(stamp)
+        runtime.scheduler_pass()
+        assert runtime.state["health"] == "degraded"
+        assert "ledger_pass_failed" in runtime.state["last_scheduler_error"]
+        assert runtime.state["scheduler"]["jobs"]["inspector"]["last_result"] == "ok"
+        assert not runtime.state["project_warnings"]
+    now[0] = 5
+    runtime.scheduler_pass()
+    assert "last_scheduler_error" not in runtime.state
+    assert runtime.state["health"] == "ready"
+
+
+def test_real_tick_publication_failure_keeps_prior_project_observation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail the final host publication after reading a valid initial registry."""
+    from processforge_core.project import configuration_inputs
+
+    project = tmp_path / "project"
+    (project / ".pf").mkdir(parents=True)
+    (project / ".pf/process-forge.yaml").write_text(
+        "project:\n  id: verified\n", encoding="utf-8"
+    )
+    now = [0.0]
+    reads: list[bool] = []
+
+    def load(_workplace, *, prepare=False):
+        reads.append(prepare)
+        return {
+            "projects": [{"project_root": str(project), "project_id": "verified"}],
+            "sessions": {},
+        }
+
+    def publish(*_args):
+        if now[0] == 0:
+            raise OSError("private publication failure")
+
+    def inspect(_args):
+        if now[0] < 10:
+            raise MaintenanceError("storage_resume_required")
+        return {"failed": ["historical"]}
+
+    core = SimpleNamespace(
+        update_stale_agent_presence=lambda *_: None,
+        flush_pending_event_dispatches=lambda *_: None,
+        supervisor_tick_result=inspect,
+    )
+    runtime = service.RuntimeProcess(tmp_path, core, interval=1)
+    runtime.state.update(status="ready", health="ready")
+    runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
+    runtime._schedule.complete("projection", str(project))
+    monkeypatch.setattr(runtime, "observe_temporary_files", lambda _: {})
+    monkeypatch.setattr(host, "load_state", load)
+    monkeypatch.setattr(host, "save_state", publish)
+    monkeypatch.setattr(host, "registration_admission", lambda *_: nullcontext())
+    monkeypatch.setattr(host, "remember_project", lambda *_: None)
+    monkeypatch.setattr(
+        host,
+        "route_project",
+        lambda *_: {"project_id": "verified", "effective_mode": "simple"},
+    )
+    monkeypatch.setattr(
+        configuration_inputs, "configuration_operation", lambda *_: nullcontext()
+    )
+    runtime.scheduler_pass()
+    assert reads == [False, True]
+    assert runtime.state["health"] == "degraded"
+    assert "scheduler_tick_failed" in runtime.state["last_scheduler_error"]
+    assert "private" not in str(runtime.state["project_errors"])
+    (warning,) = runtime.state["project_warnings"]
+    assert warning["operation"] == "inspector"
+    assert warning["code"] == "storage_resume_required"
+    now[0] = 5
+    runtime.scheduler_pass()
+    assert runtime.state["health"] == "ready"
+    assert "last_scheduler_error" not in runtime.state
+    assert runtime.state["project_warnings"][0]["code"] == "storage_resume_required"
+    now[0] = 10
+    runtime.scheduler_pass()
+    assert not runtime.state["project_warnings"]
+    assert runtime.state["health"] == "ready"
+    assert runtime.state["scheduler"]["jobs"]["inspector"]["last_result"] == "ok"
+
+
+def test_director_refusal_and_pending_dispatch_recover_separately(
+    tmp_path: Path,
+) -> None:
+    """A pending project delivery cannot explain a nonzero Director exit."""
+    health = RuntimeHealth()
+    state: dict[str, Any] = {"status": "ready"}
+    check = TickObservation(current="director")
+    check.finish("director_tick_failed")
+    check.current = "dispatch"
+    check.finish("dispatch_pending")
+    health.tick(tmp_path, "id", check, payload={"scheduler_status": "failed"}, status=1)
+    health.publish(state)
+    assert state["health"] == "degraded"
+    assert "director" in state["last_scheduler_error"]
+    (warning,) = state["project_warnings"]
+    assert warning["operation"] == "dispatch"
+    assert warning["code"] == "dispatch_pending"
+
+    health.tick(tmp_path, "id", TickObservation(results={"dispatch": None}), payload={})
+    health.publish(state)
+    assert not state["project_warnings"]
+    assert state["health"] == "degraded"
+    health.tick(tmp_path, "id", TickObservation(results={"director": None}), payload={})
+    health.publish(state)
+    assert state["health"] == "ready"
+    assert "last_scheduler_error" not in state

@@ -27,6 +27,7 @@ from .raw_ingress_kernel import (
 )
 
 if TYPE_CHECKING:
+    from processforge_core.runtime.health import TickObservation
     from processforge_core.runtime.inspector import InspectorObservations
 
 # One Runtime process may serve several concurrent loopback requests.  This
@@ -856,23 +857,22 @@ def registration_admission(
 def remember_project(state: dict[str, Any], handle: dict[str, Any]) -> None:
     """Record the project in the host's workplace registry."""
     from processforge_core.executions.model import ExecutionError
+    from processforge_core.runtime.host_registry import route_identity
 
-    for item in state.get("projects", []):
-        if (
-            isinstance(item, dict)
-            and item.get("project_id") == handle["project_id"]
-            and (
-                not isinstance(item.get("project_root"), str)
-                or not item["project_root"]
-                or Path(item["project_root"]) != Path(handle["project_root"])
-            )
-        ):
-            raise ExecutionError("execution_activity_unknown")
-    projects = [
-        item
-        for item in state.get("projects", [])
-        if isinstance(item, dict) and item.get("project_id") != handle["project_id"]
-    ]
+    projects = []
+    try:
+        root, key = route_identity(handle)
+        for item in state.get("projects", []):
+            prior_root, prior_key = route_identity(item)
+            if prior_key == key:
+                if prior_root != root:
+                    raise ExecutionError("execution_activity_unknown")
+            elif prior_root == root:
+                raise ExecutionError("execution_activity_unknown")
+            else:
+                projects.append(item)
+    except ValueError as error:
+        raise ExecutionError("execution_activity_unknown") from error
     projects.append(handle)
     state["projects"] = sorted(
         projects, key=lambda item: str(item.get("project_id") or "")
@@ -890,45 +890,55 @@ def register_worker_project(
     """
     from processforge_core.executions.model import ExecutionError
     from processforge_core.runtime.execution_admission import ExecutionAdmission
-    from processforge_core.runtime.metrics import (
-        Budget,
-        registered_projects,
-        registration_routes,
-    )
+    from processforge_core.runtime.host_registry import route_identity, verify_routes
+    from processforge_core.runtime.metrics import Budget, contained, registered_projects
 
     if not ExecutionAdmission.held(project_root, workplace_root):
         raise ExecutionError("execution_activity_unknown")
     try:
         with state_lock():
             registry = host_registry(workplace_root)
-            handle = route_project(str(project_root), workplace_root, core)
-            registry.ensure(handle)
             budget = Budget()
-            state = registry.snapshot(budget=budget)
-            roots, _registration, complete = registration_routes(state, budget=budget)
-            if not complete or not isinstance(state.get("sessions"), dict):
+            contained(project_root / ".pf/process-forge.yaml", project_root)
+            try:
+                handle = route_project(str(project_root), workplace_root, core)
+            except SystemExit as error:
+                # Translate only the legacy CLI's operational failures.
+                if not isinstance(error.code, str) or not error.code.startswith(
+                    "FAIL: "
+                ):
+                    raise
+                raise ExecutionError("execution_activity_unknown") from None
+            root, key = route_identity(handle)
+            if root != project_root or key is None:
                 raise ExecutionError("execution_activity_unknown")
             budget.check()
-            # remember_project keys by id: never evict a different root sharing it.
-            if any(
-                item.get("project_id") == handle["project_id"]
-                and Path(item["project_root"]) != project_root
-                for item in state["projects"]
-            ):
-                raise ExecutionError("execution_activity_unknown")
-            if project_root in roots:
+            state = registry.published_snapshot(budget=budget)
+            previously_published = state is not None
+            if state is None:
+                registry.ensure(handle)
+                budget = Budget()
+                state = registry.snapshot(budget=budget)
+            known = any(
+                route_identity(item) == (root, key) for item in state["projects"]
+            )
+            if previously_published and known:
+                # The registry proves membership. Recheck the selected manifest
+                # under the gates without probing any other project's files.
+                verify_routes({"projects": [handle], "sessions": {}}, budget=budget)
                 return
-            if len(state["projects"]) >= 128:
-                raise ExecutionError("execution_activity_unknown")
+            routes = verify_routes(state, handle, budget=budget)
+            if known:
+                return
             budget.check()
             remember_project(state, handle)
             save_state(workplace_root, state, core)
             published, _registration, complete = registered_projects(
                 workplace_root, budget=budget
             )
-            if not complete or not set([*roots, project_root]).issubset(published):
+            if not complete or not set(routes).issubset(published):
                 raise ExecutionError("execution_activity_unknown")
-    except (OSError, ValueError, TypeError, TimeoutError, SystemExit):
+    except (OSError, ValueError, TypeError):
         raise ExecutionError("execution_activity_unknown") from None
 
 
@@ -2747,6 +2757,7 @@ def tick_payload(
     wait_ttl: int = 3600,
     lease_ttl: int = 3600,
     inspector_observations: InspectorObservations | None = None,
+    _observation: TickObservation | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Run one tick of pending host work and produce its results."""
     from contextlib import ExitStack
@@ -2760,6 +2771,7 @@ def tick_payload(
     )
     from processforge_core.operations.result import CommandOutput
     from processforge_core.project.configuration_inputs import configuration_operation
+    from processforge_core.runtime.health import TickObservation
 
     with ExitStack() as operation:
         entry = current_entry()
@@ -2778,6 +2790,7 @@ def tick_payload(
         status = 0
         scheduler_status = 0
         for project_root, handle in zip(project_roots, handles):
+            check = _observation if _observation is not None else TickObservation()
             item: dict[str, Any] = {
                 "project_id": handle["project_id"],
                 "effective_mode": handle["effective_mode"],
@@ -2788,6 +2801,7 @@ def tick_payload(
                 with configuration_operation(project_root, workplace_root):
                     if director:
                         if handle["effective_mode"] == "organized":
+                            check.current = "director"
                             rc = call_quiet(
                                 core.command_agent_director_tick,
                                 argparse.Namespace(
@@ -2799,12 +2813,14 @@ def tick_payload(
                                     _automatic_tick=True,
                                 ),
                             )
+                            check.finish("director_tick_failed" if rc else None)
                             item["director"] = "tick"
                             status = status or rc
                             scheduler_status = scheduler_status or rc
                         else:
                             item["director"] = "skipped_simple"
                     if inspector:
+                        check.current = "inspector"
                         observation = core.supervisor_tick_result(
                             argparse.Namespace(
                                 project_root=str(project_root),
@@ -2816,6 +2832,8 @@ def tick_payload(
                                 _command_output=CommandOutput(None),
                             )
                         )
+                        # A failed worker is still a successful observation.
+                        check.finish()
                         item["inspector"] = "tick"
                         item["inspector_result"] = observation
                         status = status or (1 if observation["failed"] else 0)
@@ -2825,20 +2843,27 @@ def tick_payload(
                         route_project(str(project_root), workplace_root, core)
                     # Dispatch can scan journals and run hooks. Journal completion
                     # owns its readiness checks; the native operation remains live.
+                    check.current = "dispatch"
                     try:
                         core.flush_pending_event_dispatches(project_root)
                     except PendingDispatchError as error:
+                        check.finish("dispatch_pending")
                         item["dispatch_failures"] = error.failures
                         status = status or 1
+                    else:
+                        check.finish()
                     if projection:
+                        check.current = "projection"
                         stage_projection = refresh_stage_obligations(project_root, core)
                         item["projection"] = core.rel(stage_projection, project_root)
+                        check.finish()
             except MaintenanceError as error:
                 if error.code not in {
                     PROJECT_EVENT_MAINTENANCE_BUSY,
                     "storage_resume_required",
                 }:
                     raise
+                check.finish(error.code)
                 item["storage_error"] = {"code": error.code, "retryable": True}
                 status = status or 1
                 scheduler_status = scheduler_status or 1

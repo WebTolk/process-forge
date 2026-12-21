@@ -53,6 +53,9 @@ def main() -> int:
         runtime.core = CoreStub()
         runtime.state_lock = threading.RLock()
         runtime.state = {"status": "ready", "health": "ready"}
+        runtime.stop_event = threading.Event()
+        runtime.scheduler_thread = None
+        runtime._init_diagnostics()
         started = time.monotonic()
         payload = runtime.status_payload()
         elapsed = time.monotonic() - started
@@ -60,7 +63,12 @@ def main() -> int:
         service.host.load_state = original_load_state
         holder.join(timeout=3)
 
-    if payload.get("status") != "ready" or payload.get("health") != "ready":
+    if (
+        payload.get("status") != "ready"
+        or payload.get("health") != "ready"
+        or payload.get("status_source") != "live"
+        or payload.get("observation_status") != "complete"
+    ):
         raise AssertionError(payload)
     if elapsed >= 1.0:
         raise AssertionError(

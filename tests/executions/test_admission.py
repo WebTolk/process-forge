@@ -717,6 +717,7 @@ def native_runtime_fixture(root: Path) -> tuple[RuntimeProcess, ModuleType]:
     runtime.instance_id = "native-instance"
     runtime.state = {"status": "ready", "instance_id": runtime.instance_id}
     runtime.state_lock = threading.RLock()
+    runtime._init_diagnostics()
     runtime.active_requests = 0
     runtime.scheduler_active = False
     runtime.shutdown_check = False
@@ -949,6 +950,132 @@ def test_first_start_publishes_route_for_shutdown_and_global_count(
         )
     assert metrics.shutdown_workers(workplace, core)["counts"]["running"] is None
     assert runtime.active_worker_count(runtime.known_project_roots()) is None
+
+
+def test_published_start_is_local_but_guarded_shutdown_requires_every_route(
+    first_start_project: tuple[ModuleType, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep both start gates local and prove shutdown reaches the coverage check."""
+    from pf_runtime import host
+
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.runtime import metrics
+    from processforge_core.runtime.host_registry import HostRegistry
+
+    core, project, workplace = first_start_project
+    runtime, service = native_runtime_fixture(workplace)
+    runtime.core = core
+    other = project.parent / "neighbor"
+    write_yaml_file(other / ".pf/process-forge.yaml", {"project": {"id": "neighbor"}})
+    registry = HostRegistry(workplace)
+    host.write_json(
+        registry.selector,
+        {
+            "projects": [host.route_project(str(other), workplace, core)],
+            "sessions": {},
+        },
+    )
+    with core._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    parked = other.rename(other.with_name("parked"))
+    before = registry.path.read_bytes()
+    read = metrics.Budget.read
+    checked: list[Path] = []
+
+    def trace(self: metrics.Budget, path: Path, base: Path, **options: Any) -> Any:
+        if path.name == "process-forge.yaml":
+            checked.append(base)
+        return read(self, path, base, **options)
+
+    def unexpected(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("exact registration attempted publication or recovery")
+
+    with monkeypatch.context() as watch:
+        watch.setattr(metrics.Budget, "read", trace)
+        watch.setattr(HostRegistry, "ensure", unexpected)
+        with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+            host.register_worker_project(workplace, project, core)
+        with core._worker_start_admission(project):
+            assert ExecutionAdmission.held(project, workplace)
+        with core._worker_start_admission(project, _defer_registration=True) as owner:
+            assert owner == workplace and ExecutionAdmission.held(project, owner)
+            core._register_worker_start(project, owner)
+    assert checked == [project, project]
+    assert registry.path.read_bytes() == before
+    assert metrics.shutdown_workers(workplace, core)["counts"]["running"] is None
+
+    coverage: list[bool] = []
+    registered = metrics.registered_projects
+
+    def inspect(*args: Any, **kwargs: Any) -> Any:
+        result = registered(*args, **kwargs)
+        coverage.append(result[2])
+        return result
+
+    monkeypatch.setattr(metrics, "registered_projects", inspect)
+    assert not runtime.active_requests and not runtime.scheduler_active
+    assert not runtime.shutdown_check
+    assert (
+        runtime.request_shutdown(guarded=True, expected_instance_id=runtime.instance_id)
+        == "runtime_busy_or_activity_unknown"
+    )
+    assert coverage == [False]
+    assert runtime.state["status"] == "ready" and not runtime.shutdown_check
+    assert not service.service_path(workplace).exists()
+    parked.rename(other)
+    assert (
+        runtime.request_shutdown(guarded=True, expected_instance_id=runtime.instance_id)
+        is None
+    )
+    assert coverage == [False, True]
+    assert runtime.state["status"] == "stopping"
+
+
+@pytest.mark.parametrize("failure", ["changed", "link", "budget", "binding"])
+def test_published_start_rechecks_selected_project(
+    first_start_project: tuple[ModuleType, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    """Reject a changed selection after the initial route or gate acquisition."""
+    from pf_runtime import host
+
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.runtime import metrics
+
+    core, project, workplace = first_start_project
+    with core._worker_start_admission(project):
+        pass
+    registry = host.host_registry(workplace)
+    before = registry.path.read_bytes()
+    manifest = project / ".pf/process-forge.yaml"
+    route = host.route_project
+    linked = metrics.linked
+
+    def change(*args: Any) -> dict[str, Any]:
+        handle = route(*args)
+        write_yaml_file(manifest, {"project": {"id": "substituted"}})
+        return handle
+
+    with core._worker_start_admission(project, _defer_registration=True) as owner:
+        if failure == "changed":
+            monkeypatch.setattr(host, "route_project", change)
+        elif failure == "link":
+            monkeypatch.setattr(metrics, "linked", lambda p: p == manifest or linked(p))
+        elif failure == "budget":
+            budget = metrics.Budget
+            monkeypatch.setattr(
+                metrics, "Budget", lambda **kw: budget(seconds=-1, **kw)
+            )
+        else:
+            write_yaml_file(
+                project / ".pf/process-forge.local.yaml",
+                {"workplace": {"manifest": str(project / "workplace.yaml")}},
+            )
+        with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+            core._register_worker_start(project, owner)
+    assert registry.path.read_bytes() == before
 
 
 @pytest.mark.parametrize(

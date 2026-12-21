@@ -6,6 +6,8 @@ import json
 import math
 import os
 import sqlite3
+import threading
+import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,6 +20,7 @@ from smoke_runtime_scheduler_failure_isolation import pf
 
 from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.process_event_journal import ProcessEventJournal
+from processforge_core.runtime.health import project_error
 
 
 def _native_capability_notes(log: Path | bytes) -> list[str]:
@@ -238,21 +241,23 @@ def test_last_event_isolates_corrupt_project_and_keeps_public_allowlist(
     before = {
         p: p.read_bytes() for root in roots for p in root.rglob("*") if p.is_file()
     }
-    runtime = SimpleNamespace(
-        core=SimpleNamespace(project_id=lambda root: root.name),
-        workplace_root=None,
-        _project_errors={},
-    )
+    runtime = SimpleNamespace(workplace_root=None, stop_event=threading.Event())
+    outcomes: dict[Path, Exception | None] = {}
     assert service.RuntimeProcess.last_event(
-        cast(service.RuntimeProcess, runtime), roots
+        cast(service.RuntimeProcess, runtime),
+        roots,
+        {root: root.name for root in roots},
+        outcomes,
     ) == {
         "project_id": "good",
         "event_id": "intended",
         "event_type": "fixture.observed",
         "time": "2026-11-16T00:00:00Z",
     }
-    assert list(runtime._project_errors) == [str(roots[0])]
-    assert "journal_database_error" in runtime._project_errors[str(roots[0])]
+    failure = outcomes[roots[0]]
+    assert failure is not None
+    assert project_error("last_event", failure) == "journal_database_error"
+    assert outcomes[roots[1]] is None and outcomes[roots[2]] is None
     assert {
         p: p.read_bytes() for root in roots for p in root.rglob("*") if p.is_file()
     } == before
@@ -364,7 +369,8 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         assert set(summary) == {"project_id", "event_id", "event_type", "time"}
         bad = projects[0]
         pin = bad / ".pf/maintenance/project-initialization.json"
-        pins = json.loads(pin.read_text(encoding="utf-8"))
+        original_pin = pin.read_bytes()
+        pins = json.loads(original_pin)
         event_slot = next(slot for slot in pins["domains"] if slot["kind"] == "events")
         event_slot["store_id"] = "f" * 32
         pin.write_text(json.dumps(pins), encoding="utf-8")
@@ -373,10 +379,31 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         refused = json.loads(
             pf("runtime", "status", "--workplace", str(workplace), "--json")
         )
-        assert refused["health"] == "degraded", refused
+        assert refused["health"] == "ready", refused
+        assert refused["status_source"] == "live"
+        assert refused["observation_status"] == "partial"
+        assert "last_status_error" not in refused
+        assert "last_scheduler_error" not in refused
+        warning = next(
+            row
+            for row in refused["project_warnings"]
+            if row["operation"] == "last_event"
+        )
+        assert warning["project_id"] == admitted[0]["project_id"]
+        assert warning["code"] == "storage_identity_conflict"
+        assert warning["observed_at"] and warning["next_action"]
+        assert str(bad) not in json.dumps(warning)
         assert refused["last_event"] == summary
         assert "storage_identity_conflict" in str(refused["project_errors"])
         assert (journal.read_bytes(), pin.read_bytes()) == before
+        pin.write_bytes(original_pin)
+        time.sleep(service._STATUS_RETRY)
+        restored = json.loads(
+            pf("runtime", "status", "--workplace", str(workplace), "--json")
+        )
+        assert restored["observation_status"] == "complete", restored
+        assert not restored["project_warnings"]
+        assert restored["last_event"] == summary
     except AssertionError as error:
         # Runtime stderr is private. Retain only the native probe allowlist in
         # pytest/JUnit, which the existing CI job uploads even after failure.

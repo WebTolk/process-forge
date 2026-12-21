@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import processforge as core
 import pytest
@@ -13,6 +14,7 @@ from pf_runtime import host
 
 from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.database import SQLiteDriver
+from processforge_core.executions.model import ExecutionError
 from processforge_core.runtime import metrics
 from processforge_core.runtime.execution_admission import ExecutionAdmission
 from processforge_core.runtime.host_registry import HostRegistry
@@ -111,6 +113,229 @@ def test_real_worker_and_indexed_read_after_legacy_import(
     )
     assert host.load_state(workplace)["sessions"] == {}
     assert len(host.load_state(workplace, sessions=True)["sessions"]) == count
+
+
+def _published_pair(first_start_project, *, legacy=False):
+    driver, project, workplace = first_start_project
+    registry = HostRegistry(workplace)
+    other = project.parent / "Different Folder"
+    write_yaml_file(other / ".pf/process-forge.yaml", {"project": {"id": "neighbor"}})
+    route = host.route_project(str(other), workplace, driver)
+    selected = host.route_project(str(project), workplace, driver)
+    if legacy:
+        del route["project_id"]
+        del selected["project_id"]
+    seed(registry, [route, selected], 1)
+    with driver._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    return registry, other
+
+
+def _publication(registry):
+    return (
+        registry.path.read_bytes(),
+        registry.selector.read_bytes(),
+        registry.witness.read_bytes(),
+    )
+
+
+def test_selected_but_unpublished_registry_requires_full_recovery(first_start_project):
+    """Keep both failed starts from committing an interrupted publication."""
+    driver, project, workplace = first_start_project
+    registry, other = _published_pair(first_start_project)
+    with closing(sqlite3.connect(registry.path)) as db, db:
+        db.execute("UPDATE host_control SET published=0")
+    parked = other.rename(other.with_name("parked"))
+    before = _publication(registry)
+    assert not metrics.registered_projects(workplace)[2]
+    for _ in range(2):
+        with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+            with driver._worker_start_admission(project):
+                pytest.fail("unpublished routes admitted a worker")
+        assert _publication(registry) == before
+        assert not ExecutionAdmission.held(project, workplace)
+    parked.rename(other)
+    with driver._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    with closing(sqlite3.connect(registry.path)) as db:
+        assert db.execute("SELECT published FROM host_control").fetchone() == (1,)
+    assert _publication(registry)[1:] == before[1:]
+    assert metrics.registered_projects(workplace)[2]
+
+
+def test_legacy_neighbor_keeps_sql_identity_through_tick(
+    first_start_project, monkeypatch
+):
+    """Keep the original SQL key and JSON when only the other project ticks."""
+    driver, project, workplace = first_start_project
+    registry, other = _published_pair(first_start_project, legacy=True)
+
+    def neighbor():
+        with closing(sqlite3.connect(registry.path)) as db:
+            return db.execute(
+                "SELECT project_id,root,bytes,record FROM host_projects WHERE root=?",
+                (str(other),),
+            ).fetchone()
+
+    original = neighbor()
+    assert original[0] == "neighbor" and "project_id" not in json.loads(original[3])
+    parked = other.rename(other.with_name("parked"))
+    state = host.load_state(workplace)
+    result = metrics.inspect_registration(state, budget=metrics.Budget())
+    assert result.project_ids == {project: "project", other: "neighbor"}
+    assert result.roots == [project] and result.fault is None
+    assert result.unavailable == {other: "project_manifest_unavailable"}
+    assert result.registration["counts"] == {"projects": None, "sessions": None}
+    assert result.registration["observed"] == {"projects": 2, "sessions": 1}
+    assert metrics.registration_routes(state, budget=metrics.Budget()) == (
+        result.roots,
+        result.registration,
+        False,
+    )
+    serialized = json.loads(json.dumps(state))
+    assert json.loads(original[3]) in serialized["projects"]
+    assert metrics.inspect_registration(serialized, budget=metrics.Budget()).fault
+    stat = Path.stat
+
+    def deny_neighbor(path, *args, **kwargs):
+        if path == other or other in path.parents:
+            pytest.fail("local admission or tick probed the unavailable project")
+        return stat(path, *args, **kwargs)
+
+    with monkeypatch.context() as watch:
+        watch.setattr(Path, "stat", deny_neighbor)
+        with driver._worker_start_admission(project):
+            assert ExecutionAdmission.held(project, workplace)
+        payload, status = host.tick_payload(
+            workplace, [project], driver, projection=False, presence=False
+        )
+        assert status == 0 and payload["projects"][0]["project_id"] == "project"
+    assert neighbor() == original
+    assert host.load_state(workplace)["schema_version"] == 2
+    parked.rename(other)
+    assert metrics.registered_projects(workplace)[2]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    ["key", "root", "size", "record", "owner", "uuid", "witness", "selector"],
+)
+def test_invalid_publication_refuses_exact_start(first_start_project, damage):
+    """Reject inconsistent shared data even if the selected route is intact."""
+    driver, project, workplace = first_start_project
+    registry, other = _published_pair(first_start_project)
+    with closing(sqlite3.connect(registry.path)) as db, db:
+        if damage == "key":
+            db.execute(
+                "UPDATE host_projects SET project_id='wrong' "
+                "WHERE project_id='neighbor'"
+            )
+        elif damage == "root":
+            db.execute(
+                "UPDATE host_projects SET root=? WHERE project_id='neighbor'",
+                (str(other.with_name("moved")),),
+            )
+        elif damage == "size":
+            db.execute(
+                "UPDATE host_projects SET bytes=bytes-1 WHERE project_id='neighbor'"
+            )
+        elif damage == "record":
+            db.execute(
+                "UPDATE host_projects SET bytes=2,record='[]' "
+                "WHERE project_id='neighbor'"
+            )
+        elif damage == "owner":
+            db.execute(
+                "INSERT INTO host_properties VALUES('workplace_root', ?)",
+                (json.dumps(str(project)),),
+            )
+        elif damage == "uuid":
+            db.execute("UPDATE pf_store_meta SET store_id=?", ("0" * 32,))
+        elif damage == "witness":
+            registry.witness.write_bytes(b"0" * 32)
+        else:
+            registry.selector.write_bytes(b"{}")
+    before = _publication(registry)
+    with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+        with driver._worker_start_admission(project):
+            pytest.fail("invalid registry admitted a worker")
+    assert not metrics.registered_projects(workplace)[2]
+    assert _publication(registry) == before
+
+
+def test_unavailable_neighbor_blocks_new_routes_and_legacy_import(first_start_project):
+    """A missing neighbor permits neither initial import nor a new registration."""
+    driver, project, workplace = first_start_project
+    registry = HostRegistry(workplace)
+    other = project.parent / "neighbor"
+    write_yaml_file(other / ".pf/process-forge.yaml", {"project": {"id": "neighbor"}})
+    original = seed(registry, [host.route_project(str(other), workplace, driver)], 1)
+    parked = other.rename(other.with_name("parked"))
+    with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+        with driver._worker_start_admission(project):
+            pytest.fail("partial import admitted a worker")
+    assert registry.selector.read_bytes() == original
+    assert not registry.witness.exists() and not registry.path.exists()
+    parked.rename(other)
+    with ExecutionAdmission().workplace(workplace):
+        registry.ensure()
+    other.rename(parked)
+    before = _publication(registry)
+    with pytest.raises(ExecutionError, match="execution_activity_unknown"):
+        with driver._worker_start_admission(project):
+            pytest.fail("incomplete coverage admitted a new route")
+    assert _publication(registry) == before
+
+
+def test_route_inspection_separates_local_failures_from_conflicts(first_start_project):
+    """Keep independent local evidence without trusting ambiguous routes."""
+    _, project, _ = first_start_project
+    registry, other = _published_pair(first_start_project)
+    other.rename(other.with_name("parked"))
+    state = registry.snapshot()
+    extra = project.parent / "Legacy Folder"
+    write_yaml_file(extra / ".pf/process-forge.yaml", {})
+    state["projects"].append({"project_root": str(extra)})
+    result = metrics.inspect_registration(state, budget=metrics.Budget())
+    assert result.project_ids[extra] == "legacy-folder" and result.fault is None
+    assert result.unavailable == {other: "project_manifest_unavailable"}
+    write_yaml_file(extra / ".pf/process-forge.yaml", {"project": {"id": "project"}})
+    conflict = metrics.inspect_registration(state, budget=metrics.Budget())
+    assert conflict.fault == "host_registration_conflict"
+    assert conflict.unavailable == result.unavailable
+    assert conflict.project_ids == {other: "neighbor"} and not conflict.roots
+    assert not metrics.registration_routes(state, budget=metrics.Budget())[2]
+    state["projects"][-1] = {
+        "project_id": "unrelated",
+        "project_root": str(project) + "/.",
+    }
+    duplicate = metrics.inspect_registration(state, budget=metrics.Budget())
+    assert duplicate.fault and not duplicate.roots
+    assert duplicate.project_ids == {other: "neighbor"}
+
+
+def test_route_inspection_keeps_limits_and_interrupts(first_start_project, monkeypatch):
+    """Never turn an incomplete scan or a cancellation into a local warning."""
+    _, project, _ = first_start_project
+    registry, other = _published_pair(first_start_project)
+    state = registry.snapshot()
+    expired = metrics.inspect_registration(state, budget=metrics.Budget(seconds=-1))
+    assert expired.fault and not expired.unavailable and not expired.complete
+    assert not expired.roots and expired.registration["coverage"] == "partial"
+    budget = metrics.Budget(bytes_=0)
+    assert not metrics.registered_projects(registry.workplace, budget=budget)[2]
+    assert "budget" in budget.issues
+    (project / ".pf/process-forge.yaml").write_bytes(b"x" * 131073)
+    limited = metrics.inspect_registration(state, budget=metrics.Budget())
+    assert limited.fault == "host_registration_budget_exceeded"
+    assert limited.roots == [other] and not limited.unavailable
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(metrics.Budget, "read", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        metrics.inspect_registration(state, budget=metrics.Budget())
 
 
 def test_prepared_database_resumes_with_verified_sources_and_preserves_queues(

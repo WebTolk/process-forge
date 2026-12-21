@@ -20,6 +20,9 @@ import sys
 import threading
 import time
 import uuid
+from contextvars import Context
+from dataclasses import dataclass
+from functools import cached_property
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -590,6 +593,27 @@ def release_singleton(
             lock_path(workplace_root).unlink(missing_ok=True)
 
 
+@dataclass
+class _Routes:
+    """Keep one host read together with its verified routing facts."""
+
+    started: float
+    projects: list[dict[str, Any]]
+    roots: list[Path]
+    project_ids: dict[Path, str]
+    unavailable: dict[Path, str]
+    registration: dict[str, Any]
+    fault: str | None
+
+    @property
+    def complete(self) -> bool:
+        return not self.fault and not self.unavailable
+
+
+_STATUS_WAIT = 0.4
+_STATUS_RETRY = 2.0
+
+
 class RuntimeProcess:
     """Own the local Runtime service lifecycle and request handling."""
 
@@ -628,16 +652,16 @@ class RuntimeProcess:
                 workplace_root, core, status="starting", instance_id=self.instance_id
             )
             self.state_lock = threading.RLock()
-            self._project_errors: dict[str, str] = {}
+            self._init_diagnostics()
             from processforge_core.runtime.inspector import InspectorObservations
             from processforge_core.runtime.schedule import RuntimeSchedule
 
             self._schedule = RuntimeSchedule()
-            self._scheduler_errors: dict[tuple[str, str], str] = {}
             self._inspector_observations = InspectorObservations()
             self._temporary_files_last_run: dict[Path, float] = {}
             self._temporary_files_results: dict[Path, dict[str, Any]] = {}
             self._registrations = metrics_core().registrations({})
+            self._registration_complete = False
             self.active_requests = 0
             self.scheduler_active = False
             self.shutdown_check = False
@@ -677,13 +701,41 @@ class RuntimeProcess:
                 "logging": self.configuration.config.to_dict()["logging"],
             }
 
-    def save(self) -> None:
-        """Publish the current service state with its operation lease."""
-        from pf_native_control import operation_lease
+    @cached_property
+    def _publication_lock(self) -> threading.Lock:
+        """Serialize service writes independently of short state snapshots."""
+        return threading.Lock()
 
+    def _snapshot(self) -> dict[str, Any]:
+        """Detach mutable job rows while holding the state lock."""
+        state = self.state.copy()
+        scheduler = state.get("scheduler", {}).copy()
+        jobs = scheduler.get("jobs", {})
+        if scheduler:
+            scheduler["jobs"] = {name: job.copy() for name, job in jobs.items()}
+            state["scheduler"] = scheduler
+        if state.get("status") == "ready" and (
+            jobs.get("metrics", {}).get("last_result") == "failed"
+            or state.get("configuration", {}).get("status") == "invalid"
+            or state.get("last_operator_log_error")
+        ):
+            state["health"] = "degraded"
+        return state
+
+    def save(self) -> None:
+        """Serialize the snapshot and commit without blocking live readers."""
         with operation_lease():
             with self.state_lock:
-                save_service_state(self.workplace_root, self.core, self.state)
+                writer = self._publication_lock
+            with writer:
+                with self.state_lock:
+                    snapshot = self._snapshot()
+                try:
+                    save_service_state(self.workplace_root, self.core, snapshot)
+                finally:
+                    with self.state_lock:
+                        if "updated_at" in snapshot:
+                            self.state["updated_at"] = snapshot["updated_at"]
 
     def _stop_stale(self) -> None:
         """Stop only in-memory scheduling/transport; retired Core writes nothing."""
@@ -693,55 +745,95 @@ class RuntimeProcess:
             # shutdown must run outside the serve_forever thread.
             threading.Thread(target=server.shutdown, daemon=True).start()
 
-    def known_project_roots(self) -> list[Path]:
-        """Read project roots registered for the workplace Runtime."""
-        errors: dict[str, str] = {}
+    def _init_diagnostics(self) -> None:
+        """Initialize per-instance observations after Core bootstrap."""
+        from processforge_core.runtime.health import RuntimeHealth
+
+        self._health = RuntimeHealth()
+        self._routes: _Routes | None = None
+        self._project_ids: dict[Path, str] = {}
+        self._status_thread: threading.Thread | None = None
+        self._status_started = 0.0
+        self._status_data: dict[str, Any] = {}
+        self._retry_after = 0.0
+        self._invalidated_at = 0.0
+
+    def _read_routes(self) -> _Routes:
+        """Resolve only roots certified by the bounded registration reader."""
+        from processforge_core.database import DatabaseError
+
+        started = time.perf_counter()
+        metrics = metrics_core()
         try:
             state = host.load_state(self.workplace_root)
-        except Exception as exc:  # noqa: BLE001 - malformed cache is recoverable.
-            self._registrations = metrics_core().registrations({})
-            self._project_errors = {"host_cache": str(exc)}
-            with self.state_lock:
-                self.state["project_errors"] = dict(self._project_errors)
-                self.state["health"] = "degraded"
-            return []
-        projects = state.get("projects", [])
-        routes, self._registrations, complete = metrics_core().registration_routes(
-            state, budget=metrics_core().Budget()
-        )
-        if not complete:
-            errors["host_cache"] = "incomplete registered project coverage"
-        if not isinstance(projects, list):
-            errors["host_cache"] = "project cache field is not a list"
-            projects = []
+            checked = metrics.inspect_registration(state, budget=metrics.Budget())
+        except NativeControlError:
+            raise
+        except (DatabaseError, OSError, ValueError, TypeError, RecursionError):
+            return _Routes(
+                started, [], [], {}, {}, metrics.registrations({}), "host_cache_failed"
+            )
+        fault = checked.fault
+        unavailable = dict(checked.unavailable)
         roots: list[Path] = []
-        for item in projects:
-            if isinstance(item, dict) and item.get("project_root"):
-                project_ref = str(item["project_root"])
-                try:
-                    root = host.resolve_project(project_ref, self.core)
-                    if root in routes:
-                        roots.append(root)
-                    else:
-                        errors[project_ref] = (
-                            "registered project identity could not be verified"
-                        )
-                except SystemExit as exc:
-                    errors[project_ref] = (
-                        str(exc) or "project routing rejected the cached project"
-                    )
-                except Exception as exc:  # noqa: BLE001 - isolate one bad project.
-                    errors[project_ref] = str(exc)
-            elif item:
-                errors["host_cache"] = "project cache contains a malformed entry"
-        self._project_errors = errors
-        with self.state_lock:
-            if errors:
-                self.state["project_errors"] = dict(errors)
-                self.state["health"] = "degraded"
+        for root in checked.roots:
+            if root not in checked.project_ids or root in unavailable:
+                fault = "project_identity_conflict"
+                continue
+            try:
+                resolved = host.resolve_project(str(root), self.core)
+            except NativeControlError:
+                raise
+            except (OSError, SystemExit):
+                unavailable[root] = "project_root_unavailable"
+                continue
+            if resolved != root:
+                fault = "project_identity_conflict"
             else:
-                self.state.pop("project_errors", None)
-        return list(dict.fromkeys(roots))
+                roots.append(root)
+        projects = state.get("projects")
+        return _Routes(
+            started,
+            projects if isinstance(projects, list) else [],
+            roots,
+            checked.project_ids,
+            unavailable,
+            checked.registration,
+            fault,
+        )
+
+    def _accept_routes(self, routes: _Routes, *, fresh: bool = True) -> None:
+        """Publish in read order under state_lock, never in completion order."""
+        if self._routes is not None and routes.started < self._routes.started:
+            return
+        if fresh:
+            self._routes = routes
+        self._health.registration(
+            routes.roots,
+            routes.project_ids,
+            routes.unavailable,
+            routes.fault,
+            fresh=fresh,
+        )
+
+    def known_project_roots(self) -> list[Path]:
+        """Keep the scheduler's checked identities paired with its own roots."""
+        routes = self._read_routes()
+        with self.state_lock:
+            self._project_ids = routes.project_ids
+            self._registrations = routes.registration
+            self._registration_complete = routes.complete
+            self._accept_routes(routes)
+            self._publish_health()
+        return routes.roots
+
+    def _publish_health(self) -> None:
+        """Invalidate earlier live samples when a newer check reports a fault."""
+        previous = self.state.get("project_errors")
+        self._health.publish(self.state)
+        if self.state.get("project_errors") != previous:
+            self._invalidated_at = time.perf_counter()
+            self._retry_after = 0.0
 
     def publish_metrics(
         self, roots: list[Path], *, registration=None, coverage=None
@@ -753,7 +845,7 @@ class RuntimeProcess:
             self.core,
             self.instance_id,
             self._registrations if registration is None else registration,
-            coverage=not self._project_errors if coverage is None else coverage,
+            coverage=self._registration_complete if coverage is None else coverage,
             interval_seconds=self.metrics_interval,
         )
         with self.state_lock:
@@ -808,56 +900,168 @@ class RuntimeProcess:
             if self.stop_event.wait(delay):
                 break
 
-    def status_payload(self) -> dict[str, Any]:
-        """Build the live Runtime status payload and its observations."""
-        roots = self.known_project_roots()
+    def _refresh_status(self, started: float, data: dict[str, Any]) -> None:
+        """Own a separate native operation for the entire asynchronous read."""
+        if self.stop_event.is_set():
+            return
         try:
-            runtime_host = host.load_state(self.workplace_root)
-        except Exception as exc:  # noqa: BLE001 - report malformed cache truthfully.
-            runtime_host = {}
-            self._project_errors["host_cache"] = str(exc)
+            with operation_lease():
+                from processforge_core.agents.presence import AgentPresenceReader
+                from processforge_core.common.clock import now_utc
+
+                observed = now_utc()
+                routes = self._read_routes()
+                if self.stop_event.is_set():
+                    return
+                workers = self.active_worker_count(
+                    routes.roots, coverage=routes.complete
+                )
+                if self.stop_event.is_set():
+                    return
+                events: dict[Path, Exception | None] = {}
+                latest = self.last_event(routes.roots, routes.project_ids, events)
+                if self.stop_event.is_set():
+                    return
+                try:
+                    sessions = len(AgentPresenceReader(self.workplace_root).records())
+                except NativeControlError:
+                    raise
+                except (OSError, ValueError):
+                    sessions = None
+        except NativeControlError:
+            self._stop_stale()
+            return
+        except (Exception, SystemExit):
+            # Unexpected faults at the observation boundary are service failures.
             with self.state_lock:
-                self.state["project_errors"] = dict(self._project_errors)
-                self.state["health"] = "degraded"
+                if self._can_publish(started):
+                    self._health.shared("observation", "status_observation_failed")
+                    self._publish_health()
+                    self._retry_after = time.perf_counter() + _STATUS_RETRY
+            return
         with self.state_lock:
-            payload = dict(self.state)
-        has_errors = bool(
-            payload.get("project_errors") or payload.get("last_scheduler_error")
+            if not self._can_publish(started):
+                return
+            if (
+                self._routes
+                and self._routes.started > started
+                and (
+                    self._routes.project_ids != routes.project_ids
+                    or self._routes.unavailable != routes.unavailable
+                    or self._routes.fault != routes.fault
+                )
+            ):
+                return
+            late = time.perf_counter() - started > _STATUS_WAIT
+            self._accept_routes(routes, fresh=not late)
+            if not late:
+                self._health.shared("observation", None)
+                self._health.shared("presence", None)
+            if sessions is None:
+                self._health.shared("presence", "presence_read_failed")
+            for root, error in events.items():
+                project_id = routes.project_ids[root]
+                if error is not None:
+                    self._health.failure(root, project_id, "last_event", error)
+                elif not late:
+                    self._health.project(root, project_id, "last_event", None)
+            self._health.publish(self.state)
+            self._invalidated_at = started
+            partial = (
+                workers is None
+                or sessions is None
+                or any(error is not None for error in events.values())
+                or not routes.complete
+            )
+            data.update(
+                known_projects=routes.projects,
+                active_agent_sessions=sessions,
+                active_workers=workers,
+                last_event=latest,
+                observation_status="partial" if partial else "complete",
+                observed_at=observed,
+            )
+            if partial or late or self.state.get("project_warnings"):
+                self._retry_after = time.perf_counter() + _STATUS_RETRY
+
+    def _can_publish(self, started: float) -> bool:
+        return (
+            not self.stop_event.is_set()
+            and self.state.get("status") == "ready"
+            and started >= self._invalidated_at
         )
-        payload["health"] = (
-            "degraded" if has_errors else payload.get("health", payload.get("status"))
-        )
-        scheduler_thread = getattr(self, "scheduler_thread", None)
-        payload["scheduler_alive"] = (
-            scheduler_thread.is_alive() if scheduler_thread is not None else False
-        )
+
+    def status_payload(self) -> dict[str, Any]:
+        """Coalesce concurrent readers and bound waiting even on blocked I/O."""
+        with self.state_lock:
+            now = time.perf_counter()
+            thread = self._status_thread
+            if (
+                self._can_publish(now)
+                and (thread is None or not thread.is_alive())
+                and now >= self._retry_after
+            ):
+                self._status_data = {}
+                self._status_started = now
+                thread = threading.Thread(
+                    target=Context().run,
+                    args=(self._refresh_status, now, self._status_data),
+                    name="runtime-status",
+                    daemon=True,
+                )
+                self._status_thread = thread
+                thread.start()
+            started = self._status_started
+            data = self._status_data
+        deadline = started + _STATUS_WAIT
+        if thread is not None:
+            thread.join(timeout=max(0.0, deadline - time.perf_counter()))
+
+        with self.state_lock:
+            payload = self._snapshot()
+            payload.update(
+                known_projects=self._routes.projects if self._routes else [],
+                status_source="live",
+                active_agent_sessions=None,
+                active_workers=None,
+                pending_runtime_jobs=0,
+                last_event=None,
+                observation_status="pending"
+                if thread and thread.is_alive()
+                else "unavailable",
+            )
+            if data and self._can_publish(started):
+                payload.update(data)
+                if time.perf_counter() > deadline:
+                    payload.update(
+                        observation_status="stale",
+                        active_workers=None,
+                        active_agent_sessions=None,
+                    )
+            if self.stop_event.is_set() and payload.get("status") == "ready":
+                payload["health"] = "degraded"
+        scheduler = self.scheduler_thread
+        payload["scheduler_alive"] = scheduler is not None and scheduler.is_alive()
         if (
-            scheduler_thread is not None
-            and not scheduler_thread.is_alive()
+            scheduler is not None
+            and not payload["scheduler_alive"]
             and payload.get("status") == "ready"
         ):
             payload["health"] = "degraded"
-            payload["last_scheduler_error"] = "scheduler thread is not running"
-        payload["known_projects"] = runtime_host.get("projects", [])
-        from processforge_core.agents.presence import AgentPresenceReader
-
-        payload["active_agent_sessions"] = len(
-            AgentPresenceReader(self.workplace_root).records()
-        )
-        payload["active_workers"] = self.active_worker_count(roots)
-        payload["pending_runtime_jobs"] = 0
-        payload["last_event"] = self.last_event(roots)
-        with self.state_lock:
-            current_errors = dict(self._project_errors)
-            current_scheduler_error = self.state.get("last_scheduler_error")
-        if current_errors:
-            payload["project_errors"] = current_errors
-            payload["health"] = "degraded"
-        if current_scheduler_error:
-            payload["last_scheduler_error"] = current_scheduler_error
+            payload["last_scheduler_error"] = "; ".join(
+                filter(
+                    None,
+                    (
+                        payload.get("last_scheduler_error"),
+                        "scheduler thread is not running",
+                    ),
+                )
+            )
         return add_runtime_truth(payload, self.core, running=True)
 
-    def active_worker_count(self, roots: list[Path]) -> int | None:
+    def active_worker_count(
+        self, roots: list[Path], *, coverage: bool = True
+    ) -> int | None:
         """Return the observed number of active workers among known projects."""
         workers = metrics_core().observe(
             "workers",
@@ -865,7 +1069,7 @@ class RuntimeProcess:
             roots,
             self.core,
             now=time.time(),
-            coverage=not self._project_errors,
+            coverage=coverage,
             budget=metrics_core().Budget(seconds=0.5),
         )
         return workers["counts"]["running"]
@@ -998,25 +1202,36 @@ class RuntimeProcess:
             with self.state_lock:
                 self.shutdown_check = False
 
-    def last_event(self, roots: list[Path]) -> dict[str, Any] | None:
-        """Find the most recent event recorded by the observed projects."""
-        latest: dict[str, Any] | None = None
-        for project_root in roots:
-            try:
-                from processforge_core.agents.process_events import ProcessEventRecorder
+    def last_event(
+        self,
+        roots: list[Path],
+        project_ids: dict[Path, str],
+        results: dict[Path, Exception | None],
+    ) -> dict[str, Any] | None:
+        """Collect allowlisted events without mutating shared scheduler state."""
+        from processforge_core.agents.process_events import ProcessEventRecorder
 
+        latest: dict[str, Any] | None = None
+        for root in roots:
+            if self.stop_event.is_set():
+                break
+            try:
                 item = ProcessEventRecorder().latest_process_event(
-                    project_root, self.workplace_root
+                    root, self.workplace_root
                 )
-                if item is not None:
-                    latest = {
-                        "project_id": self.core.project_id(project_root),
-                        "event_id": item.get("event_id"),
-                        "event_type": item.get("event_type"),
-                        "time": item.get("time"),
-                    }
-            except Exception as exc:  # noqa: BLE001 - status must survive one project.
-                self._project_errors[str(project_root)] = str(exc)
+            except NativeControlError:
+                raise
+            except Exception as exc:
+                results[root] = exc
+                continue
+            results[root] = None
+            if item is not None:
+                latest = {
+                    "project_id": project_ids[root],
+                    "event_id": item.get("event_id"),
+                    "event_type": item.get("event_type"),
+                    "time": item.get("time"),
+                }
         return latest
 
     def assert_session_project_scope(self, payload: dict[str, Any]) -> None:
@@ -1054,11 +1269,13 @@ class RuntimeProcess:
             for root, result in self._temporary_files_results.items()
             if root in known
         }
+        checked: list[Path] = []
         now = time.monotonic()
         for project_root in roots:
             previous = self._temporary_files_last_run.get(project_root)
             if previous is not None and now - previous < temporary_files.PERIOD_SECONDS:
                 continue
+            checked.append(project_root)
             self._temporary_files_last_run[project_root] = now
             import processforge_core.common.clock as _core_common_clock
 
@@ -1075,6 +1292,8 @@ class RuntimeProcess:
                     result["error"] = "temporary_files_configuration_invalid"
                     continue
                 config = resolved.config.runtime.temporary_files
+            except NativeControlError:
+                raise
             except (Exception, SystemExit) as exc:
                 result["error"] = (
                     exc.code
@@ -1091,12 +1310,16 @@ class RuntimeProcess:
                     continue
             try:
                 report = temporary_files.observe(project_root, config)
+            except NativeControlError:
+                raise
             except (Exception, SystemExit):
                 report = temporary_files.failed_observation(config)
             try:
                 temporary_files.write_report(
                     project_root, report, atomic_writer=write_json_atomic
                 )
+            except NativeControlError:
+                raise
             except (Exception, SystemExit):
                 result["error"] = "temporary_files_report_write_failed"
                 continue
@@ -1104,6 +1327,16 @@ class RuntimeProcess:
             if report["state"] == "error":
                 result["error"] = "temporary_files_observation_failed"
         with self.state_lock:
+            for root in checked:
+                outcome = self._temporary_files_results[root]
+                if outcome["last_result"] != "deferred":
+                    self._health.project(
+                        root,
+                        self._project_ids[root],
+                        "temporary_files",
+                        outcome.get("error"),
+                    )
+            self._publish_health()
             self.state.setdefault("scheduler", {}).setdefault("jobs", {})[
                 "temporary_files"
             ] = {
@@ -1120,29 +1353,26 @@ class RuntimeProcess:
         }
 
     def scheduler_pass(self) -> None:
-        """Run only due Core jobs, retaining faults until that job is retried."""
+        """Run due jobs and apply only facts confirmed by the operation owner."""
+        from processforge_core.common.clock import now_utc
+        from processforge_core.runtime.health import TickObservation
+
         roots = self.known_project_roots()
-        scopes = {str(root) for root in roots}
-        self._schedule.retain_scopes(scopes)
-        self._scheduler_errors = {
-            key: error
-            for key, error in self._scheduler_errors.items()
-            if key[1] == "" or key[1] in scopes
-        }
-        project_errors = dict(self._project_errors)
+        self._schedule.retain_scopes(str(root) for root in self._project_ids)
         executed: set[str] = set()
         if self._schedule.due("ledger"):
+            ledger_error = None
             try:
                 self.core.update_stale_agent_presence(self.workplace_root)
             except NativeControlError:
                 raise
-            except (Exception, SystemExit) as exc:
-                self._scheduler_errors["ledger", ""] = str(exc) or "Ledger pass failed"
-            else:
-                self._scheduler_errors.pop(("ledger", ""), None)
-            finally:
-                self._schedule.complete("ledger")
-                executed.add("ledger")
+            except (Exception, SystemExit):
+                ledger_error = "ledger_pass_failed"
+            self._schedule.complete("ledger")
+            executed.add("ledger")
+            with self.state_lock:
+                self._health.shared("ledger", ledger_error)
+                self._publish_health()
         projects: list[dict[str, Any]] = []
         for project_root in roots:
             scope = str(project_root)
@@ -1152,7 +1382,8 @@ class RuntimeProcess:
             }
             if not any(due.values()):
                 continue
-            error = ""
+            observation = TickObservation()
+            project_id = self._project_ids[project_root]
             try:
                 item_payload, item_status = host.tick_payload(
                     self.workplace_root,
@@ -1165,67 +1396,45 @@ class RuntimeProcess:
                     inspector_observations=(
                         self._inspector_observations if due["inspector"] else None
                     ),
+                    _observation=observation,
                 )
-                projects.extend(item_payload.get("projects", []))
-                # Task failure evidence is distinct from an operational fault.
-                operational = item_payload.get("scheduler_status")
-                operational_status = (
-                    0
-                    if operational == "ok"
-                    else item_status or (1 if operational == "failed" else 0)
-                )
-                if operational_status:
-                    error = f"project scheduler pass failed with status {operational_status}"
             except NativeControlError:
                 raise
             except (Exception, SystemExit) as exc:
-                error = str(exc) or "project scheduler pass rejected the project"
+                with self.state_lock:
+                    self._health.tick(project_root, project_id, observation, error=exc)
+                    self._publish_health()
+            else:
+                projects.extend(item_payload.get("projects", []))
+                with self.state_lock:
+                    self._health.tick(
+                        project_root,
+                        project_id,
+                        observation,
+                        payload=item_payload,
+                        status=item_status,
+                    )
+                    self._publish_health()
             for job, selected in due.items():
-                if not selected:
-                    continue
-                self._schedule.complete(job, scope)
-                executed.add(job)
-                if error:
-                    self._scheduler_errors[job, scope] = error
-                else:
-                    self._scheduler_errors.pop((job, scope), None)
-        for (job, scope), error in self._scheduler_errors.items():
-            key = scope or "ledger"
-            project_errors[key] = "; ".join(
-                filter(None, (project_errors.get(key), f"{job}: {error}"))
-            )
-        project_errors.update(self.observe_temporary_files(roots))
+                if selected:
+                    self._schedule.complete(job, scope)
+                    if job in observation.results or job == observation.current:
+                        executed.add(job)
+        self.observe_temporary_files(roots)
         with self.state_lock:
-            self._project_errors = project_errors
+            self._health.shared("scheduler", None)
+            self._publish_health()
             jobs = self.state.setdefault("scheduler", {}).setdefault("jobs", {})
-            import processforge_core.common.clock as _core_common_clock
-
-            now = _core_common_clock.now_utc()
+            now = now_utc()
             for job in executed:
                 jobs.setdefault(job, {}).update(
                     last_run=now,
-                    last_result="failed"
-                    if any(key[0] == job for key in self._scheduler_errors)
-                    else "ok",
+                    last_result="failed" if self._health.failed(job) else "ok",
                 )
             self.state["last_scheduler_result"] = {
-                "status": "failed" if project_errors else "ok",
+                "status": "failed" if self.state.get("last_scheduler_error") else "ok",
                 "projects": projects,
             }
-            if project_errors:
-                self.state["health"] = "degraded"
-                self.state["project_errors"] = dict(project_errors)
-                self.state["last_scheduler_error"] = "; ".join(
-                    f"{key}: {value}" for key, value in project_errors.items()
-                )
-            else:
-                self.state.pop("last_scheduler_error", None)
-                self.state.pop("project_errors", None)
-                self.state["health"] = (
-                    "ready"
-                    if self.state.get("status") == "ready"
-                    else self.state.get("health", self.state.get("status"))
-                )
 
     def scheduler_loop(self) -> None:
         """Run scheduled Runtime work until the stop event is set."""
@@ -1245,8 +1454,8 @@ class RuntimeProcess:
                         raise
                     except (Exception, SystemExit) as exc:  # noqa: BLE001 - runtime must degrade, not crash on one bad project.
                         with self.state_lock:
-                            self.state["health"] = "degraded"
-                            self.state["last_scheduler_error"] = str(exc)
+                            self._health.shared("scheduler", "scheduler_pass_failed")
+                            self._publish_health()
                         try:
                             append_operator_log(
                                 self.workplace_root,
@@ -1261,10 +1470,16 @@ class RuntimeProcess:
                             self.scheduler_active = False
                     try:
                         self.save()
-                    except (Exception, SystemExit) as exc:  # noqa: BLE001 - retry persistence on the next pass.
+                    except NativeControlError:
+                        raise
+                    except (Exception, SystemExit):
                         with self.state_lock:
-                            self.state["health"] = "degraded"
-                            self.state["last_scheduler_error"] = str(exc)
+                            self._health.shared("save", "service_state_write_failed")
+                            self._publish_health()
+                    else:
+                        with self.state_lock:
+                            self._health.shared("save", None)
+                            self._publish_health()
             except NativeControlError:
                 self._stop_stale()
                 break
@@ -1287,10 +1502,12 @@ class RuntimeProcess:
                 except (DatabaseError, MaintenanceError, ValueError, OSError):
                     # An unavailable audit store must not interrupt a rejection or resend an accepted request.
                     with runtime.state_lock:
-                        runtime.state["health"] = "degraded"
                         runtime.state["last_operator_log_error"] = (
                             "workplace_history_unavailable"
                         )
+                else:
+                    with runtime.state_lock:
+                        runtime.state.pop("last_operator_log_error", None)
 
             def log_message(self, fmt: str, *args: Any) -> None:
                 try:
@@ -1694,8 +1911,9 @@ class RuntimeProcess:
             threading.Thread(target=self.metrics_loop, daemon=True).start()
             self.httpd.serve_forever(poll_interval=0.2)
             with operation_lease():
-                self.state["status"] = "stopped"
-                self.state["health"] = "stopped"
+                with self.state_lock:
+                    self.state["status"] = "stopped"
+                    self.state["health"] = "stopped"
                 self.save()
                 append_operator_log(
                     self.workplace_root, self.core, "runtime.stopped", pid=os.getpid()
@@ -2086,32 +2304,61 @@ def status_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
     inspection = inspect_lifecycle(workplace_root, core)
     state = inspection["state"]
     kind = inspection["kind"]
-    if kind != "ready":
-        state = (
-            restore_service_state(workplace_root, state)
-            if state
-            else {"schema_version": 1, "workplace_root": str(workplace_root)}
+    transport_error = None
+    if kind == "ready":
+        token = load_token(workplace_root)
+        endpoint = str(state.get("endpoint") or "")
+        code, body = http_json(
+            "GET", endpoint.rstrip("/") + "/status", token=token, timeout=2.0
         )
-        state["status"] = kind
-        if "state_details_error" not in state:
-            state["health"] = "stopped" if kind == "not_running" else kind
-        # A conflicting or unknown owner cannot establish a current instance.
-        return add_runtime_truth(
-            state,
-            core,
-            running=bool(inspection["matching"] and inspection["pid_running"]),
-        )
-    token = load_token(workplace_root)
-    endpoint = str(state.get("endpoint") or "")
-    code, body = http_json(
-        "GET", endpoint.rstrip("/") + "/status", token=token, timeout=2.0
+        if code == 200:
+            body["status_source"] = "live"
+            return add_runtime_truth(body, core, running=True)
+        transport_error = body
+
+    saved = (
+        restore_service_state(workplace_root, state)
+        if state
+        else {"schema_version": 1, "workplace_root": str(workplace_root)}
     )
-    if code == 200:
-        return add_runtime_truth(body, core, running=True)
-    state = restore_service_state(workplace_root, state)
-    state["health"] = "degraded"
-    state["last_status_error"] = body
-    return add_runtime_truth(state, core, running=True)
+    saved["status_source"] = (
+        "snapshot" if state and "state_details_error" not in saved else "unavailable"
+    )
+    if kind == "ready":
+        saved["health"] = "degraded"
+        saved["last_status_error"] = transport_error
+        return add_runtime_truth(saved, core, running=True)
+
+    saved["status"] = kind
+    if "state_details_error" not in saved:
+        saved["health"] = "stopped" if kind == "not_running" else kind
+    # A conflicting or unknown owner cannot establish a current instance.
+    return add_runtime_truth(
+        saved,
+        core,
+        running=bool(inspection["matching"] and inspection["pid_running"]),
+    )
+
+
+def _status_warnings(payload: dict[str, Any]) -> list[str]:
+    """Describe observation limits and project actions without raw exceptions."""
+    messages = []
+    if "last_status_error" in payload:
+        if payload.get("status_source") == "unavailable":
+            messages.append("Live status and saved Runtime details are unavailable.")
+        else:
+            messages.append(
+                "Live status unavailable. Showing the saved Runtime snapshot."
+            )
+    observation = payload.get("observation_status")
+    if observation and observation != "complete":
+        messages.append(f"Runtime observation is {observation}.")
+    for item in payload.get("project_warnings", []):
+        messages.append(
+            f"{item['project_id']} {item['operation']} {item['code']} "
+            f"({item['observed_at']}). {item['next_action']}"
+        )
+    return messages
 
 
 def command_status(args: argparse.Namespace, core: Any) -> int:
@@ -2124,11 +2371,24 @@ def command_status(args: argparse.Namespace, core: Any) -> int:
         print(
             f"RUNTIME: {payload.get('status')} health={payload.get('health')} pid={payload.get('pid', '')} endpoint={payload.get('endpoint', '')}"
         )
-        print(
-            f"PROJECTS: {len(payload.get('known_projects', [])) if isinstance(payload.get('known_projects'), list) else 0}"
-        )
-        print(f"AGENT_SESSIONS: {payload.get('active_agent_sessions', 0)}")
-        print(f"ACTIVE_WORKERS: {payload.get('active_workers', 0)}")
+        projects = payload.get("known_projects")
+        unknown = payload.get("observation_status") in {"pending", "unavailable"}
+        if (
+            isinstance(projects, list)
+            and not unknown
+            and "host_cache" not in payload.get("project_errors", {})
+        ):
+            print(f"PROJECTS: {len(projects)}")
+        else:
+            print("PROJECTS: unknown")
+        for field, label in (
+            ("active_agent_sessions", "AGENT_SESSIONS"),
+            ("active_workers", "ACTIVE_WORKERS"),
+        ):
+            count = payload.get(field)
+            print(f"{label}: {count if count is not None else 'unknown'}")
+        for warning in _status_warnings(payload):
+            print(f"WARN: {warning}")
     return 0 if payload.get("status") not in {"failed"} else 1
 
 
@@ -2202,13 +2462,19 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
             "singleton lock is not stale",
         )
     )
-    host_state = host.load_state(workplace_root)
-    checks.append(
-        core.check(
-            "PASS" if isinstance(host_state.get("projects"), list) else "FAIL",
-            "project handle cache readable",
+    try:
+        host_state = host.load_state(workplace_root)
+    except NativeControlError:
+        raise
+    except (DatabaseError, OSError, ValueError, TypeError, RecursionError):
+        checks.append(core.check("FAIL", "project handle cache unavailable"))
+    else:
+        checks.append(
+            core.check(
+                "PASS" if isinstance(host_state.get("projects"), list) else "FAIL",
+                "project handle cache readable",
+            )
         )
-    )
     ledger = History(workplace_root, "workplace")
     try:
         with ledger.connection() as con:
@@ -2234,6 +2500,7 @@ def command_doctor(args: argparse.Namespace, core: Any) -> int:
             f"runtime health is {payload.get('health')}",
         )
     )
+    checks.extend(core.check("WARN", message) for message in _status_warnings(payload))
     return core.print_checks(checks)
 
 

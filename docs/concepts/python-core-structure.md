@@ -214,7 +214,9 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/project/reports.py` | Existing `DerivedReportLifecycleService` and fixed derived report paths through required snapshot/flow-root dependencies, without Core. |
 | `src/processforge_core/project/initialization.py` | Existing project onboarding, initialization status and deterministic repair, reusing guarded agent entry transactions. |
 | `src/processforge_core/resources/local_search.py` | Existing authorized local index, SQLite/FTS search, verified Work material search, coverage and indexing policy helpers. |
-| `src/processforge_core/runtime/metrics.py` | Existing bounded runtime metrics collection, registered project roots, freshness and collection workers; import from `processforge_core.runtime.metrics`. |
+| `src/processforge_core/runtime/host_registry.py` | `HostRegistry` reads the published Workplace registry and checks the key and root against the stored record. Publication and recovery require full route verification. |
+| `src/processforge_core/runtime/metrics.py` | Bounded metrics collection and shared route inspection. Reports verified roots, unavailable projects with a confirmed ID and registry faults separately. |
+| `src/processforge_core/runtime/health.py` | `RuntimeHealth` separates [service failures and project warnings](runtime-model.md). `TickObservation` records operations actually attempted during a pass. Operation owners retain admission checks. |
 | `src/processforge_core/runtime/state_contracts.py` | Internal [Runtime state contracts](runtime-state-contracts.md) for reads, due keys, conditional writes and delivery receipts. |
 | `src/processforge_core/runtime/workplace_state.py` | Internal [Workplace state adapter](runtime-state-contracts.md) for conditional writes, history, deadlines and pending deliveries in a prepared Host registry. |
 | `src/processforge_core/runtime/due_queue.py` | [Scheduled rechecks](runtime-state-contracts.md) by deadline and project. Persists reservations and project turns in a prepared Host registry. |

@@ -34,7 +34,7 @@
 
 ### 1.5.0 — Core вместо обратных вызовов фасада
 
-В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты пять задач и закрыты тринадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
+В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты четыре задачи и закрыты четырнадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
 
 Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [PR № 263](https://github.com/WebTolk/process-forge/pull/263) добавил [выборку активных метаданных Work и очередь повторных проверок](../../ru/concepts/runtime-state-contracts.md). Пункт B3 выполнен частично, B4 принят на уровне хранилища. Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
 
@@ -43,7 +43,6 @@
 | Задача | Направление | Что осталось |
 | --- | --- | --- |
 | [#235](https://github.com/WebTolk/process-forge/issues/235) | Состояние Runtime без повторного обхода истории | Подтвердить сохранность стадии, закреплённого процесса, контрольной суммы капсулы и продолжений для B3. Остались наблюдения Inspector (B5), события (B6), контекст (B7), метрики (B8) и подключение. |
-| [#230](https://github.com/WebTolk/process-forge/issues/230) | Изоляция неисправного проекта в Workplace | Отказ воспроизведён. Предстоит сохранить работу исправных проектов и отдельно показать причину сбоя. |
 | [#244](https://github.com/WebTolk/process-forge/issues/244) | Получение метрик Runtime отдельно от отчёта | Входит в B8 плана #235. Показывать неполноту данных по каждому проекту. |
 | [#237](https://github.com/WebTolk/process-forge/issues/237) | Учёт основной сессии Codex | Показывать активное время и доступные счётчики токенов вместе с работой исполнителей. |
 | [#125](https://github.com/WebTolk/process-forge/issues/125) | Проверка незавершённых публикаций при запуске Work | Для [PR #207](https://github.com/WebTolk/process-forge/pull/207) проверить замечания к предыдущей ревизии и повторить приёмку на текущей базе. |
@@ -60,6 +59,7 @@
 | [#227](https://github.com/WebTolk/process-forge/issues/227) | Параллельные сигналы сессий и повторы heartbeat в одну секунду обработаны в действующем механизме. |
 | [#228](https://github.com/WebTolk/process-forge/issues/228) | Статус и SHA-256 в `project-context-check` относятся к одному снимку. |
 | [#229](https://github.com/WebTolk/process-forge/issues/229) | Адресное обновление кандидатов сохраняет кэш других пакетов. |
+| [#230](https://github.com/WebTolk/process-forge/issues/230) | [Статус Runtime](../../ru/concepts/runtime-model.md) разделяет общие отказы и предупреждения проектов. Недоступный соседний проект не блокирует запуск в проверенном проекте с опубликованной регистрацией. |
 | [#236](https://github.com/WebTolk/process-forge/issues/236) | Подготовлено [исследование версионных SQL-миграций](https://github.com/WebTolk/process-forge/issues/236#issuecomment-7840515897). Внедрение требует отдельного решения. |
 | [#242](https://github.com/WebTolk/process-forge/issues/242) | Core разрешает определения процессов (F01 из #108, [PR #251](https://github.com/WebTolk/process-forge/pull/251)). |
 | [#243](https://github.com/WebTolk/process-forge/issues/243) | Сокращены зависимости фиксации перехода Work (F03 из #108, [PR #252](https://github.com/WebTolk/process-forge/pull/252)). |

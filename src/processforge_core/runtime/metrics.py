@@ -11,6 +11,8 @@ import json
 import os
 import stat
 import time
+from collections import Counter
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
@@ -497,63 +499,125 @@ def registered_projects(workplace, *, budget=None):
     return registration_routes(cache, budget=budget)
 
 
-def registration_routes(cache, *, budget):
-    """Validate the same bounded routing coverage before and after publication."""
+@dataclass(frozen=True)
+class RegistrationInspection:
+    """Separate usable routes from known local failures and coverage faults."""
+
+    roots: list[Path]
+    registration: dict
+    project_ids: dict[Path, str]
+    unavailable: dict[Path, str]
+    fault: str | None
+
+    @property
+    def complete(self) -> bool:
+        """Require every registered route for workplace-wide actions."""
+        return self.fault is None and not self.unavailable
+
+
+def _manifest_id(root: Path, manifests: Budget) -> str:
+    project = manifests.read(root / ".pf/process-forge.yaml", root).get("project", {})
+    if not isinstance(project, dict):
+        raise ValueError("invalid project")
+    if "id" not in project:
+        return safe_id(root.name, "project")  # Readable legacy manifest.
+    declared = project["id"]
+    if not isinstance(declared, str) or not declared.strip() or "\0" in declared:
+        raise ValueError("invalid project identity")
+    return declared
+
+
+def inspect_registration(cache: dict, *, budget: Budget) -> RegistrationInspection:
+    """Verify routes once and attribute only failures with a known owner."""
+    from .host_registry import route_identity
+
+    projects = cache.get("projects") if isinstance(cache, dict) else None
+    if (
+        not isinstance(projects, list)
+        or len(projects) > 128
+        or not isinstance(cache.get("sessions"), dict)
+        or type(cache.get("session_count", 0)) is not int
+        or cache.get("session_count", 0) < 0
+    ):
+        return RegistrationInspection(
+            [], registrations({}), {}, {}, "host_registration_invalid"
+        )
+
+    routes: list[tuple[Path, str | None]] = []
+    fault: str | None = None
+    for item in projects:
+        try:
+            routes.append(route_identity(item))
+        except ValueError:
+            fault = "host_registration_invalid"
+
+    # Discard both sides of a collision, including any discovered through a
+    # legacy manifest. An unreadable route cannot hide a duplicate known ID.
+    roots = Counter(root for root, _ in routes)
+    ids = Counter(key for _, key in routes if key is not None)
+    project_ids: dict[Path, str] = {}
+    unavailable: dict[Path, str] = {}
+    # Use a separate manifest allowance under the same observation deadline.
+    manifests = Budget(files=len(projects))
+    manifests.deadline = budget.deadline
     try:
-        projects = cache.get("projects")
-        if (
-            not isinstance(projects, list)
-            or len(projects) > 128
-            or not isinstance(cache.get("sessions"), dict)
-        ):
-            raise ValueError
-        roots = []
-        project_ids: dict[str, Path] = {}
-        root_ids: dict[Path, str] = {}
-        # Route validation has its own file/byte allowance within the same
-        # deadline, so 128 routes can still be followed by worker observations.
-        manifests = Budget(files=len(projects))
-        manifests.deadline = budget.deadline
-        complete = True
-        for item in projects:
+        for root, key in routes:
             budget.check()
+            if roots[root] > 1 or (key is not None and ids[key] > 1):
+                fault = "host_registration_conflict"
+                continue
             try:
-                if not isinstance(item, dict) or not isinstance(
-                    item.get("project_root"), str
-                ):
-                    raise ValueError
-                root = Path(item["project_root"])
-                if not root.is_absolute():
-                    raise ValueError
-                project = manifests.read(root / ".pf/process-forge.yaml", root).get(
-                    "project"
-                )
-                declared = project.get("id") if isinstance(project, dict) else None
-                if declared is None:
-                    declared = safe_id(root.name, "project")  # Legacy manifests.
-                if (
-                    not isinstance(declared, str)
-                    or not declared.strip()
-                    or item.get("project_id", declared) != declared
-                    or project_ids.get(declared, root) != root
-                    or root_ids.get(root, declared) != declared
-                ):
-                    raise ValueError
-                project_ids[declared] = root
-                root_ids[root] = declared
-                if root not in roots:
-                    roots.append(root)
+                declared = _manifest_id(root, manifests)
+            except TimeoutError:
+                raise
+            except (FileNotFoundError, NotADirectoryError, PermissionError):
+                if key is None:
+                    fault = "host_registration_invalid"
+                    continue
+                unavailable[root] = "project_manifest_unavailable"
             except (ValueError, OSError, yaml.YAMLError, RecursionError):
-                complete = False
+                fault = (
+                    "host_registration_budget_exceeded"
+                    if "budget" in manifests.issues
+                    else "host_registration_invalid"
+                )
+                continue
+            else:
+                if key is None:
+                    key = declared
+                    ids[key] += 1
+                elif declared != key:
+                    fault = "host_registration_conflict"
+                    continue
+            project_ids[root] = key
         budget.check()
         registration = registrations(cache)
-        if not complete:
-            registration = group(
-                "registrations", registration["observed"], {"coverage"}
-            )
-        return roots, registration, complete
-    except (OSError, ValueError, TypeError, TimeoutError):
-        return [], registrations({}), False
+    except TimeoutError:
+        # Preserve established local failures, but do not claim a full count.
+        fault = "host_registration_budget_exceeded"
+        registration = registrations({})
+        project_ids = {root: project_ids[root] for root in unavailable}
+
+    for root, key in list(project_ids.items()):
+        if ids[key] > 1:
+            fault = "host_registration_conflict"
+            del project_ids[root]
+            unavailable.pop(root, None)
+    if fault or unavailable:
+        registration = group("registrations", registration["observed"], {"coverage"})
+    return RegistrationInspection(
+        [root for root in project_ids if root not in unavailable],
+        registration,
+        project_ids,
+        unavailable,
+        fault,
+    )
+
+
+def registration_routes(cache, *, budget):
+    """Project the bounded inspection onto the original coverage contract."""
+    result = inspect_registration(cache, budget=budget)
+    return result.roots, result.registration, result.complete
 
 
 def shutdown_workers(workplace, core):

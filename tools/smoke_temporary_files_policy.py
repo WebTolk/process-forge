@@ -293,7 +293,7 @@ def report_checks(root, config, report):
     assert not (missing_root / ".pf/runtime").exists()
 
 
-def runtime_fixture(roots, config):
+def runtime_fixture(roots, config, *, clock=time.monotonic):
     """Build a scheduler fixture with isolated project roots."""
     runtime = service.RuntimeProcess.__new__(service.RuntimeProcess)
     runtime.workplace_root = roots[0].parent
@@ -308,13 +308,13 @@ def runtime_fixture(roots, config):
     runtime._temporary_files_last_run, runtime._temporary_files_results = {}, {}
     runtime.state_lock = threading.RLock()
     runtime.state = {"status": "ready"}
-    runtime._project_errors = {}
+    runtime._init_diagnostics()
+    runtime._project_ids = {root: root.name for root in roots}
     from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.runtime.schedule import RuntimeSchedule
 
     runtime._inspector_observations = InspectorObservations()
-    runtime._schedule = RuntimeSchedule()
-    runtime._scheduler_errors = {}
+    runtime._schedule = RuntimeSchedule(clock=clock)
     setattr(runtime, "known_project_roots", lambda: roots)
     setattr(runtime, "save", Mock())
     runtime.interval, runtime.shutdown_check = 0.25, False
@@ -456,7 +456,8 @@ def scheduler_checks(base):
     """Verify the scheduler isolates scratch observation failures per project."""
     roots = [fixture(base, "bad-project"), fixture(base, "good-project")]
     config = PFConfig()
-    runtime = runtime_fixture(roots, config)
+    clock = Mock(return_value=0.0)
+    runtime = runtime_fixture(roots, config, clock=clock)
     actual_observe = temporary.observe
     calls = []
 
@@ -474,14 +475,16 @@ def scheduler_checks(base):
             self.calls += 1
             return self.calls > 1
 
+    def tick_result(_workplace, selected, _core, *, _observation, **_kwargs):
+        if selected == [roots[0]] and not clock.return_value:
+            return {"projects": []}, 7
+        _observation.results["inspector"] = None
+        return {"projects": [], "scheduler_status": "ok"}, 0
+
     runtime.stop_event = SinglePass()
     with (
         patch.object(temporary, "observe", side_effect=isolated),
-        patch.object(
-            host,
-            "tick_payload",
-            side_effect=[({"projects": []}, 7), ({"projects": []}, 0)],
-        ) as tick,
+        patch.object(host, "tick_payload", side_effect=tick_result) as tick,
     ):
         runtime.scheduler_loop()
         assert tick.call_count == 2 and len(calls) == 2
@@ -491,6 +494,24 @@ def scheduler_checks(base):
             == "temporary_files_observation_failed"
         )
         assert runtime.state["health"] == "degraded"
+        assert "status 7" in runtime.state["last_scheduler_error"]
+        (warning,) = runtime.state["project_warnings"]
+        assert warning["project_id"] == roots[0].name
+        assert warning["operation"] == "temporary_files"
+        assert warning["code"] == "temporary_files_observation_failed"
+        assert "private scanner exception" not in json.dumps(runtime.state)
+
+        # The next successful tick clears only the shared failure. Scratch
+        # observation has its own hourly deadline and has not run again.
+        clock.return_value = runtime._schedule.periods()["inspector"]
+        runtime.scheduler_pass()
+        assert tick.call_count == 4
+        assert "last_scheduler_error" not in runtime.state
+        assert runtime.state["health"] == "ready"
+        assert runtime.state["project_warnings"] == [warning]
+        assert runtime.state["project_errors"] == {
+            f"temporary_files:{roots[0]}": warning["code"]
+        }
         runtime.observe_temporary_files(roots)
         assert len(calls) == 2, "observation repeated within an hour"
     assert temporary._read_report(roots[0])["state"] == "error"
@@ -512,6 +533,8 @@ def scheduler_checks(base):
     ):
         errors = failing.observe_temporary_files(list(failing.known_project_roots()))
     assert list(errors.values()) == ["temporary_files_report_write_failed"]
+    assert failing.state["health"] == "ready"
+    assert "private writer exception" not in json.dumps(failing.state)
     invalid = runtime_fixture([fixture(base, "invalid-config")], config)
     invalid._project_configuration = lambda *_: SimpleNamespace(errors=("invalid",))
     with patch.object(
@@ -527,6 +550,8 @@ def scheduler_checks(base):
         config=config.with_changes({"runtime.temporary_files.mode": "off"}), errors=()
     )
     assert runtime.observe_temporary_files(roots) == {}
+    assert not runtime.state["project_warnings"]
+    assert "project_errors" not in runtime.state
     assert all(temporary._read_report(project)["state"] == "off" for project in roots)
 
 
