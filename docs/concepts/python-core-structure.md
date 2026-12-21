@@ -146,6 +146,7 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/garage.py` | Remaining legacy helpers; current Work readers live under `work/records.py` and project context under `project/`. |
 | `src/processforge_core/work/projection.py` | Existing pure Work projection/classification rules, without Core or lifecycle authority. |
 | `src/processforge_core/work/metadata.py` | Explicit operation-local Run/Assignment metadata acquisition shared by summary/catalog, with current-content parse reuse and full live completion inputs when needed. |
+| `src/processforge_core/work/repository.py` | [Active Work metadata](runtime-state-contracts.md) in one snapshot of a prepared project store. Definitions and capsules remain in files. |
 | `src/processforge_core/work/bootstrap.py` | Existing guidance/start delegation through explicit summary and deferred typed start dependencies. |
 | `src/processforge_core/work/creation_scope.py` | Existing scope validation/overlay with explicit deferred dependencies, without lifecycle authority. |
 | `src/processforge_core/work/start_documents.py` | Existing pure Run/Assignment construction, preserving fields and references. |
@@ -216,6 +217,7 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/runtime/metrics.py` | Existing bounded runtime metrics collection, registered project roots, freshness and collection workers; import from `processforge_core.runtime.metrics`. |
 | `src/processforge_core/runtime/state_contracts.py` | Internal [Runtime state contracts](runtime-state-contracts.md) for reads, due keys, conditional writes and delivery receipts. |
 | `src/processforge_core/runtime/workplace_state.py` | Internal [Workplace state adapter](runtime-state-contracts.md) for conditional writes, history, deadlines and pending deliveries in a prepared Host registry. |
+| `src/processforge_core/runtime/due_queue.py` | [Scheduled rechecks](runtime-state-contracts.md) by deadline and project. Persists reservations and project turns in a prepared Host registry. |
 | `src/processforge_core/agents/presence_repository.py` | Ledger observations and exact session lookup in a prepared Workplace registry. |
 | `src/processforge_core/agents/director_leases.py` | Lease issuance, renewal, expiry and guarded local SQL for Director. The caller retains responsibility for capsule and ACL checks. |
 | `src/processforge_core/maintenance/update.py` | Existing Core update plan, controlled apply, status and recovery, preserving manifest and backup guards; import from `processforge_core.maintenance.update`. |

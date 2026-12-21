@@ -147,6 +147,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/garage.py` | Оставшиеся legacy helpers; текущие Work readers находятся в `work/records.py`, контекст проекта и reconciliation — в `project/`. |
 | `src/processforge_core/work/projection.py` | Прежние чистые правила проекций и классификации Work, без Core и полномочий lifecycle. |
 | `src/processforge_core/work/metadata.py` | Явный проход чтения метаданных Run/Assignment для сводки и каталога; повторное использование разбора текущего содержимого и полные актуальные входы проверки журнала завершения. |
+| `src/processforge_core/work/repository.py` | [Активные метаданные Work](runtime-state-contracts.md) в одном снимке подготовленной базы проекта. Определения и капсулы остаются в файлах. |
 | `src/processforge_core/work/bootstrap.py` | Прежние guidance/start через явную сводку и отложенную типизированную зависимость запуска. |
 | `src/processforge_core/work/creation_scope.py` | Прежние проверка scope и наложение на Assignment через явные отложенные зависимости, без полномочий lifecycle. |
 | `src/processforge_core/work/start_documents.py` | Прежнее чистое построение Run/Assignment с сохранением полей и ссылок. |
@@ -217,6 +218,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/runtime/metrics.py` | Существующий сбор Runtime metrics с бюджетами, registered project roots, freshness и collection workers; импорт из `processforge_core.runtime.metrics`. |
 | `src/processforge_core/runtime/state_contracts.py` | Внутренние [контракты состояния Runtime](runtime-state-contracts.md) для чтения, отбора по сроку, записи с проверкой ревизии и подтверждения доставки. |
 | `src/processforge_core/runtime/workplace_state.py` | Внутренний [адаптер состояния Workplace](runtime-state-contracts.md) для условной записи, истории, сроков и ожидающих доставок в подготовленном реестре Host. |
+| `src/processforge_core/runtime/due_queue.py` | [Очередь повторных проверок](runtime-state-contracts.md) по сроку и проекту. Хранит резервы и порядок выдачи в подготовленном реестре Host. |
 | `src/processforge_core/agents/presence_repository.py` | Наблюдения Ledger и точный поиск сессии в подготовленном реестре Workplace. |
 | `src/processforge_core/agents/director_leases.py` | Выдача, продление и истечение аренд Director и проверка доступа при локальном действии SQL. Допуск по капсуле и ACL проверяет вызывающая сторона. |
 | `src/processforge_core/maintenance/update.py` | Существующие plan, контролируемый apply, status и recovery Core update с прежними manifest и backup guards; импорт из `processforge_core.maintenance.update`. |
