@@ -29,6 +29,7 @@ from .raw_ingress_kernel import (
 if TYPE_CHECKING:
     from processforge_core.runtime.health import TickObservation
     from processforge_core.runtime.inspector import InspectorObservations
+    from processforge_core.runtime.metrics import Budget
 
 # One Runtime process may serve several concurrent loopback requests.  This
 # lock protects the read-modify-write cache and event-deduplication sequence;
@@ -706,10 +707,17 @@ def load_state(
     return payload
 
 
-def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
+def save_state(
+    workplace_root: Path,
+    state: dict[str, Any],
+    core: Any,
+    *,
+    budget: Budget | None = None,
+) -> None:
     """Persist rebuilt host state with its timestamp and Core identity."""
     from processforge_core.common.clock import now_utc
     from processforge_core.composition import build_core_properties
+    from processforge_core.executions.model import ExecutionError
     from processforge_core.runtime.execution_admission import ExecutionAdmission
 
     properties = build_core_properties()
@@ -721,7 +729,11 @@ def save_state(workplace_root: Path, state: dict[str, Any], core: Any) -> None:
         core_identity=properties.report(),
     )
     with ExecutionAdmission().workplace(workplace_root):
-        host_registry(workplace_root).merge(state)
+        registry = host_registry(workplace_root)
+        try:
+            registry.merge(state, budget=budget)
+        except (ValueError, TimeoutError) as error:
+            raise ExecutionError("execution_activity_unknown") from error
 
 
 def event_exists(project_root: Path, event_id: str, core: Any) -> bool:
@@ -927,16 +939,23 @@ def register_worker_project(
                 # under the gates without probing any other project's files.
                 verify_routes({"projects": [handle], "sessions": {}}, budget=budget)
                 return
-            routes = verify_routes(state, handle, budget=budget)
             if known:
+                verify_routes(state, handle, budget=budget)
                 return
             budget.check()
             remember_project(state, handle)
-            save_state(workplace_root, state, core)
+            # Merge checks the union before writing. Admission also needs to
+            # confirm the published coverage before the worker is reserved.
+            routes = {route_identity(item)[0] for item in state["projects"]}
+            save_state(workplace_root, state, core, budget=budget)
+            # Merge already budgeted the resulting rows. Bound their readback
+            # independently under the same admission deadline.
+            readback = Budget()
+            readback.deadline = budget.deadline
             published, _registration, complete = registered_projects(
-                workplace_root, budget=budget
+                workplace_root, budget=readback
             )
-            if not complete or not set(routes).issubset(published):
+            if not complete or not routes.issubset(published):
                 raise ExecutionError("execution_activity_unknown")
     except (OSError, ValueError, TypeError):
         raise ExecutionError("execution_activity_unknown") from None
@@ -1151,6 +1170,8 @@ def rebuild_projection(project_root: Path, core: Any) -> Path:
 
 def command_init(args: argparse.Namespace, core: Any) -> int:
     """Initialize host registration for the selected projects."""
+    from processforge_core.executions.model import ExecutionError
+
     project_roots = [
         resolve_project(value, core) for value in getattr(args, "project_root", [])
     ]
@@ -1158,7 +1179,11 @@ def command_init(args: argparse.Namespace, core: Any) -> int:
         args, project_roots[0] if project_roots else None, core
     )
     with registration_admission(workplace_root, project_roots), state_lock():
-        state = load_state(workplace_root, prepare=True)
+        try:
+            state = load_state(workplace_root, prepare=True)
+        except (ValueError, TimeoutError) as error:
+            # Import or recovery can refuse coverage before the first merge.
+            raise ExecutionError("execution_activity_unknown") from error
         for project_root in project_roots:
             remember_project(
                 state, route_project(str(project_root), workplace_root, core)
@@ -2742,6 +2767,27 @@ def command_tick(args: argparse.Namespace, core: Any) -> int:
     return status
 
 
+def _check_dispatch_recovery(
+    workplace_root: Path,
+    project_root: Path,
+    check: TickObservation,
+    failed_id: str | None,
+) -> None:
+    """Verify a previous failure without treating a different page as a receipt."""
+    from processforge_core.process_event_journal import DispatchBoundary
+    from processforge_core.work.consistency import RunTaskInputReader
+
+    previous = check.dispatch
+    if failed_id is None and previous is None:
+        return
+    if failed_id is not None:
+        # Keep uncertainty if even the journal probe fails.
+        check.dispatch = DispatchBoundary(previous.store_id if previous else None)
+    journal = event_journal(project_root, workplace_root)
+    path, _ = RunTaskInputReader().event_runtime_paths(project_root)
+    check.dispatch = journal.dispatch_boundary(path, previous, last_failed=failed_id)
+
+
 def tick_payload(
     workplace_root: Path,
     project_roots: list[Path],
@@ -2844,14 +2890,25 @@ def tick_payload(
                     # Dispatch can scan journals and run hooks. Journal completion
                     # owns its readiness checks; the native operation remains live.
                     check.current = "dispatch"
+                    failed_id = None
                     try:
                         core.flush_pending_event_dispatches(project_root)
                     except PendingDispatchError as error:
-                        check.finish("dispatch_pending")
-                        item["dispatch_failures"] = error.failures
+                        failed_id = error.failures[-1]["event_id"]
+                        if _observation is None:
+                            item["dispatch_failures"] = error.failures
+                        else:
+                            item["dispatch_failure_count"] = len(error.failures)
                         status = status or 1
-                    else:
-                        check.finish()
+                    if _observation is not None:
+                        _check_dispatch_recovery(
+                            workplace_root, project_root, check, failed_id
+                        )
+                    check.finish(
+                        "dispatch_pending"
+                        if failed_id is not None or check.dispatch is not None
+                        else None
+                    )
                     if projection:
                         check.current = "projection"
                         stage_projection = refresh_stage_obligations(project_root, core)

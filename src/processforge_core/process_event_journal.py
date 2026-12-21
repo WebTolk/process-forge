@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -96,6 +97,39 @@ def _encode_dispatch(event: dict[str, Any], targets: list[dict[str, Any]]) -> st
     return json.dumps(
         [event, targets], ensure_ascii=False, sort_keys=True, allow_nan=False
     )
+
+
+@dataclass(frozen=True)
+class DispatchBoundary:
+    """Bound a delivery warning to the journal and the last failed admission."""
+
+    store_id: str | None = None
+    through: int | None = None
+
+
+def _dispatch_store(connection: sqlite3.Connection, path: Path) -> str:
+    """Read the identity on the same connection used for pending delivery."""
+    from .project_journals import is_project_database
+
+    if is_project_database(connection):
+        row = connection.execute(
+            "SELECT store_id FROM project_journal_domains WHERE kind='events'"
+        ).fetchone()
+    elif connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='pf_store_meta'"
+    ).fetchone():
+        row = connection.execute(
+            "SELECT store_id FROM pf_store_meta WHERE singleton=1"
+        ).fetchone()
+    else:
+        # Standalone journals from before store identities have no domain UUID.
+        info = path.stat()
+        if not info.st_ino:
+            raise JournalError("journal_dispatch_identity_unknown")
+        return f"file:{info.st_dev}:{info.st_ino}"
+    if row is None or not isinstance(row[0], str) or not row[0]:
+        raise JournalError("journal_dispatch_identity_unknown")
+    return row[0]
 
 
 class ProcessEventJournal:
@@ -432,6 +466,49 @@ class ProcessEventJournal:
                 return [_pending_record(row[0])[0] for row in rows]
         except FileNotFoundError:
             return []
+
+    def dispatch_boundary(
+        self,
+        path: Path,
+        previous: DispatchBoundary | None,
+        *,
+        last_failed: str | None,
+    ) -> DispatchBoundary | None:
+        """Confirm outstanding delivery through the last failed admission.
+
+        A page visits increasing sequence numbers, but may wrap between ticks.
+        Acknowledgement removes the pending row, never the admission. A new
+        failure therefore extends an earlier boundary without losing it.
+        """
+        if previous is None and last_failed is None:
+            return None
+        with self.connection(
+            path, driver=self.driver, storage_host=self.storage_host
+        ) as connection:
+            store = _dispatch_store(connection, path)
+            if previous is not None and previous.store_id not in (None, store):
+                raise JournalError("journal_dispatch_identity_changed")
+            through = 0
+            if previous is not None:
+                if previous.through is None:
+                    # An earlier failure prevented reading the boundary. Take
+                    # one conservative, finite upper bound when access returns.
+                    through = connection.execute(
+                        "SELECT COALESCE(MAX(seq),0) FROM pending_dispatch"
+                    ).fetchone()[0]
+                else:
+                    through = previous.through
+            if last_failed is not None:
+                row = connection.execute(
+                    "SELECT seq FROM admissions WHERE event_id=?", (last_failed,)
+                ).fetchone()
+                if row is None:
+                    raise JournalError("journal_dispatch_admission_unknown")
+                through = max(through, row[0])
+            pending = connection.execute(
+                "SELECT 1 FROM pending_dispatch WHERE seq <= ? LIMIT 1", (through,)
+            ).fetchone()
+            return DispatchBoundary(store, through) if pending is not None else None
 
     def complete_dispatch(self, path: Path, event_id: str) -> None:
         """Record the disposition of a selected pending dispatch."""

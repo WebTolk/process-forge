@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import sqlite3
@@ -210,7 +211,10 @@ def test_legacy_neighbor_keeps_sql_identity_through_tick(
             workplace, [project], driver, projection=False, presence=False
         )
         assert status == 0 and payload["projects"][0]["project_id"] == "project"
+        with ExecutionAdmission().workplace(workplace):
+            registry.merge({"projects": [], "sessions": {"another": {}}})
     assert neighbor() == original
+    assert registry.snapshot()["session_count"] == 2
     assert host.load_state(workplace)["schema_version"] == 2
     parked.rename(other)
     assert metrics.registered_projects(workplace)[2]
@@ -274,6 +278,9 @@ def test_unavailable_neighbor_blocks_new_routes_and_legacy_import(first_start_pr
     with pytest.raises(ExecutionError, match="execution_activity_unknown"):
         with driver._worker_start_admission(project):
             pytest.fail("partial import admitted a worker")
+    args = argparse.Namespace(workplace=str(workplace), project_root=[str(project)])
+    with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+        host.command_init(args, driver)
     assert registry.selector.read_bytes() == original
     assert not registry.witness.exists() and not registry.path.exists()
     parked.rename(other)
@@ -285,6 +292,116 @@ def test_unavailable_neighbor_blocks_new_routes_and_legacy_import(first_start_pr
         with driver._worker_start_admission(project):
             pytest.fail("incomplete coverage admitted a new route")
     assert _publication(registry) == before
+
+
+def test_init_and_partial_merge_require_the_whole_registry(first_start_project):
+    """Block an alternate registration until every published route is available."""
+    driver, project, workplace = first_start_project
+    registry, other = _published_pair(first_start_project, legacy=True)
+    extra = project.parent / "third"
+    write_yaml_file(extra / ".pf/process-forge.yaml", {"project": {"id": "third"}})
+    args = argparse.Namespace(workplace=str(workplace), project_root=[str(extra)])
+    route = host.route_project(str(extra), workplace, driver)
+    parked = other.rename(other.with_name("parked"))
+    before = _publication(registry)
+
+    with pytest.raises(ExecutionError, match="^execution_activity_unknown$"):
+        host.command_init(args, driver)
+    assert _publication(registry) == before
+    refusal = driver.native_action_result(
+        [
+            "runtime-host",
+            "init",
+            "--workplace",
+            str(workplace),
+            "--project-root",
+            str(extra),
+        ]
+    )
+    assert refusal.exit_code == 1
+    assert refusal.output.strip() == "FAIL: execution_activity_unknown"
+    assert _publication(registry) == before
+    with ExecutionAdmission().workplace(workplace):
+        with pytest.raises(ValueError, match="incomplete host project coverage"):
+            registry.merge({"projects": [route], "sessions": {"rejected": {}}})
+    assert _publication(registry) == before
+    with driver._worker_start_admission(project):
+        assert ExecutionAdmission.held(project, workplace)
+    assert _publication(registry) == before
+
+    parked.rename(other)
+    assert host.command_init(args, driver) == 0
+    result = metrics.inspect_registration(registry.snapshot(), budget=metrics.Budget())
+    assert result.complete
+    assert result.project_ids == {project: "project", other: "neighbor", extra: "third"}
+    assert result.registration["counts"] == {"projects": 3, "sessions": 1}
+    assert _publication(registry)[1:] == before[1:]
+
+
+def test_partial_refresh_rejects_stale_identity_and_excess_bytes(first_start_project):
+    """Keep the original publication on a stale or oversized metadata refresh."""
+    driver, project, workplace = first_start_project
+    registry, _other = _published_pair(first_start_project, legacy=True)
+    route = host.route_project(str(project), workplace, driver)
+    with closing(sqlite3.connect(registry.path)) as db:
+        size = db.execute("SELECT SUM(bytes) FROM host_projects").fetchone()[0]
+    before = _publication(registry)
+    with ExecutionAdmission().workplace(workplace):
+        stale = {**route, "project_id": "wrong"}
+        with pytest.raises(ValueError, match="conflicting host project route"):
+            registry.merge({"projects": [stale]})
+        # The source fits exactly. Adding the explicit ID would exceed the limit.
+        with pytest.raises(TimeoutError):
+            registry.merge({"projects": [route]}, budget=metrics.Budget(bytes_=size))
+    assert _publication(registry) == before
+
+
+def test_merge_pins_the_checked_routes(first_start_project, monkeypatch):
+    """Reject a changed SQL source and never publish a substituted input."""
+    driver, project, workplace = first_start_project
+    registry, other = _published_pair(first_start_project, legacy=True)
+    extra = project.parent / "third"
+    write_yaml_file(extra / ".pf/process-forge.yaml", {"project": {"id": "third"}})
+    route = host.route_project(str(extra), workplace, driver)
+    read = metrics.Budget.read
+
+    def replace_key(self, path, base, **options):
+        value = read(self, path, base, **options)
+        if base == extra:
+            assert ExecutionAdmission.held(None, workplace)
+            # A second connection can commit while the manifests are read.
+            with closing(sqlite3.connect(registry.path, timeout=0)) as db, db:
+                db.execute(
+                    "UPDATE host_projects SET project_id='changed' WHERE root=?",
+                    (str(other),),
+                )
+        return value
+
+    with ExecutionAdmission().workplace(workplace):
+        with monkeypatch.context() as watch:
+            watch.setattr(metrics.Budget, "read", replace_key)
+            with pytest.raises(ValueError, match="host registry source changed"):
+                registry.merge({"projects": [route], "sessions": {"rejected": {}}})
+        state = registry.snapshot()
+        assert len(state["projects"]) == 2 and state["session_count"] == 1
+        with closing(sqlite3.connect(registry.path)) as db, db:
+            db.execute(
+                "UPDATE host_projects SET project_id='neighbor' WHERE root=?",
+                (str(other),),
+            )
+
+        def substitute(self, path, base, **options):
+            value = read(self, path, base, **options)
+            if base == extra:
+                route["project_id"] = "substitute"
+            return value
+
+        with monkeypatch.context() as watch:
+            watch.setattr(metrics.Budget, "read", substitute)
+            registry.merge({"projects": [route]})
+    assert route["project_id"] == "substitute"
+    result = metrics.inspect_registration(registry.snapshot(), budget=metrics.Budget())
+    assert result.complete and result.project_ids[extra] == "third"
 
 
 def test_route_inspection_separates_local_failures_from_conflicts(first_start_project):

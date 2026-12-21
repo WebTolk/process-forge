@@ -260,6 +260,12 @@ def test_host_skips_optional_jobs_without_skipping_routing_admission(
     "error",
     [
         MaintenanceError("execution_source_invalid"),
+        MaintenanceError("execution_storage_not_ready"),
+        MaintenanceError("journal_migration_incomplete"),
+        MaintenanceError("journal_migration_required"),
+        MaintenanceError("migration_source_manifest_invalid"),
+        MaintenanceError("project_journal_migration_required"),
+        MaintenanceError("project_journal_plan_conflict"),
         MaintenanceError("storage_activity_unknown"),
         ExecutionError("execution_storage_not_ready"),
     ],
@@ -295,8 +301,11 @@ def test_project_storage_failure_survives_partial_coverage_and_stale_reads(
     ("job", "error"),
     [
         ("director", DatabaseError("database_busy")),
+        ("director", MaintenanceError("journal_migration_incomplete")),
         ("director", OSError("private lease failure")),
+        ("inspector", DatabaseError("database_busy")),
         ("inspector", MaintenanceError("history_workplace_registry_missing")),
+        ("inspector", MaintenanceError("journal_unknown")),
         ("projection", RuntimeError("private unknown failure")),
     ],
 )
@@ -474,3 +483,131 @@ def test_director_refusal_and_pending_dispatch_recover_separately(
     health.publish(state)
     assert state["health"] == "ready"
     assert "last_scheduler_error" not in state
+
+
+def test_dispatch_warning_survives_other_pages_and_stays_private(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only delivery of the failed page can clear a scheduled warning."""
+    from processforge_core.agents.process_events import ProcessEventRecorder
+    from processforge_core.process_event_journal import ProcessEventJournal
+    from processforge_core.project import configuration_inputs
+    from processforge_core.runtime_service_state import RuntimeServiceStateStore
+
+    project = tmp_path / "project"
+    project.mkdir()
+    path = project / "events.sqlite3"
+    journal = ProcessEventJournal()
+    recorder = ProcessEventRecorder(journal=journal)
+    events = [{"event_id": f"private-{i}"} for i in range(201)]
+    assert journal.append_many(path, events, queue_dispatch=True) == 201
+    attempts: list[str] = []
+    errors = {"private-0"}
+
+    def deliver(_project, owner, target, event):
+        key = event["event_id"]
+        attempts.append(key)
+        if key in errors:
+            raise OSError("private dispatch detail")
+        owner.complete_dispatch(target, key)
+        return []
+
+    def flush(root):
+        recorder.flush_pending_dispatches(root, journal, path, limit=100)
+
+    monkeypatch.setattr(recorder, "deliver_pending_event", deliver)
+    monkeypatch.setattr(
+        RunTaskInputReader, "event_runtime_paths", lambda *_: (path, None)
+    )
+    monkeypatch.setattr(host, "event_journal", lambda *_: journal)
+    monkeypatch.setattr(host, "registration_admission", lambda *_: nullcontext())
+    monkeypatch.setattr(
+        host,
+        "route_project",
+        lambda *_: {"project_id": "p", "effective_mode": "simple"},
+    )
+    monkeypatch.setattr(host, "load_state", lambda *a, **kw: {})
+    monkeypatch.setattr(host, "save_state", lambda *_: None)
+    monkeypatch.setattr(host, "remember_project", lambda *_: None)
+    monkeypatch.setattr(
+        configuration_inputs, "configuration_operation", lambda *_: nullcontext()
+    )
+    core = SimpleNamespace(
+        update_stale_agent_presence=lambda *_: None,
+        flush_pending_event_dispatches=flush,
+        supervisor_tick_result=lambda *_: {"failed": []},
+    )
+    runtime = service.RuntimeProcess(tmp_path, core, interval=1)
+    runtime.state.update(status="ready", health="ready")
+    runtime._project_ids = {project: "p"}
+    now = [0.0]
+    runtime._schedule = RuntimeSchedule(clock=lambda: now[0])
+    runtime._schedule.complete("projection", str(project))
+    monkeypatch.setattr(runtime, "known_project_roots", lambda: [project])
+    monkeypatch.setattr(runtime, "observe_temporary_files", lambda _: {})
+
+    def tick(stamp: float) -> list[str]:
+        now[0] = stamp
+        runtime.scheduler_pass()
+        snapshot = runtime._snapshot()
+        assert snapshot["health"] == "ready"
+        assert "private-" not in str(snapshot)
+        assert "private dispatch detail" not in str(snapshot)
+        return [w["code"] for w in snapshot["project_warnings"]]
+
+    assert tick(0) == ["dispatch_pending"]
+    assert attempts == [e["event_id"] for e in events[:100]]
+    service.save_service_state(tmp_path, core, runtime._snapshot())
+    saved = RuntimeServiceStateStore().read(service.service_path(tmp_path))
+    (report,) = saved["last_scheduler_result"]["projects"]
+    assert report["dispatch_failure_count"] == 1
+    assert "private-" not in str(saved) and "private dispatch detail" not in str(saved)
+    errors.clear()
+    assert tick(5) == ["dispatch_pending"]
+    assert attempts == [e["event_id"] for e in events[:200]]
+    assert journal.pending_dispatch(path, event_id="private-0") == [events[0]]
+    assert tick(10) == []
+    assert attempts[-2:] == ["private-0", "private-200"]
+    assert not journal.pending_dispatch(path)
+
+    # A healthy pass needs no recovery query. Manual ticks keep their own detail.
+    monkeypatch.setattr(
+        journal, "dispatch_boundary", lambda *a, **kw: pytest.fail("unexpected probe")
+    )
+    assert tick(15) == []
+    assert journal.append(path, {"event_id": "manual"}, queue_dispatch=True)
+    errors.add("manual")
+    payload, code = host.tick_payload(
+        tmp_path, [project], core, projection=False, presence=False
+    )
+    assert code == 1
+    assert payload["projects"][0]["dispatch_failures"] == [
+        {"event_id": "manual", "reason": "private dispatch detail"}
+    ]
+
+
+def test_dispatch_boundary_tracks_failures_not_newer_work(tmp_path: Path) -> None:
+    """Keep earlier failures across wraparound and refuse missing or changed stores."""
+    from processforge_core.process_event_journal import ProcessEventJournal
+    from processforge_core.sqlite_storage import JournalError
+
+    path = tmp_path / "events.sqlite3"
+    other = tmp_path / "other.sqlite3"
+    journal = ProcessEventJournal()
+    events = [{"event_id": key} for key in ("first", "second", "newer")]
+    for store in (path, other):
+        journal.append_many(store, events, queue_dispatch=True)
+    boundary = journal.dispatch_boundary(path, None, last_failed="second")
+    assert boundary is not None
+    assert journal.dispatch_boundary(path, boundary, last_failed="first") == boundary
+    with pytest.raises(FileNotFoundError):
+        journal.dispatch_boundary(
+            tmp_path / "absent.sqlite3", boundary, last_failed=None
+        )
+    with pytest.raises(JournalError, match="journal_dispatch_identity_changed"):
+        journal.dispatch_boundary(other, boundary, last_failed=None)
+    journal.complete_dispatch(path, "second")
+    assert journal.dispatch_boundary(path, boundary, last_failed=None) == boundary
+    journal.complete_dispatch(path, "first")
+    assert journal.dispatch_boundary(path, boundary, last_failed=None) is None
+    assert journal.pending_dispatch(path) == [events[-1]]

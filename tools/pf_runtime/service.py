@@ -375,9 +375,15 @@ def inspect_lifecycle(workplace_root: Path, core: Any) -> dict[str, Any]:
     ) and WorkerObservationInputService().process_pid_running(state_pid)
     endpoint = str(state.get("endpoint") or "")
     ready = False
+    readiness_error: dict[str, Any] | None = None
     if matching and pid_running and endpoint:
         code, body = http_json("GET", endpoint.rstrip("/") + "/readyz", timeout=1.0)
         ready = code == 200 and bool(body.get("ready"))
+        if code == 0:
+            # Loopback groups timeouts with other transport failures.
+            readiness_error = {"error": "readyz_transport_failed"}
+        elif code != 200:
+            readiness_error = {"error": "readyz_http_error", "http_status": code}
     kind = classify_lifecycle(
         state,
         lock,
@@ -394,6 +400,7 @@ def inspect_lifecycle(workplace_root: Path, core: Any) -> dict[str, Any]:
         "instance_id": instance_id,
         "matching": matching,
         "pid_running": pid_running,
+        "readiness_error": readiness_error,
     }
 
 
@@ -1355,7 +1362,6 @@ class RuntimeProcess:
     def scheduler_pass(self) -> None:
         """Run due jobs and apply only facts confirmed by the operation owner."""
         from processforge_core.common.clock import now_utc
-        from processforge_core.runtime.health import TickObservation
 
         roots = self.known_project_roots()
         self._schedule.retain_scopes(str(root) for root in self._project_ids)
@@ -1382,8 +1388,9 @@ class RuntimeProcess:
             }
             if not any(due.values()):
                 continue
-            observation = TickObservation()
-            project_id = self._project_ids[project_root]
+            with self.state_lock:
+                project_id = self._project_ids[project_root]
+                observation = self._health.begin_tick(project_root, project_id)
             try:
                 item_payload, item_status = host.tick_payload(
                     self.workplace_root,
@@ -2304,7 +2311,7 @@ def status_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
     inspection = inspect_lifecycle(workplace_root, core)
     state = inspection["state"]
     kind = inspection["kind"]
-    transport_error = None
+    transport_error = inspection.get("readiness_error")
     if kind == "ready":
         token = load_token(workplace_root)
         endpoint = str(state.get("endpoint") or "")
@@ -2324,9 +2331,10 @@ def status_payload(workplace_root: Path, core: Any) -> dict[str, Any]:
     saved["status_source"] = (
         "snapshot" if state and "state_details_error" not in saved else "unavailable"
     )
+    if kind == "ready" or transport_error is not None:
+        saved["last_status_error"] = transport_error
     if kind == "ready":
         saved["health"] = "degraded"
-        saved["last_status_error"] = transport_error
         return add_runtime_truth(saved, core, running=True)
 
     saved["status"] = kind
@@ -2344,6 +2352,17 @@ def _status_warnings(payload: dict[str, Any]) -> list[str]:
     """Describe observation limits and project actions without raw exceptions."""
     messages = []
     if "last_status_error" in payload:
+        error = payload["last_status_error"]
+        if isinstance(error, dict):
+            status = error.get("http_status")
+            if error.get("error") == "readyz_transport_failed":
+                messages.append("Runtime /readyz transport failed.")
+            elif (
+                error.get("error") == "readyz_http_error"
+                and type(status) is int
+                and 100 <= status <= 999
+            ):
+                messages.append(f"Runtime /readyz returned HTTP {status}.")
         if payload.get("status_source") == "unavailable":
             messages.append("Live status and saved Runtime details are unavailable.")
         else:

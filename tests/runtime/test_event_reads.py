@@ -11,16 +11,18 @@ import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pf_native_control as native
 import pytest
 from pf_runtime import service
 from smoke_runtime_scheduler_failure_isolation import pf
 
+from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.common.yaml_io import write_yaml_file
 from processforge_core.process_event_journal import ProcessEventJournal
 from processforge_core.runtime.health import project_error
+from processforge_core.sqlite_storage import metadata, set_metadata
 
 
 def _native_capability_notes(log: Path | bytes) -> list[str]:
@@ -263,6 +265,94 @@ def test_last_event_isolates_corrupt_project_and_keeps_public_allowlist(
     } == before
 
 
+def _admit_event(workplace: Path, project: Path, event_id: str) -> dict[str, Any]:
+    request = project.parent / (project.name + ".json")
+    request.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "event_id": event_id,
+                "event_type": "fixture.observed",
+                "project_root": str(project),
+                "source": {"adapter": "generic", "agent": "event-read-fixture"},
+                "payload": {"private": "must not escape the event summary"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return json.loads(
+        pf(
+            "runtime",
+            "event",
+            "--workplace",
+            str(workplace),
+            "--input",
+            str(request),
+            "--json",
+        )
+    )
+
+
+def _status(workplace: Path) -> dict[str, Any]:
+    return json.loads(pf("runtime", "status", "--workplace", str(workplace), "--json"))
+
+
+def _check_incomplete_import(
+    workplace: Path, bad: Path, good: Path, bad_id: str
+) -> None:
+    """Keep the bound journal refusal independent of a real presence read failure."""
+    journal = bad / ".pf/data/pf.sqlite3"
+    pin = bad / ".pf/maintenance/project-initialization.json"
+    original_pin = pin.read_bytes()
+    with closing(sqlite3.connect(journal)) as db, db:
+        assert metadata(db, "migration_state", domain="events") == "ready"
+        set_metadata(db, "migration_state", "importing", domain="events")
+
+    accepted = _admit_event(workplace, good, "during-import")
+    assert not accepted["duplicate"]
+    assert accepted["project_id"] != bad_id
+    presence = AgentPresenceReader(workplace).legacy_path("broken-presence")
+    presence.parent.mkdir(parents=True, exist_ok=True)
+    presence.write_text("{", encoding="utf-8")
+    mixed = _status(workplace)
+    assert mixed["health"] == "degraded"
+    assert mixed["last_scheduler_error"] == "presence: presence_read_failed"
+    assert mixed["active_agent_sessions"] is None
+
+    presence.unlink()
+    time.sleep(service._STATUS_RETRY)
+    local = _status(workplace)
+    assert local["health"] == "ready"
+    assert "last_scheduler_error" not in local
+    for payload in (mixed, local):
+        assert payload["status_source"] == "live"
+        assert payload["observation_status"] == "partial"
+        assert "last_status_error" not in payload
+        assert payload["last_event"]["event_id"] == accepted["event_id"]
+        assert payload["last_event"]["project_id"] == accepted["project_id"]
+        (warning,) = payload["project_warnings"]
+        assert warning["project_id"] == bad_id
+        assert warning["operation"] == "last_event"
+        assert warning["code"] == "journal_migration_incomplete"
+        assert warning["observed_at"] and warning["next_action"]
+        assert str(bad) not in json.dumps(warning)
+
+    assert pin.read_bytes() == original_pin
+    with closing(sqlite3.connect(journal)) as db, db:
+        assert metadata(db, "migration_state", domain="events") == "importing"
+        set_metadata(db, "migration_state", "ready", domain="events")
+    time.sleep(service._STATUS_RETRY)
+    restored = _status(workplace)
+    assert restored["instance_id"] == local["instance_id"] == mixed["instance_id"]
+    assert {row["project_id"] for row in restored["known_projects"]} == {
+        bad_id,
+        accepted["project_id"],
+    }
+    assert restored["status_source"] == "live"
+    assert restored["observation_status"] == "complete"
+    assert restored["health"] == "ready" and not restored["project_warnings"]
+
+
 def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -330,38 +420,11 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
             "--json",
         )
         started = True
-        admitted = []
-        for project in projects:
-            request = tmp_path / (project.name + ".json")
-            request.write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "event_id": project.name + "-event",
-                        "event_type": "fixture.observed",
-                        "project_root": str(project),
-                        "source": {"adapter": "generic", "agent": "event-read-fixture"},
-                        "payload": {"private": "must not escape the event summary"},
-                    }
-                ),
-                encoding="utf-8",
-            )
-            admitted.append(
-                json.loads(
-                    pf(
-                        "runtime",
-                        "event",
-                        "--workplace",
-                        str(workplace),
-                        "--input",
-                        str(request),
-                        "--json",
-                    )
-                )
-            )
-        status = json.loads(
-            pf("runtime", "status", "--workplace", str(workplace), "--json")
-        )
+        admitted = [
+            _admit_event(workplace, project, project.name + "-event")
+            for project in projects
+        ]
+        status = _status(workplace)
         assert status["health"] == "ready", status
         summary = status["last_event"]
         assert summary["event_id"] == admitted[1]["event_id"]
@@ -376,9 +439,7 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         pin.write_text(json.dumps(pins), encoding="utf-8")
         journal = bad / ".pf/data/pf.sqlite3"
         before = (journal.read_bytes(), pin.read_bytes())
-        refused = json.loads(
-            pf("runtime", "status", "--workplace", str(workplace), "--json")
-        )
+        refused = _status(workplace)
         assert refused["health"] == "ready", refused
         assert refused["status_source"] == "live"
         assert refused["observation_status"] == "partial"
@@ -398,12 +459,11 @@ def test_fresh_cli_to_runtime_public_status_and_bound_refusal(
         assert (journal.read_bytes(), pin.read_bytes()) == before
         pin.write_bytes(original_pin)
         time.sleep(service._STATUS_RETRY)
-        restored = json.loads(
-            pf("runtime", "status", "--workplace", str(workplace), "--json")
-        )
+        restored = _status(workplace)
         assert restored["observation_status"] == "complete", restored
         assert not restored["project_warnings"]
         assert restored["last_event"] == summary
+        _check_incomplete_import(workplace, bad, projects[1], admitted[0]["project_id"])
     except AssertionError as error:
         # Runtime stderr is private. Retain only the native probe allowlist in
         # pytest/JUnit, which the existing CI job uploads even after failure.

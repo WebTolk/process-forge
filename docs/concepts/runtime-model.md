@@ -151,7 +151,15 @@ When one registered project is inaccessible, `runtime status` and
 reason (`code`), observation time (`observed_at`) and suggested response
 (`next_action`). The existing `project_errors` field groups errors by scope.
 A successful retry of the same operation clears its warning. Project warnings
-and shared failures can appear together.
+and shared failures can appear together. For example, `journal_migration_incomplete`
+identifies an incomplete import in the affected project. Checking status leaves
+the import untouched.
+
+The scheduler reports the number of failed deliveries in
+`dispatch_failure_count`. A manual tick returns individual failure details.
+After a failure, a successful page of other events leaves `dispatch_pending`
+in place until the journal confirms delivery of every pending event through
+the last failed position. Later arrivals do not delay recovery.
 
 The `runtime status --json` response describes the source and coverage separately.
 
@@ -161,10 +169,17 @@ The `runtime status --json` response describes the source and coverage separatel
 | `observation_status` | `complete` covers the entire sample, `partial` covers some of it, `pending` indicates an ongoing read, `stale` marks old data and `unavailable` indicates a missing result. The `observed_at` field records when the observation began. |
 | `active_workers`, `active_agent_sessions` | A `null` count is unknown. Concurrent status requests share one observation with a bounded wait. |
 
+When the process is running, a failed connection to `/readyz` produces
+`last_status_error.error=readyz_transport_failed`. A response other than
+HTTP 200 produces `readyz_http_error` and `http_status`. An HTTP 200 response
+with `ready=false` means the service is still unready.
+
 In Forge, a healthy project can start a worker using its unambiguous published
 registration. The service revalidates the selected project and admission for
-each operation. New registrations, moves and guarded shutdown still require
-full coverage. Unknown activity preserves write restrictions in the affected
+each operation. Before publishing a new registration, the registry verifies
+the entire resulting set of routes, including additions via `runtime-host init`
+and partial updates. Moves and guarded shutdown also require full coverage.
+Unknown activity preserves write restrictions in the affected
 project. Observation leaves project data and registration intact.
 
 Worker failures and collection recovery requirements remain task results, visible

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..common.clock import now_utc
 from ..configuration import ConfigurationError
@@ -14,6 +14,9 @@ from ..executions.model import ExecutionError
 from ..maintenance.contracts import MaintenanceError
 from ..sqlite_storage import JournalError
 
+if TYPE_CHECKING:
+    from ..process_event_journal import DispatchBoundary
+
 
 @dataclass
 class TickObservation:
@@ -21,6 +24,7 @@ class TickObservation:
 
     current: str | None = None
     results: dict[str, str | None] = field(default_factory=dict)
+    dispatch: DispatchBoundary | None = None
 
     def finish(self, code: str | None = None) -> None:
         """Record the outcome of the current project check, if one was entered."""
@@ -61,6 +65,12 @@ def project_error(operation: str, error: BaseException) -> str | None:
         return error.code
     if isinstance(error, MaintenanceError) and error.code in {
         "execution_source_invalid",
+        "execution_storage_not_ready",
+        "journal_migration_incomplete",
+        "journal_migration_required",
+        "migration_source_manifest_invalid",
+        "project_journal_migration_required",
+        "project_journal_plan_conflict",
         "storage_activity_unknown",
         "storage_identity_conflict",
         "storage_migration_required",
@@ -91,6 +101,11 @@ class RuntimeHealth:
         """Start with no recorded failures for this Runtime instance."""
         self._shared: dict[tuple[str, Path | None], str] = {}
         self._warnings: dict[tuple[str, Path], dict[str, str]] = {}
+        self._dispatch: dict[tuple[Path, str], DispatchBoundary] = {}
+
+    def begin_tick(self, root: Path, project_id: str) -> TickObservation:
+        """Carry the previous delivery boundary outside the Runtime state lock."""
+        return TickObservation(dispatch=self._dispatch.get((root, project_id)))
 
     def shared(
         self, operation: str, code: str | None, root: Path | None = None
@@ -122,7 +137,15 @@ class RuntimeHealth:
             "observed_at": now_utc(),
             "next_action": (
                 "Verify project storage identity and maintenance state before retrying."
-                if code.startswith(("storage_", "execution_", "journal_"))
+                if code.startswith(
+                    (
+                        "storage_",
+                        "execution_",
+                        "journal_",
+                        "project_journal_",
+                        "migration_",
+                    )
+                )
                 else _ACTIONS[operation]
             ),
         }
@@ -151,6 +174,9 @@ class RuntimeHealth:
             for key, warning in list(self._warnings.items()):
                 if project_ids.get(key[1]) != warning["project_id"]:
                     del self._warnings[key]
+            for root, project_id in list(self._dispatch):
+                if project_ids.get(root) != project_id:
+                    del self._dispatch[root, project_id]
             for operation, scope in list(self._shared):
                 if scope is not None and scope not in project_ids:
                     del self._shared[operation, scope]
@@ -178,6 +204,10 @@ class RuntimeHealth:
         """Apply host evidence independently of Inspector task outcomes."""
         current = observation.current
         results = observation.results
+        if observation.dispatch is not None:
+            self._dispatch[root, project_id] = observation.dispatch
+        elif "dispatch" in results and results["dispatch"] is None:
+            self._dispatch.pop((root, project_id), None)
         for operation, result in results.items():
             if error is not None and operation == current:
                 continue
