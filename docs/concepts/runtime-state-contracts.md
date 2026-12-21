@@ -81,13 +81,20 @@ live in `tools/pf_runtime/`. Check external writers separately at migration.
 
 | Area | Existing publication paths and limits |
 | --- | --- |
-| B1 | Check-in, heartbeat, checkout and `update_stale_agent_presence` use `write_agent_presence` and `write_current_session_refs`. Agent status and the scheduler can mark stale. Hook ingress via `ledger_from_event` and a bound MCP heartbeat reach native handlers. `AgentWorkplaceRegistry.agent_heartbeat_recorded` checks duplicates. `remember_session`, registration and legacy import also populate `HostRegistry` routes. A route can outlive checkout. Direct heartbeat needs the closed-generation guard before adoption. |
+| B1 | Check-in, heartbeat, checkout and `update_stale_agent_presence` use `write_agent_presence` and `write_current_session_refs`. Agent status, the scheduler, availability via `checked_in_agents`, Ledger diagnostics and `workplace_state_payload` can trigger stale marking. Hook ingress via `ledger_from_event` and a bound MCP heartbeat reach native handlers. The Host can also call `command_agent_heartbeat` for a matching open session during hook processing. `AgentWorkplaceRegistry.agent_heartbeat_recorded` checks duplicates. `remember_session`, registration and legacy import also populate `HostRegistry` routes. A route can outlive checkout. Direct heartbeat needs the closed-generation guard before adoption. |
 | B2 | Grant (including handoff and batch assignment), release and revoke call `save_lease`. `mark_expired_agent_leases` writes stale directly after rereading. Runtime reaches the Director tick. Include `ContinuationRecordReader.writer_check` when switching authority. Today's lease file alone does not provide issue fencing. |
 | B3 | CLI and MCP reach `ProcessExecutionService`. Start uses `WorkStartPublicationService` including replay. Transition evidence, `WorkTransitionCommitService` and `CompletionIntentReplayService` publish assignments and Runs. Include `CancellationReplayService`, `ContinuationPublicationService`, session selections and the legacy continuation path. Also cover run create/complete, task create/start/complete and driver selection during preparation. `SqlWorkRepository.apply` and the schema exist. Their presence does not establish active SQL ownership of Work. |
 | B4–B5 | `RuntimeSchedule` tracks completion in memory per job and scope. CLI and MCP worker operations, status reconciliation and `supervisor_tick_result` can write observations or collection. Include `write_agent_run_state`, preparation retry, `SQLiteExecutionRepository` reservation, observation, stop and collection, migration import and recovery. Confirm which representation owns each attempt before use. |
 | B6 | `supervisor_tick_result` writes the report and emits the tick. Worker preparation and recovery emit the prepared event. `ProcessEventRecorder` admits and dispatches, `RuntimeHookDispatcher` calls `publish_outbox` in the outbox publication branch, and the Host retries pending events. Raw ingress uses `RawHookJournal.accept/finish`. Deferred capture uses `HostRegistry.put_capture/acknowledge` and a separate raw receipt. |
-| B7 | `PackageManifestWriter` publishes package records. `build_project_context_snapshot` resolves the catalog. Setup, repair, mode changes, refresh and session refresh can reach `write_project_context_snapshot_outputs` and `SessionMetadataWriter`. `project-context-mark-stale`, update apply and rollback can call `mark_project_context_stale` for affected snapshots. The writer clears the marker after writing the new snapshot and report. Honor a manual stale marker on cache hits even if package membership and contents are unchanged. `project_context_check_result` and prepared input authorization verify current dependencies at use, including collection. Keep the operation's pinned configuration separate from live access checks. |
+| B7 | `PackageManifestWriter` publishes package records. `build_project_context_snapshot` resolves the catalog. Setup, repair, mode changes, refresh and session refresh can reach `write_project_context_snapshot_outputs` and `SessionMetadataWriter`. `project-context-mark-stale`, update apply and rollback can call `mark_project_context_stale` for affected snapshots. Honor a manual stale marker on cache hits even if package membership and contents are unchanged. `project_context_check_result` and prepared input authorization verify current dependencies at use, including collection. Keep the operation's pinned configuration separate from live access checks. |
 | B8 | `RuntimeProcess.metrics_loop` calls `registered_projects` and `publish_metrics`. Core `collect` builds the snapshot. `RuntimeServiceStateStore.write` publishes service state. Monitor `collect_snapshot` and metrics `project` check freshness and instance identity. A successful job may yield partial coverage. Neither readiness nor a current heartbeat proves fresh project metrics or completed delivery. |
+
+In B7 the order of publication matters when an operation fails.
+`write_project_context_snapshot_outputs` writes the pinned generation,
+the current YAML and the Markdown view of the project snapshot. It then
+removes the stale marker if present. Next it publishes the derived Workplace
+snapshot and writes the separate `Project Context Refresh Report`. The absence
+of a marker does not establish that either of these last two writes completed.
 
 ### Work mutations outside the main transition
 
@@ -243,8 +250,8 @@ python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/runtime
 
 The fixture in `tests/runtime_state/conftest.py` combines the four ports for
 tests only. Replace its store with an isolated candidate bound to the fixture
-source to reuse the suite. The in-memory example retains every fact, serializes
-calls and may scan all entries. It demonstrates semantics, including lost
+source to reuse the suite. The in-memory example retains every fact, assumes
+sequential calls and may scan all entries. It demonstrates semantics, including lost
 acknowledgement and an expiry observation racing renewal. It cannot establish
 SQL atomicity, retention, sender fairness, process safety, restart behavior or
 performance at 400,000 historical attempts.
