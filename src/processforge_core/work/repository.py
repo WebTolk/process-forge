@@ -9,13 +9,13 @@ bindings, reservations, health and pending-completion proofs remain gated.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Literal, cast
 
 from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
-from .compact_model import ObjectRef
+from .compact_model import CompactError, JsonValue, ObjectRef
 from .mutation_codec import (
     association_history,
     digest,
@@ -59,6 +59,36 @@ from .selection_update import (
 )
 
 _SCHEMAS = (work_schema(), selection_schema())
+
+
+@dataclass(frozen=True, slots=True)
+class WorkMembership:
+    """One observed Run position, including the member's own recorded status."""
+
+    run_id: str
+    ordinal: int
+    payload: Mapping[str, JsonValue]
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveWorkEntity:
+    """Checked current metadata and ordered occurrences for an assignment."""
+
+    key: EntityKey
+    revision: int
+    source_order: str
+    metadata: Mapping[str, JsonValue]
+    memberships: tuple[WorkMembership, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ActiveWorkSnapshot:
+    """Independent active sets from one verified project catalog revision."""
+
+    binding: StoreBinding
+    catalog_revision: int
+    runs: tuple[ActiveWorkEntity, ...]
+    assignments: tuple[ActiveWorkEntity, ...]
 
 
 class SqlWorkRepository:
@@ -113,6 +143,108 @@ class SqlWorkRepository:
         number(state, "catalog_revision", 1)
         number(state, "next_change_seq", 1)
         return state
+
+    def active_work(self) -> ActiveWorkSnapshot:
+        """Read recognized active metadata under the store's coverage guarantee.
+
+        Unlike the file reader's terminal exclusion, this cannot discover unknown
+        statuses or external edits. Membership is checked only for selected tasks.
+        """
+        from ..process_execution import ACTIVE_ASSIGNMENT_STATUSES, ACTIVE_RUN_STATUSES
+
+        with self._database.read() as sql:
+            state = self._state(sql)
+            runs = self._active_entities(sql, "run", ACTIVE_RUN_STATUSES)
+            verified = {run.key.entity_id for run in runs}
+            assignments = self._active_entities(
+                sql, "assignment", ACTIVE_ASSIGNMENT_STATUSES
+            )
+            return ActiveWorkSnapshot(
+                self._binding,
+                number(state, "catalog_revision", 1),
+                runs,
+                tuple(
+                    replace(task, memberships=self._memberships(sql, task, verified))
+                    for task in assignments
+                ),
+            )
+
+    def _active_entities(
+        self, sql: SqlSession, kind: Literal["run", "assignment"], statuses: set[str]
+    ) -> tuple[ActiveWorkEntity, ...]:
+        """Seek only recognized status ranges, then order the selected rows."""
+        marks = ",".join("?" for _ in statuses)
+        selected = rows(
+            sql,
+            "SELECT * FROM work_entities INDEXED BY work_entity_status "  # nosec B608
+            "WHERE project_id=? AND kind=? AND deleted=0 "
+            f"AND status_raw IN ({marks}) ORDER BY source_order,entity_id",
+            (self._binding.project_id, kind, *sorted(statuses)),
+        )
+        return tuple(self._checked_entity(row, kind) for row in selected)
+
+    def _checked_entity(
+        self, row: Row, kind: Literal["run", "assignment"]
+    ) -> ActiveWorkEntity:
+        """Bind decoded metadata to its exact stored identity and generation."""
+        from ..process_execution import SAFE_ID_RE
+
+        key = EntityKey(kind, string(row, "entity_id"))
+        data = body(row)
+        if (
+            row["project_id"] != self._binding.project_id
+            or row["kind"] != kind
+            or number(row, "generation") != self._binding.generation
+            or row["integrity"] != "valid"
+            or not SAFE_ID_RE.fullmatch(key.entity_id)
+            or data is None
+            or data.get("id") != key.entity_id
+            or (kind == "run" and data.get("run_id", key.entity_id) != key.entity_id)
+        ):
+            raise MutationError("selection_invariant_failed")
+        return ActiveWorkEntity(
+            key, number(row, "revision", 1), string(row, "source_order"), data
+        )
+
+    def _memberships(
+        self, sql: SqlSession, task: ActiveWorkEntity, checked_runs: set[str]
+    ) -> tuple[WorkMembership, ...]:
+        """Verify every reverse reference, including those from inactive Runs."""
+        project = self._binding.project_id
+        members = rows(
+            sql,
+            "SELECT * FROM work_members INDEXED BY work_member_lookup "
+            "WHERE project_id=? AND assignment_ref=? ORDER BY run_id,ordinal",
+            (project, task.key.entity_id),
+        )
+        if "run_id" not in task.metadata and not members:
+            return ()
+        run_id = task.metadata.get("run_id")
+        if not isinstance(run_id, str) or not run_id or not members:
+            raise MutationError("selection_invariant_failed")
+        result = []
+        for member in members:
+            try:
+                raw = decode_canonical(string(member, "member_payload").encode("utf-8"))
+            except CompactError:
+                raise MutationError("mutation_codec_invalid") from None
+            if (
+                member["run_id"] != run_id
+                or not isinstance(raw, Mapping)
+                or raw.get("id") != task.key.entity_id
+                or raw.get("run_id", run_id) != run_id
+                or raw_text(raw.get("status")) != member["member_status"]
+            ):
+                raise MutationError("selection_invariant_failed")
+            result.append(WorkMembership(run_id, number(member, "ordinal"), raw))
+
+        if run_id not in checked_runs:
+            parent = entity(sql, project, EntityKey("run", run_id))
+            if parent is None:
+                raise MutationError("selection_invariant_failed")
+            self._checked_entity(parent, "run")
+            checked_runs.add(run_id)
+        return tuple(result)
 
     def _result(self, sql: SqlSession, operation: Row) -> MutationResult:
         state = one(

@@ -55,11 +55,12 @@ raises `UnknownDelivery`. Rejections have no side effects and reserve no ID.
 ## State in a prepared Workplace registry
 
 The internal [Workplace adapter](../../src/processforge_core/runtime/workplace_state.py)
-supports Ledger presence and Director leases. The Host registry already holds
-Workplace history. One operation uses one connection to that registry, with its
-existing SQLite journal mode. The adapter opens an existing file in read-only
-or read-write mode. Only the [disposable fixture](../../tests/runtime_state/workplace.py)
-installs the new namespace and seeds a binding. Existing readers and writers
+supports Ledger presence, Director leases and scheduled rechecks.
+The Host registry already holds Workplace history. Each operation uses one
+connection and preserves the existing SQLite journal mode. The adapter
+opens an existing file in read-only or read-write mode. Only the
+[disposable fixture](../../tests/runtime_state/workplace.py) installs the
+new namespaces and seeds a binding. Existing readers and writers
 remain in service until the migration and integration steps in #235.
 
 The caller supplies an admitted operation, a pinned database and a source.
@@ -115,6 +116,61 @@ connection for a short local SQL operation inside that guard. The caller
 must leave transaction control to the adapter. A recovered grant or a fresh
 heartbeat cannot authorize an action by itself.
 
+### Scheduled rechecks (B4)
+
+[DueQueue](../../src/processforge_core/runtime/due_queue.py) uses a separate
+schema in the Host registry and the `scheduler.due_queue` source. The scheduler
+owns deadlines and reservations. Domain facts, history and delivery receipts
+remain with their original owners. Reserving a key emits no delivery message.
+
+- `enqueue` keeps the earliest request for a project, job kind and ordered
+  key. A signal received during a reservation has its own pending deadline.
+  `next_due` uses an index to return the earliest free deadline or reservation
+  expiry across all projects, or `None` if empty. This is a global wake-up hint.
+  The caller may lack a budget or authorization for the earliest project.
+- `reserve` takes a positive lifetime in seconds, a batch limit of 1 to 1,000
+  and per-project budgets for this call. Each round picks one due key per
+  eligible project. After a restart, selection resumes after the last project
+  served, even with a limit of one. Cost depends on the number of submitted
+  projects and keys selected. Run the handler after the transaction ends.
+- `acknowledge`, `retry` and `release` match the source, project, key, revision,
+  issuance ID and expiry. The queue checks the clock after acquiring the write
+  transaction. At expiry the previous response is already stale. Recovery
+  covers changes already due and retains a future deadline. A signal received
+  during a live reservation keeps its own deadline even if the handler later
+  reports a failure.
+
+[Queue tests](../../tests/runtime_state/test_due_queue.py) cover competing
+writers, batch rollback and recovery without a notification. A reservation
+grants no project permissions. The handler must verify authority and guard
+against duplicate external effects. Schedule integration and retry policy
+belong to separate steps.
+
+## Active metadata in the project database (part of B3)
+
+[SqlWorkRepository.active_work](../../src/processforge_core/work/repository.py)
+returns the binding, catalog revision, active Runs and active assignments in
+one read transaction. Each kind uses its own active statuses from
+`process_execution`. The `work_entity_status` index limits selection to those
+statuses. Results are ordered by `source_order` and ID. An active Run may be
+empty. An active assignment may belong to a completed Run. The
+`work_member_lookup` index supports checking references to an assignment
+while retaining each ordinal. A member status may lag the assignment status.
+
+[Work tests](../../tests/work/test_active_work.py) compare the result with
+file readers on consistent data. A foreign database, an unready catalog or a
+detected broken link raises an error. Completeness depends on verified catalog
+coverage. The assignment file reader excludes terminal statuses and may return
+an unknown status. The index skips it. A separate content comparison detects
+external YAML changes even when size and modification time match.
+
+The result includes only metadata supported by the current codec. A process
+name and `context_id` do not prove a pinned version or capsule checksum.
+Writes containing `stage` or `process_execution` fail with
+`mutation_capability_unsupported`. Work definitions and capsules remain in
+files. Before cutover, verify preservation of the stage, process version and
+fingerprint, exact capsule, continuation IDs and links.
+
 ## Ownership for B1–B8
 
 The following modules define ownership boundaries under
@@ -129,7 +185,7 @@ Search remains derived. Keep separate owners in their existing databases.
 | B1 · `agents/presence.py`, `agents/presence_repository.py` | Ledger, Workplace + agent + exact session. Track source, generation, confirmed time and freshness deadline. Distinguish online, stale, checked out and unknown. Session-only lookup must be unambiguous. Coalesce only equivalent accepted signals within the same second. Keep an explicit change of task. Silence is no heartbeat. Reject late, replayed or refused signals that would reopen a closed generation. |
 | B2 · `agents/director_leases.py` | Director, Workplace + scope + lease ID. Bind holder and issue version to grant, renew, release, revoke and expiry. Check expiry at the protected operation even if the sweep is late. Activity cannot extend rights. A stale check cannot overwrite renewal or a new issue. Core update leases have a separate purpose. |
 | B3 · `work/schema.py`, `work/repository.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
-| B4 · new `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
+| B4 · `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
 | B5 · new `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
 | B6 · new `runtime/tick_summary.py`, existing `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
 | B7 · `resources/project_packages.py`, new `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
@@ -303,18 +359,18 @@ export PYTHONPATH=src:tools
 export TMPDIR=/tmp
 ```
 
-The first command covers the A1 contracts, the Workplace adapter, Ledger
-presence (B1) and Director leases (B2). The second also runs the Host,
-scheduler and Inspector tests.
+Choose the first command for A1, the Workplace adapter, Ledger presence (B1),
+Director leases (B2), active Work metadata (B3) and the queue (B4). Choose the
+second command to include the Host, scheduler and Inspector tests.
 
 ```sh
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
 ```
 
-The fixture in `tests/runtime_state/conftest.py` runs each example against
-the in-memory reference and a disposable SQL registry bound to the same test
-identity. The reference keeps all facts and allows scans. The separate
+The fixture in `tests/runtime_state/conftest.py` runs the common A1 examples
+against the in-memory reference and a disposable SQL registry bound to the same
+test identity. The reference keeps all facts and allows scans. The separate
 [Workplace tests](../../tests/runtime_state/test_workplace_state.py) exercise
 rollback after a writer exits before commit, indexed lookups, stale bindings,
 missing positions, concurrent writers and a reader during an uncommitted write.

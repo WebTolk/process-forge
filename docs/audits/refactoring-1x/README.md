@@ -36,13 +36,13 @@
 
 В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты шесть задач и закрыты двенадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
 
-Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). Основа для параллельной работы — [`e9e934d7`](https://github.com/WebTolk/process-forge/commit/e9e934d7081be722d0e4a62b0afcba6cc504efe4). Репозитории этапа B проверяются по отдельности. Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
+Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [Контракты и проверки](../../ru/concepts/runtime-state-contracts.md) описывают выборку метаданных активных Work (B3) и очередь повторных проверок (B4). Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
 
 #### Открытые задачи
 
 | Задача | Направление | Что осталось |
 | --- | --- | --- |
-| [#235](https://github.com/WebTolk/process-forge/issues/235) | Состояние Runtime без повторного обхода истории | Замеры Inspector и контракты приняты. Следом идут поиск сессий Ledger (B1) и аренды Director (B2). |
+| [#235](https://github.com/WebTolk/process-forge/issues/235) | Состояние Runtime без повторного обхода истории | Подтвердить сохранность стадии, закреплённого процесса, контрольной суммы капсулы и продолжений для B3. Остались наблюдения Inspector (B5), события (B6), контекст (B7), метрики (B8) и подключение. |
 | [#230](https://github.com/WebTolk/process-forge/issues/230) | Изоляция неисправного проекта в Workplace | Отказ воспроизведён. Предстоит сохранить работу исправных проектов и отдельно показать причину сбоя. |
 | [#244](https://github.com/WebTolk/process-forge/issues/244) | Получение метрик Runtime отдельно от отчёта | Входит в B8 плана #235. Показывать неполноту данных по каждому проекту. |
 | [#237](https://github.com/WebTolk/process-forge/issues/237) | Учёт основной сессии Codex | Показывать активное время и доступные счётчики токенов вместе с работой исполнителей. |
