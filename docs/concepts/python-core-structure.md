@@ -215,6 +215,9 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/resources/local_search.py` | Existing authorized local index, SQLite/FTS search, verified Work material search, coverage and indexing policy helpers. |
 | `src/processforge_core/runtime/metrics.py` | Existing bounded runtime metrics collection, registered project roots, freshness and collection workers; import from `processforge_core.runtime.metrics`. |
 | `src/processforge_core/runtime/state_contracts.py` | Internal [Runtime state contracts](runtime-state-contracts.md) for reads, due keys, conditional writes and delivery receipts. |
+| `src/processforge_core/runtime/workplace_state.py` | Internal [Workplace state adapter](runtime-state-contracts.md) for conditional writes, history, deadlines and pending deliveries in a prepared Host registry. |
+| `src/processforge_core/agents/presence_repository.py` | Ledger observations and exact session lookup in a prepared Workplace registry. |
+| `src/processforge_core/agents/director_leases.py` | Lease issuance, renewal, expiry and guarded local SQL for Director. The caller retains responsibility for capsule and ACL checks. |
 | `src/processforge_core/maintenance/update.py` | Existing Core update plan, controlled apply, status and recovery, preserving manifest and backup guards; import from `processforge_core.maintenance.update`. |
 | `src/processforge_core/prepared/input.py`, `prepared/resources.py` | Existing immutable prepared inputs, worker-attempt manifests, authorized resource material and collection receipts; import from `processforge_core.prepared.input` or `processforge_core.prepared.resources`. |
 | `src/processforge_core/prepared/snapshot_read.py` | Existing pinned/current prepared-resource snapshot reads and ordered validation through required deferred dependencies. |
