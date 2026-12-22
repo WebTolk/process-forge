@@ -9,11 +9,12 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from .compact_codec import canonical_bytes, decode_canonical
 from .compact_model import CompactError, JsonValue, _freeze
-from .mutation_model import MutationError
+from .mutation_model import EntityKey, EntityKind, MutationError
+from .pinned_state import Pin, parse_pin
 
 if TYPE_CHECKING:
     from .mutation_model import (
@@ -63,12 +64,19 @@ def digest(value: Encoded) -> str:
     return "sha256:" + hashlib.sha256(value.body).hexdigest()
 
 
-def document(value: Encoded) -> Mapping[str, JsonValue]:
-    """Decode only supported current metadata fields; reject hidden capabilities."""
+def document(
+    value: Encoded, kind: str, ident: str, project: str
+) -> tuple[Mapping[str, JsonValue], Pin | None]:
+    """Keep legacy metadata separate from the closed, key-bound Work shapes."""
     decoded = decode_canonical(value.body)
-    if not isinstance(decoded, Mapping) or not set(decoded) <= CURRENT_FIELDS:
+    if not isinstance(decoded, Mapping):
         raise MutationError("mutation_capability_unsupported")
-    return decoded
+    if kind == "continuation" or "pin" in decoded:
+        key = EntityKey(cast(EntityKind, kind), ident)
+        return decoded, parse_pin(decoded, key, project)
+    if not set(decoded) <= CURRENT_FIELDS:
+        raise MutationError("mutation_capability_unsupported")
+    return decoded, None
 
 
 def raw_text(value: JsonValue) -> str:

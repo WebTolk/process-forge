@@ -164,12 +164,51 @@ coverage. The assignment file reader excludes terminal statuses and may return
 an unknown status. The index skips it. A separate content comparison detects
 external YAML changes even when size and modification time match.
 
-The result includes only metadata supported by the current codec. A process
-name and `context_id` do not prove a pinned version or capsule checksum.
-Writes containing `stage` or `process_execution` fail with
-`mutation_capability_unsupported`. Work definitions and capsules remain in
-files. Before cutover, verify preservation of the stage, process version and
-fingerprint, exact capsule, continuation IDs and links.
+Legacy metadata remains readable. A process name and `context_id` alone
+cannot prove a version or checksum. Flat `stage` and `process_execution`
+fields still fail with `mutation_capability_unsupported`.
+
+## Exact Work and continuation links (B3)
+
+The [pin codec](../../src/processforge_core/work/pinned_state.py) checks a
+closed `pin` object for the Run and assignment. Both carry the process ID,
+version and fingerprint plus the snapshot ID and checksum. The assignment
+also carries the current stage, stage status and capsule checksum. A v2
+continuation stores its own ID, version, status and exact `work` reference.
+
+`SqlWorkRepository.pinned_work` takes Run, assignment, context and
+continuation IDs. It returns their checked links, ordered memberships, the
+stored statuses and revisions from one read transaction. Different IDs can
+refer to the same Work. A stored status alone cannot establish readiness.
+The method neither selects a continuation nor resumes Work.
+
+[Write tests](../../tests/work/test_pinned_state.py) cover the store binding,
+expected revisions and atomic membership checks. Stage and status can change.
+Replacing a pin, dropping it or breaking the last link aborts the transaction.
+The file owner still checks the original documents, unique membership,
+capsule bytes and current access. SQL preserves repeated positions for
+inspection. Migration, coverage of every writer and cutover belong to C.
+
+## Inspector observations (B5)
+
+[observe_attempt](../../src/processforge_core/runtime/inspector_observations.py)
+uses one exact execution record, current access and a dependency identity.
+Evidence matches the attempt, generation, revision, launch token, process
+identity including birth ID, and dependencies. Missing access or a different
+key yields an unavailable observation. Exit, history position, reported
+collection, verified capture and semantic acceptance are separate facts.
+An earlier SQL refusal remains visible. Only current recovery evidence
+can confirm a hold. If a new receipt invalidates the hold before capture
+completes, collection can be pending again. Missing evidence stays unknown.
+
+The caller supplies time in UTC seconds. `RetryFailure.record` counts actual
+failed checks of the same version and reason, retaining the first and latest
+times, latest evidence reference and next check time. A poll during the
+delay leaves the count unchanged. A new version, changed dependencies,
+an explicit action or reaching the deadline calls for a fresh check.
+[Tests](../../tests/runtime_state/test_inspector_observations.py) exercise
+these rules against execution records. Scheduling, persistence and admission
+remain with their owners.
 
 ## Ownership for B1–B8
 
@@ -184,9 +223,9 @@ Search remains derived. Keep separate owners in their existing databases.
 | --- | --- |
 | B1 · `agents/presence.py`, `agents/presence_repository.py` | Ledger, Workplace + agent + exact session. Track source, generation, confirmed time and freshness deadline. Distinguish online, stale, checked out and unknown. Session-only lookup must be unambiguous. Coalesce only equivalent accepted signals within the same second. Keep an explicit change of task. Silence is no heartbeat. Reject late, replayed or refused signals that would reopen a closed generation. |
 | B2 · `agents/director_leases.py` | Director, Workplace + scope + lease ID. Bind holder and issue version to grant, renew, release, revoke and expiry. Check expiry at the protected operation even if the sweep is late. Activity cannot extend rights. A stale check cannot overwrite renewal or a new issue. Core update leases have a separate purpose. |
-| B3 · `work/schema.py`, `work/repository.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
+| B3 · `work/schema.py`, `work/repository.py`, `work/pinned_state.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
 | B4 · `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
-| B5 · new `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
+| B5 · `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
 | B6 · new `runtime/tick_summary.py`, existing `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
 | B7 · `resources/project_packages.py`, new `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
 | B8 · `runtime/metrics.py` | Workplace summary by Runtime instance + project + metric group. Expose age, coverage, lag and failed projects. Separate server health, project availability, ingress and delivery. A partial count is a lower bound. Reauthorize actions at the owner. |
@@ -360,12 +399,12 @@ export TMPDIR=/tmp
 ```
 
 Choose the first command for A1, the Workplace adapter, Ledger presence (B1),
-Director leases (B2), active Work metadata (B3) and the queue (B4). Choose the
+Director leases (B2), Work links (B3), the queue (B4) and observations (B5). Choose the
 second command to include the Host, scheduler and Inspector tests.
 
 ```sh
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
 ```
 
 The fixture in `tests/runtime_state/conftest.py` runs the common A1 examples
