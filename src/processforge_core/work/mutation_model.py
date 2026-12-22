@@ -101,11 +101,14 @@ class StoreBinding(_Value):
     generation: int
 
 
+EntityKind = Literal["run", "assignment", "continuation"]
+
+
 @dataclass(frozen=True, slots=True)
 class EntityKey(_Value):
-    """Current entity identity; this slice supports Run and Assignment only."""
+    """Identify a Run, assignment or bound continuation within one project."""
 
-    kind: Literal["run", "assignment"]
+    kind: EntityKind
     entity_id: str
 
     def __post_init__(self) -> None:
@@ -130,10 +133,11 @@ class ExpectedEntity(_Value):
 
 @dataclass(frozen=True, slots=True)
 class ReadProof(_Value):
-    """Complete entity read set and catalog CAS against phantom changes."""
+    """Pin reads to entity revisions and, for Work pins, the exact store."""
 
     catalog_revision: int
     entities: tuple[ExpectedEntity, ...]
+    binding: StoreBinding | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +277,8 @@ class EntityFileUse(_Value):
     def __post_init__(self) -> None:
         """Validate the revision, ordinal and immutable object descriptors."""
         _Value.__post_init__(self)
+        if self.key.kind == "continuation":
+            raise MutationError("mutation_capability_unsupported")
         integer(self.revision, 1)
         integer(self.ordinal)
         for value in (self.object_id, self.role, self.codec, self.media_type):

@@ -17,6 +17,7 @@ from .compact_codec import decode_canonical
 from .compact_model import JsonValue
 from .mutation_codec import document, raw_text
 from .mutation_model import Encoded, EntityKey, MutationError, MutationPlan, integer
+from .pinned_state import Pin
 from .selection_contract import normalize_objective
 
 Row = dict[str, SqlValue]
@@ -92,8 +93,11 @@ def entity(sql: SqlSession, p: str, key: EntityKey) -> Row | None:
 
 def body(row: Row | None) -> Mapping[str, JsonValue] | None:
     """Missing and present-empty bodies are different facts."""
-    if row is None:
-        return None
+    return None if row is None else checked_body(row)[0]
+
+
+def checked_body(row: Row) -> tuple[Mapping[str, JsonValue], Pin | None]:
+    """Reconcile the stored key, payload, optional pin and derived columns."""
     from .mutation_codec import digest
 
     encoded = Encoded(
@@ -105,7 +109,14 @@ def body(row: Row | None) -> Mapping[str, JsonValue] | None:
         or row["source_ref"] is not None
     ):
         raise MutationError("mutation_current_state_unsupported")
-    data = document(encoded)
+    data, pin = document(
+        encoded,
+        string(row, "kind"),
+        string(row, "entity_id"),
+        string(row, "project_id"),
+    )
+    if pin is not None and row["integrity"] != "valid":
+        raise MutationError("work_pin_invalid")
     session = data.get("session")
     objective = raw_text(data.get("objective"))
     summaries = dict(
@@ -120,7 +131,7 @@ def body(row: Row | None) -> Mapping[str, JsonValue] | None:
     )
     if any(row[k] != v for k, v in summaries.items()):
         raise MutationError("selection_invariant_failed")
-    return data
+    return data, pin
 
 
 def _get(data: Mapping[str, JsonValue], key: str) -> str:
@@ -281,10 +292,12 @@ class SelectionUpdater:
             e.after.key.entity_id for e in plan.entities if e.after.key.kind == "run"
         }
         self.occurrences = {(m.run_id, m.ordinal) for m in plan.members}
+        self.affected_assignments: set[str] = set()
         for edit in plan.entities:
             if edit.after.key.kind != "assignment":
                 continue
             a = edit.after.key.entity_id
+            self.affected_assignments.add(a)
             for row in rows(
                 sql,
                 "SELECT run_id,ordinal FROM work_members INDEXED BY work_member_lookup WHERE project_id=? AND assignment_ref=?",
@@ -371,6 +384,9 @@ class SelectionUpdater:
             raise MutationError("selection_invariant_failed")
         if ref and EntityKey("assignment", ref) not in self.read_set:
             raise MutationError("mutation_read_set_incomplete")
+        if ref:
+            # Retain both endpoints when a member is removed or replaced.
+            self.affected_assignments.add(ref)
         task = entity(self.sql, self.p, EntityKey("assignment", ref)) if ref else None
         return edge_facts(self.p, r, ordinal, raw, body(task))
 

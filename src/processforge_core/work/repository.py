@@ -32,6 +32,7 @@ from .mutation_model import (
     Encoded,
     EntityFileUse,
     EntityKey,
+    EntityKind,
     HistoryPage,
     HistoryRecord,
     MutationError,
@@ -42,13 +43,14 @@ from .mutation_model import (
     integer,
     text,
 )
+from .pinned_state import AssignmentPin, Pin, WorkLink, check_replacement
 from .schema import work_schema
 from .selection_contract import normalize_objective
 from .selection_schema import selection_schema
 from .selection_update import (
     Row,
     SelectionUpdater,
-    body,
+    checked_body,
     entity,
     insert,
     number,
@@ -79,6 +81,7 @@ class ActiveWorkEntity:
     source_order: str
     metadata: Mapping[str, JsonValue]
     memberships: tuple[WorkMembership, ...] = ()
+    pin: Pin | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +92,23 @@ class ActiveWorkSnapshot:
     catalog_revision: int
     runs: tuple[ActiveWorkEntity, ...]
     assignments: tuple[ActiveWorkEntity, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PinnedWorkSnapshot:
+    """Return one exact continuation and its Work at a single catalog revision."""
+
+    binding: StoreBinding
+    catalog_revision: int
+    run_revision: int
+    assignment_revision: int
+    continuation_revision: int
+    pin: AssignmentPin
+    run_status: str
+    assignment_status: str
+    continuation_id: str
+    continuation_status: str
+    memberships: tuple[WorkMembership, ...]
 
 
 class SqlWorkRepository:
@@ -155,7 +175,7 @@ class SqlWorkRepository:
         with self._database.read() as sql:
             state = self._state(sql)
             runs = self._active_entities(sql, "run", ACTIVE_RUN_STATUSES)
-            verified = {run.key.entity_id for run in runs}
+            verified = {run.key.entity_id: run for run in runs}
             assignments = self._active_entities(
                 sql, "assignment", ACTIVE_ASSIGNMENT_STATUSES
             )
@@ -183,31 +203,31 @@ class SqlWorkRepository:
         )
         return tuple(self._checked_entity(row, kind) for row in selected)
 
-    def _checked_entity(
-        self, row: Row, kind: Literal["run", "assignment"]
-    ) -> ActiveWorkEntity:
+    def _checked_entity(self, row: Row, kind: EntityKind) -> ActiveWorkEntity:
         """Bind decoded metadata to its exact stored identity and generation."""
         from ..process_execution import SAFE_ID_RE
 
         key = EntityKey(kind, string(row, "entity_id"))
-        data = body(row)
+        data, pin = checked_body(row)
         if (
             row["project_id"] != self._binding.project_id
             or row["kind"] != kind
             or number(row, "generation") != self._binding.generation
             or row["integrity"] != "valid"
             or not SAFE_ID_RE.fullmatch(key.entity_id)
-            or data is None
             or data.get("id") != key.entity_id
             or (kind == "run" and data.get("run_id", key.entity_id) != key.entity_id)
         ):
             raise MutationError("selection_invariant_failed")
         return ActiveWorkEntity(
-            key, number(row, "revision", 1), string(row, "source_order"), data
+            key, number(row, "revision", 1), string(row, "source_order"), data, pin=pin
         )
 
     def _memberships(
-        self, sql: SqlSession, task: ActiveWorkEntity, checked_runs: set[str]
+        self,
+        sql: SqlSession,
+        task: ActiveWorkEntity,
+        checked_runs: dict[str, ActiveWorkEntity],
     ) -> tuple[WorkMembership, ...]:
         """Verify every reverse reference, including those from inactive Runs."""
         project = self._binding.project_id
@@ -234,6 +254,12 @@ class SqlWorkRepository:
                 or raw.get("id") != task.key.entity_id
                 or raw.get("run_id", run_id) != run_id
                 or raw_text(raw.get("status")) != member["member_status"]
+                or (
+                    task.pin is not None
+                    and "assignment" in raw
+                    and raw["assignment"]
+                    != f".pf/assignments/{task.key.entity_id}.yaml"
+                )
             ):
                 raise MutationError("selection_invariant_failed")
             result.append(WorkMembership(run_id, number(member, "ordinal"), raw))
@@ -242,9 +268,57 @@ class SqlWorkRepository:
             parent = entity(sql, project, EntityKey("run", run_id))
             if parent is None:
                 raise MutationError("selection_invariant_failed")
-            self._checked_entity(parent, "run")
-            checked_runs.add(run_id)
+            checked_runs[run_id] = self._checked_entity(parent, "run")
+        if (
+            isinstance(task.pin, AssignmentPin)
+            and task.pin.process != checked_runs[run_id].pin
+        ):
+            raise MutationError("work_pin_mismatch")
         return tuple(result)
+
+    def _pinned_entity(
+        self, sql: SqlSession, kind: EntityKind, ident: str
+    ) -> ActiveWorkEntity:
+        row = entity(sql, self._binding.project_id, EntityKey(kind, ident))
+        if row is None:
+            raise MutationError("work_pin_missing")
+        item = self._checked_entity(row, kind)
+        if item.pin is None:
+            raise MutationError("work_pin_unavailable")
+        return item
+
+    def pinned_work(
+        self, *, run_id: str, assignment_id: str, context_id: str, continuation_id: str
+    ) -> PinnedWorkSnapshot:
+        """Check exact v2 links without choosing a latest record or granting resume."""
+        with self._database.read() as sql:
+            state = self._state(sql)
+            continuation = self._pinned_entity(sql, "continuation", continuation_id)
+            link = continuation.pin
+            if (
+                not isinstance(link, WorkLink)
+                or link.run_id != run_id
+                or link.assignment_id != assignment_id
+                or link.context_id != context_id
+            ):
+                raise MutationError("work_pin_mismatch")
+            run = self._pinned_entity(sql, "run", run_id)
+            task = self._pinned_entity(sql, "assignment", assignment_id)
+            if not isinstance(task.pin, AssignmentPin) or task.pin.work != link:
+                raise MutationError("work_pin_mismatch")
+            return PinnedWorkSnapshot(
+                self._binding,
+                number(state, "catalog_revision", 1),
+                run.revision,
+                task.revision,
+                continuation.revision,
+                task.pin,
+                raw_text(run.metadata["status"]),
+                raw_text(task.metadata["status"]),
+                continuation_id,
+                raw_text(continuation.metadata["status"]),
+                self._memberships(sql, task, {run_id: run}),
+            )
 
     def _result(self, sql: SqlSession, operation: Row) -> MutationResult:
         state = one(
@@ -338,6 +412,8 @@ class SqlWorkRepository:
         """Accept only after commit; database ambiguity preserves recovery ID."""
         if type(plan) is not MutationPlan:
             raise MutationError("mutation_capability_unsupported")
+        if plan.proof.binding is not None and plan.proof.binding != self._binding:
+            raise MutationError("mutation_store_mismatch")
         try:
             with self._database.transaction() as sql:
                 result = self._apply(sql, plan)
@@ -376,6 +452,35 @@ class SqlWorkRepository:
             raise MutationError("mutation_operation_conflict")
         return self._result(sql, operation)
 
+    def _check_links(
+        self,
+        sql: SqlSession,
+        plan: MutationPlan,
+        pins: dict[EntityKey, Pin],
+        affected: set[str],
+    ) -> None:
+        """Check edited continuations and both ends of each changed membership."""
+        for edit in plan.entities:
+            link = pins.get(edit.after.key)
+            if not isinstance(link, WorkLink):
+                continue
+            parent = pins.get(EntityKey("assignment", link.assignment_id))
+            if not isinstance(parent, AssignmentPin) or parent.work != link:
+                raise MutationError("work_pin_mismatch")
+            affected.add(link.assignment_id)
+
+        runs: dict[str, ActiveWorkEntity] = {}
+        for ident in affected:
+            pin = pins.get(EntityKey("assignment", ident))
+            if not isinstance(pin, AssignmentPin):
+                continue
+            if plan.proof.binding is None:
+                raise MutationError("mutation_store_mismatch")
+            if EntityKey("run", pin.work.run_id) not in pins:
+                raise MutationError("mutation_read_set_incomplete")
+            task = self._pinned_entity(sql, "assignment", ident)
+            self._memberships(sql, task, runs)
+
     def _apply(self, sql: SqlSession, plan: MutationPlan) -> MutationResult:
         # Bind every replay to the actual current store before reading receipts.
         # This gate checks storage readiness, never the stale entity/read proof.
@@ -404,6 +509,7 @@ class SqlWorkRepository:
             ):
                 raise MutationError("mutation_capability_unsupported")
         before: dict[EntityKey, Row | None] = {}
+        pins: dict[EntityKey, Pin] = {}
         expected = {e.key: e.revision for e in plan.proof.entities}
         for proof in plan.proof.entities:
             current = entity(sql, p, proof.key)
@@ -416,10 +522,24 @@ class SqlWorkRepository:
                 )
             ):
                 raise MutationError("mutation_revision_conflict")
-            body(current)
+            if current is not None:
+                _, pin = checked_body(current)
+                if pin is not None:
+                    pins[proof.key] = pin
             before[proof.key] = current
+        documents = {}
         for edit in plan.entities:
-            document(edit.after.payload)
+            key = edit.after.key
+            data, pin = document(edit.after.payload, key.kind, key.entity_id, p)
+            if key in pins:
+                check_replacement(pins[key], pin)
+            if pin is not None:
+                if plan.proof.binding is None:
+                    raise MutationError("mutation_store_mismatch")
+                if edit.after.integrity != "valid":
+                    raise MutationError("work_pin_invalid")
+                pins[key] = pin
+            documents[key] = data
         objects = {o.object_id: o for o in plan.objects}
         for obj in plan.objects:
             if obj.binding != self._binding:
@@ -480,7 +600,7 @@ class SqlWorkRepository:
             after = edit.after
             old_revision = expected[after.key]
             revision = integer((old_revision or 0) + 1, 1)
-            data = document(after.payload)
+            data = documents[after.key]
             objective = raw_text(data.get("objective"))
             session = data.get("session")
             values: Row = dict(
@@ -665,6 +785,8 @@ class SqlWorkRepository:
                         ),
                     )
         selection.apply()
+        if pins:
+            self._check_links(sql, plan, pins, selection.affected_assignments)
         for i, event in enumerate(plan.events):
             insert(
                 sql,
@@ -797,6 +919,8 @@ class SqlWorkRepository:
         """Exact metadata lookup; caller authorizes access, body I/O is separate."""
         if type(key) is not EntityKey:
             raise MutationError("mutation_input_invalid")
+        if key.kind == "continuation":
+            raise MutationError("mutation_capability_unsupported")
         integer(revision, 1)
         integer(ordinal)
         text(role, required=True)
