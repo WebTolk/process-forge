@@ -138,7 +138,8 @@ def _collection_check(
         return "unknown"
     if evidence.captured is True:
         return "verified"
-    if evidence.recovery_required is True or record.collection in ("failed", "refused"):
+    # A new receipt can invalidate an old refusal before SQL is updated.
+    if evidence.recovery_required is True:
         return "recovery_required"
     if evidence.recovery_required is None or record.collection == "collected":
         return "unknown"

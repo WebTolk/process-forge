@@ -107,6 +107,41 @@ def test_invalid_owner_evidence(invalid: dict[str, Any], error: str) -> None:
         replace(evidence, **invalid)
 
 
+def test_partial_capture_invalidates_previous_refusal(tmp_path: Path) -> None:
+    """A new receipt can invalidate recovery before SQL records collection."""
+    h = make_harness(tmp_path)
+    done = h.finish(h.start())
+    refused = h.repo.record_collection(
+        done.key,
+        "refused",
+        done.payload_json,
+        expected_revision=done.revision,
+        generation=1,
+    )
+    version = AttemptVersion.of(refused, "inputs")
+    failure = RetryFailure.record(
+        version,
+        reason="prepared_input_changed",
+        evidence_ref="fact",
+        now=1,
+        retry_at=20,
+    )
+    held = _observe(refused, AttemptEvidence(version, False, True), failure=failure)
+    assert (held.check, held.recheck) == ("recovery_required", "deferred")
+
+    partial = AttemptVersion.of(refused, "new-receipt")
+    for recovery, expected in ((False, "pending"), (None, "unknown")):
+        result = _observe(
+            refused,
+            AttemptEvidence(partial, False, recovery),
+            dependencies=partial.dependencies,
+            failure=failure,
+        )
+        assert result.collection == "refused" and result.acceptance == "unknown"
+        assert (result.check, result.recheck) == (expected, "due")
+    assert failure.count == 1 and h.repo.load(refused.key) == refused
+
+
 def test_manual_collection_does_not_invent_history(tmp_path: Path) -> None:
     """Distinguish prepared, manually collected and historical unknown exits."""
     h = make_harness(tmp_path)

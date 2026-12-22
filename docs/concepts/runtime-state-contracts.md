@@ -197,6 +197,9 @@ Evidence matches the attempt, generation, revision, launch token, process
 identity including birth ID, and dependencies. Missing access or a different
 key yields an unavailable observation. Exit, history position, reported
 collection, verified capture and semantic acceptance are separate facts.
+An earlier SQL refusal remains visible. Only current recovery evidence
+can confirm a hold. If a new receipt invalidates the hold before capture
+completes, collection can be pending again. Missing evidence stays unknown.
 
 The caller supplies time in UTC seconds. `RetryFailure.record` counts actual
 failed checks of the same version and reason, retaining the first and latest
