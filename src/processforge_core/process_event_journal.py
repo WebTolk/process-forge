@@ -15,6 +15,7 @@ from .database import SQLiteDriver
 
 if TYPE_CHECKING:
     from .maintenance.storage_migration import StorageMigrationHost
+    from .runtime.tick_summary import TickPolicy, TickSummary
 from .sqlite_storage import (
     JournalError,
     JournalMissing,
@@ -47,6 +48,11 @@ SCHEMA = (
 
 def _identifier(event: dict[str, Any]) -> str:
     return str(event.get("event_id") or event.get("id") or "")
+
+
+def _event_payload(event: dict[str, Any]) -> tuple[str, str]:
+    encoded = json.dumps(event, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    return encoded, hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 def _legacy_event_time(value: object) -> str:
@@ -243,6 +249,57 @@ class ProcessEventJournal:
                 pending = self._pending_for_event(connection, event_id_value(event))
         return inserted, pending
 
+    def current_tick(self, path: Path) -> TickSummary | None:
+        """Read the durable Inspector view without retrying any effects."""
+        from .runtime.tick_projection import current_tick, tick_connection
+
+        with tick_connection(self.storage_host, path) as connection:
+            return current_tick(connection)
+
+    def append_tick(
+        self,
+        path: Path,
+        event: dict[str, Any],
+        report: bytes,
+        policy: TickPolicy,
+        *,
+        expected: int,
+        record: bool,
+        targets: list[dict[str, Any]],
+    ) -> tuple[TickSummary | None, list[dict[str, Any]]]:
+        """Commit one tick, its current projection and any pinned delivery."""
+        from .runtime.state_contracts import MessageConflict
+        from .runtime.tick_projection import current_tick, save_tick, tick_connection
+        from .runtime.tick_summary import TickObservation
+
+        tick = TickObservation.capture(event, report, policy, targets, history=record)
+        with tick_connection(
+            self.storage_host, path, project=tick.project
+        ) as connection:
+            with transaction(connection):
+                admitted = connection.execute(
+                    "SELECT payload_hash FROM admissions WHERE event_id=?",
+                    (tick.event_id,),
+                ).fetchone()
+                if admitted is not None:
+                    if admitted[0] != _event_payload(event)[1]:
+                        raise MessageConflict(tick.event_id)
+                    return None, self._pending_for_event(connection, tick.event_id)
+
+                previous = current_tick(connection)
+                summary, full = tick.advance(previous, expected)
+                dispatch = bool(targets) and (full or tick.every_delivery)
+                self._append(
+                    connection,
+                    event,
+                    _identifier,
+                    record and full,
+                    queue_dispatch=dispatch,
+                    dispatch_targets=targets,
+                )
+                save_tick(connection, summary, previous, history=record)
+                return summary, [event] if dispatch else []
+
     @staticmethod
     def _pending_for_event(connection, event_id: str) -> list[dict[str, Any]]:
         rows = connection.execute(
@@ -290,8 +347,7 @@ class ProcessEventJournal:
         event_id = event_id_value(event)
         if not isinstance(event_id, str) or not event_id:
             raise JournalError("journal_event_id_required")
-        encoded = json.dumps(event, ensure_ascii=False, sort_keys=True, allow_nan=False)
-        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        encoded, digest = _event_payload(event)
         cursor = connection.execute(
             "INSERT INTO admissions(event_id, payload_hash) VALUES (?, ?) ON CONFLICT(event_id) DO NOTHING",
             (event_id, digest),

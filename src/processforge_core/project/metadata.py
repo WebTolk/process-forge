@@ -52,9 +52,11 @@ class ProjectMetadataReader:
             return path
         return (self.flow_root() / path).resolve()
 
-    def manifest_path_refs(self, key: str) -> list[Path]:
-        """Read the path references declared in a manifest field."""
-        data = self.manifest()
+    def manifest_path_refs(
+        self, key: str, *, manifest: dict[str, Any] | None = None
+    ) -> list[Path]:
+        """Resolve references from the caller's checked document or a live read."""
+        data = self.manifest() if manifest is None else manifest
         refs = data.get(key) if isinstance(data, dict) else None
         paths: list[Path] = []
         if not isinstance(refs, list):

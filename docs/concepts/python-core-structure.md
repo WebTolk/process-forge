@@ -222,6 +222,8 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/runtime/workplace_state.py` | Internal [Workplace state adapter](runtime-state-contracts.md) for conditional writes, history, deadlines and pending deliveries in a prepared Host registry. |
 | `src/processforge_core/runtime/due_queue.py` | [Scheduled rechecks](runtime-state-contracts.md) by deadline and project. Persists reservations and project turns in a prepared Host registry. |
 | `src/processforge_core/runtime/inspector_observations.py` | [Inspector observations](runtime-state-contracts.md) for one attempt. Separates exit, collection and acceptance and evaluates a supplied retry deadline. |
+| `src/processforge_core/runtime/tick_summary.py`, `runtime/tick_projection.py` | [Tick series](runtime-state-contracts.md) and report recovery in the prepared project database, in the event recorder transaction. |
+| `src/processforge_core/resources/context_dependencies.py`, `resources/project_packages.py` | [Reuse of the package index](runtime-state-contracts.md) after checking live access, publication generation and content. |
 | `src/processforge_core/agents/presence_repository.py` | Ledger observations and exact session lookup in a prepared Workplace registry. |
 | `src/processforge_core/agents/director_leases.py` | Lease issuance, renewal, expiry and guarded local SQL for Director. The caller retains responsibility for capsule and ACL checks. |
 | `src/processforge_core/maintenance/update.py` | Existing Core update plan, controlled apply, status and recovery, preserving manifest and backup guards; import from `processforge_core.maintenance.update`. |
