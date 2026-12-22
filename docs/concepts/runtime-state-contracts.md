@@ -281,6 +281,44 @@ with the repository root, `src`, `tools` and `tests` on `PYTHONPATH`.
 python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_profile/test_tick_summary.py tests/context_parity/test_catalog_dependencies.py
 ```
 
+## Runtime metrics and reporting (B8)
+
+[read_metrics](../../src/processforge_core/runtime/metric_queries.py) reads an
+explicitly selected Workplace and its published Host registry. It checks the
+project routes once. Registered sessions come from the registry count. Ledger
+presence and Director leases use bounded current keys and the transition
+needed to validate each key. At the deadline a presence is stale and an active
+lease has expired. The legacy presence reader still includes equality in its
+online window.
+
+The caller supplies the current authorized source for each project and group.
+Work counts validated, live Run rows in `blocked` and `in_progress` through
+the status index. Execution counts the current set. A prior observation must
+match the project, group, Runtime instance, database UUID, A1 generation and
+storage generation. The limit defaults to 128 per owner. The next row can
+prove incomplete coverage. A failed query affects its own group. An incomplete
+route check prevents exact totals for the affected groups.
+
+[report](../../src/processforge_core/runtime/metrics.py) takes explicit time and
+performs no storage reads. For each project, age starts at its observation
+and lag measures how far it predates collection. Missing, invalid, unavailable
+and stale groups contribute nothing. A fresh partial observation contributes
+a lower bound. In [v1](../../schemas/runtime-metrics.schema.json), incomplete
+groups keep `counts` null and `observed` contains confirmed contributions.
+The oldest included time governs the saved snapshot, even for zero counts.
+The lifetime is 45 seconds by default or `max(5, 4.5 × interval_seconds)`.
+Project coverage, service health and a shared scheduler error are independent.
+A report cannot confirm event acceptance or delivery, or authorize shutdown.
+
+Until C2, the running observer uses `collect` and the existing storage selectors.
+A refused execution selection makes workers partial and leaves the remaining
+routes eligible within the original budget. Guarded shutdown still performs
+a fresh check. Exercise both paths in the test environment below.
+
+```sh
+python -m pytest -q -p no:cacheprovider tests/runtime_state/test_metric_queries.py tests/runtime_state/test_metric_reporting.py
+```
+
 ## Ownership for B1–B8
 
 The following modules define ownership boundaries under
@@ -299,7 +337,7 @@ Search remains derived. Keep separate owners in their existing databases.
 | B5 · `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
 | B6 · `runtime/tick_summary.py`, `runtime/tick_projection.py`, `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
 | B7 · `resources/project_packages.py`, `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
-| B8 · `runtime/metrics.py` | Workplace summary by Runtime instance + project + metric group. Expose age, coverage, lag and failed projects. Separate server health, project availability, ingress and delivery. A partial count is a lower bound. Reauthorize actions at the owner. |
+| B8 · `runtime/metric_queries.py`, `runtime/metrics.py` | Workplace summary by Runtime instance + project + metric group. Expose age, coverage, lag and failed projects. Separate server health, project availability, ingress and delivery. A partial count is a lower bound. Reauthorize actions at the owner. |
 
 ## Writers and replay to account for before a switch
 

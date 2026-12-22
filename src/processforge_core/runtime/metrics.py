@@ -187,6 +187,36 @@ def registrations(cache):
     )
 
 
+def _read_sql_workers(
+    project: Path, workplace: Path, budget: Budget, counts: dict[str, int]
+) -> bool:
+    """Return False only when this project explicitly uses the legacy files."""
+    from ..database import DatabaseError
+    from ..executions.composition import select_execution_storage
+    from ..executions.model import ExecutionError
+
+    try:
+        route = select_execution_storage(project, workplace, deadline=budget.deadline)
+        budget.check()
+        if route.repository is None:
+            return False
+        current = route.repository.current(limit=128, deadline=budget.deadline)
+        budget.check()
+        counts["running"] += len(current.records)
+        if not current.complete:
+            budget.issues.add("coverage")
+    except TimeoutError:
+        budget.check()
+        budget.issues.add("budget")
+    except (DatabaseError, ExecutionError):
+        # A refused selection cannot disable the next registered project or
+        # authorize a fallback to files in the affected project.
+        budget.issues.add("coverage")
+    except (OSError, ValueError):
+        budget.issues.add("unreadable")
+    return True
+
+
 def observe(name, workplace, roots, core, *, now, coverage=True, budget=None):
     """Collect a selected kind of Runtime metrics observation."""
     budget = budget or Budget()
@@ -224,20 +254,7 @@ def observe(name, workplace, roots, core, *, now, coverage=True, budget=None):
                     budget.check()
                     pattern: tuple[str, ...]
                     if name == "workers":
-                        from ..executions.composition import select_execution_storage
-
-                        route = select_execution_storage(
-                            project, workplace, deadline=budget.deadline
-                        )
-                        budget.check()
-                        if route.repository is not None:
-                            current = route.repository.current(
-                                limit=128, deadline=budget.deadline
-                            )
-                            budget.check()
-                            counts["running"] += len(current.records)
-                            if not current.complete:
-                                budget.issues.add("coverage")
+                        if _read_sql_workers(project, workplace, budget, counts):
                             continue
                         folder, pattern = (
                             project / ".pf/runtime/agent-runs",
@@ -417,10 +434,15 @@ def collect(
         for name in ("sessions", "workers", "work", "leases")
     }
     groups["registrations"] = registration
+    return _snapshot(instance_id, now, groups, interval_seconds)
+
+
+def _snapshot(instance_id, observed_at, groups, interval_seconds):
+    """Build the existing closed v1 document from already observed groups."""
     result = {
         "schema_version": 1,
         "instance_id": instance_id,
-        "observed_at": datetime.fromtimestamp(now, timezone.utc).isoformat(),
+        "observed_at": datetime.fromtimestamp(observed_at, timezone.utc).isoformat(),
         "groups": groups,
     }
     if interval_seconds is not None:
@@ -428,6 +450,11 @@ def collect(
 
         result["interval_seconds"] = MetricsConfig(interval_seconds).interval_seconds
     return result
+
+
+def _max_age(interval_seconds: float | None) -> float:
+    """Keep the original v1 freshness window for every contributing sample."""
+    return MAX_AGE if interval_seconds is None else max(5, 4.5 * interval_seconds)
 
 
 def project(snapshot, instance_id, *, now):
@@ -443,13 +470,11 @@ def project(snapshot, instance_id, *, now):
             raise ValueError
         age = now - epoch(snapshot.get("observed_at"))
         interval = snapshot.get("interval_seconds")
-        maximum_age: float = MAX_AGE
         if "interval_seconds" in snapshot:
             from ..configuration import MetricsConfig
 
             interval = MetricsConfig(snapshot["interval_seconds"]).interval_seconds
-            maximum_age = max(5, 4.5 * interval)
-        if not 0 <= age <= maximum_age:
+        if not 0 <= age <= _max_age(interval):
             raise ValueError
         result = {}
         for name, fields in FIELDS.items():
@@ -485,6 +510,117 @@ def project(snapshot, instance_id, *, now):
         }
     except (KeyError, ValueError, TypeError, OverflowError):
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class MetricReading:
+    """Hold verified counts, a bounded lower bound, or a scoped failure."""
+
+    counts: dict[str, int] | None
+    observed_at: int | None
+    issue: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeMetrics:
+    """Keep the original collection time and each project's independent facts."""
+
+    instance_id: str
+    observed_at: int
+    interval_seconds: float | None
+    registration: MetricReading
+    registration_fault: str | None
+    sessions: MetricReading
+    leases: MetricReading
+    projects: dict[str, dict[str, MetricReading | None]]
+    scheduler_failed: bool | None
+    health: str | None
+
+
+def _detail(
+    reading: MetricReading | None, observed_at: int, now: float, maximum_age: float
+) -> dict[str, Any]:
+    """Distinguish missing coverage from a failure or an expired observation."""
+    age = lag = None
+    counts = None
+    if reading is None:
+        status = "missing"
+    elif reading.counts is None or reading.observed_at is None:
+        status = "unavailable"
+    elif reading.observed_at > observed_at:
+        status = "invalid"
+    else:
+        age = now - reading.observed_at
+        lag = observed_at - reading.observed_at
+        if age > maximum_age:
+            status = "stale"
+        else:
+            status = "partial" if reading.issue else "complete"
+            counts = dict(reading.counts)
+    return {
+        "status": status,
+        "age_seconds": age,
+        "lag_seconds": lag,
+        "observed": counts,
+    }
+
+
+def report(
+    sample: RuntimeMetrics, instance_id: str, *, now: float
+) -> dict[str, Any] | None:
+    """Render project coverage and a conservative v1 snapshot without any I/O."""
+    maximum_age = _max_age(sample.interval_seconds)
+    if (
+        not instance_id
+        or sample.instance_id != instance_id
+        or not 0 <= now - sample.observed_at <= maximum_age
+    ):
+        return None
+
+    groups = {}
+    for name, value in (
+        ("registrations", sample.registration),
+        ("sessions", sample.sessions),
+        ("leases", sample.leases),
+    ):
+        observed = (
+            value.counts if value.counts is not None else dict.fromkeys(FIELDS[name], 0)
+        )
+        groups[name] = group(name, dict(observed), [value.issue] if value.issue else [])
+
+    # A saved v1 document has one expiry. It must not outlive any contribution,
+    # including a verified zero or a fresh partial lower bound.
+    oldest = sample.observed_at
+    details: dict[str, dict[str, Any]] = {key: {} for key in sample.projects}
+    for name in ("work", "workers"):
+        counts = dict.fromkeys(FIELDS[name], 0)
+        issues = set()
+        if sample.registration.issue:
+            issues.add("coverage")
+        for key, readings in sample.projects.items():
+            reading = readings[name]
+            item = _detail(reading, sample.observed_at, now, maximum_age)
+            details[key][name] = item
+            if item["status"] != "complete":
+                issues.add(reading.issue if reading and reading.issue else "coverage")
+            if (
+                reading
+                and reading.observed_at is not None
+                and item["observed"] is not None
+            ):
+                oldest = min(oldest, reading.observed_at)
+                for field in counts:
+                    counts[field] += item["observed"][field]
+        groups[name] = group(name, counts, issues)
+
+    return {
+        "snapshot": _snapshot(instance_id, oldest, groups, sample.interval_seconds),
+        "projects": details,
+        "age_seconds": now - sample.observed_at,
+        "registration_fault": sample.registration_fault,
+        "scheduler_failed": sample.scheduler_failed,
+        "health": sample.health,
+    }
 
 
 def registered_projects(workplace, *, budget=None):
