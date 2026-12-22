@@ -223,6 +223,8 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/runtime/workplace_state.py` | Внутренний [адаптер состояния Workplace](runtime-state-contracts.md) для условной записи, истории, сроков и ожидающих доставок в подготовленном реестре Host. |
 | `src/processforge_core/runtime/due_queue.py` | [Очередь повторных проверок](runtime-state-contracts.md) по сроку и проекту. Хранит резервы и порядок выдачи в подготовленном реестре Host. |
 | `src/processforge_core/runtime/inspector_observations.py` | [Наблюдения Inspector](runtime-state-contracts.md) по конкретной попытке. Различает выход, сбор и приёмку, определяет срок повторной проверки. |
+| `src/processforge_core/runtime/tick_summary.py`, `runtime/tick_projection.py` | [Серии наблюдений](runtime-state-contracts.md) и восстановление отчёта в подготовленной базе, в транзакции регистратора событий. |
+| `src/processforge_core/resources/context_dependencies.py`, `resources/project_packages.py` | [Повторное чтение индекса пакетов](runtime-state-contracts.md) после проверки текущего доступа, поколения и содержимого. |
 | `src/processforge_core/agents/presence_repository.py` | Наблюдения Ledger и точный поиск сессии в подготовленном реестре Workplace. |
 | `src/processforge_core/agents/director_leases.py` | Выдача, продление и истечение аренд Director и проверка доступа при локальном действии SQL. Допуск по капсуле и ACL проверяет вызывающая сторона. |
 | `src/processforge_core/maintenance/update.py` | Существующие plan, контролируемый apply, status и recovery Core update с прежними manifest и backup guards; импорт из `processforge_core.maintenance.update`. |

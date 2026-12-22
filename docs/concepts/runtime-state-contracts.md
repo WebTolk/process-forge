@@ -210,6 +210,77 @@ an explicit action or reaching the deadline calls for a fresh check.
 these rules against execution records. Scheduling, persistence and admission
 remain with their owners.
 
+## Inspector tick series and delivery (B6)
+
+[ProcessEventRecorder.admit_tick](../../src/processforge_core/agents/process_events.py)
+accepts a completed tick, the bytes rendered by its report owner, an expected
+revision (zero initially) and a [TickPolicy](../../src/processforge_core/runtime/tick_summary.py).
+This internal operation requires the prepared project database and the separate
+[inspector_ticks schema](../../src/processforge_core/runtime/tick_projection.py).
+It installs nothing. The supervisor still uses its existing path until C2.
+
+Every new event ID receives an admission with the original payload hash. In the
+same transaction the journal advances the current series and queues any required
+delivery. A new series records its first and last times, IDs, count, recovery
+reasons and report reference. A repeat advances the last time and count.
+Starting or collecting work, a changed result or binding and a return from B
+to A are full observations. Supply the live Inspector identity and the exact
+attempt versions from B5. With unknown evidence, retain full observations.
+
+Full signals include the first observation, changes, explicit diagnostics and
+the agreed heartbeat. When history is enabled, only these signals need full
+event rows. With history off one current summary slot is reused. Each selected
+route receives every pass unless all selected routes agreed to a maximum gap.
+An exact subscription and a wildcard are both relevant. The smallest agreed
+gap bounds the interval. A change to any selected route's agreement starts
+a new series even if the minimum is unchanged. Set `next_pass_within_seconds`
+only when the owner can bound the time to the next pass. Skip a delivery
+only if that pass can still meet the deadline. A nominal scheduling period
+alone does not guarantee this. Without the bound, deliver every pass.
+No existing subscription opts in automatically.
+The dispatch owner retains the original routes and independent local receipts.
+A replay with the same body retries outstanding delivery without advancing the
+series. A different body for the same ID conflicts. Local publication is
+distinct from external acceptance.
+
+After commit, use `current_tick` and `replacement_for` with the writer's trusted
+path. A missing or outdated report can be restored from the one current copy
+even after restart with history and hooks disabled. An unchanged file costs no
+rewrite. The latest confirmation time lives in the summary. A replay returns
+no new summary. Read the current view before repairing the file.
+
+## Checked package catalog (B7)
+
+[ProjectPackageCatalogReader.checked_index](../../src/processforge_core/resources/project_packages.py)
+requires a fresh [CatalogAccess](../../src/processforge_core/resources/context_dependencies.py)
+from the owner on every call. The owner checks access for the specified roots
+and supplies current policy and resource revisions and a full context check.
+Supply ordered `workplace_roots` triples (ID, resolved path, status) and
+the resolved explicit `project_paths`. Both selections must agree with the
+live declarations before reading any listed package. After a selection
+change the owner must authorize the new selection.
+The compact context response is insufficient. The regular snapshot builder
+continues to call `index`, avoiding recursion.
+
+Keep the decision and discovery within the package publication checks. An
+unfinished switch, generation change, missing active pack, incomplete read,
+denied policy, stale marker, expired snapshot or mismatched ID and digest
+prevents reuse. A malformed root list or an ID mismatch for a package
+provided by a process pack also fails the read. The reader rechecks the
+snapshot bytes, expiry and stale marker before returning either result.
+It compares the ordered resolved roots and actual
+manifest bytes, including files replaced without a timestamp change. Pass at
+most one previous result. Its `index()` returns an independent copy. A hit
+avoids rebuilding the index while retaining membership, content and access
+checks. Catalog entries cannot authorize a resource operation.
+
+To exercise both paths in the source checkout, use the test environment below
+with the repository root, `src`, `tools` and `tests` on `PYTHONPATH`.
+
+```sh
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_profile/test_tick_summary.py tests/context_parity/test_catalog_dependencies.py
+```
+
 ## Ownership for B1–B8
 
 The following modules define ownership boundaries under
@@ -226,8 +297,8 @@ Search remains derived. Keep separate owners in their existing databases.
 | B3 · `work/schema.py`, `work/repository.py`, `work/pinned_state.py` | Work, project + Run + exact assignment. Preserve context ID, checksum, pinned process, stage, continuation ID and links. Keep active, waiting and terminal selections consistent with the pinned process. Index active Run and assignment lookups. Preserve pending publications and their replay order. |
 | B4 · `runtime/due_queue.py` | Scheduler, owner + project + job + subject key. Track ready, delayed, claimed, changed during claim and completed. A claim carries revision and expiry. Coordinate shared queue responsibilities with [#188](https://github.com/WebTolk/process-forge/issues/188). |
 | B5 · `runtime/inspector_observations.py` | Inspector, project + Run + assignment/task + attempt. Verify process ownership beyond PID. Track liveness, terminal result, outstanding collection, recovery and acceptance separately. Unknown activity prevents an unsafe restart. Collection may remain due after exit. |
-| B6 · new `runtime/tick_summary.py`, existing `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
-| B7 · `resources/project_packages.py`, new `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
+| B6 · `runtime/tick_summary.py`, `runtime/tick_projection.py`, `agents/process_events.py` | Inspector summary by project + Run or tick scope. Project recorder owns admission by event ID and delivery by event + target. Separate observations, transitions, pending dispatch and local publication receipts. |
+| B7 · `resources/project_packages.py`, `resources/context_dependencies.py` | Catalog by package ID, resolved resource by package + resource + instance. Bind the derived view to project, roots, pinned snapshot ID and checksum. Recheck membership, content, policy, revocations and binding. Uncertain freshness cannot establish authority. |
 | B8 · `runtime/metrics.py` | Workplace summary by Runtime instance + project + metric group. Expose age, coverage, lag and failed projects. Separate server health, project availability, ingress and delivery. A partial count is a lower bound. Reauthorize actions at the owner. |
 
 ## Writers and replay to account for before a switch

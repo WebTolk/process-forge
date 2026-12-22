@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from ..maintenance.storage_migration import StorageMigrationHost
+    from ..runtime.tick_summary import TickPolicy, TickSummary
 
 from ..configuration import ConfigurationProvider, PFConfig
 from ..database import DatabaseFactory
@@ -195,6 +196,51 @@ class ProcessEventRecorder:
             if actions is not None:
                 actions.extend(delivered)
         return inserted
+
+    def admit_tick(
+        self,
+        project_root: Path,
+        event: dict[str, Any],
+        report: bytes,
+        policy: TickPolicy,
+        *,
+        expected: int,
+        workplace_root: Path | None = None,
+    ) -> TickSummary | None:
+        """Admit an Inspector pass and retry only its original pending routes.
+
+        A duplicate returns no new summary. Read current_tick independently
+        for report recovery, including after an interrupted delivery.
+        """
+        if _PUBLICATION.get() is not None:
+            raise JournalError("journal_publication_nested")
+        path, config, journal = self._event_journal(project_root, workplace_root)
+        targets = self.delivery_targets(project_root, event)
+        summary, pending = journal.append_tick(
+            path,
+            event,
+            report,
+            policy,
+            expected=expected,
+            record=config.logging.events,
+            targets=targets,
+        )
+        for original in pending:
+            self.deliver_pending_event(
+                project_root,
+                journal,
+                path,
+                original,
+                admitted_targets=targets if summary is not None else None,
+            )
+        return summary
+
+    def current_tick(
+        self, project_root: Path, workplace_root: Path | None = None
+    ) -> TickSummary | None:
+        """Return the current pass even when event history is disabled."""
+        path, _, journal = self._event_journal(project_root, workplace_root)
+        return journal.current_tick(path)
 
     def latest_process_event(
         self, project_root: Path, workplace_root: Path | None = None
