@@ -403,12 +403,6 @@ def test_incomplete_catalog(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -
         with pytest.raises(PermissionError):
             catalog.read(saved)
     assert catalog.read(saved) is saved
-    registry = catalog.workplace.parent / "registries/process-packs.yaml"
-    original_registry = registry.read_bytes()
-    write(registry, "process_packs: invalid\n")
-    with pytest.raises(PackageUnavailable):
-        catalog.read(saved)
-    registry.write_bytes(original_registry)
     manifest = catalog.project / ".pf/process-forge.yaml"
     original_project = manifest.read_bytes()
     write(manifest, "project: {id: another}\n")
@@ -419,6 +413,49 @@ def test_incomplete_catalog(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -
     with pytest.raises(CatalogUnavailable, match="manifest_invalid"):
         catalog.read(saved)
     assert saved.index()["p"]["id"] == "p"
+
+
+@pytest.mark.parametrize(
+    "damaged", ["process_packs: invalid\n", "schema_version: 1\n", None]
+)
+def test_incomplete_process_registry(catalog: Catalog, damaged: str | None) -> None:
+    """Distinguish a missing declaration from a valid empty selection."""
+    registry = catalog.workplace.parent / "registries/process-packs.yaml"
+    original = registry.read_bytes()
+    saved = catalog.read()
+    if damaged is None:
+        registry.unlink()
+    else:
+        write(registry, damaged)
+    assert "official" not in catalog.live()
+    with pytest.raises(PackageUnavailable):
+        catalog.read(saved)
+    assert "official" in saved.index()
+    registry.write_bytes(original)
+    assert catalog.read(saved) is saved and saved.index() == catalog.live()
+
+
+def test_empty_process_selection(catalog: Catalog) -> None:
+    """Allow explicit deactivation and projects without a Workplace."""
+    saved = catalog.read()
+    write(
+        catalog.workplace.parent / "registries/process-packs.yaml",
+        "process_packs: []\n",
+    )
+    catalog.access = replace(catalog.access, resource_revision="selection-2")
+    empty = catalog.read(saved)
+    assert empty is not saved and empty.index() == catalog.live()
+    assert "official" not in empty.index() and "official" in saved.index()
+    assert catalog.read(empty) is empty
+    standalone = replace(catalog.access, workplace_manifest=None, workplace_roots=())
+    local = catalog.reader.checked_index(
+        catalog.project,
+        catalog.distribution,
+        current=lambda: standalone,
+        previous=empty,
+    )
+    assert local.index() == catalog.reader.index(catalog.project, catalog.distribution)
+    assert "official" not in local.index()
 
 
 def test_manifest_digest_and_parse_share_bytes(

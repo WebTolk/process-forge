@@ -57,7 +57,7 @@ class OfficialProcessPackReader:
     def active_ids(self, *, require_complete: bool = False) -> set[str]:
         """Read declared active IDs once, optionally requiring a valid registry."""
         registry = self.registry()
-        entries = registry.get("process_packs", [])
+        entries = registry.get("process_packs")
         if require_complete and (yaml_error(registry) or not isinstance(entries, list)):
             raise PackageUnavailable()
         active: set[str] = set()
