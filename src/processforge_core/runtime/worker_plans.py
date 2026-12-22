@@ -45,7 +45,7 @@ class WorkerPlanPolicy:
 
     def default_task_plan(self, run_id: str, title: str) -> dict[str, Any]:
         """Build the default orchestration plan for a run's tasks."""
-        run_id = safe_id(run_id, "run")
+        run_id = self._work_paths.run_key(run_id)
         return {
             "schema_version": 1,
             "run": {

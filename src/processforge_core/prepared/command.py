@@ -387,6 +387,7 @@ def release_accepted_scratch(
 
     task, state, proof = deepcopy(task), deepcopy(state), deepcopy(proof)
     run_id, task_id = task["run_id"], task["id"]
+    attempt_run_id = WorkPaths.attempt_run_key(run_id)
     if proof.get("status") != "accepted":
         raise ValueError("accepted_collection_required")
 
@@ -408,7 +409,8 @@ def release_accepted_scratch(
         if repository is None:
             if (
                 record is not None
-                or core._legacy_tree_probe(project, run_id, task_id, state) is not True
+                or core._legacy_tree_probe(project, attempt_run_id, task_id, state)
+                is not True
             ):
                 raise ValueError("execution_activity_unknown")
         else:
@@ -416,7 +418,7 @@ def release_accepted_scratch(
             if (
                 record is None
                 or record.key.project_id != core.project_id(project)
-                or record.key.run_id != run_id
+                or record.key.run_id != attempt_run_id
                 or record.key.task_id != task_id
                 or record.key.attempt != state["attempt"]
                 or record.phase != "absent"
@@ -424,7 +426,7 @@ def release_accepted_scratch(
                 or not readiness.ready
                 or readiness.generation != record.generation
                 or repository.load(record.key) != record
-                or repository.load_latest(run_id, task_id) != record
+                or repository.load_latest(attempt_run_id, task_id) != record
             ):
                 raise ValueError("accepted_scratch_execution_changed")
         if (

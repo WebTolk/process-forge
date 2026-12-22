@@ -48,6 +48,9 @@ _worker_assignment_service = WorkerAssignmentService()
 
 def terminal_worker_admission() -> None:
     """Check terminal-state launch refusal against real admission policy."""
+    from processforge_core.maintenance import first_write
+    from processforge_core.work import start_access
+
     failures = []
     count = 0
     real_prepare = core.prepare_worker_run
@@ -75,6 +78,8 @@ def terminal_worker_admission() -> None:
             elif marker == "run":
                 run["process_execution"] = {}
             (run_dir / "run.yaml").write_text(json.dumps(run), encoding="utf-8")
+            # Use a real assignment for both the early read and the locked reload.
+            core.save_task(project, task)
             return task
 
         def files():
@@ -117,7 +122,18 @@ def terminal_worker_admission() -> None:
                     patch.object(RunTaskInputReader, "require_flow_root")
                 )
                 stack.enter_context(
-                    patch.object(WorkerAssignmentService, "load", return_value=task)
+                    patch.object(
+                        first_write,
+                        "preflight_existing_execution_storage",
+                        side_effect=AssertionError("unexpected storage preflight"),
+                    )
+                )
+                stack.enter_context(
+                    patch.object(
+                        start_access,
+                        "start_lock",
+                        side_effect=AssertionError("unexpected start lock"),
+                    )
                 )
                 stack.enter_context(
                     patch.object(
@@ -185,6 +201,7 @@ def terminal_worker_admission() -> None:
             assert all(
                 not spy.called for spy in [*spies.values(), prepare, provider, launch]
             )
+            task = _worker_assignment_service.load(project, "fixture")
             assert task == original and files() == before, (
                 "terminal admission changed records/attempt/output files"
             )
@@ -283,9 +300,6 @@ def terminal_worker_admission() -> None:
                     patch.object(RunTaskInputReader, "require_flow_root")
                 )
                 stack.enter_context(
-                    patch.object(WorkerAssignmentService, "load", return_value=task)
-                )
-                stack.enter_context(
                     patch.object(
                         core, "worker_run_lifecycle_lock", return_value=nullcontext()
                     )
@@ -374,7 +388,7 @@ def terminal_worker_admission() -> None:
                 )
 
         def cancellation_priority(operation):
-            task = records("cancelled")
+            records("cancelled")
             intent = run_dir / "cancellation-fixture.yaml"
             intent.write_text("pending\n", encoding="utf-8")
             try:
@@ -383,7 +397,6 @@ def terminal_worker_admission() -> None:
 
                 with (
                     patch.object(RunTaskInputReader, "require_flow_root"),
-                    patch.object(WorkerAssignmentService, "load", return_value=task),
                     patch.object(
                         core, "worker_run_lifecycle_lock", return_value=nullcontext()
                     ),

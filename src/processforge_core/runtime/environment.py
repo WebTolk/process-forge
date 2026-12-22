@@ -29,9 +29,12 @@ class WorkerEnvironmentPolicy:
         # Persist only PF-owned and explicitly configured values. Inherited host
         # environment may contain credentials and is materialized only at launch.
         env = {} if inherit else self.minimal()
+        # Worker identity comes from the pinned Work. Driver I/O templates keep
+        # using the physical run_id of the attempt directory.
+        work_run_id = variables.get("work_run_id", variables["run_id"])
         env.update(
             {
-                "PF_RUN_ID": variables["run_id"],
+                "PF_RUN_ID": work_run_id,
                 "PF_TASK_ID": variables["task_id"],
                 "PF_AGENT_RUN_DIR": variables["agent_run_dir"],
                 "PF_AGENT_EXIT_PATH": variables["exit_path"],
@@ -40,7 +43,7 @@ class WorkerEnvironmentPolicy:
                 "PF_PROJECT_ROOT": variables["project_root"],
                 "PF_RUNTIME_DRIVER_ID": variables["driver_id"],
                 "PF_WORKSPACE_ACCESS_FILE": variables["workspace_access_path"],
-                "PF_WORKER_RUN_ID": variables["run_id"],
+                "PF_WORKER_RUN_ID": work_run_id,
                 "PF_WORKER_TASK_ID": variables["task_id"],
                 "PF_WORKER_ATTEMPT": variables["attempt"],
                 "PF_PREPARED_INPUT_FILE": variables.get("prepared_input_path", ""),

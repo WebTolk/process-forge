@@ -533,6 +533,41 @@ class StdioBridgeTest(unittest.TestCase):
         self.assertTrue(mismatch["result"]["isError"])
         self.assertIn("session_mismatch", mismatch["result"]["content"][0]["text"])
 
+    def assert_repair_rejects_stale_instance(
+        self, project: Path, state_path: Path, pending: Path
+    ) -> None:
+        """Pin the wrong selector on the wire despite live metrics updates."""
+        from importlib import import_module
+        from unittest.mock import patch
+
+        with patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            transport = import_module("pf_runtime.loopback_http")
+        endpoint = json.loads(state_path.read_bytes())["endpoint"]
+        token = json.loads(state_path.with_name("token.json").read_bytes())["token"]
+        witness = pending.with_name("start-intent.json")
+        before = witness.read_bytes()
+        status, response = transport.LoopbackHttpClient().request(
+            "POST",
+            transport.loopback_endpoint_url(endpoint, "/work/start-publications"),
+            headers={
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+            },
+            body=json.dumps(
+                {
+                    "project_root": str(project),
+                    "apply": True,
+                    "expected_instance_id": "different-runtime-instance",
+                }
+            ).encode("utf-8"),
+            timeout=15,
+            max_response_bytes=8192,
+        )
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(response), {"error": "runtime_instance_mismatch"})
+        self.assertFalse(pending.exists())
+        self.assertEqual(witness.read_bytes(), before)
+
     def test_forge_clients_share_runtime_and_reconnect_without_local_fallback(
         self,
     ) -> None:
@@ -628,6 +663,20 @@ class StdioBridgeTest(unittest.TestCase):
                 expected_exit=expected_exit,
             )
 
+        def publications(*options: str, expected_exit: int = 0) -> dict[str, Any]:
+            return cli(
+                "work-start-publications",
+                "--project-root",
+                project,
+                "--json",
+                *options,
+                expected_exit=expected_exit,
+            )
+
+        pending = project / ".pf/runs/.start-publications/pending.json"
+        unavailable_audit = publications("--apply", expected_exit=1)
+        self.assertEqual(unavailable_audit["reason"], "forge_runtime_unavailable")
+        self.assertFalse(pending.parent.exists())
         assignments = project / ".pf/assignments"
         before = set(assignments.glob("*.yaml"))
         unavailable_cli = start_work("Work while Forge is offline", expected_exit=1)
@@ -648,6 +697,10 @@ class StdioBridgeTest(unittest.TestCase):
         )
         state_path = workplace / "runtime/pf-runtime/service.json"
         state = json.loads(state_path.read_bytes())
+        self.assertEqual(publications()["status"], "apply_required")
+        self.assertFalse(pending.parent.exists())
+        self.assertEqual(publications("--apply")["action"], "applied")
+        self.assertEqual(publications()["pending"], 0)
         work = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(work["action"], "created_new", work)
         storage = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
@@ -656,6 +709,16 @@ class StdioBridgeTest(unittest.TestCase):
         repeated = start_work("Read the scoped Forge CLI fixture")
         self.assertEqual(repeated["run_id"], work["run_id"])
         self.assertEqual(repeated["assignment_id"], work["assignment_id"])
+        self.assertEqual(self.work_events(journal, work["run_id"]), started_events)
+        self.assertEqual(publications()["status"], "ready")
+        pending.unlink()
+        self.assertEqual(publications()["status"], "apply_required")
+        self.assertFalse(pending.exists())
+        self.assert_repair_rejects_stale_instance(project, state_path, pending)
+        self.assertEqual(publications("--apply")["action"], "applied")
+        self.assertEqual(
+            pending.read_bytes(), pending.with_name("start-intent.json").read_bytes()
+        )
         self.assertEqual(self.work_events(journal, work["run_id"]), started_events)
         selectors = (
             "--run",

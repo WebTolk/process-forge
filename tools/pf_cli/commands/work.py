@@ -107,6 +107,18 @@ class WorkStartCommand:
         )
         return 0 if payload.get("action") in {"created_new", "continue_existing"} else 1
 
+    def publications(self, args: argparse.Namespace) -> int:
+        """Check start publications without writing unless explicitly requested."""
+        if not args.apply:
+            refuse_project_write()
+        project = Path(args.project_root).expanduser().resolve()
+        self._require_flow_root(project)
+        payload = self._execution_factory(project, args.workplace).start_publications(
+            apply=args.apply
+        )
+        _print_result(payload, as_json=args.json, dump_yaml=self._dump_yaml)
+        return 0 if payload.get("action") in {"checked", "applied"} else 1
+
 
 class WorkStateCommand:
     """Adapt the existing work state operation."""

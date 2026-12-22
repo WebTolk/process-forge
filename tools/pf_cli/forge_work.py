@@ -37,6 +37,7 @@ class ForgeWorkClient:
 
         from pf_runtime.mcp_bridge import (
             BackendUnavailable,
+            runtime_start_publications,
             runtime_tool_result,
             runtime_work_start,
         )
@@ -48,11 +49,12 @@ class ForgeWorkClient:
         }
         arguments["project_root"] = str(self._project)
         try:
-            result = (
-                runtime_work_start(self._workplace, arguments)
-                if name == "pf.work.start"
-                else runtime_tool_result(self._workplace, name, arguments)
-            )
+            if name == "pf.work.start":
+                result = runtime_work_start(self._workplace, arguments)
+            elif name == "work-start-publications":
+                result = runtime_start_publications(self._workplace, arguments)
+            else:
+                result = runtime_tool_result(self._workplace, name, arguments)
         except (BackendUnavailable, HTTPException, OSError, ValueError) as exc:
             raise ForgeWorkError("forge_runtime_unavailable") from exc
         error = result.get("error")
@@ -90,6 +92,10 @@ class ForgeWorkClient:
                 "scope_intent": scope_intent,
             },
         )
+
+    def start_publications(self, *, apply: bool = False) -> dict[str, Any]:
+        """Send an operator audit to the selected Forge instance only."""
+        return self._call("work-start-publications", {"apply": apply})
 
     def state(
         self,

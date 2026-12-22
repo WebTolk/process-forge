@@ -151,7 +151,11 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/work/bootstrap.py` | Прежние guidance/start через явную сводку и отложенную типизированную зависимость запуска. |
 | `src/processforge_core/work/creation_scope.py` | Прежние проверка scope и наложение на Assignment через явные отложенные зависимости, без полномочий lifecycle. |
 | `src/processforge_core/work/start_documents.py` | Прежнее чистое построение Run/Assignment с сохранением полей и ссылок. |
-| `src/processforge_core/work/start_publication.py` | Прежняя упорядоченная публикация запуска после capsule через отложенные зависимости операций. |
+| `src/processforge_core/work/start_access.py` | Блокировка старта, порядок допуска и запись через совместимые команды. |
+| `src/processforge_core/work/start_intent.py` | Проверка точного намерения и квитанции отдельной Work. |
+| `src/processforge_core/work/start_index.py` | Выбор ожидающих публикаций, полная сверка и восстановление по первичным данным. |
+| `src/processforge_core/work/start_witness.py` | Две копии списка с контрольными суммами и идентификаторами ожидающих Run и Assignment. |
+| `src/processforge_core/work/start_publication.py` | Публикация допущенной Work и восстановление исходной последовательности событий. |
 | `src/processforge_core/work/continuation_read.py` | Прежнее ограниченное чтение control documents и Continuation/selection paths через явные актуальные зависимости. |
 | `src/processforge_core/work/continuation_contract.py` | Прежние проверки версии и привязки записи с явным источником класса ошибки. |
 | `src/processforge_core/work/continuation_status.py` | Прежнее актуальное чтение waiting/status/selected через явные зависимости. |
@@ -337,9 +341,9 @@ views; сохранены проверки размера, пути, checksum, �
 
 `CreationScopeService` в `work/creation_scope.py` объединяет прежнюю чистую проверку operator envelope и наложение scope на Assignment. Холодная сборка передаёт отложенные нормализацию режима и ограниченное чтение handoff; сохранены deep copy, predecessor coordination metadata, checksum исходных байтов, ошибки и порядок lookup. CLI/MCP вызывают общую каноническую проверку. Identity predecessor, admission/overlap и полномочия публикации capsule остаются у прежних владельцев; публичная schema scope не меняется.
 
-`WorkStartDocumentBuilder` в `work/start_documents.py` строит прежние словари Run/Assignment без I/O и Core. Сохранены поля, timestamps, порядок сокращения title и общие ссылки на pin/specializations. Координатор lifecycle по-прежнему выбирает IDs/process/stage, привязывает sessions/security/scope, проверяет готовность, публикует immutable capsule и владеет writes/locks/events. Schema и публичное поведение запуска не меняются.
+Координатор выбирает процесс и идентификаторы, проверяет права до публикации. `WorkStartDocumentBuilder` формирует Run и Assignment в памяти. Все писатели используют общую блокировку старта. Ожидание этого ключа происходит вне допуска проекта и Workplace. Совместимые операции с событиями получают оба допуска перед блокировкой Run. Подготовка исполнителей и ожидание Supervisor выполняются после освобождения блокировки публикации плана.
 
-`WorkStartPublicationService` в `work/start_publication.py` выполняет прежнюю публикацию после capsule через восемь обязательных отложенных providers методов. Сохранён порядок Run/Assignment/plan/index, четырёх событий, свежего состояния, проекции и ответа created_new. Lookup метода предшествует вычислению аргументов; сборка не выполняет I/O. Admission, locks и полномочия capsule остаются в ProcessExecutionService, существующие атомарные writers/events используются без новой transaction/recovery policy.
+`WorkStartPublicationService` резервирует идентификаторы перед записью намерения и подтверждает его до публикации капсулы или YAML. Транзакция событий завершается до записи проекции. Квитанция снимает резерв. Обычный поиск сверяет две копии и ожидающие пары. [Полная проверка и восстановление](declarative-process-execution.md#восстановление-прерванного-запуска-work) отделены от выбора по цели и проверки области записи.
 
 `ContinuationRecordReader` в `work/continuation_read.py` выполняет прежнее построение record/selection paths, ограниченное 2 MiB чтение и проверку служебных worker/lease записей через восемь обязательных отложенных источников, без Core. Сохранены decode/dictionary/session правила, terminal worker statuses, wildcard lease predicate, порядок glob/lookup и ошибки. Координатор сохраняет переопределяемые точки read/writer вызовов и полномочия binding/resume/cancel; control loader актуален, сборка ничего не читает.
 

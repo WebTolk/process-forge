@@ -332,6 +332,7 @@ class ExecutionReceipts:
 
         from processforge_core.executions.model import ExecutionKey
         from processforge_core.runtime.process_identity import capture_process
+        from processforge_core.work.paths import WorkPaths
 
         self.identity: dict[str, Any] = {}
         self.process: dict[str, Any] = {}
@@ -360,6 +361,9 @@ class ExecutionReceipts:
             )
         )
         self.identity["attempt"] = int(values[3])
+        # Only receipts use the physical SQL key. The launch above must match
+        # the exact Work identity in the immutable input, including any suffix.
+        self.identity["run_id"] = WorkPaths.attempt_run_key(values[1])
         facts: dict[str, Any] | None = None
         if os.name == "nt":
             from pf_native_control import inherited_job

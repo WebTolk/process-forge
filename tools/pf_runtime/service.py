@@ -1639,7 +1639,11 @@ class RuntimeProcess:
                         with contextlib.ExitStack() as native_scope:
                             if entry is not None:
                                 native_scope.enter_context(entry.operation())
-                            if self.path in {"/mcp", "/work/start"}:
+                            if self.path in {
+                                "/mcp",
+                                "/work/start",
+                                "/work/start-publications",
+                            }:
                                 from processforge_core.project.coordination_state import (
                                     bind_work_executor,
                                 )
@@ -1659,8 +1663,12 @@ class RuntimeProcess:
             def handle_post(self) -> None:
                 try:
                     payload = self.read_body()
-                    if self.path in {"/mcp", "/work/start"}:
-                        from pf_runtime.mcp_server import operator_work_start, respond
+                    if self.path in {"/mcp", "/work/start", "/work/start-publications"}:
+                        from pf_runtime.mcp_server import (
+                            operator_start_publications,
+                            operator_work_start,
+                            respond,
+                        )
                         from processforge_core.bootstrap import build_runtime_bootstrap
 
                         if (
@@ -1675,8 +1683,13 @@ class RuntimeProcess:
                             host=host,
                             service=sys.modules[__name__],
                         )
-                        if self.path == "/work/start":
-                            result = operator_work_start(
+                        if self.path != "/mcp":
+                            operator = (
+                                operator_work_start
+                                if self.path == "/work/start"
+                                else operator_start_publications
+                            )
+                            result = operator(
                                 payload, runtime.workplace_root, bootstrap
                             )
                             self.send_json(

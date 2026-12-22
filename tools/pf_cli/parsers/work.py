@@ -15,6 +15,7 @@ class WorkCommandParser:
         work_cancel: Callable[[argparse.Namespace], int],
         work_resource_read: Callable[[argparse.Namespace], int],
         work_start: Callable[[argparse.Namespace], int],
+        work_start_publications: Callable[[argparse.Namespace], int],
         work_state: Callable[[argparse.Namespace], int],
         work_transition: Callable[[argparse.Namespace], int],
     ) -> None:
@@ -22,6 +23,7 @@ class WorkCommandParser:
         self._work_cancel = work_cancel
         self._work_resource_read = work_resource_read
         self._work_start = work_start
+        self._work_start_publications = work_start_publications
         self._work_state = work_state
         self._work_transition = work_transition
 
@@ -53,6 +55,20 @@ class WorkCommandParser:
         )
         work_start.add_argument("--json", action="store_true", help="Print JSON.")
         work_start.set_defaults(func=self._work_start)
+
+        check = add_parser(
+            "work-start-publications",
+            help="Check all Work start records and their pending index.",
+        )
+        check.add_argument("--project-root", required=True, help="Project root path.")
+        check.add_argument("--workplace", help="Workplace root override.")
+        check.add_argument(
+            "--apply",
+            action="store_true",
+            help="Activate or repair only the pending index.",
+        )
+        check.add_argument("--json", action="store_true", help="Print JSON.")
+        check.set_defaults(func=self._work_start_publications)
 
     def register_state_resources_transition_cancel(
         self, add_parser: Callable[..., argparse.ArgumentParser]

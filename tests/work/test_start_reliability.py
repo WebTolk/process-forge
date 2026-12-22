@@ -389,7 +389,7 @@ def test_real_work_retry_and_direct_worker_guard():
         intent = next(
             read_record(path)
             for path in paths
-            if read_record(path)["objective"] == "Recover direct worker publication"
+            if read_record(path).get("objective") == "Recover direct worker publication"
         )
         run, assignment = intent["run"], intent["assignment"]
         capsule_path = core.assignment_capsule_path(project, assignment["id"])
@@ -413,7 +413,39 @@ def test_real_work_retry_and_direct_worker_guard():
             scope_intent={"schema_version": 1, "assignment": {}},
         )
         assert rejected["reason"] == "scope_intent_mismatch"
+        from process_execution_smoke_support import event_types
+
+        selectors = {"run_id": run["id"], "assignment_id": assignment["id"]}
+        folder = project / ".pf/runs" / run["id"]
+        primary = folder / "start-intent.json"
+        original = primary.read_bytes()
+        files = [
+            capsule_path,
+            folder / "run.yaml",
+            project / ".pf/assignments" / (assignment["id"] + ".yaml"),
+            *(project / ".pf/runs/.start-publications").glob("*.json"),
+        ]
+        before = {path: path.read_bytes() for path in files}
+        events = event_types(project)
+        primary.unlink()
+        reason = "work_start_intent_missing"
+        blocked = fresh.state(**selectors)
+        assert blocked["execution_readiness"]["status"] == "blocked"
+        assert blocked["context"]["validation"]["reason"] == reason
+        with pytest.raises(ValueError, match=reason):
+            semantic_input(project, assignment, yaml.safe_load(capsule_bytes), core)
+        assert fresh.transition(outcome="completed", **selectors)["reason"] == reason
+        assert fresh.start(objective=intent["objective"])["reason"] == reason
+        assert fresh.start(objective="Another Work")["reason"] == reason
+        for apply in (False, True, True):
+            assert fresh.start_publications(apply=apply)["reason"] == reason
+        assert not primary.exists()
+        assert {path: path.read_bytes() for path in files} == before
+        assert event_types(project) == events
+        primary.write_bytes(original)
         result = fresh.start(objective=intent["objective"])
+        assert primary.read_bytes() == original
+        assert event_types(project) == events
         assert result["run_id"] == run["id"]
         assert result["assignment_id"] == assignment["id"]
         assert capsule_path.read_bytes() == capsule_bytes
@@ -955,4 +987,150 @@ def test_sql_reservation_wait_does_not_hold_workplace_admission(
     assert not caller.is_alive()
     assert not errors
     assert result[0]["action"] == "created_new"
+    assert len(case.event_ids()) == 5004
+
+
+@pytest.mark.parametrize("cut", ["capsule", "projection"])
+def test_retry_rechecks_handoff_and_current_writers(cut):
+    """Reject changed handoff bytes and a newly conflicting scope before replay."""
+    import processforge as core
+    from process_execution_smoke_support import event_types, fixture
+
+    from processforge_core.composition import bind_process_events
+    from processforge_core.process_execution import ProcessExecutionService
+
+    with fixture() as (workplace, project, initial):
+        service = bind_process_events(
+            ProcessExecutionService(project, workplace, core), ProcessEventRecorder()
+        )
+        note = project / ".pf/handoffs/transfer.md"
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_bytes(b"approved transfer")
+        predecessor = core.assignment_capsule_path(project, initial["assignment_id"])
+        scope = {
+            "schema_version": 1,
+            "assignment": {"allowed_files": ["scope/file.txt"]},
+            "predecessor": {
+                "run_id": initial["run_id"],
+                "assignment_id": initial["assignment_id"],
+                "capsule_checksum": "sha256:"
+                + hashlib.sha256(predecessor.read_bytes()).hexdigest(),
+            },
+            "predecessor_handoff": ".pf/handoffs/transfer.md",
+        }
+        objective = "Replay a transferred writer"
+        target = (
+            "processforge_core.work.start_publication.publish_capsule_bytes"
+            if cut == "capsule"
+            else "processforge_core.process_execution.ProcessExecutionService._write_projection"
+        )
+        with patch(target, side_effect=OSError("interrupted")):
+            with pytest.raises(OSError, match="interrupted"):
+                service.start(objective=objective, scope_intent=scope)
+        flow = project / ".pf"
+        intent = find_pending(flow, objective, core.project_id(project))
+        assert intent
+        primary = flow / "runs" / intent["run"]["id"] / "start-intent.json"
+        capsule = core.assignment_capsule_path(project, intent["assignment"]["id"])
+        assignment = flow / "assignments" / (intent["assignment"]["id"] + ".yaml")
+        persisted = [primary, capsule, primary.parent / "run.yaml", assignment]
+
+        def state():
+            return [
+                p.read_bytes() if p.exists() else None for p in persisted
+            ], event_types(project)
+
+        before = state()
+        if cut == "capsule":
+            assert before[0][1:] == [None] * 3
+        note.write_bytes(b"different content at same path")
+        assert (
+            service.start(objective=objective, scope_intent=scope)["reason"]
+            == "predecessor_changed"
+        )
+        note.write_bytes(b"approved transfer")
+        conflict = flow / "assignments/another-writer.yaml"
+        conflict.write_text(
+            yaml.safe_dump(
+                {
+                    "id": "another-writer",
+                    "status": "in_progress",
+                    "allowed_files": ["scope/**"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        assert (
+            service.start(objective=objective, scope_intent=scope)["reason"]
+            == "write_scope_overlap"
+        )
+        assert state() == before
+        conflict.unlink()
+        recovered = service.start(objective=objective, scope_intent=scope)
+        assert recovered["run_id"] == intent["run"]["id"]
+        assert recovered["assignment_id"] == intent["assignment"]["id"]
+        assert primary.read_bytes() == before[0][0]
+        assert capsule.read_bytes() == intent["capsule_text"].encode("utf-8")
+        assert applied(intent, primary.parent / "run.yaml")
+        if cut == "projection":
+            assert state() == before
+
+
+def test_standalone_adoption_does_not_invert_start_and_project(
+    automatic_legacy_case, monkeypatch
+):
+    """Release project admission before waiting on a standalone publisher."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from processforge_core.maintenance.contracts import MigrationSafety
+    from processforge_core.maintenance.storage_migration import run_storage_migration
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.work import start_access
+
+    case, host, _target = automatic_legacy_case
+    with patch.object(
+        host.service,
+        "safety",
+        return_value=MigrationSafety("proven", "fixture-generation", ("engine",)),
+    ):
+        assert run_storage_migration(host, operation="apply")["status"] == "ready"
+    opening, released = threading.Event(), threading.Event()
+    real_ready = host.service.ensure_ready
+    real_lock = start_access.registry_file_lock
+    tried = []
+
+    def observe_ready(context, **kwargs):
+        if not opening.is_set():
+            assert not ExecutionAdmission.held(case.root, None)
+            opening.set()
+            assert released.wait(8)
+        return real_ready(context, **kwargs)
+
+    def observe_lock(path, **kwargs):
+        if opening.is_set():
+            busy = ExecutionAdmission.held(case.root, None)
+            tried.append(busy)
+            if not busy:
+                released.set()
+        return real_lock(path, **kwargs)
+
+    def compete():
+        owner = ProjectCoordinationStateService()
+        route, refusal = owner.work_write_route(case.root, None, None)
+        assert not refusal
+        with start_access.admitted_start(case.root, None, owner, route):
+            assert ExecutionAdmission.held(case.root, None)
+            assert pending_reason(case.run_path, "fixture") == ""
+
+    monkeypatch.setattr(host.service, "ensure_ready", observe_ready)
+    monkeypatch.setattr(start_access, "registry_file_lock", observe_lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(case.start)
+        assert opening.wait(8)
+        other = pool.submit(compete)
+        assert first.result(timeout=12)["action"] == "created_new"
+        other.result(timeout=12)
+    assert tried == [True, False]
     assert len(case.event_ids()) == 5004

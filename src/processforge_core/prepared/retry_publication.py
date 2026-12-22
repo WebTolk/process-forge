@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from ..executions.model import ExecutionError
+from ..work.paths import WorkPaths
 from .input import MAX_BYTES, digest, encoded, local_file, private_file
 
 
@@ -388,8 +389,13 @@ def discover(project: Path, attempts: Path, verify=None) -> Publication | None:
             continue  # Uncommitted sidecars confer no recovery authority.
         publication = load_publication(project, directory)
         identity = publication.intent["identity"]
+        run_id = identity["run_id"]
         if (
-            identity["run_id"] != attempts.parent.parent.name
+            not isinstance(run_id, str)
+            or WorkPaths.run_key(run_id) != run_id
+            or WorkPaths.attempt_run_key(run_id) != attempts.parent.parent.name
+            # A shared physical spelling alone cannot establish Work ownership.
+            or (verify is None and run_id != attempts.parent.parent.name)
             or identity["assignment_id"] != attempts.parent.name
         ):
             raise ExecutionError("execution_identity_conflict")

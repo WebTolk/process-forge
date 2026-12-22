@@ -346,10 +346,12 @@ class ProcessExecutionService:
         scope_intent: dict | None = None,
     ) -> dict[str, Any]:
         """Start a Work under the project's write admission."""
-        with self._work_write_admission() as blocker:
+        from .work.start_intent import StartIntentError
+
+        with self._work_write_admission(starting=True) as blocker:
             if blocker is not None:
                 return blocker
-            with self._start_lock():
+            try:
                 return self._start_locked(
                     objective=objective,
                     process_id=process_id,
@@ -358,6 +360,97 @@ class ProcessExecutionService:
                     security=security,
                     scope_intent=scope_intent,
                 )
+            except StartIntentError as error:
+                return self._blocked(error.code)
+
+    @scoped_request
+    def start_publications(self, *, apply: bool = False) -> dict[str, Any]:
+        """Audit primary start records or explicitly repair their pending set."""
+        from .diagnostics import refuse_project_write
+        from .project.coordination_state import ProjectCoordinationStateService
+        from .work.start_access import inspect_publications
+        from .work.start_intent import StartIntentError
+
+        if type(apply) is not bool:
+            return self._admission_refusal("work_start_options_invalid")
+        try:
+            if apply:
+                with self._work_write_admission(starting=True) as blocker:
+                    if blocker is not None:
+                        return blocker
+                    return inspect_publications(self.project_root, apply=True)
+
+            refuse_project_write()
+            coordination = ProjectCoordinationStateService()
+            owner, refusal = coordination.work_write_route(
+                self.project_root, self.workplace_root, None
+            )
+            if refusal:
+                return self._admission_refusal(refusal)
+            declared = coordination.resolve_project_workplace_manifest(
+                self.project_root
+            )
+            blocker = self._storage_write_blocker(check_only_legacy=True)
+            if blocker is not None:
+                return blocker
+            result = inspect_publications(self.project_root, apply=False)
+            _, refusal = coordination.work_write_route(
+                self.project_root, self.workplace_root, owner
+            )
+            if refusal or declared != coordination.resolve_project_workplace_manifest(
+                self.project_root
+            ):
+                return self._admission_refusal(
+                    refusal or "work_coordination_owner_changed"
+                )
+            return result
+        except StartIntentError as error:
+            return self._admission_refusal(error.code)
+        except OSError:
+            return self._admission_refusal("work_start_index_unavailable")
+
+    def _scope_blocker(
+        self, assignment: dict[str, Any], scope: dict[str, Any], *, replay: bool
+    ) -> dict[str, Any] | None:
+        from .work.context import normalized_assignment_contract
+        from .work.start_intent import present
+
+        path = self._assignment_path(assignment["id"])
+        if replay:
+            if present(path) and self.core.load_yaml_document(path) != assignment:
+                return self._blocked("work_start_concurrent_change")
+            saved = assignment.get("coordination_requirements") or {}
+            prior = scope.get("predecessor")
+            handoff = scope.get("predecessor_handoff")
+            if (
+                not isinstance(saved, dict)
+                or saved.get("scope_predecessor") != prior
+                or not isinstance(saved.get("scope_handoff", {}), dict)
+                or saved.get("scope_handoff", {}).get("path") != handoff
+                or (
+                    handoff
+                    and (
+                        not isinstance(prior, dict)
+                        or scope_handoff_predecessor(
+                            self.project_root, assignment, self.core
+                        )
+                        != prior["assignment_id"]
+                    )
+                )
+            ):
+                return self._blocked("predecessor_changed")
+        normalized = normalized_assignment_contract(
+            self.project_root, path, assignment, self.core
+        )
+        requested = scope["assignment"].get("allowed_actions", [])
+        if set(requested) - set(normalized["scope"]["allowed_actions"]):
+            return self._blocked("work_scope_conflict")
+        overlap = self.core.validate_assignment_scope_overlaps(
+            self.project_root, assignment, assignment_path=path
+        )
+        if overlap["status"] != "pass":
+            return self._blocked("write_scope_overlap", conflicts=overlap["conflicts"])
+        return None
 
     def _start_locked(
         self,
@@ -375,7 +468,6 @@ class ProcessExecutionService:
         from .work.context import (
             ContextContractError,
             assignment_intent,
-            normalized_assignment_contract,
         )
 
         if scope_intent is not None:
@@ -451,14 +543,11 @@ class ProcessExecutionService:
                     "recommended_action": check.get("recommended_action"),
                 },
             )
-        from .work.start_intent import StartIntentError, find_pending
+        from .work.start_intent import find_pending
 
-        try:
-            pending = find_pending(
-                self._flow_root(), objective, self.core.project_id(self.project_root)
-            )
-        except StartIntentError as exc:
-            return self._blocked(exc.code)
+        pending = find_pending(
+            self._flow_root(), objective, self.core.project_id(self.project_root)
+        )
         if pending is not None:
             request = {
                 "scope_intent": scope_intent,
@@ -472,6 +561,15 @@ class ProcessExecutionService:
                     "scope_intent_mismatch",
                     remediation="resume_original_work_start_request",
                 )
+            if scope_intent is not None:
+                try:
+                    blocker = self._scope_blocker(
+                        pending["assignment"], scope_intent, replay=True
+                    )
+                except ContextContractError as exc:
+                    return self._blocked(exc.code, **exc.details)
+                if blocker is not None:
+                    return blocker
             return self._start_publication_service().replay(
                 pending,
                 session_id=session_id,
@@ -633,24 +731,9 @@ class ProcessExecutionService:
         try:
             if scope_intent is not None:
                 assignment = self._with_creation_scope(assignment, scope_intent)
-                normalized = normalized_assignment_contract(
-                    self.project_root,
-                    self._assignment_path(assignment_id),
-                    assignment,
-                    self.core,
-                )
-                requested = scope_intent["assignment"].get("allowed_actions", [])
-                if set(requested) - set(normalized["scope"]["allowed_actions"]):
-                    return self._blocked("work_scope_conflict")
-                overlap = self.core.validate_assignment_scope_overlaps(
-                    self.project_root,
-                    assignment,
-                    assignment_path=self._assignment_path(assignment_id),
-                )
-                if overlap["status"] != "pass":
-                    return self._blocked(
-                        "write_scope_overlap", conflicts=overlap["conflicts"]
-                    )
+                blocker = self._scope_blocker(assignment, scope_intent, replay=False)
+                if blocker is not None:
+                    return blocker
                 # Preflight readiness before the immutable capsule is published.
                 from .work.context import build_context_fields
 
@@ -1919,16 +2002,6 @@ class ProcessExecutionService:
         )
 
     @contextlib.contextmanager
-    def _start_lock(self) -> Iterator[None]:
-        if hasattr(self.core, "registry_file_lock"):
-            with self.core.registry_file_lock(
-                self._flow_root() / "runs" / ".process-execution-start.yaml"
-            ):
-                yield
-        else:
-            yield
-
-    @contextlib.contextmanager
     def _run_lock(self, run_id: str) -> Iterator[None]:
         if hasattr(self.core, "registry_file_lock"):
             with self.core.registry_file_lock(self._run_path(run_id)):
@@ -2013,10 +2086,12 @@ class ProcessExecutionService:
 
     @contextlib.contextmanager
     def _work_write_admission(
-        self, *, requires_storage: bool = True
+        self, *, requires_storage: bool = True, starting: bool = False
     ) -> Iterator[dict[str, Any] | None]:
         from .executions.model import ExecutionError
         from .project.coordination_state import ProjectCoordinationStateService
+        from .work.start_access import admitted_start
+        from .work.start_intent import StartIntentError
 
         coordination = ProjectCoordinationStateService()
         owner, refusal = coordination.work_write_route(
@@ -2031,11 +2106,15 @@ class ProcessExecutionService:
         with contextlib.ExitStack() as stack:
             try:
                 stack.enter_context(
-                    coordination.mutation_admission(
+                    admitted_start(
+                        self.project_root, self.workplace_root, coordination, owner
+                    )
+                    if starting
+                    else coordination.mutation_admission(
                         self.project_root, self.workplace_root
                     )
                 )
-            except ExecutionError as error:
+            except (ExecutionError, StartIntentError) as error:
                 yield self._admission_refusal(error.code)
                 return
             _, refusal = coordination.work_write_route(

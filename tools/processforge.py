@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile
     from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.work.resources import WorkResourceService
+    from processforge_core.work.start_index import Publications
 
 
 def _bootstrap_repo_src() -> Path:
@@ -8103,13 +8104,29 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         raise SystemExit(
             "FAIL: assignment has no YAML front matter; it is human-readable only and cannot produce an automated capsule"
         )
+    assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
+    run_id = _work_paths.run_key(str(metadata.get("run_id") or "run"))
+    with _work_document_write(project_root, run_id=run_id, task_id=assn_id):
+        if extract_assignment_front_matter(assignment) != metadata:
+            raise SystemExit("FAIL: work_start_concurrent_change")
+        return _publish_assignment_capsule(
+            args, project_root, assignment, metadata, assn_id
+        )
+
+
+def _publish_assignment_capsule(
+    args: argparse.Namespace,
+    project_root: Path,
+    assignment: Path,
+    metadata: dict[str, Any],
+    assn_id: str,
+) -> int:
     status, reasons, snapshot = project_context_freshness(project_root)
     if status not in {"fresh", "fresh_with_updates"}:
         raise SystemExit(
             "FAIL: project context snapshot is not fresh: "
             + (", ".join(reasons) if reasons else status)
         )
-    assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
     capsule_path = (
         locate_flow_root(project_root)
         / "contexts"
@@ -8937,18 +8954,126 @@ def write_task_index(project_root: Path, run: dict[str, Any]) -> None:
     )
 
 
+@contextlib.contextmanager
+def _work_document_write(
+    project_root: Path,
+    *,
+    run_id: str = "",
+    task_id: str = "",
+    events: bool = False,
+    nested_worker: bool = False,
+) -> Iterator[Publications]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_access import compatible_write
+    from processforge_core.work.start_intent import StartIntentError
+
+    with contextlib.ExitStack() as stack:
+        try:
+            records = stack.enter_context(
+                compatible_write(
+                    project_root,
+                    run_id=run_id,
+                    assignment_id=task_id,
+                    events=events,
+                    nested_worker=nested_worker,
+                )
+            )
+        except (ExecutionError, StartIntentError) as error:
+            raise SystemExit(f"FAIL: {error.code}") from error
+        try:
+            yield records
+        except StartIntentError as error:
+            raise SystemExit(f"FAIL: {error.code}") from error
+
+
+def _observed_worker_assignment(
+    project_root: Path, task_id: str
+) -> dict[str, Any] | None:
+    # Observe only for early refusal. Missing YAML may be a reserved assignment.
+    if not _work_paths.assignment_document(project_root, task_id).is_file():
+        return None
+    observed = _worker_assignment_service.load(project_root, task_id)
+    return observed if observed.get("id") == task_id else None
+
+
+def _preparation_task(
+    project_root: Path, task_id: str, *, run_id: str = "", preflight: bool = False
+) -> dict[str, Any]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_access import preparation_access
+    from processforge_core.work.start_intent import StartIntentError
+
+    if preflight:
+        from processforge_core.maintenance.first_write import (
+            preflight_existing_execution_storage,
+        )
+
+        observed = _observed_worker_assignment(project_root, task_id)
+        if observed is not None:
+            refusal = _worker_observation_inputs.worker_preparation_refusal(
+                project_root, observed
+            )
+            if refusal:
+                raise ExecutionError(refusal)
+            run_id = run_id or _work_paths.assigned_run(observed)
+        manifest = _ProjectMetadataReader(project_root).workplace_manifest()
+        preflight_existing_execution_storage(
+            project_root, manifest.parent if manifest else None
+        )
+    worker_locked = any(
+        lease.active and lease.key[:2] == (os.getpid(), threading.get_ident())
+        for lease in _WORKER_LIFECYCLE_GATES.get()
+    )
+    try:
+        with preparation_access(
+            project_root, task_id, worker_locked=worker_locked
+        ) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id, run_id=run_id)
+            if preflight:
+                refusal = _worker_observation_inputs.worker_preparation_refusal(
+                    project_root, task
+                )
+                if refusal:
+                    raise ExecutionError(refusal)
+            return task
+    except StartIntentError as error:
+        raise ExecutionError(error.code) from error
+
+
+@contextlib.contextmanager
+def _task_change(
+    project: Path, task_id: str, *, completion: bool = False
+) -> Iterator[dict[str, Any]]:
+    with _work_document_write(
+        project, task_id=task_id, events=True, nested_worker=completion
+    ) as records:
+        original = _worker_assignment_service.load(project, task_id)
+        run_id = records.check_assignment(original, task_id)
+        with registry_file_lock(
+            _work_paths.run_document(project, run_id),
+            stale_after_seconds=0 if completion else 300,
+        ):
+            current = _worker_assignment_service.load(project, task_id)
+            records.check_assignment(current, task_id, run_id=run_id)
+            yield current
+
+
 def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
     """Load the selected run document from project state."""
     path = _work_paths.run_document(project_root, run_id)
     if not path.is_file():
-        raise SystemExit(f"FAIL: run not found: {safe_id(run_id, 'run')}")
+        raise SystemExit(f"FAIL: run not found: {_work_paths.run_key(run_id)}")
     return read_yaml_file(path)
 
 
 def save_run(project_root: Path, run: dict[str, Any]) -> None:
     """Save the run and its derived artifacts under the run lock."""
-    run_id = str(run.get("id", "run"))
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    run_id = _work_paths.run_key(str(run.get("id", "run")))
+    with (
+        _work_document_write(project_root, run_id=run_id),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         save_run_locked(project_root, run)
 
 
@@ -8956,34 +9081,49 @@ def save_run_locked(
     project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False
 ) -> None:
     """Save the run state and artifacts while the caller owns the lock."""
-    run["updated_at"] = _core_common_clock.now_utc()
-    write_run_artifact_bundle(
-        project_root, run, include_summary_handoff=include_summary_handoff
-    )
+    run_id = _work_paths.run_key(str(run.get("id", "run")))
+    with _work_document_write(project_root, run_id=run_id):
+        run["updated_at"] = _core_common_clock.now_utc()
+        write_run_artifact_bundle(
+            project_root, run, include_summary_handoff=include_summary_handoff
+        )
 
 
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
     """Persist the task document with an updated timestamp."""
-    task["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(
-        _work_paths.assignment_document(project_root, str(task.get("id", "task"))), task
-    )
+    task_id = safe_id(str(task.get("id") or "task"), "task")
+    run_id = _work_paths.assigned_run(task)
+    with _work_document_write(project_root, task_id=task_id, run_id=run_id) as records:
+        if _work_paths.assignment_document(project_root, task_id).is_file():
+            records.check_assignment(
+                _worker_assignment_service.load(project_root, task_id),
+                task_id,
+                run_id=run_id,
+            )
+        task["updated_at"] = _core_common_clock.now_utc()
+        _core_common_yaml_io.write_yaml_file(
+            _work_paths.assignment_document(project_root, str(task.get("id", "task"))),
+            task,
+        )
 
 
 def update_run_task_status(
     project_root: Path, run_id: str, task_id: str, status: str
 ) -> None:
     """Update one task's status while holding its run lock."""
-    safe_run_id = safe_id(run_id, "run")
-    with registry_file_lock(_work_paths.run_document(project_root, safe_run_id)):
-        update_run_task_status_locked(project_root, safe_run_id, task_id, status)
+    run_id = _work_paths.run_key(run_id)
+    with (
+        _work_document_write(project_root, run_id=run_id, task_id=task_id),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
+        update_run_task_status_locked(project_root, run_id, task_id, status)
 
 
 def update_run_task_status_locked(
     project_root: Path, run_id: str, task_id: str, status: str
 ) -> None:
     """Update the task status and persist the run under the caller's lock."""
-    run = load_run(project_root, run_id)
+    run = _bound_run(project_root, run_id)
     changed = False
     for item in run.get("tasks", []) if isinstance(run.get("tasks"), list) else []:
         if isinstance(item, dict) and str(item.get("id")) == task_id:
@@ -12202,7 +12342,7 @@ def command_handoff_start_target_run(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     handoff = _handoff_document_reader.read(project_root, args.handoff)
-    run_id = safe_id(args.run or f"{handoff.get('id')}-target", "run")
+    run_id = _work_paths.run_key(args.run or f"{handoff.get('id')}-target")
     process_id = str(
         as_dict(handoff.get("to")).get("process") or "task-batch-execution"
     )
@@ -12903,7 +13043,7 @@ def _worker_commit_locks(
 
 
 def _worker_phase_snapshot(
-    project_root: Path, run_id: str, task_id: str
+    project_root: Path, run_id: str, task_id: str, *, work_run_id: str | None = None
 ) -> dict[Path, bytes | None]:
     paths = _work_paths.worker_run(project_root, run_id, task_id)
     selected = [paths[name] for name in ("status", "command", "exit", "process")]
@@ -12932,7 +13072,9 @@ def _worker_phase_snapshot(
     selected.extend(
         paths[key] for key in ("workspace_access", "stdout", "stderr", "heartbeat")
     )
-    selected.append(_work_paths.worker_prompt(project_root, run_id, task_id))
+    selected.append(
+        _work_paths.worker_prompt(project_root, work_run_id or run_id, task_id)
+    )
     saved_command = json_read(paths["command"])
     from processforge_core.prepared.input import local_file
 
@@ -13077,7 +13219,7 @@ def existing_running_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]] | None:
     """Read the active execution state if this task already has a worker."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     paths = _work_paths.worker_run(project_root, run_id, task_id)
     state = load_agent_run_state(project_root, run_id, task_id)
     repository = _execution_storage(project_root).repository
@@ -13168,7 +13310,8 @@ def _agent_run_payload(
 ) -> dict[str, Any]:
     """Build the compatibility DTO without reading/writing a projection."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = _work_paths.attempt_run_key(work_run_id)
     driver_limits, limit_errors = _runtime_driver_definition_policy.parse_limits(driver)
     if limit_errors:
         raise SystemExit("FAIL: runtime driver invalid: " + "; ".join(limit_errors))
@@ -13196,7 +13339,7 @@ def _agent_run_payload(
             project_root,
         ),
         "worker_prompt_path": rel(
-            _work_paths.worker_prompt(project_root, run_id, task_id), project_root
+            _work_paths.worker_prompt(project_root, work_run_id, task_id), project_root
         ),
         "expected_report_path": _work_output_policy.expected_report(task),
         "stdout_path": rel(paths["stdout"], project_root),
@@ -13229,7 +13372,7 @@ def write_agent_run_state(
         # owner. Bound launches require the SQL lifecycle adapter.
         raise SystemExit("FAIL: execution_storage_not_ready")
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     paths = paths or _work_paths.worker_run(project_root, run_id, task_id)
     driver_limits, limit_errors = _runtime_driver_definition_policy.parse_limits(driver)
     if limit_errors:
@@ -13285,7 +13428,9 @@ def load_agent_run_state(
 
     route = _execution_storage(project_root)
     if route.repository is not None:
-        record = route.repository.load_latest(run_id, task_id)
+        record = route.repository.load_latest(
+            _work_paths.attempt_run_key(run_id), task_id
+        )
         return projected_payload(record) if record is not None else {}
     return json_read(_work_paths.worker_run(project_root, run_id, task_id)["status"])
 
@@ -13464,7 +13609,7 @@ def _commit_legacy_observation(project_root: Path, task: dict[str, Any]) -> None
         from processforge_core.executions.model import ExecutionError
 
         raise ExecutionError("execution_activity_unknown")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     task_id = safe_id(str(task.get("id") or "task"), "task")
     if (project_root, run_id, task_id) != (
         observation.project_root,
@@ -13513,7 +13658,9 @@ def observe_worker_run(
     """Observe the worker through the configured execution storage."""
     if _execution_storage(project_root).repository is not None:
         return _observe_worker_run(project_root, task, driver, state)
-    run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(
+        str(task.get("run_id") or state.get("run_id") or "run")
+    )
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     _retry_refuse_pending(project_root, run_id, task_id)
     paths = _work_paths.worker_run(project_root, run_id, task_id)
@@ -13561,7 +13708,9 @@ def _observe_worker_run(
     state: dict[str, Any],
 ) -> dict[str, Any]:
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(
+        str(task.get("run_id") or state.get("run_id") or "run")
+    )
     repository = _execution_storage(project_root).repository
     if repository is not None:
         from processforge_core.executions.model import ExecutionError, ExecutionKey
@@ -13931,17 +14080,14 @@ def _retry_refuse_pending(project_root: Path, run_id: str, task_id: str) -> None
         raise ExecutionError("execution_activity_unknown")
 
 
-def _retry_priority(project_root: Path, task: dict[str, Any]) -> None:
-    run_id = task["run_id"]
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-            "cancellation-*.yaml"
-        )
-    ):
-        raise SystemExit("FAIL: cancellation_recovery_pending")
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+def _retry_priority(
+    project_root: Path, task: dict[str, Any], *, terminal_first: bool = False
+) -> None:
+    refusal = _worker_observation_inputs.worker_preparation_refusal(
+        project_root, task, terminal_first=terminal_first
+    )
+    if refusal:
+        raise SystemExit(f"FAIL: {refusal}")
 
 
 def _retry_paths(
@@ -14039,7 +14185,11 @@ def _codex_worker_snapshot(
     if task["run_id"] != run_id:
         raise ExecutionError("execution_identity_conflict")
     repository = _execution_storage(project_root).repository
-    record = repository.load_latest(run_id, task_id) if repository is not None else None
+    record = (
+        repository.load_latest(_work_paths.attempt_run_key(run_id), task_id)
+        if repository is not None
+        else None
+    )
     state = projected_payload(record) if record is not None else {}
     prepared = start and state.get("status") == "ready"
     if (
@@ -14150,12 +14300,7 @@ def _check_codex_worker_snapshot(
         != before
     ):
         raise ExecutionError("execution_identity_conflict")
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / before.run_id).glob(
-            "cancellation-*.yaml"
-        )
-    ):
+    if _worker_observation_inputs.cancellation_pending(project_root, before.run_id):
         raise ExecutionError("cancellation_recovery_pending")
 
 
@@ -14228,7 +14373,7 @@ def _retry_old_safety(
         ):
             raise ExecutionError("execution_identity_conflict")
         return None
-    run_id, task_id = task["run_id"], task["id"]
+    run_id, task_id = _work_paths.attempt_run_key(task["run_id"]), task["id"]
     attempt = state.get("attempt")
     if (
         type(attempt) is not int
@@ -14670,6 +14815,7 @@ def prepare_worker_run(
     reasoning_effort_arg: str | None = None,
     *,
     output: CommandOutput | None = None,
+    _expected_run: str = "",
     _codex_admission: _CodexWorkerSnapshot | None = None,
     _publication: Callable[
         [dict[Path, bytes | None]], contextlib.AbstractContextManager[None]
@@ -14678,7 +14824,11 @@ def prepare_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
     """Prepare authorized runtime inputs for the selected worker task."""
     output = output or CommandOutput(sys.stdout)
-    task = _worker_assignment_service.load(project_root, task_id)
+    observed = _observed_worker_assignment(project_root, task_id)
+    if observed is not None:
+        _retry_priority(project_root, observed, terminal_first=True)
+        _expected_run = _expected_run or _work_paths.assigned_run(observed)
+    task = _preparation_task(project_root, task_id, run_id=_expected_run)
     from processforge_core.executions.model import ExecutionError
     from processforge_core.prepared.command import require_resolved_preparation
     from processforge_core.runtime.codex_catalog import (
@@ -14686,9 +14836,7 @@ def prepare_worker_run(
         is_codex_exec_driver,
     )
 
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
-    _retry_priority(project_root, task)
+    _retry_priority(project_root, task, terminal_first=True)
     options = (driver_arg, executable_override, model_arg, reasoning_effort_arg)
     driver, request = _retry_request(project_root, task, *options)
     codex = is_codex_exec_driver(driver, ROOT)
@@ -14745,7 +14893,12 @@ def prepare_worker_run(
                 project_root, task_id, options, before, start=False
             )
             return prepare_worker_run(
-                project_root, task_id, *options, output=output, _codex_admission=before
+                project_root,
+                task_id,
+                *options,
+                output=output,
+                _codex_admission=before,
+                _expected_run=task["run_id"],
             )
     if _codex_admission is not None and (not codex or not locked):
         raise ExecutionError("execution_identity_conflict")
@@ -14760,6 +14913,7 @@ def prepare_worker_run(
                 reasoning_effort_arg,
                 output=output,
                 _publication=publish,
+                _expected_run=task["run_id"],
             )
     require_resolved_preparation(project_root, task, sys.modules[__name__])
     agent_model = request["model"]
@@ -14774,7 +14928,8 @@ def prepare_worker_run(
     ):
         task["agent_reasoning_effort"] = agent_reasoning_effort
         save_task(project_root, task)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = _work_paths.attempt_run_key(work_run_id)
     capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
     if capsule_status in {"fresh", "legacy"}:
         suffix = (
@@ -14801,7 +14956,7 @@ def prepare_worker_run(
         )
         if status:
             raise SystemExit(status)
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id, run_id=work_run_id)
     from processforge_core.work.context import validate_execution_contract
 
     prepared_capsule = load_yaml_document(
@@ -14870,7 +15025,7 @@ def prepare_worker_run(
     attempt_root = paths["root"] / "attempts"
     prepared_path = attempt_root / str(attempt) / "prepared-input.json"
     publication_expected = (
-        _worker_phase_snapshot(project_root, run_id, task_id)
+        _worker_phase_snapshot(project_root, run_id, task_id, work_run_id=work_run_id)
         if _publication is not None
         else {}
     )
@@ -14953,7 +15108,7 @@ def prepare_worker_run(
         prepared_input.write_once(prepared_path, document)
     except (OSError, ValueError, RuntimeError) as exc:
         raise SystemExit("FAIL: worker preparation blocked: " + str(exc)) from exc
-    prompt_path = _work_paths.worker_prompt(project_root, run_id, task_id)
+    prompt_path = _work_paths.worker_prompt(project_root, work_run_id, task_id)
     prepared_input.local_file(project_root, rel(prompt_path, project_root))
     prompt_content = _worker_assignment_service.render_prompt(
         project_root, task_id, prepared_input=reference
@@ -15143,7 +15298,12 @@ def _recover_unpublished_worker_scratch(
     if repository is None:
         raise ValueError("scratch_publication_unknown")
     exact = repository.load(
-        ExecutionKey(repository.project_id, task["run_id"], task["id"], attempt)
+        ExecutionKey(
+            repository.project_id,
+            _work_paths.attempt_run_key(task["run_id"]),
+            task["id"],
+            attempt,
+        )
     )
     if exact is None:
         raise ValueError("scratch_publication_unknown")
@@ -15239,7 +15399,7 @@ def _finalize_worker_scratch(
     )
 
     output = output or CommandOutput(sys.stdout)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     _retry_refuse_pending(project_root, run_id, task["id"])
     try:
         state = load_agent_run_state(project_root, run_id, task["id"])
@@ -15285,7 +15445,7 @@ def _finalize_worker_scratch(
 
             exact = repository.load(
                 ExecutionKey(
-                    repository.project_id, task["run_id"], task["id"], state["attempt"]
+                    repository.project_id, run_id, task["id"], state["attempt"]
                 )
             )
             from processforge_core.executions.projection import projected_payload
@@ -15311,10 +15471,7 @@ def _finalize_worker_scratch(
             absent = never_launched or (exact is not None and exact.phase == "absent")
         else:
             never_launched = False
-            absent = (
-                _legacy_tree_probe(project_root, task["run_id"], task["id"], state)
-                is True
-            )
+            absent = _legacy_tree_probe(project_root, run_id, task["id"], state) is True
         prepared_path = prepared_input.private_file(
             project_root, state["prepared_input"]["path"]
         )
@@ -15400,19 +15557,9 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-            "cancellation-*.yaml"
-        )
-    ):
-        output.write("FAIL: cancellation_recovery_pending")
-        return 1
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        output.write("FAIL: work_is_terminal")
-        return 1
+    task = _preparation_task(project_root, task_id, preflight=True)
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = _work_paths.attempt_run_key(work_run_id)
     _storage_first_write(project_root)
     if _retry_pending(project_root, run_id, task_id) is not None:
         task, driver, paths = prepare_worker_run(
@@ -15448,18 +15595,13 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         running[0] if running else load_agent_run_state(project_root, run_id, task_id)
     )
     with _worker_planning_phase(project_root, run_id, task_id) as publish:
-        task = _worker_assignment_service.load(project_root, task_id)
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         current = load_agent_run_state(project_root, run_id, task_id)
         if current != observed or (not running and current.get("status") == "running"):
             from processforge_core.executions.model import ExecutionError
 
             raise ExecutionError("execution_identity_conflict")
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -15467,7 +15609,11 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
             return 1
         if running:
             state, driver, paths = running
-            with publish(_worker_phase_snapshot(project_root, run_id, task_id)):
+            with publish(
+                _worker_phase_snapshot(
+                    project_root, run_id, task_id, work_run_id=work_run_id
+                )
+            ):
                 emit_worker_run_skip(
                     project_root, task, driver, state, "worker.run.prepare_skipped"
                 )
@@ -16056,19 +16202,9 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
     try:
         _run_task_inputs.require_flow_root(project_root)
         task_id = safe_id(args.task, "task")
-        task = _worker_assignment_service.load(project_root, task_id)
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
-            output.write("FAIL: cancellation_recovery_pending")
-            return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-            output.write("FAIL: work_is_terminal")
-            return 1
+        task = _preparation_task(project_root, task_id, preflight=True)
+        work_run_id = _work_paths.assigned_run(task)
+        run_id = _work_paths.attempt_run_key(work_run_id)
         _host, configuration = _storage_first_write(project_root)
         _retry_refuse_pending(project_root, run_id, task_id)
         if not _finalize_worker_scratch(
@@ -16113,8 +16249,9 @@ def _sql_worker_run_start(
     from processforge_core.runtime.command import load_configuration_snapshot
 
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    task = _preparation_task(project_root, task_id)
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = _work_paths.attempt_run_key(work_run_id)
     options = _worker_launch_options(args)
 
     with _worker_commit_locks(
@@ -16122,6 +16259,7 @@ def _sql_worker_run_start(
     ) as workplace:
         from processforge_core.executions.model import ExecutionError
 
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         if admission is not None:
             _check_codex_worker_snapshot(
                 project_root, task_id, options, admission, start=True
@@ -16130,12 +16268,7 @@ def _sql_worker_run_start(
         if selected is None or selected.database.target != repository.database.target:
             raise ExecutionError("execution_identity_conflict")
 
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -16299,7 +16432,7 @@ def _sql_worker_run_start(
                     _LAUNCH_ENV,
                     (
                         record.key.project_id,
-                        run_id,
+                        work_run_id,
                         task_id,
                         str(record.key.attempt),
                         token,
@@ -16387,20 +16520,16 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    task = _preparation_task(project_root, task_id)
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = _work_paths.attempt_run_key(work_run_id)
     _retry_refuse_pending(project_root, run_id, task_id)
     detach = bool(getattr(args, "detach", False))
     proc: subprocess.Popen[bytes] | None = None
     with _worker_commit_locks(project_root, run_id, task_id, start=True):
-        task = _worker_assignment_service.load(project_root, task_id)
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         _retry_refuse_pending(project_root, run_id, task_id)
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             print("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -16465,7 +16594,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
                 getattr(args, "model", None),
                 getattr(args, "reasoning_effort", None),
             )
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
+        run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
         command = json_read(paths["command"])
         if command.get("driver_id") == "native-maintenance-fixed-v1":
             print("FAIL: prepared launch blocked: runtime_driver_retired")
@@ -16719,7 +16848,7 @@ def command_worker_run_status(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     _retry_refuse_pending(project_root, run_id, task_id)
     state = load_agent_run_state(project_root, run_id, task_id)
     if state and (
@@ -16753,7 +16882,7 @@ def command_worker_run_stop(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     repository = _execution_storage(project_root).repository
     if repository is not None:
         from processforge_core.executions.projection import projected_payload
@@ -16915,7 +17044,12 @@ def _collect_worker_run_plan(
         from processforge_core.executions.model import ExecutionKey
 
         captured = repository.load(
-            ExecutionKey(repository.project_id, run_id, task_id, state["attempt"])
+            ExecutionKey(
+                repository.project_id,
+                _work_paths.attempt_run_key(run_id),
+                task_id,
+                state["attempt"],
+            )
         )
         if captured is None or (
             captured.phase != "absent"
@@ -17190,7 +17324,9 @@ def sync_failed_worker_lifecycle(
 ) -> None:
     """Synchronize task lifecycle records after a worker failure."""
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
+    run_id = _work_paths.run_key(
+        str(task.get("run_id") or state.get("run_id") or "run")
+    )
     if str(task.get("status")) in {"done", "completed", "failed", "cancelled"}:
         return
     run_path = _work_paths.run_root(project_root, run_id) / "run.yaml"
@@ -17342,7 +17478,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     )
     observations = getattr(args, "_inspector_observations", None)
     if getattr(args, "run", None):
-        run_ids = [safe_id(args.run, "run")]
+        run_ids = [_work_paths.run_key(args.run)]
     elif observations is not None:
         run_ids = observations.active_run_ids(project_root)
     else:
@@ -17613,7 +17749,7 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
         max_ticks_arg if max_ticks_arg is not None else (loop.get("max_ticks") or 1)
     )
     run_ids = (
-        [safe_id(args.run, "run")]
+        [_work_paths.run_key(args.run)]
         if getattr(args, "run", None)
         else _run_task_inputs.active_run_ids(project_root)
     )
@@ -17931,7 +18067,7 @@ def command_runtime_host_projection_doctor(args: argparse.Namespace) -> int:
 def write_orchestration_summary(project_root: Path, plan: dict[str, Any]) -> None:
     """Write a run summary from the orchestration plan and results."""
     run = as_dict(plan.get("run"))
-    run_id = safe_id(str(run.get("id") or "run"), "run")
+    run_id = _work_paths.run_key(str(run.get("id") or "run"))
     workers = as_list(plan.get("workers"))
     summary = _work_paths.run_root(project_root, run_id) / "orchestration-summary.md"
     task_index = (
@@ -18048,7 +18184,7 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
     """Build an orchestration plan for the selected project work."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    run_id = safe_id(args.run, "run")
+    run_id = _work_paths.run_key(args.run)
     path = _orchestration_config_service.orchestrator_plan_path(project_root, run_id)
     plan = (
         _AnswersDocumentReader().read(
@@ -18066,15 +18202,20 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
     if not args.apply or getattr(args, "dry_run", False):
         print_plan("orchestrator-plan create dry run", [path], project_root)
         return 0
-    _core_common_yaml_io.write_yaml_file(path, plan)
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "orchestrator.plan.created",
-        process_id="multi-agent-task-orchestration",
-        subject=run_id,
-        payload={"plan": rel(path, project_root)},
-        correlation_id=f"run-{run_id}",
-    )
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        declared = as_dict(plan.get("run")).get("id")
+        if declared:
+            records.check_free(_work_paths.run_key(str(declared)), "")
+        records.check_output(path)
+        _core_common_yaml_io.write_yaml_file(path, plan)
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "orchestrator.plan.created",
+            process_id="multi-agent-task-orchestration",
+            subject=run_id,
+            payload={"plan": rel(path, project_root)},
+            correlation_id=f"run-{run_id}",
+        )
     print(f"WROTE: {rel(path, project_root)}")
     return 0
 
@@ -18087,26 +18228,29 @@ def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
         project_root, args.plan, getattr(args, "run", None)
     )
     result = print_checks(_worker_plan_validation_service.validate(project_root, plan))
-    if getattr(args, "write_normalized", None):
-        output = Path(args.write_normalized).expanduser()
-        if not output.is_absolute():
-            output = (project_root / output).resolve()
-        output.parent.mkdir(parents=True, exist_ok=True)
-        _core_common_yaml_io.write_yaml_file(
-            output,
-            _orchestration_config_service.normalized_orchestrator_plan(
-                project_root, plan
-            ),
-        )
-        print(f"WROTE: {rel(output, project_root)}")
     run = as_dict(plan.get("run"))
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "orchestrator.plan.reviewed",
-        process_id="multi-agent-task-orchestration",
-        subject=str(run.get("id") or "run"),
-        payload={"result": "fail" if result else "pass"},
-    )
+    run_id = _work_paths.run_key(str(run.get("id") or "run"))
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        if not args.plan and getattr(args, "run", None):
+            records.check_free(_work_paths.run_key(args.run), "")
+        if getattr(args, "write_normalized", None):
+            output = Path(args.write_normalized).expanduser()
+            if not output.is_absolute():
+                output = (project_root / output).resolve()
+            records.check_output(output)
+            normalized = _orchestration_config_service.normalized_orchestrator_plan(
+                project_root, plan
+            )
+            output.parent.mkdir(parents=True, exist_ok=True)
+            _core_common_yaml_io.write_yaml_file(output, normalized)
+            print(f"WROTE: {rel(output, project_root)}")
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "orchestrator.plan.reviewed",
+            process_id="multi-agent-task-orchestration",
+            subject=run_id,
+            payload={"result": "fail" if result else "pass"},
+        )
     return result
 
 
@@ -18115,7 +18259,28 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    if args.apply and not getattr(args, "dry_run", False):
+        with _work_document_write(
+            project_root, task_id=task_id, events=True
+        ) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id)
+            return _worker_prompt(args, project_root, task_id, task, records)
+    return _worker_prompt(
+        args,
+        project_root,
+        task_id,
+        _worker_assignment_service.load(project_root, task_id),
+    )
+
+
+def _worker_prompt(
+    args: argparse.Namespace,
+    project_root: Path,
+    task_id: str,
+    task: dict[str, Any],
+    records: Publications | None = None,
+) -> int:
     run_id = str(task.get("run_id") or "")
     output = (
         Path(args.output).expanduser()
@@ -18125,9 +18290,10 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     if not output.is_absolute():
         output = (project_root / output).resolve()
     prompt = _worker_assignment_service.render_prompt(project_root, task_id)
-    if not args.apply or getattr(args, "dry_run", False):
+    if records is None:
         print_plan("worker-launch-prompt create dry run", [output], project_root)
         return 0
+    records.check_output(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(prompt, encoding="utf-8")
     _process_event_recorder.emit_process_event(
@@ -18146,6 +18312,42 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_plan_bindings(
+    project: Path,
+    plan: dict[str, Any],
+    run_id: str,
+    records: Publications,
+    *,
+    creating: bool,
+) -> None:
+    if _work_paths.run_document(project, run_id).is_file():
+        _bound_run(project, run_id)
+    elif not creating:
+        raise SystemExit("FAIL: work_start_concurrent_change")
+    for order, worker in enumerate(as_list(plan.get("workers")), start=1):
+        if not isinstance(worker, dict):
+            continue
+        # The creation path has a numbered fallback, the policy and
+        # subsequent launch steps also address the unnumbered default.
+        for default in (f"worker-{order}", "worker"):
+            task_id = safe_id(str(worker.get("id") or default), "worker")
+            records.check_free(run_id, task_id)
+            if _work_paths.assignment_document(project, task_id).is_file():
+                task = _worker_assignment_service.load(project, task_id)
+                records.check_assignment(task, task_id, run_id=run_id)
+            elif not creating:
+                raise SystemExit("FAIL: work_start_concurrent_change")
+            if worker.get("id"):
+                break
+
+
+def _bound_run(project: Path, run_id: str) -> dict[str, Any]:
+    run = load_run(project, run_id)
+    if run.get("id") != _work_paths.run_key(run_id):
+        raise SystemExit("FAIL: work_start_concurrent_change")
+    return run
+
+
 def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     """Apply an orchestration plan to the selected project."""
     project_root = Path(args.project_root).expanduser().resolve()
@@ -18161,7 +18363,30 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         print_checks(checks)
         return 1
     run = as_dict(plan.get("run"))
-    run_id = safe_id(str(run.get("id") or "run"), "run")
+    run_id = _work_paths.run_key(str(run.get("id") or "run"))
+    runtime = as_dict(plan.get("runtime"))
+    workers = as_list(plan.get("workers"))
+    planned = [
+        _work_paths.run_document(project_root, run_id),
+        _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
+        _work_paths.run_root(project_root, run_id) / "worker-prompts",
+        _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml",
+    ]
+    if not args.apply or getattr(args, "dry_run", False):
+        print_plan("orchestrator-plan apply dry run", planned, project_root)
+        return 0
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=True)
+        status = _publish_plan_documents(project_root, run_id, plan)
+        if status:
+            return status
+    return _finish_plan(args, project_root, run_id, runtime, workers, plan)
+
+
+def _publish_plan_documents(
+    project_root: Path, run_id: str, plan: dict[str, Any]
+) -> int:
+    run = as_dict(plan.get("run"))
     title = str(run.get("title") or run_id)
     runtime = as_dict(plan.get("runtime"))
     default_driver = str(runtime.get("default_driver") or "manual")
@@ -18174,15 +18399,6 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         )
     )
     workers = as_list(plan.get("workers"))
-    planned = [
-        _work_paths.run_document(project_root, run_id),
-        _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
-        _work_paths.run_root(project_root, run_id) / "worker-prompts",
-        _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml",
-    ]
-    if not args.apply or getattr(args, "dry_run", False):
-        print_plan("orchestrator-plan apply dry run", planned, project_root)
-        return 0
     if not _work_paths.run_document(project_root, run_id).is_file():
         status, output = run_command_capture(
             command_run_create,
@@ -18339,58 +18555,74 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     _orchestration_config_service.write_orchestrator_config_resolution_artifacts(
         project_root, plan
     )
+    return 0
+
+
+def _finish_plan(
+    args: argparse.Namespace,
+    project_root: Path,
+    run_id: str,
+    runtime: dict[str, Any],
+    workers: list[Any],
+    plan: dict[str, Any],
+) -> int:
     command_project_context_refresh(argparse.Namespace(project_root=str(project_root)))
     for worker in workers:
         if not isinstance(worker, dict):
             continue
         task_id = safe_id(str(worker.get("id") or "worker"), "worker")
-        capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
-        if capsule_status in {"fresh", "legacy"}:
-            suffix = (
-                " (legacy capsule without assignment checksum)"
-                if capsule_status == "legacy"
-                else ""
-            )
-            print(f"PRESENT: {capsule_rel}{suffix}")
-        elif capsule_status == "stale":
-            print(
-                f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place"
-            )
-            return 1
-        else:
+        with _work_document_write(
+            project_root, run_id=run_id, task_id=task_id, events=True
+        ) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id, run_id=run_id)
+            capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
+            if capsule_status in {"fresh", "legacy"}:
+                suffix = (
+                    " (legacy capsule without assignment checksum)"
+                    if capsule_status == "legacy"
+                    else ""
+                )
+                print(f"PRESENT: {capsule_rel}{suffix}")
+            elif capsule_status == "stale":
+                print(
+                    f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place"
+                )
+                return 1
+            else:
+                status, output = run_command_capture(
+                    command_assignment_capsule,
+                    argparse.Namespace(
+                        project_root=str(project_root),
+                        assignment=str(
+                            _work_paths.assignment_document(project_root, task_id)
+                        ),
+                        force=bool(plan.get("allow_write_scope_overlap", False)),
+                    ),
+                )
+                print(output, end="")
+                if status:
+                    return status
             status, output = run_command_capture(
-                command_assignment_capsule,
+                command_worker_launch_prompt_create,
                 argparse.Namespace(
                     project_root=str(project_root),
-                    assignment=str(
-                        _work_paths.assignment_document(project_root, task_id)
-                    ),
-                    force=bool(plan.get("allow_write_scope_overlap", False)),
+                    task=task_id,
+                    output=None,
+                    apply=True,
+                    dry_run=False,
                 ),
             )
             print(output, end="")
             if status:
                 return status
-        status, output = run_command_capture(
-            command_worker_launch_prompt_create,
-            argparse.Namespace(
-                project_root=str(project_root),
-                task=task_id,
-                output=None,
-                apply=True,
-                dry_run=False,
-            ),
-        )
-        print(output, end="")
-        if status:
-            return status
-        task_doctor_status = command_task_doctor(
-            argparse.Namespace(project_root=str(project_root), task=task_id)
-        )
-        if task_doctor_status:
-            return task_doctor_status
+            task_doctor_status = command_task_doctor(
+                argparse.Namespace(project_root=str(project_root), task=task_id)
+            )
+            if task_doctor_status:
+                return task_doctor_status
         if str(runtime.get("start_policy") or "manual") == "prepare":
-            prepare_worker_run(project_root, task_id, None, None)
+            prepare_worker_run(project_root, task_id, None, None, _expected_run=run_id)
         if getattr(args, "workplace", None):
             command_agent_lease_grant(
                 argparse.Namespace(
@@ -18421,7 +18653,9 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
                     ttl=3600,
                 )
             )
-    write_orchestration_summary(project_root, plan)
+    with _work_document_write(project_root, run_id=run_id) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=False)
+        write_orchestration_summary(project_root, plan)
     if str(runtime.get("start_policy") or "manual") == "supervisor" and bool(
         getattr(args, "shell_plan", False)
     ):
@@ -18438,17 +18672,19 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         )
         if supervisor_status:
             return supervisor_status
-    doctor_status = command_run_doctor(
-        argparse.Namespace(project_root=str(project_root), run=run_id)
-    )
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "orchestrator.plan.applied",
-        process_id="multi-agent-task-orchestration",
-        subject=run_id,
-        payload={"run_id": run_id, "doctor_status": doctor_status},
-        correlation_id=f"run-{run_id}",
-    )
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=False)
+        doctor_status = command_run_doctor(
+            argparse.Namespace(project_root=str(project_root), run=run_id)
+        )
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "orchestrator.plan.applied",
+            process_id="multi-agent-task-orchestration",
+            subject=run_id,
+            payload={"run_id": run_id, "doctor_status": doctor_status},
+            correlation_id=f"run-{run_id}",
+        )
     print(
         f"WROTE: {rel(_work_paths.run_root(project_root, run_id) / 'orchestration-summary.md', project_root)}"
     )
@@ -18463,7 +18699,7 @@ def command_orchestrator_plan_status(args: argparse.Namespace) -> int:
         project_root, args.plan, getattr(args, "run", None)
     )
     run = as_dict(plan.get("run"))
-    run_id = safe_id(str(run.get("id") or "run"), "run")
+    run_id = _work_paths.run_key(str(run.get("id") or "run"))
     print(f"RUN: {run_id}")
     print(
         f"PLAN: {rel(_orchestration_config_service.orchestrator_plan_path(project_root, run_id), project_root)}"
@@ -18523,7 +18759,16 @@ def command_run_create(args: argparse.Namespace) -> int:
     """Create a run of the selected project process."""
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
-    run_id = safe_id(args.id, "run")
+    run_id = _work_paths.run_key(args.id)
+    if getattr(args, "dry_run", False):
+        return _create_run_documents(args, project_root, run_id)
+    with _work_document_write(project_root, run_id=run_id, events=True):
+        return _create_run_documents(args, project_root, run_id)
+
+
+def _create_run_documents(
+    args: argparse.Namespace, project_root: Path, run_id: str
+) -> int:
     process_id = safe_id(args.process, "task-batch-execution")
     require_official_process_active(project_root, process_id)
     path = _work_paths.run_document(project_root, run_id)
@@ -18647,37 +18892,41 @@ def command_run_status(args: argparse.Namespace) -> int:
 def command_run_doctor(args: argparse.Namespace) -> int:
     """Check the selected run and its persisted artifacts."""
     project_root = Path(args.project_root).expanduser().resolve()
-    run_id = str(args.run or "").strip()
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
-        checks = _run_task_consistency_service.validate_run_consistency(
+    run_id = _work_paths.run_key(args.run)
+    with _work_document_write(project_root, run_id=run_id, events=True):
+        with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+            checks = _run_task_consistency_service.validate_run_consistency(
+                project_root,
+                run_id,
+                include_runtime_events=bool(getattr(args, "runtime_events", False)),
+            )
+        result = print_checks(checks)
+        _process_event_recorder.emit_process_event(
             project_root,
-            run_id,
-            include_runtime_events=bool(getattr(args, "runtime_events", False)),
+            "run.doctor.failed" if result else "run.doctor.passed",
+            severity="error" if result else "info",
+            subject=run_id,
+            payload={"run_id": run_id, "result": "fail" if result else "pass"},
+            correlation_id=f"run-{run_id}",
         )
-    result = print_checks(checks)
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "run.doctor.failed" if result else "run.doctor.passed",
-        severity="error" if result else "info",
-        subject=run_id,
-        payload={"run_id": run_id, "result": "fail" if result else "pass"},
-        correlation_id=f"run-{run_id}",
-    )
-    return result
+        return result
 
 
 def command_run_summary(args: argparse.Namespace) -> int:
     """Render the summary for the selected run."""
     project_root = Path(args.project_root).expanduser().resolve()
-    run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    run_id = _work_paths.run_key(args.run)
+    with (
+        _work_document_write(project_root, run_id=run_id, events=True),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_run_summary_locked(args)
 
 
 def _command_run_summary_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
-    run_id = str(run.get("id", safe_id(args.run, "run")))
+    run = _bound_run(project_root, args.run)
+    run_id = str(run["id"])
     summary = _work_paths.summary(project_root, run_id)
     handoff = _work_paths.handoff(project_root, run_id)
     if getattr(args, "dry_run", False):
@@ -18709,15 +18958,18 @@ def _command_run_summary_locked(args: argparse.Namespace) -> int:
 def command_run_complete(args: argparse.Namespace) -> int:
     """Complete the selected run when its obligations are satisfied."""
     project_root = Path(args.project_root).expanduser().resolve()
-    run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    run_id = _work_paths.run_key(args.run)
+    with (
+        _work_document_write(project_root, run_id=run_id, events=True),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_run_complete_locked(args)
 
 
 def _command_run_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
-    run_id = str(run.get("id", safe_id(args.run, "run")))
+    run = _bound_run(project_root, args.run)
+    run_id = str(run["id"])
     tasks = (
         [item for item in run.get("tasks", []) if isinstance(item, dict)]
         if isinstance(run.get("tasks"), list)
@@ -18771,15 +19023,20 @@ def _command_run_complete_locked(args: argparse.Namespace) -> int:
 def command_task_create(args: argparse.Namespace) -> int:
     """Create an assignment in the selected process run."""
     project_root = Path(args.project_root).expanduser().resolve()
-    run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    run_id = _work_paths.run_key(args.run)
+    with (
+        _work_document_write(
+            project_root, run_id=run_id, task_id=safe_id(args.id, "task"), events=True
+        ),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_task_create_locked(args)
 
 
 def _command_task_create_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
-    run_id = str(run.get("id", safe_id(args.run, "run")))
+    run = _bound_run(project_root, args.run)
+    run_id = str(run["id"])
     task_id = safe_id(args.id, "task")
     process_id = safe_id(args.process, "task")
     require_official_process_active(project_root, process_id)
@@ -19020,16 +19277,13 @@ def command_task_start(args: argparse.Namespace) -> int:
     """Start the selected assignment through its lifecycle entry point."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
-        return _command_task_start_locked(args)
+    with _task_change(project_root, task_id) as task:
+        return _command_task_start_locked(args, task)
 
 
-def _command_task_start_locked(args: argparse.Namespace) -> int:
+def _command_task_start_locked(args: argparse.Namespace, task: dict[str, Any]) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(
         project_root, _run_task_inputs.task_process_id(task)
     )
@@ -19059,19 +19313,17 @@ def command_task_complete(args: argparse.Namespace) -> int:
     """Complete the selected assignment and record its result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(
-        _work_paths.run_root(project_root, run_id) / "run.yaml",
-        stale_after_seconds=0 if getattr(args, "completion_id", None) else 300,
-    ):
-        return _command_task_complete_locked(args)
+    with _task_change(
+        project_root, task_id, completion=bool(getattr(args, "completion_id", None))
+    ) as task:
+        return _command_task_complete_locked(args, task)
 
 
-def _command_task_complete_locked(args: argparse.Namespace) -> int:
+def _command_task_complete_locked(
+    args: argparse.Namespace, task: dict[str, Any]
+) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
     if getattr(args, "dry_run", False):
         command_output(args).write(f"DRY-RUN: would complete task {task_id}")
         return 0
@@ -19126,36 +19378,44 @@ def command_task_doctor(args: argparse.Namespace) -> int:
     """Check the selected assignment and its lifecycle requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    checks = _run_task_consistency_service.validate_task_consistency(
-        project_root, task_id
-    )
-    result = print_checks(checks)
-    task = _worker_assignment_service.load(project_root, task_id)
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "task.doctor.failed" if result else "task.doctor.passed",
-        severity="error" if result else "info",
-        subject=task_id,
-        assignment_id_value=task_id,
-        assignment_path=rel(
-            _work_paths.assignment_document(project_root, task_id), project_root
-        ),
-        payload={
-            "task_id": task_id,
-            "result": "fail" if result else "pass",
-            "verification_fingerprint": _work_output_policy.fingerprint(
-                project_root, task
+    with _work_document_write(project_root, task_id=task_id, events=True) as records:
+        task = _worker_assignment_service.load(project_root, task_id)
+        records.check_assignment(task, task_id)
+        checks = _run_task_consistency_service.validate_task_consistency(
+            project_root, task_id
+        )
+        result = print_checks(checks)
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "task.doctor.failed" if result else "task.doctor.passed",
+            severity="error" if result else "info",
+            subject=task_id,
+            assignment_id_value=task_id,
+            assignment_path=rel(
+                _work_paths.assignment_document(project_root, task_id), project_root
             ),
-        },
-    )
-    return result
+            payload={
+                "task_id": task_id,
+                "result": "fail" if result else "pass",
+                "verification_fingerprint": _work_output_policy.fingerprint(
+                    project_root, task
+                ),
+            },
+        )
+        return result
 
 
 def command_iteration_add(args: argparse.Namespace) -> int:
     """Add an iteration to the selected task."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    with _task_change(project_root, task_id) as task:
+        return _iteration_add_locked(args, project_root, task_id, task)
+
+
+def _iteration_add_locked(
+    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+) -> int:
     kind = safe_id(args.kind, "work")
     if kind not in ITERATION_KINDS:
         raise SystemExit(f"FAIL: invalid iteration kind: {kind}")
@@ -19223,7 +19483,13 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
     """Complete the selected task iteration and record the result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    with _task_change(project_root, task_id) as task:
+        return _iteration_complete_locked(args, project_root, task_id, task)
+
+
+def _iteration_complete_locked(
+    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
@@ -25181,6 +25447,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     agent_entry_commands.register_operations(sub.add_parser)
 
+    work_start = WorkStartCommand(
+        execution_factory=process_execution_service,
+        require_flow_root=_run_task_inputs.require_flow_root,
+        dump_yaml=dump_yaml,
+    )
     work_commands = WorkCommandParser(
         work_cancel=command_work_cancel,
         work_resource_read=WorkResourceReadCommand(
@@ -25188,11 +25459,8 @@ def build_parser() -> argparse.ArgumentParser:
             require_flow_root=_run_task_inputs.require_flow_root,
             dump_yaml=dump_yaml,
         ).execute,
-        work_start=WorkStartCommand(
-            execution_factory=process_execution_service,
-            require_flow_root=_run_task_inputs.require_flow_root,
-            dump_yaml=dump_yaml,
-        ).execute,
+        work_start=work_start.execute,
+        work_start_publications=work_start.publications,
         work_state=WorkStateCommand(
             execution_factory=process_execution_service,
             require_flow_root=_run_task_inputs.require_flow_root,

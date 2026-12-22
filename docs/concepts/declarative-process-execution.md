@@ -20,13 +20,62 @@ process ids. `default` is a recommendation only.
 The [architecture review example](../../examples/architecture-review/README.md)
 shows how to require a brief and an explicit verdict in two stages.
 
-In a Forge workplace, the CLI sends `work-start`, `work-state`,
+In a Forge workplace, the CLI sends `work-start`, `work-start-publications`,
+`work-state`,
 `work-transition`, `work-cancel`, `work-search`, `work-resolve` and exact Work
 continuation requests to the running Runtime. The CLI reads operator files
 such as `--scope-file`, `--egress-intent` and `--evidence-file` locally. If
 the Runtime is stopped, the CLI reports `forge_runtime_unavailable`. After a
 connection drops during a mutation, inspect the Work state before retrying.
 Garage executes these commands locally and supports offline use.
+
+## Recover an interrupted Work start
+
+Retry `work-start` with the original objective, process, scope and security
+inputs. The start intent retains the same Run, Assignment, capsule and event
+identifiers. Recovery rechecks the handoff and current write conflicts.
+After the four events, dispatch and projection succeed, a matching receipt
+retires the reservation. An unrelated start waits for recovery. Ambiguous
+matches require an operator to resolve the conflicting primary records.
+
+The first permitted publication checks the old history. To verify it and
+activate the pending index in advance, run these commands from the Core root
+with the intended project path. The example uses the current directory.
+
+```console
+python bin/pf.py work-start-publications --project-root . --json
+python bin/pf.py work-start-publications --project-root . --json --apply
+```
+
+The first command reads the history without writing. `apply_required` means
+the operator can activate or reconcile the index. The second command repeats
+the full check under exclusion and replaces only the derived index as needed.
+It neither replays events nor completes a Work. Check `status`, `pending` and
+`changed`. A blocked command exits with an error. On `work_start_busy`, wait
+for the writer to finish. Forge requires the project's running Runtime and
+matching Workplace. Garage supports local use. This operator command has no
+public MCP tool.
+
+After activation, ordinary discovery checks both files under
+`.pf/runs/.start-publications/` and opens only the listed publications.
+Objective selection and scope checks still inspect current YAML. One damaged
+copy can be recovered with the other and the original records. On
+`work_start_intent_missing` restore the exact missing primary from a
+consistent backup before retrying. If neither witness is usable, restore the
+consistent set. Never delete the directory to reset the index.
+
+A reservation protects both IDs even if the writer stopped before saving the
+intent. A fresh start or explicit repair can release that reservation after
+checking that no primary records were written. On
+`work_start_index_incompatible`, check the declared document kind and version
+and use the matching Core. Repair does not overwrite an incompatible copy.
+
+Stop older writers before upgrade or rollback and take consistent backups.
+The marker blocks previous intent-aware start readers. Old tools that bypass
+the protocol and a simultaneous rollback of both copies cannot be detected
+reliably. Run the full check after restoring files.
+
+## Work state and transitions
 
 `pf.work.state` exposes only the current execution contract: Process, Run,
 Assignment, stage, required inputs, obligations, produced artifacts, entry and

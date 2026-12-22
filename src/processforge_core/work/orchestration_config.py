@@ -152,7 +152,7 @@ class OrchestrationConfigService:
         return {
             "schema_version": 1,
             "run": {
-                "id": safe_id(str(run.get("id") or "run"), "run"),
+                "id": self._work_paths.run_key(str(run.get("id") or "run")),
                 "title": str(run.get("title") or run.get("id") or "run"),
                 "process": str(run.get("process") or "multi-agent-task-orchestration"),
             },
