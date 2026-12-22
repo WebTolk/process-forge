@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,6 +18,7 @@ from processforge_core.maintenance.package_publication import (
     PackageUnavailable,
     publication_path,
 )
+from processforge_core.resources import context_dependencies
 from processforge_core.resources.context_dependencies import (
     CatalogAccess,
     CatalogUnavailable,
@@ -115,6 +118,11 @@ def catalog(tmp_path: Path) -> Catalog:
         "selection-1",
         True,
         check,
+        workplace_roots=(
+            ("global", (workplace.parent / "packages").resolve(), "available"),
+            ("extra", (workplace.parent / "optional").resolve(), "optional"),
+        ),
+        project_paths=((flow / "explicit.yaml").resolve(), manifest.resolve()),
     )
     return Catalog(
         project,
@@ -153,6 +161,15 @@ def test_order_isolation_and_live_membership(catalog: Catalog) -> None:
     write(
         catalog.workplace.parent / "registries/package-roots.yaml",
         "package_roots: [{id: changed, path: packages}]\n",
+    )
+    with pytest.raises(CatalogUnavailable, match="selection_mismatch"):
+        catalog.read(changed)
+    catalog.access = replace(
+        catalog.access,
+        resource_revision="selection-2",
+        workplace_roots=(
+            ("changed", (catalog.workplace.parent / "packages").resolve(), "available"),
+        ),
     )
     assert catalog.read(changed).index()["shared"]["__package_root_id"] == "changed"
 
@@ -228,6 +245,98 @@ def test_binding_and_revocation(catalog: Catalog) -> None:
                 catalog.read(previous)
 
 
+@pytest.mark.parametrize("change", ["stale", "snapshot", "expired"])
+@pytest.mark.parametrize("hit", [True, False])
+def test_freshness_at_return(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch, change: str, hit: bool
+) -> None:
+    """Revalidate the selected snapshot even when enumeration changes nothing."""
+    saved = catalog.read()
+    flow = catalog.project / ".pf"
+    snapshot = flow / "contexts/project-context.snapshot.yaml"
+    marker = flow / "runtime/context/project-context.stale.json"
+    before = snapshot.read_bytes()
+    read = Path.read_bytes
+    with monkeypatch.context() as patch:
+
+        def intervene(path: Path) -> bytes:
+            data = read(path)
+            if path == catalog.manifest:
+                if change == "stale":
+                    write(marker, "{}")
+                elif change == "snapshot":
+                    snapshot.write_bytes(before + b"\n")
+                else:
+                    clock = SimpleNamespace(
+                        now=lambda tz: datetime(2100, 1, 1, tzinfo=timezone.utc)
+                    )
+                    patch.setattr(context_dependencies, "datetime", clock)
+            return data
+
+        patch.setattr(Path, "read_bytes", intervene)
+        with pytest.raises(CatalogUnavailable, match=change):
+            catalog.read(saved if hit else None)
+    snapshot.write_bytes(before)
+    marker.unlink(missing_ok=True)
+    assert catalog.read(saved) is saved
+
+
+@pytest.mark.parametrize("switch", ["registry", "reference"])
+def test_approved_selection_before_manifest_reads(
+    catalog: Catalog, monkeypatch: pytest.MonkeyPatch, switch: str
+) -> None:
+    """Refuse a new root or explicit reference until its owner approves it."""
+    previous = catalog.read()
+    wp = catalog.workplace.parent
+    flow = catalog.project / ".pf"
+    registry = wp / "registries/package-roots.yaml"
+    replacement = write(
+        wp / "next/new.yaml" if switch == "registry" else flow / "next.yaml",
+        "id: replacement\n",
+    )
+    prior = catalog.access
+
+    def owner() -> CatalogAccess:
+        if switch == "registry":
+            write(registry, "package_roots: [{id: global, path: next}]\n")
+        else:
+            write(
+                flow / "process-forge.yaml",
+                "project: {id: demo}\npackages: [{path: next.yaml}]\n",
+            )
+        return prior
+
+    read = Path.read_bytes
+
+    def guarded(path: Path) -> bytes:
+        assert path != replacement, "read an unapproved manifest"
+        return read(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", guarded)
+        with pytest.raises(CatalogUnavailable, match="selection_mismatch"):
+            catalog.reader.checked_index(
+                catalog.project,
+                catalog.distribution,
+                catalog.workplace,
+                current=owner,
+                previous=previous,
+            )
+    assert "replacement" not in previous.index()
+    catalog.access = replace(
+        prior,
+        resource_revision="selection-2",
+        workplace_roots=(("global", replacement.parent.resolve(), "available"),)
+        if switch == "registry"
+        else prior.workplace_roots,
+        project_paths=(replacement.resolve(),)
+        if switch == "reference"
+        else prior.project_paths,
+    )
+    updated = catalog.read(previous)
+    assert "replacement" in updated.index() and updated.index() == catalog.live()
+
+
 def test_publication_fence(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -> None:
     """Reject pending and overlapping switches, even after an apparent hit."""
     saved = catalog.read()
@@ -269,7 +378,19 @@ def test_incomplete_catalog(catalog: Catalog, monkeypatch: pytest.MonkeyPatch) -
     provided.unlink()
     with pytest.raises(FileNotFoundError):
         catalog.read(saved)
+    write(provided, "id: other\n")
+    assert "other" in catalog.live()
+    with pytest.raises(CatalogUnavailable, match="provided_mismatch"):
+        catalog.read(saved)
     write(provided, "id: official\n")
+    roots = catalog.workplace.parent / "registries/package-roots.yaml"
+    original_roots = roots.read_bytes()
+    write(roots, "package_roots: invalid\n")
+    assert "__package_root_id" not in catalog.live()["shared"]
+    with pytest.raises(CatalogUnavailable, match="roots_invalid"):
+        catalog.read(saved)
+    roots.write_bytes(original_roots)
+    assert catalog.read(saved) is saved and saved.index() == catalog.live()
     original = Path.iterdir
 
     def deny(folder: Path) -> Any:

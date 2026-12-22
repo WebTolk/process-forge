@@ -36,15 +36,18 @@ class CatalogAccess:
     resource_revision: str
     allowed: bool
     check: dict[str, Any] = field(repr=False)
+    workplace_roots: tuple[tuple[str, Path, str], ...]
+    project_paths: tuple[Path, ...]
 
-    def verify(
+    @contextmanager
+    def verified(
         self,
         project_root: Path,
         source_root: Path,
         distribution_root: Path | None,
         workplace_manifest: Path | None,
-    ) -> tuple[str, ...]:
-        """Confirm scope, readiness and the precise bytes checked by the owner."""
+    ) -> Iterator[tuple[str, ...]]:
+        """Check the owner's decision once and fence both hits and fresh builds."""
         if (
             self.allowed is not True
             or self.project_root != project_root
@@ -88,7 +91,8 @@ class CatalogAccess:
             raise CatalogUnavailable("catalog_context_unverified")
         project = ProjectMetadataReader(project_root)
         snapshot = ProjectSnapshotReadService(project_root)
-        raw = snapshot.snapshot_path().read_bytes()
+        path = snapshot.snapshot_path()
+        raw = path.read_bytes()
         digest = "sha256:" + snapshot.digests.sha256_bytes(raw)
         saved = snapshot.documents.load_bytes(raw)
         meta = saved.get("snapshot")
@@ -103,15 +107,18 @@ class CatalogAccess:
         ):
             raise CatalogUnavailable("catalog_snapshot_mismatch")
         expires = _parse_snapshot_timestamp(meta.get("valid_until"))
-        if expires is None or expires < datetime.now(timezone.utc):
-            raise CatalogUnavailable("catalog_snapshot_expired")
-        try:
-            _stale_marker_path(project.flow_root()).stat()
-        except FileNotFoundError:
-            pass
-        else:
+
+        def check_freshness() -> None:
+            if expires is None or expires <= datetime.now(timezone.utc):
+                raise CatalogUnavailable("catalog_snapshot_expired")
+            try:
+                _stale_marker_path(project.flow_root()).stat()
+            except FileNotFoundError:
+                return
             raise CatalogUnavailable("catalog_snapshot_stale")
-        return (
+
+        check_freshness()
+        yield (
             self.project_id,
             self.policy_revision,
             self.resource_revision,
@@ -120,6 +127,9 @@ class CatalogAccess:
             str(status),
             str(action),
         )
+        if path.read_bytes() != raw:
+            raise CatalogUnavailable("catalog_snapshot_mismatch")
+        check_freshness()
 
 
 @contextmanager

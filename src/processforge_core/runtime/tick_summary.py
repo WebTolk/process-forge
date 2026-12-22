@@ -38,18 +38,27 @@ class TickPolicy:
     heartbeat_seconds: int
     agreements: tuple[tuple[dict[str, Any], int], ...] = ()
     diagnostic: bool = False
+    next_pass_within_seconds: int | None = None
 
-    def cadence(self, targets: list[dict[str, Any]]) -> tuple[int, bool]:
-        """Keep every delivery unless all selected routes agreed to a limit."""
+    def cadence(
+        self, targets: list[dict[str, Any]]
+    ) -> tuple[int, tuple[int | None, ...]]:
+        """Retain the agreement of each selected route, in delivery order."""
         interval = self.heartbeat_seconds
         if type(interval) is not int or interval <= 0:
             raise ValueError("invalid tick heartbeat")
+        step = self.next_pass_within_seconds
+        if step is not None and (type(step) is not int or step <= 0):
+            raise ValueError("invalid tick period")
+        limits: list[int | None] = []
         for target in targets:
             gaps = [gap for route, gap in self.agreements if route == target]
             if not gaps or any(type(gap) is not int or gap <= 0 for gap in gaps):
-                return self.heartbeat_seconds, True
-            interval = min(interval, *gaps)
-        return interval, False
+                limits.append(None)
+            else:
+                limits.append(min(gaps))
+                interval = min(interval, *gaps)
+        return interval, tuple(limits)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +128,7 @@ class TickObservation:
     interval: int
     every_delivery: bool
     diagnostic: bool
+    next_pass_within_seconds: int | None
 
     @classmethod
     def capture(
@@ -160,7 +170,8 @@ class TickObservation:
             (item["task_id"], item["attempt"], item["reason"])
             for item in data["recovery_required"]
         )
-        interval, every = policy.cadence(targets)
+        interval, limits = policy.cadence(targets)
+        step = policy.next_pass_within_seconds
         signature = None
         if _repeatable(data, project["project_id"], policy, holds):
             # Correlation and time identify a pass, not its observed state.
@@ -174,8 +185,9 @@ class TickObservation:
                 policy.inspector,
                 [asdict(item) for item in policy.attempts or ()],
                 targets,
-                interval,
-                every,
+                limits,
+                policy.heartbeat_seconds,
+                step,
                 history,
                 hashlib.sha256(report).hexdigest(),
             )
@@ -192,8 +204,9 @@ class TickObservation:
             data["report"],
             report,
             interval,
-            every,
+            None in limits or step is None,
             policy.diagnostic,
+            step,
         )
 
     def advance(
@@ -209,9 +222,16 @@ class TickObservation:
             and self.signature == previous.signature
             and self.at >= previous.last_at
         ):
+            # A pass exactly at the deadline is safe. Do not skip the last
+            # opportunity when the agreed gap is not a multiple of the period.
+            elapsed = (self.at - previous.last_full_at).total_seconds()
             full = (
                 self.diagnostic
-                or (self.at - previous.last_full_at).total_seconds() >= self.interval
+                or elapsed >= self.interval
+                or (
+                    self.next_pass_within_seconds is not None
+                    and elapsed + self.next_pass_within_seconds > self.interval
+                )
             )
             first_id, first_at, count = (
                 previous.first_id,

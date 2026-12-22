@@ -12,6 +12,7 @@ from ..common.paths import rel
 from ..maintenance.package_publication import package_read
 from ..project.metadata import ProjectMetadataReader
 from ..work.context_documents import ContextContractInputs
+from .context_dependencies import CatalogUnavailable
 from .identity import search_root_id
 from .workplace_catalog import WorkplaceCatalogReader
 
@@ -60,11 +61,27 @@ class WorkspacePathReferenceReader(WorkplaceCatalogReader):
             return str(data["__yaml_error__"])
         return None
 
-    def package_root_entries(self, workplace_root: Path) -> list[dict[str, Any]]:
+    def package_root_entries(
+        self, workplace_root: Path, *, require_complete: bool = False
+    ) -> list[dict[str, Any]]:
+        """Select roots from the same document whose shape was checked."""
         registry = self.load_yaml_document(
             workplace_root / "registries" / "package-roots.yaml"
         )
         entries = registry.get("package_roots") if isinstance(registry, dict) else None
+        if require_complete and (
+            self.yaml_error(registry)
+            or not isinstance(entries, list)
+            or any(
+                not isinstance(entry, dict)
+                or not isinstance(entry.get("id"), str)
+                or not entry["id"].strip()
+                or not isinstance(entry.get("path"), str)
+                or not entry["path"].strip()
+                for entry in entries
+            )
+        ):
+            raise CatalogUnavailable("catalog_roots_invalid")
         return (
             [entry for entry in entries if isinstance(entry, dict)]
             if isinstance(entries, list)

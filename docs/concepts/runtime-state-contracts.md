@@ -232,7 +232,12 @@ the agreed heartbeat. When history is enabled, only these signals need full
 event rows. With history off one current summary slot is reused. Each selected
 route receives every pass unless all selected routes agreed to a maximum gap.
 An exact subscription and a wildcard are both relevant. The smallest agreed
-gap bounds the interval. No existing subscription opts in automatically.
+gap bounds the interval. A change to any selected route's agreement starts
+a new series even if the minimum is unchanged. Set `next_pass_within_seconds`
+only when the owner can bound the time to the next pass. Skip a delivery
+only if that pass can still meet the deadline. A nominal scheduling period
+alone does not guarantee this. Without the bound, deliver every pass.
+No existing subscription opts in automatically.
 The dispatch owner retains the original routes and independent local receipts.
 A replay with the same body retries outstanding delivery without advancing the
 series. A different body for the same ID conflicts. Local publication is
@@ -250,13 +255,20 @@ no new summary. Read the current view before repairing the file.
 requires a fresh [CatalogAccess](../../src/processforge_core/resources/context_dependencies.py)
 from the owner on every call. The owner checks access for the specified roots
 and supplies current policy and resource revisions and a full context check.
+Supply ordered `workplace_roots` triples (ID, resolved path, status) and
+the resolved explicit `project_paths`. Both selections must agree with the
+live declarations before reading any listed package. After a selection
+change the owner must authorize the new selection.
 The compact context response is insufficient. The regular snapshot builder
 continues to call `index`, avoiding recursion.
 
 Keep the decision and discovery within the package publication checks. An
 unfinished switch, generation change, missing active pack, incomplete read,
 denied policy, stale marker, expired snapshot or mismatched ID and digest
-prevents reuse. The reader compares the ordered resolved roots and actual
+prevents reuse. A malformed root list or an ID mismatch for a package
+provided by a process pack also fails the read. The reader rechecks the
+snapshot bytes, expiry and stale marker before returning either result.
+It compares the ordered resolved roots and actual
 manifest bytes, including files replaced without a timestamp change. Pass at
 most one previous result. Its `index()` returns an independent copy. A hit
 avoids rebuilding the index while retaining membership, content and access

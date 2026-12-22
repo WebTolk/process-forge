@@ -31,7 +31,7 @@ from processforge_core.sqlite_storage import JournalError, transaction
 
 from .profile_ticks import EVENT, isolated_device, last_admission, tick_event
 
-_POLICY = TickPolicy("supervisor-1", (), 10)
+_POLICY = TickPolicy("supervisor-1", (), 10, next_pass_within_seconds=1)
 
 
 @dataclass
@@ -125,8 +125,13 @@ def project(tmp_path: Path) -> Iterator[Project]:
         yield prepare(tmp_path)
 
 
-def test_partial_delivery_and_replay(project: Project) -> None:
+@pytest.mark.parametrize("history", [True, False])
+def test_partial_delivery_and_replay(project: Project, history: bool) -> None:
     """A later transition and subscription edit cannot retarget an earlier pass."""
+    if not history:
+        core.configuration_service(project.workplace / "configuration.yaml").update(
+            {"logging.events": False}
+        )
     blocked = project.root / ".pf/blocked"
     blocked.write_bytes(b"occupied")
     configure(
@@ -146,6 +151,16 @@ def test_partial_delivery_and_replay(project: Project) -> None:
     assert verify(project.root, proof, "exact")["event"] == first
     assert project.current().revision == 1
     assert not project.receipt(0, "wildcard").exists()
+    with closing(sqlite3.connect(event_path(project.root))) as sql:
+        assert sql.execute(
+            "SELECT COUNT(*) FROM admissions WHERE event_id='pass-0'"
+        ).fetchone() == (1,)
+        assert sql.execute(
+            "SELECT COUNT(*) FROM events WHERE event_id='pass-0'"
+        ).fetchone() == (int(history),)
+        assert sql.execute(
+            "SELECT COUNT(*) FROM pending_dispatch WHERE event_id='pass-0'"
+        ).fetchone() == (1,)
 
     configure(project.root, "other", overrides={"other": {"event_types": ["*"]}})
     later = project.at(1, runs=["new"])
@@ -166,6 +181,12 @@ def test_partial_delivery_and_replay(project: Project) -> None:
     )
     assert project.admit(first, 0) is None
     with closing(sqlite3.connect(event_path(project.root))) as sql:
+        assert sql.execute(
+            "SELECT COUNT(*) FROM admissions WHERE event_id LIKE 'pass-%'"
+        ).fetchone() == (2,)
+        assert sql.execute(
+            "SELECT COUNT(*) FROM events WHERE event_id LIKE 'pass-%'"
+        ).fetchone() == (2 * int(history),)
         assert (
             sql.execute(
                 "SELECT COUNT(*) FROM pending_dispatch WHERE event_id='pass-0'"
@@ -279,6 +300,53 @@ def test_signals_and_rollback(
         assert not sql.execute(
             "SELECT 1 FROM pending_dispatch WHERE event_id='pass-7'"
         ).fetchone()
+
+
+def test_agreement_change_and_next_signal(project: Project) -> None:
+    """Keep per-route changes even when the tightest deadline is unchanged."""
+    configure(
+        project.root,
+        "exact",
+        "all",
+        overrides={
+            "exact": {"event_types": [EVENT]},
+            "all": {"event_types": ["*"]},
+        },
+    )
+    exact, wildcard = ProcessEventRecorder().delivery_targets(
+        project.root, project.event
+    )
+    original = replace(_POLICY, agreements=((exact, 3), (wildcard, 8)))
+    changed = replace(original, agreements=((exact, 3), (wildcard, 6)))
+    slow = replace(
+        _POLICY, agreements=((exact, 8), (wildcard, 8)), next_pass_within_seconds=5
+    )
+    unknown = replace(slow, next_pass_within_seconds=None)
+    samples = (
+        (0, original, 1, True),
+        (1, changed, 1, True),
+        (2, changed, 2, False),
+        (5, slow, 1, True),
+        (10, slow, 2, True),
+        (15, slow, 3, True),
+        (20, unknown, 1, True),
+        (21, unknown, 2, True),
+    )
+    for revision, (second, policy, count, deliver) in enumerate(samples):
+        event = project.at(second)
+        summary = project.admit(event, revision, policy=policy)
+        assert summary is not None and summary.count == count
+        for target in ("exact", "all"):
+            proof = project.receipt(second, target)
+            if deliver:
+                assert verify(project.root, proof, target)["event"] == event
+            else:
+                assert not proof.exists()
+    with closing(sqlite3.connect(event_path(project.root))) as sql:
+        rows = sql.execute(
+            "SELECT event_id FROM events WHERE event_id LIKE 'pass-%' ORDER BY seq"
+        )
+        assert [row[0] for row in rows] == [f"pass-{i}" for i in (0, 1, 5, 10, 15, 20)]
 
 
 def test_attempts_reasons_and_transitions(project: Project) -> None:

@@ -187,13 +187,19 @@ class ProjectPackageCatalogReader:
         return path, data, self._public_root(root)
 
     def workplace_roots(
-        self, workplace_manifest: Path | None
+        self, workplace_manifest: Path | None, *, require_complete: bool = False
     ) -> list[PackageRootResolution]:
         """Resolve enabled workplace package roots from its manifest."""
-        if not workplace_manifest or not workplace_manifest.is_file():
+        if not workplace_manifest or (
+            not require_complete and not workplace_manifest.is_file()
+        ):
             return []
         workplace_root = workplace_manifest.parent
         documents = YamlDocumentReader(_parse_simple_yaml)
+        if require_complete:
+            manifest = documents.load_bytes(workplace_manifest.read_bytes())
+            if not manifest or yaml_error(manifest):
+                raise CatalogUnavailable("catalog_workplace_unavailable")
         paths = WorkspacePathReferenceReader(
             workplace_root,
             workplace_root,
@@ -202,7 +208,9 @@ class ProjectPackageCatalogReader:
         )
         return [
             self.root_from_entry(workplace_root, entry)
-            for entry in paths.package_root_entries(workplace_root)
+            for entry in paths.package_root_entries(
+                workplace_root, require_complete=require_complete
+            )
         ]
 
     def workplace_root_paths(self, workplace_manifest: Path | None) -> list[Path]:
@@ -216,11 +224,13 @@ class ProjectPackageCatalogReader:
         workplace_manifest: Path | None = None,
     ) -> list[Path]:
         """Enumerate knowledge packages visible to the project."""
-        return self._candidates(
-            project_root,
-            distribution_root,
-            workplace_manifest,
-            self.workplace_roots(workplace_manifest),
+        return list(
+            self._candidates(
+                project_root,
+                distribution_root,
+                workplace_manifest,
+                self.workplace_roots(workplace_manifest),
+            )
         )
 
     def _candidates(
@@ -230,22 +240,31 @@ class ProjectPackageCatalogReader:
         workplace_manifest: Path | None,
         workplace_roots: list[PackageRootResolution],
         *,
-        checked_project: str | None = None,
-    ) -> list[Path]:
+        access: CatalogAccess | None = None,
+    ) -> dict[Path, str | None]:
+        """Map each candidate to its expected ID when provided by a process pack."""
         documents = YamlDocumentReader(_parse_simple_yaml)
         project = ProjectMetadataReader(project_root, documents=documents)
         flow_root = project.flow_root()
-        checked = checked_project is not None
+        checked = access is not None
         manifest = project.manifest()
-        if checked:
+        candidates = project.manifest_path_refs("packages", manifest=manifest)
+        if access is not None:
             declared = manifest.get("project")
             if (
                 yaml_error(manifest)
                 or not isinstance(declared, dict)
-                or declared.get("id") != checked_project
+                or declared.get("id") != access.project_id
             ):
                 raise CatalogUnavailable("catalog_project_mismatch")
-        candidates = project.manifest_path_refs("packages", manifest=manifest)
+            selected = tuple(
+                (root.root_id, root.resolved_path.resolve(), root.status)
+                for root in workplace_roots
+            )
+            references = tuple(path.resolve() for path in candidates)
+            if selected != access.workplace_roots or references != access.project_paths:
+                raise CatalogUnavailable("catalog_selection_mismatch")
+            candidates = list(references)
         roots: list[Path | None] = [
             flow_root / "packages",
             distribution_root / "packages" if distribution_root else None,
@@ -265,6 +284,9 @@ class ProjectPackageCatalogReader:
                 candidates.extend(sorted(root.glob("*.yml")))
                 candidates.extend(sorted(root.glob("*/package.yaml")))
                 candidates.extend(sorted(root.glob("*/package.yml")))
+        unique: dict[Path, str | None] = dict.fromkeys(
+            path.resolve() for path in candidates
+        )
         packs = OfficialProcessPackReader(
             workplace_manifest,
             distribution_root=self.distribution_root,
@@ -274,7 +296,17 @@ class ProjectPackageCatalogReader:
         for process_pack_path, process_pack in records:
             provided_value = process_pack.get("provides")
             provided = provided_value if isinstance(provided_value, dict) else {}
-            for package_id in as_list(provided.get("knowledge_packages")):
+            packages = provided.get("knowledge_packages", [])
+            if checked and (
+                (provided_value is not None and not isinstance(provided_value, dict))
+                or not isinstance(packages, list)
+                or any(
+                    not isinstance(item, str) or not item or Path(item).name != item
+                    for item in packages
+                )
+            ):
+                raise CatalogUnavailable("catalog_provided_invalid")
+            for package_id in as_list(packages):
                 if not package_id:
                     continue
                 package_path = (
@@ -283,14 +315,10 @@ class ProjectPackageCatalogReader:
                     / f"{package_id}.yaml"
                 )
                 if checked or package_path.is_file():
-                    candidates.append(package_path)
-        unique: list[Path] = []
-        seen: set[Path] = set()
-        for path in candidates:
-            resolved = path.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                unique.append(resolved)
+                    resolved = package_path.resolve()
+                    if checked and unique.get(resolved) not in (None, package_id):
+                        raise CatalogUnavailable("catalog_provided_mismatch")
+                    unique[resolved] = str(package_id)
         return unique
 
     def index(
@@ -305,9 +333,7 @@ class ProjectPackageCatalogReader:
         paths = self._candidates(
             project_root, distribution_root, workplace_manifest, roots
         )
-        return self._index(
-            roots, ((path, documents.load(path)) for path in paths), checked=False
-        )
+        return self._index(roots, ((path, documents.load(path)) for path in paths))
 
     def checked_index(
         self,
@@ -328,71 +354,82 @@ class ProjectPackageCatalogReader:
             workplace, self.distribution_root, distribution_root
         ) as generations:
             evidence = current()
-            access = evidence.verify(
+            with evidence.verified(
                 project_root,
                 self.distribution_root,
                 distribution_root,
                 workplace_manifest,
-            )
-            documents = YamlDocumentReader(_parse_simple_yaml)
-            if workplace_manifest is not None:
-                manifest = documents.load_bytes(workplace_manifest.read_bytes())
-                registry = documents.load(
-                    workplace_manifest.parent / "registries/package-roots.yaml"
-                )
-                if not manifest or yaml_error(manifest) or yaml_error(registry):
-                    raise CatalogUnavailable("catalog_workplace_unavailable")
-            roots = self.workplace_roots(workplace_manifest)
-            if any(
-                root.warnings or root.status not in {"available", "optional"}
+            ) as access:
+                return self._checked_catalog(evidence, generations, access, previous)
+
+    def _checked_catalog(
+        self,
+        evidence: CatalogAccess,
+        generations: tuple[tuple[Path, str], ...],
+        access: tuple[str, ...],
+        previous: PackageCatalog | None,
+    ) -> PackageCatalog:
+        project_root = evidence.project_root
+        distribution_root = evidence.distribution_root
+        workplace_manifest = evidence.workplace_manifest
+        documents = YamlDocumentReader(_parse_simple_yaml)
+        roots = self.workplace_roots(workplace_manifest, require_complete=True)
+        if any(
+            root.warnings or root.status not in {"available", "optional"}
+            for root in roots
+        ):
+            raise CatalogUnavailable("catalog_root_unavailable")
+        paths = self._candidates(
+            project_root,
+            distribution_root,
+            workplace_manifest,
+            roots,
+            access=evidence,
+        )
+        captured = [(path, path.read_bytes()) for path in paths]
+        dependencies = (
+            project_root.resolve(),
+            self.distribution_root.resolve(),
+            distribution_root,
+            workplace_manifest,
+            generations,
+            access,
+            evidence.project_paths,
+            tuple(
+                (root.root_id, root.original_path, root.resolved_path, root.status)
                 for root in roots
-            ):
-                raise CatalogUnavailable("catalog_root_unavailable")
-            paths = self._candidates(
-                project_root,
-                distribution_root,
-                workplace_manifest,
-                roots,
-                checked_project=evidence.project_id,
-            )
-            captured = [(path, path.read_bytes()) for path in paths]
-            dependencies = (
-                project_root.resolve(),
-                self.distribution_root.resolve(),
-                distribution_root,
-                workplace_manifest,
-                generations,
-                access,
-                tuple(
-                    (root.root_id, root.original_path, root.resolved_path, root.status)
-                    for root in roots
-                ),
-                tuple((path, hashlib.sha256(raw).digest()) for path, raw in captured),
-            )
-            if previous is not None and previous.dependencies == dependencies:
-                return previous
-            records = self._index(
-                roots,
-                ((path, documents.load_bytes(raw)) for path, raw in captured),
-                checked=True,
-            )
-            return PackageCatalog(dependencies, records)
+            ),
+            tuple(
+                (path, paths[path], hashlib.sha256(raw).digest())
+                for path, raw in captured
+            ),
+        )
+        if previous is not None and previous.dependencies == dependencies:
+            return previous
+        records = self._index(
+            roots,
+            ((path, documents.load_bytes(raw)) for path, raw in captured),
+            required=paths,
+        )
+        return PackageCatalog(dependencies, records)
 
     @staticmethod
     def _index(
         workplace_roots: list[PackageRootResolution],
         manifests: Iterable[tuple[Path, dict[str, Any]]],
         *,
-        checked: bool,
+        required: dict[Path, str | None] | None = None,
     ) -> dict[str, dict[str, Any]]:
         index: dict[str, dict[str, Any]] = {}
         duplicates: dict[str, list[str]] = {}
         for path, data in manifests:
             package_id = data.get("id")
             if not package_id or yaml_error(data):
-                if checked:
+                if required is not None:
                     raise CatalogUnavailable("catalog_manifest_invalid")
                 continue
+            if required is not None and required[path] not in (None, package_id):
+                raise CatalogUnavailable("catalog_provided_mismatch")
             record = dict(data)
             record["__manifest_path"] = path
             for root in workplace_roots:
