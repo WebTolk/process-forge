@@ -26,7 +26,7 @@ def worker_process_key(
     """Build the stable key for an observed worker process."""
     return (
         str(project_root.resolve()),
-        safe_id(run_id, "run"),
+        WorkPaths.attempt_run_key(run_id),
         safe_id(task_id, "task"),
     )
 

@@ -14,6 +14,7 @@ from ..common.ids import safe_id
 from ..common.request_scope import safe_load
 from ..project.metadata import ProjectMetadataReader
 from ..work.context import fingerprint
+from ..work.paths import WorkPaths
 from .input import (
     _collection_json,
     _collection_outputs,
@@ -93,18 +94,20 @@ def _attempt_reference(
         not isinstance(task_id, str)
         or safe_id(task_id, "task") != task_id
         or not isinstance(run_id, str)
-        or safe_id(run_id, "run") != run_id
+        or WorkPaths.run_key(run_id) != run_id
         or task.get("run_id") != run_id
-        or state.get("run_id") != run_id
         or state.get("task_id") != task_id
     ):
+        return None
+    attempt_run_id = WorkPaths.attempt_run_key(run_id)
+    if state.get("run_id") != attempt_run_id:
         return None
     attempt = state.get("attempt")
     if isinstance(attempt, str) and attempt.isdigit():
         attempt = int(attempt)
     if type(attempt) is not int or attempt < 1:
         return None
-    directory = f".pf/runtime/agent-runs/{run_id}/{task_id}/attempts/{attempt}"
+    directory = f".pf/runtime/agent-runs/{attempt_run_id}/{task_id}/attempts/{attempt}"
     reference = state.get("prepared_input")
     if (
         not isinstance(reference, dict)

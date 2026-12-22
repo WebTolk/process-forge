@@ -30,6 +30,11 @@ class WorkPaths:
         """Select Work documents before deriving any physical attempt key."""
         return cls.run_key(str(task.get("run_id") or "run"))
 
+    @staticmethod
+    def attempt_run_key(run_id: str) -> str:
+        """Address the same worker attempt in SQL and the existing file layout."""
+        return safe_id(run_id, "run")
+
     def run_root(self, project_root: Path, run_id: str) -> Path:
         """Locate the selected run directory below project state."""
         return (
@@ -87,7 +92,7 @@ class WorkPaths:
             ProjectMetadataReader(project_root).flow_root()
             / "runtime"
             / "agent-runs"
-            / safe_id(run_id, "run")
+            / self.attempt_run_key(run_id)
             / safe_id(task_id, "task")
         )
 

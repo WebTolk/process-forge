@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from .paths import WorkPaths
+
 
 @dataclass(frozen=True, kw_only=True)
 class ContinuationRecordReader:
@@ -65,12 +67,11 @@ class ContinuationRecordReader:
 
         workplace = self.workplace()
         project_root = self.path_resolver()(".pf/process-forge.yaml").parent.parent
+        attempt_run_id = WorkPaths.attempt_run_key(binding["run_id"])
         try:
             route = select_execution_storage(project_root, workplace)
             record = (
-                route.repository.load_latest(
-                    binding["run_id"], binding["assignment_id"]
-                )
+                route.repository.load_latest(attempt_run_id, binding["assignment_id"])
                 if route.repository is not None
                 else None
             )
@@ -92,7 +93,7 @@ class ContinuationRecordReader:
         ):
             raise self.error()("worker_not_quiescent")
         status_path = self.path_resolver()(
-            f".pf/runtime/agent-runs/{binding['run_id']}/{binding['assignment_id']}/status.json"
+            f".pf/runtime/agent-runs/{attempt_run_id}/{binding['assignment_id']}/status.json"
         )
         if route.repository is None and status_path.exists():
             status = self.control_loader()(status_path)

@@ -549,7 +549,9 @@ def test_native_wrapper_authenticated_tree_receipts(
 
 
 @pytest.fixture
-def sql_cli_fixture(isolated_path: Path, monkeypatch: pytest.MonkeyPatch):
+def sql_cli_fixture(
+    isolated_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+):
     """Real CLI/SQL/native I/O, with the upstream Work-context boundary isolated."""
     import argparse
     import sys
@@ -609,9 +611,10 @@ def sql_cli_fixture(isolated_path: Path, monkeypatch: pytest.MonkeyPatch):
             "target_relative_path": "data/pf.sqlite3",
         },
     )
+    run_id = getattr(request, "param", "run")
     task = {
         "id": "task",
-        "run_id": "run",
+        "run_id": run_id,
         "title": "SQL fixture",
         "status": "running",
         "allowed_files": [".pf/artifacts/report.md"],
@@ -623,12 +626,12 @@ def sql_cli_fixture(isolated_path: Path, monkeypatch: pytest.MonkeyPatch):
     paths = WorkPaths()
     write_yaml_file(paths.assignment_document(root, "task"), task)
     write_yaml_file(
-        paths.run_root(root, "run") / "run.yaml",
+        paths.run_document(root, run_id),
         {"process_execution": {}, "status": "running"},
     )
     identity = {
         "project_id": "project",
-        "run_id": "run",
+        "run_id": run_id,
         "assignment_id": "task",
         "context_id": "fixture-context",
     }
@@ -684,6 +687,105 @@ def sql_cli_fixture(isolated_path: Path, monkeypatch: pytest.MonkeyPatch):
         detach=False,
     )
     return root, repository, args, driver_path
+
+
+@pytest.mark.parametrize("sql_cli_fixture", ["selected--2"], indirect=True)
+def test_sql_suffixed_work_manual_collection_and_replay(sql_cli_fixture):
+    """Collect the existing physical attempt while retaining the exact Work."""
+    import processforge as core
+
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.runtime.drivers import RuntimeDriverDefinitionPolicy
+
+    root, repository, args, driver_path = sql_cli_fixture
+    driver = RuntimeDriverDefinitionPolicy().default_documents()["manual"]
+    driver["id"] = "fixture-manual"
+    write_yaml_file(driver_path, driver)
+    assert core.command_worker_run_prepare(args) == 0
+    prepared = repository.load_latest("selected-2", "task")
+    assert prepared.key.attempt == 1 and prepared.phase == "prepared"
+    assert repository.load_latest("selected--2", "task") is None
+    attempt = root / ".pf/runtime/agent-runs/selected-2/task/attempts/1"
+    document = json.loads((attempt / "prepared-input.json").read_bytes())
+    assert document["identity"]["run_id"] == "selected--2"
+    assert (root / ".pf/runs/selected--2/worker-prompts/task.md").is_file()
+    assert core.command_worker_run_start(args) == 0
+    report = root / ".pf/artifacts/report.md"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text("manual report", encoding="utf-8")
+    assert core.command_worker_run_collect(args) == 0
+    collected = repository.load_latest("selected-2", "task")
+    assert collected.key == prepared.key and collected.collection == "collected"
+    assert core.command_worker_run_collect(args) == 0
+    assert repository.load_latest("selected-2", "task") == collected
+    assert not (root / ".pf/runs/selected-2").exists()
+    assert not (root / ".pf/runtime/agent-runs/selected--2").exists()
+
+
+@pytest.mark.parametrize("sql_cli_fixture", ["selected--2"], indirect=True)
+@pytest.mark.parametrize("with_neighbour", [False, True])
+def test_sql_suffixed_work_supervisor_observes_reserved_attempt(
+    sql_cli_fixture, with_neighbour
+):
+    """Drain and tick must find the same SQL reservation before any new start."""
+    from argparse import Namespace
+    from unittest.mock import patch
+
+    import processforge as core
+
+    from processforge_core.common.yaml_io import write_yaml_file
+
+    root, repository, args, driver_path = sql_cli_fixture
+    run_id = "selected--2"
+    task = core._worker_assignment_service.load(root, "task")
+    task["status"] = "open"
+    write_yaml_file(core._work_paths.assignment_document(root, "task"), task)
+    selected = core._work_paths.run_document(root, run_id)
+    run = core.load_run(root, run_id)
+    run["tasks"] = [{"id": "task", "status": "open"}]
+    write_yaml_file(selected, run)
+    write_yaml_file(
+        selected.with_name("orchestrator-plan.yaml"),
+        {"runtime": {"max_parallel_workers": 2}},
+    )
+    neighbour = core._work_paths.run_document(root, "selected-2")
+    if with_neighbour:
+        write_yaml_file(neighbour, {"tasks": [{"id": "other"}]})
+        before = neighbour.read_bytes()
+    driver = core.load_yaml_document(driver_path)
+    driver["limits"]["timeout_seconds"] = 2
+    write_yaml_file(driver_path, driver)
+    assert core.command_worker_run_prepare(args) == 0
+    prepared = repository.load_latest("selected-2", "task")
+    reserved = repository.reserve_start(
+        prepared.key,
+        expected_revision=prepared.revision,
+        generation=prepared.generation,
+        launch_token="a" * 32,
+    )
+    assert reserved.phase == "starting"
+    assert core.supervisor_pending_drain_task_ids(root, [run_id]) == ["task"]
+    assert core.supervisor_final_drain_timeout(root, [run_id]) == 2
+    # Hold the observation at the committed pre-spawn state. The repository,
+    # worker selection and Supervisor scheduling are real.
+    with (
+        patch.object(core, "_observe_sql_locked", return_value=reserved) as observe,
+        patch.object(core, "prepare_worker_run") as prepare,
+        patch.object(core, "command_worker_run_start") as start,
+    ):
+        result = core.supervisor_tick_result(
+            Namespace(project_root=str(root), run=run_id)
+        )
+    assert observe.call_count == 1 and observe.call_args.args[2] == reserved
+    assert result["runs"] == [run_id]
+    assert result["observed"] == result["running"] == ["task"]
+    assert not result["started"] and not result["failed"]
+    prepare.assert_not_called()
+    start.assert_not_called()
+    assert repository.load_latest("selected-2", "task") == reserved
+    assert neighbour.exists() == with_neighbour
+    if with_neighbour:
+        assert neighbour.read_bytes() == before
 
 
 def test_real_sql_cli_prepare_start_status_collect_and_replay(sql_cli_fixture, capsys):

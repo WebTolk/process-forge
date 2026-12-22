@@ -422,6 +422,102 @@ def test_shell_plan_selects_exact_work_through_tick_and_drain(with_neighbour):
                 assert before.get(key) == after.get(key)
 
 
+def test_suffixed_work_shell_launch_receipts_and_capture():
+    """Run a real shell target with exact Work pins and compatible SQL receipts."""
+    import json
+
+    from prepared_executor import (
+        ExecutionReceipts,
+        ExecutorError,
+        load_and_validate_manifest,
+    )
+
+    with fixture() as (_workplace, project, _initial):
+        run_id, worker = "selected--2", "selected-worker"
+        request = plan(project, run_id, [worker])
+        path = project / "example.yaml"
+        shell_plan = yaml.safe_load(path.read_bytes())
+        shell_plan["runtime"]["default_driver"] = "test-shell-agent"
+        shell_plan["workers"][0].update(
+            runtime_driver="test-shell-agent",
+            required_sources=["example.yaml"],
+            allowed_read_files=["example.yaml"],
+        )
+        path.write_text(yaml.safe_dump(shell_plan), encoding="utf-8")
+        assert core.command_orchestrator_plan_apply(request) == 0
+        from processforge_core.work.context import validate_execution_contract
+
+        assignment = core._work_paths.assignment_document(project, worker)
+        validation = validate_execution_contract(
+            project,
+            assignment,
+            core.extract_assignment_front_matter(assignment),
+            core.load_yaml_document(core.assignment_capsule_path(project, worker)),
+            core,
+            require_ready=True,
+        )
+        assert validation["status"] == "valid", validation
+        args = Namespace(
+            project_root=str(project), task=worker, driver="test-shell-agent"
+        )
+        assert core.command_worker_run_prepare(args) == 0
+        repository = core._execution_storage(project).repository
+        assert repository is not None
+        prepared = repository.load_latest("selected-2", worker)
+        assert prepared is not None
+        assert prepared.key.attempt == 1 and prepared.phase == "prepared"
+        directory = project / ".pf/runtime/agent-runs/selected-2" / worker
+        attempt = directory / "attempts/1"
+        command = json.loads((directory / "command.json").read_bytes())
+        environment = command["command"]["environment"]
+        manifest = Namespace(
+            prepared_input=str(attempt / "prepared-input.json"),
+            prepared_sha256=command["prepared_input"]["checksum"],
+        )
+        with pytest.raises(ExecutorError, match="prepared_input_identity_mismatch"):
+            load_and_validate_manifest(
+                manifest, dict(environment, PF_WORKER_RUN_ID="selected-2")
+            )
+        document = json.loads((attempt / "prepared-input.json").read_bytes())
+        assert document["identity"]["run_id"] == run_id
+        with pytest.raises(ExecutorError, match="execution_identity_conflict"):
+            ExecutionReceipts(
+                {
+                    "PF_EXECUTION_PROJECT_ID": prepared.key.project_id,
+                    "PF_EXECUTION_RUN_ID": "selected-2",
+                    "PF_EXECUTION_TASK_ID": worker,
+                    "PF_EXECUTION_ATTEMPT": "1",
+                    "PF_EXECUTION_LAUNCH_TOKEN": "f" * 32,
+                },
+                document,
+                attempt / "heartbeat.json",
+                attempt / "exit.json",
+            )
+        assert core.command_worker_run_start(args) == 0
+        finished = repository.load_latest("selected-2", worker)
+        assert finished is not None
+        assert finished.key == prepared.key and finished.outcome == "completed"
+        assert environment["PF_WORKER_RUN_ID"] == environment["PF_RUN_ID"] == run_id
+        report = (project / ".pf/artifacts" / worker / "report.md").read_text(
+            encoding="utf-8"
+        )
+        assert "- run_id: `selected--2`" in report
+        assert "- worker_prompt_exists: `true`" in report
+        for kind in ("process", "heartbeat", "exit"):
+            receipt = json.loads((attempt / f"{kind}.json").read_bytes())
+            assert receipt["run_id"] == "selected-2"
+            assert receipt["task_id"] == worker and receipt["attempt"] == 1
+            assert receipt["launch_token"] == finished.launch_token
+        assert core.command_worker_run_collect(args) == 0
+        assert core.command_worker_run_collect(args) == 0
+        collected = repository.load_latest("selected-2", worker)
+        assert collected is not None and collected.collection == "collected"
+        assert repository.load_latest(run_id, worker) is None
+        assert core.historical_worker_capture(project, run_id, worker)
+        assert not core.historical_worker_capture(project, "selected-2", worker)
+        assert not (project / ".pf/runs/selected-2").exists()
+
+
 def test_preparation_uses_exact_work_paths_and_existing_attempt_storage(capsys):
     """Read Work status, cancellation and prompt using the Run named by the assignment."""
     with fixture() as (_workplace, project, _initial):

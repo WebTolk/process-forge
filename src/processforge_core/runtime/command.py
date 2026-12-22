@@ -233,7 +233,7 @@ class WorkerCommandBuilder:
         """Build the prepared worker command from admitted task inputs."""
         task_id = safe_id(str(task.get("id") or "task"), "task")
         work_run_id = self.paths.assigned_run(task)
-        run_id = safe_id(work_run_id, "run")
+        run_id = self.paths.attempt_run_key(work_run_id)
         paths = self.paths.worker_run(project_root, run_id, task_id)
         capsule_path = (
             self.inputs.locate_flow_root(project_root)
@@ -257,6 +257,7 @@ class WorkerCommandBuilder:
             "project_root": str(project_root),
             "processforge_root": str(self.distribution_root),
             "run_id": run_id,
+            "work_run_id": work_run_id,
             "task_id": task_id,
             "attempt": str(attempt),
             "agent_run_dir": str(paths["root"]),

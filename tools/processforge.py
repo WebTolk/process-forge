@@ -13189,7 +13189,7 @@ def existing_running_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]] | None:
     """Read the active execution state if this task already has a worker."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     paths = _work_paths.worker_run(project_root, run_id, task_id)
     state = load_agent_run_state(project_root, run_id, task_id)
     repository = _execution_storage(project_root).repository
@@ -13281,7 +13281,7 @@ def _agent_run_payload(
     """Build the compatibility DTO without reading/writing a projection."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
     work_run_id = _work_paths.assigned_run(task)
-    run_id = safe_id(work_run_id, "run")
+    run_id = _work_paths.attempt_run_key(work_run_id)
     driver_limits, limit_errors = _runtime_driver_definition_policy.parse_limits(driver)
     if limit_errors:
         raise SystemExit("FAIL: runtime driver invalid: " + "; ".join(limit_errors))
@@ -13342,7 +13342,7 @@ def write_agent_run_state(
         # owner. Bound launches require the SQL lifecycle adapter.
         raise SystemExit("FAIL: execution_storage_not_ready")
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     paths = paths or _work_paths.worker_run(project_root, run_id, task_id)
     driver_limits, limit_errors = _runtime_driver_definition_policy.parse_limits(driver)
     if limit_errors:
@@ -13398,7 +13398,9 @@ def load_agent_run_state(
 
     route = _execution_storage(project_root)
     if route.repository is not None:
-        record = route.repository.load_latest(run_id, task_id)
+        record = route.repository.load_latest(
+            _work_paths.attempt_run_key(run_id), task_id
+        )
         return projected_payload(record) if record is not None else {}
     return json_read(_work_paths.worker_run(project_root, run_id, task_id)["status"])
 
@@ -13577,7 +13579,7 @@ def _commit_legacy_observation(project_root: Path, task: dict[str, Any]) -> None
         from processforge_core.executions.model import ExecutionError
 
         raise ExecutionError("execution_activity_unknown")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     task_id = safe_id(str(task.get("id") or "task"), "task")
     if (project_root, run_id, task_id) != (
         observation.project_root,
@@ -13626,7 +13628,9 @@ def observe_worker_run(
     """Observe the worker through the configured execution storage."""
     if _execution_storage(project_root).repository is not None:
         return _observe_worker_run(project_root, task, driver, state)
-    run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(
+        str(task.get("run_id") or state.get("run_id") or "run")
+    )
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
     _retry_refuse_pending(project_root, run_id, task_id)
     paths = _work_paths.worker_run(project_root, run_id, task_id)
@@ -13674,7 +13678,9 @@ def _observe_worker_run(
     state: dict[str, Any],
 ) -> dict[str, Any]:
     task_id = safe_id(str(task.get("id") or state.get("task_id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or state.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(
+        str(task.get("run_id") or state.get("run_id") or "run")
+    )
     repository = _execution_storage(project_root).repository
     if repository is not None:
         from processforge_core.executions.model import ExecutionError, ExecutionKey
@@ -14148,7 +14154,11 @@ def _codex_worker_snapshot(
     if task["run_id"] != run_id:
         raise ExecutionError("execution_identity_conflict")
     repository = _execution_storage(project_root).repository
-    record = repository.load_latest(run_id, task_id) if repository is not None else None
+    record = (
+        repository.load_latest(_work_paths.attempt_run_key(run_id), task_id)
+        if repository is not None
+        else None
+    )
     state = projected_payload(record) if record is not None else {}
     prepared = start and state.get("status") == "ready"
     if (
@@ -14332,7 +14342,7 @@ def _retry_old_safety(
         ):
             raise ExecutionError("execution_identity_conflict")
         return None
-    run_id, task_id = task["run_id"], task["id"]
+    run_id, task_id = _work_paths.attempt_run_key(task["run_id"]), task["id"]
     attempt = state.get("attempt")
     if (
         type(attempt) is not int
@@ -14886,7 +14896,7 @@ def prepare_worker_run(
         task["agent_reasoning_effort"] = agent_reasoning_effort
         save_task(project_root, task)
     work_run_id = _work_paths.assigned_run(task)
-    run_id = safe_id(work_run_id, "run")
+    run_id = _work_paths.attempt_run_key(work_run_id)
     capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
     if capsule_status in {"fresh", "legacy"}:
         suffix = (
@@ -15255,7 +15265,12 @@ def _recover_unpublished_worker_scratch(
     if repository is None:
         raise ValueError("scratch_publication_unknown")
     exact = repository.load(
-        ExecutionKey(repository.project_id, task["run_id"], task["id"], attempt)
+        ExecutionKey(
+            repository.project_id,
+            _work_paths.attempt_run_key(task["run_id"]),
+            task["id"],
+            attempt,
+        )
     )
     if exact is None:
         raise ValueError("scratch_publication_unknown")
@@ -15351,7 +15366,7 @@ def _finalize_worker_scratch(
     )
 
     output = output or CommandOutput(sys.stdout)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     _retry_refuse_pending(project_root, run_id, task["id"])
     try:
         state = load_agent_run_state(project_root, run_id, task["id"])
@@ -15397,7 +15412,7 @@ def _finalize_worker_scratch(
 
             exact = repository.load(
                 ExecutionKey(
-                    repository.project_id, task["run_id"], task["id"], state["attempt"]
+                    repository.project_id, run_id, task["id"], state["attempt"]
                 )
             )
             from processforge_core.executions.projection import projected_payload
@@ -15423,10 +15438,7 @@ def _finalize_worker_scratch(
             absent = never_launched or (exact is not None and exact.phase == "absent")
         else:
             never_launched = False
-            absent = (
-                _legacy_tree_probe(project_root, task["run_id"], task["id"], state)
-                is True
-            )
+            absent = _legacy_tree_probe(project_root, run_id, task["id"], state) is True
         prepared_path = prepared_input.private_file(
             project_root, state["prepared_input"]["path"]
         )
@@ -15514,7 +15526,7 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id, preflight=True)
     work_run_id = _work_paths.assigned_run(task)
-    run_id = safe_id(work_run_id, "run")
+    run_id = _work_paths.attempt_run_key(work_run_id)
     if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
         output.write("FAIL: cancellation_recovery_pending")
         return 1
@@ -16165,7 +16177,7 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
         task_id = safe_id(args.task, "task")
         task = _preparation_task(project_root, task_id, preflight=True)
         work_run_id = _work_paths.assigned_run(task)
-        run_id = safe_id(work_run_id, "run")
+        run_id = _work_paths.attempt_run_key(work_run_id)
         if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
@@ -16218,7 +16230,7 @@ def _sql_worker_run_start(
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id)
     work_run_id = _work_paths.assigned_run(task)
-    run_id = safe_id(work_run_id, "run")
+    run_id = _work_paths.attempt_run_key(work_run_id)
     options = _worker_launch_options(args)
 
     with _worker_commit_locks(
@@ -16399,7 +16411,7 @@ def _sql_worker_run_start(
                     _LAUNCH_ENV,
                     (
                         record.key.project_id,
-                        run_id,
+                        work_run_id,
                         task_id,
                         str(record.key.attempt),
                         token,
@@ -16489,7 +16501,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id)
     work_run_id = _work_paths.assigned_run(task)
-    run_id = safe_id(work_run_id, "run")
+    run_id = _work_paths.attempt_run_key(work_run_id)
     _retry_refuse_pending(project_root, run_id, task_id)
     detach = bool(getattr(args, "detach", False))
     proc: subprocess.Popen[bytes] | None = None
@@ -16561,7 +16573,7 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
                 getattr(args, "model", None),
                 getattr(args, "reasoning_effort", None),
             )
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
+        run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
         command = json_read(paths["command"])
         if command.get("driver_id") == "native-maintenance-fixed-v1":
             print("FAIL: prepared launch blocked: runtime_driver_retired")
@@ -16815,7 +16827,7 @@ def command_worker_run_status(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     _retry_refuse_pending(project_root, run_id, task_id)
     state = load_agent_run_state(project_root, run_id, task_id)
     if state and (
@@ -16849,7 +16861,7 @@ def command_worker_run_stop(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    run_id = _work_paths.attempt_run_key(str(task.get("run_id") or "run"))
     repository = _execution_storage(project_root).repository
     if repository is not None:
         from processforge_core.executions.projection import projected_payload
@@ -17011,7 +17023,12 @@ def _collect_worker_run_plan(
         from processforge_core.executions.model import ExecutionKey
 
         captured = repository.load(
-            ExecutionKey(repository.project_id, run_id, task_id, state["attempt"])
+            ExecutionKey(
+                repository.project_id,
+                _work_paths.attempt_run_key(run_id),
+                task_id,
+                state["attempt"],
+            )
         )
         if captured is None or (
             captured.phase != "absent"
