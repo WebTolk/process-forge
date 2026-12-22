@@ -150,6 +150,14 @@ class WorkerObservationInputService:
         except PermissionError:
             return True
 
+    def cancellation_pending(self, project_root: Path, run_id: str) -> bool:
+        """Check the selected Work for a cancellation awaiting recovery."""
+        folder = self._work_paths.run_root(project_root, run_id)
+        return any(
+            not intent.with_suffix(".applied.json").is_file()
+            for intent in folder.glob("cancellation-*.yaml")
+        )
+
     def worker_run_work_is_terminal(
         self, project_root: Path, task: dict[str, Any]
     ) -> bool:
@@ -164,8 +172,8 @@ class WorkerObservationInputService:
             "process_execution" in task and status in TERMINAL_ASSIGNMENT_STATUSES
         ):
             return True
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
-        path = self._work_paths.run_root(project_root, run_id) / "run.yaml"
+        run_id = self._work_paths.assigned_run(task)
+        path = self._work_paths.run_document(project_root, run_id)
         run = self._yaml_documents.load(path) if path.is_file() else {}
         if "process_execution" not in task and "process_execution" not in run:
             return False

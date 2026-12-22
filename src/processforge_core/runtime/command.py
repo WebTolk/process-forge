@@ -232,7 +232,8 @@ class WorkerCommandBuilder:
     ) -> tuple[dict[str, Any], dict[str, Path]]:
         """Build the prepared worker command from admitted task inputs."""
         task_id = safe_id(str(task.get("id") or "task"), "task")
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
+        work_run_id = self.paths.assigned_run(task)
+        run_id = safe_id(work_run_id, "run")
         paths = self.paths.worker_run(project_root, run_id, task_id)
         capsule_path = (
             self.inputs.locate_flow_root(project_root)
@@ -240,7 +241,7 @@ class WorkerCommandBuilder:
             / "assignment-capsules"
             / f"{task_id}.capsule.yaml"
         )
-        prompt_path = self.paths.worker_prompt(project_root, run_id, task_id)
+        prompt_path = self.paths.worker_prompt(project_root, work_run_id, task_id)
         try:
             report_path = self.outputs.path(
                 project_root, self.outputs.expected_report(task)

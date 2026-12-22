@@ -123,6 +123,27 @@ def check_plan_writers(project, run_id, blocked):
         core.command_orchestrator_plan_validate(disjoint)
 
 
+def check_prompt_outputs(project, free_task, run_id):
+    """Keep independent prompt outputs out of the selected Run and both copies."""
+    request = Namespace(
+        project_root=str(project),
+        task=free_task,
+        apply=True,
+        dry_run=True,
+        output=f".pf/runs/{run_id}/worker-prompts/intruder.md",
+    )
+    assert core.command_worker_launch_prompt_create(request) == 0
+    request.dry_run = False
+    with pytest.raises(SystemExit, match="work_start_publication_pending"):
+        core.command_worker_launch_prompt_create(request)
+    assert not (project / request.output).parent.exists()
+    directory = Copies.read(project / ".pf", core.project_id(project)).directory
+    for name in ("pending.json", "start-intent.json"):
+        request.output = str(directory / name)
+        with pytest.raises(SystemExit, match="work_start_index_invalid"):
+            core.command_worker_launch_prompt_create(request)
+
+
 def interrupt_start(cut):
     """Inject a failure after reservation, before the capsule or before projection."""
     replace = Copies.replace
@@ -199,6 +220,7 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
             with pytest.raises(SystemExit, match=blocked):
                 command(args)
         check_plan_writers(project, run_id, blocked)
+        check_prompt_outputs(project, initial["assignment_id"], run_id)
         with pytest.raises(SystemExit, match=blocked):
             core.save_run_locked(project, {"id": run_id})
         with pytest.raises(SystemExit, match=blocked):
@@ -223,6 +245,14 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
         assert documents(project) == before
         assert events(project) == previous_events
         # A disjoint writer can still publish.
+        prompt = Namespace(
+            project_root=root,
+            task=initial["assignment_id"],
+            apply=True,
+            output="independent/prompt.md",
+        )
+        assert core.command_worker_launch_prompt_create(prompt) == 0
+        assert (project / prompt.output).read_text(encoding="utf-8")
         free = plan(project, "unrelated-plan", ["independent"])
         free.run = "unrelated-plan"
         free.title = "Free"
@@ -345,6 +375,94 @@ def test_external_plan_actions_release_exclusion(monkeypatch, policy):
         with pytest.raises(ExternalCall):
             core.command_orchestrator_plan_apply(args)
         assert core.assignment_capsule_path(project, "worker-task").is_file()
+
+
+@pytest.mark.parametrize("with_neighbour", [False, True])
+def test_shell_plan_selects_exact_work_through_tick_and_drain(with_neighbour):
+    """Run the actual Supervisor, intercepting only the manual driver's preparation."""
+    with fixture() as (_workplace, project, _initial):
+        run_id, neighbour = "selected--2", "selected-2"
+        worker, other = "selected-worker", "other-worker"
+        if with_neighbour:
+            assert (
+                core.command_orchestrator_plan_apply(plan(project, neighbour, [other]))
+                == 0
+            )
+        runs = project / ".pf/runs"
+        before = documents(project)
+        args = plan(project, run_id, [worker], "supervisor")
+        with (
+            patch.object(core, "prepare_worker_run") as prepare,
+            patch.object(
+                core,
+                "supervisor_pending_drain_task_ids",
+                wraps=core.supervisor_pending_drain_task_ids,
+            ) as drain,
+            patch.object(
+                core, "command_run_doctor", wraps=core.command_run_doctor
+            ) as doctor,
+        ):
+            assert core.command_orchestrator_plan_apply(args) == 0
+        assert prepare.called and all(
+            call.args[1] == worker for call in prepare.call_args_list
+        )
+        assert drain.called and all(
+            call.args[1] == [run_id] for call in drain.call_args_list
+        )
+        assert doctor.call_args.args[0].run == run_id
+        assert (runs / run_id / "worker-prompts" / f"{worker}.md").is_file()
+        assert (runs / neighbour).exists() == with_neighbour
+        after = documents(project)
+        for key in before.keys() | after.keys():
+            path = key.replace("\\", "/")
+            if (
+                path.startswith((f".pf/runs/{neighbour}/", ".pf/runtime/agent-runs/"))
+                or other in path
+            ):
+                assert before.get(key) == after.get(key)
+
+
+def test_preparation_uses_exact_work_paths_and_existing_attempt_storage(capsys):
+    """Read Work status, cancellation and prompt using the Run named by the assignment."""
+    with fixture() as (_workplace, project, _initial):
+        run_id, worker = "selected--2", "selected-worker"
+        assert (
+            core.command_orchestrator_plan_apply(plan(project, run_id, [worker])) == 0
+        )
+        task = core._worker_assignment_service.load(project, worker)
+        assert task["run_id"] == run_id
+        driver = {
+            "id": "manual",
+            "kind": "manual",
+            "command": {"args": ["{worker_prompt_path}"]},
+        }
+        command, paths = core._worker_command_builder.build(project, task, driver)
+        folder = project / ".pf/runs" / run_id
+        prompt = folder / "worker-prompts" / f"{worker}.md"
+        assert command["command"]["args"] == [str(prompt)]
+        payload = core._agent_run_payload(project, task, driver, "planned", paths, 1)
+        assert payload["worker_prompt_path"] == prompt.relative_to(project).as_posix()
+        assert paths["root"] == project / ".pf/runtime/agent-runs/selected-2" / worker
+        assert payload["run_id"] == command["run_id"] == "selected-2"
+        cancellation = folder / "cancellation-worker.yaml"
+        cancellation.write_text("status: pending\n", encoding="utf-8")
+        capsys.readouterr()
+        request = Namespace(project_root=str(project), task=worker, driver="manual")
+        with patch.object(
+            core, "_storage_first_write", side_effect=AssertionError("too late")
+        ):
+            for operation in (
+                core.command_worker_run_prepare,
+                core.command_worker_run_start,
+            ):
+                assert operation(request) == 1
+                assert "cancellation_recovery_pending" in capsys.readouterr().out
+        run = core.load_run(project, run_id)
+        run["status"] = "completed"
+        (folder / "run.yaml").write_text(yaml.safe_dump(run), encoding="utf-8")
+        assert core._worker_observation_inputs.worker_run_work_is_terminal(
+            project, dict(task, process_execution={})
+        )
 
 
 def test_worker_lock_owner_does_not_wait_for_cancellation(monkeypatch):

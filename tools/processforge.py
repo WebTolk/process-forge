@@ -9062,7 +9062,7 @@ def save_run_locked(
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
     """Persist the task document with an updated timestamp."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = _work_paths.run_key(str(task.get("run_id") or "run"))
+    run_id = _work_paths.assigned_run(task)
     with _work_document_write(project_root, task_id=task_id, run_id=run_id) as records:
         if _work_paths.assignment_document(project_root, task_id).is_file():
             records.check_assignment(
@@ -13013,7 +13013,7 @@ def _worker_commit_locks(
 
 
 def _worker_phase_snapshot(
-    project_root: Path, run_id: str, task_id: str
+    project_root: Path, run_id: str, task_id: str, *, work_run_id: str | None = None
 ) -> dict[Path, bytes | None]:
     paths = _work_paths.worker_run(project_root, run_id, task_id)
     selected = [paths[name] for name in ("status", "command", "exit", "process")]
@@ -13042,7 +13042,9 @@ def _worker_phase_snapshot(
     selected.extend(
         paths[key] for key in ("workspace_access", "stdout", "stderr", "heartbeat")
     )
-    selected.append(_work_paths.worker_prompt(project_root, run_id, task_id))
+    selected.append(
+        _work_paths.worker_prompt(project_root, work_run_id or run_id, task_id)
+    )
     saved_command = json_read(paths["command"])
     from processforge_core.prepared.input import local_file
 
@@ -13278,7 +13280,8 @@ def _agent_run_payload(
 ) -> dict[str, Any]:
     """Build the compatibility DTO without reading/writing a projection."""
     task_id = safe_id(str(task.get("id") or "task"), "task")
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = safe_id(work_run_id, "run")
     driver_limits, limit_errors = _runtime_driver_definition_policy.parse_limits(driver)
     if limit_errors:
         raise SystemExit("FAIL: runtime driver invalid: " + "; ".join(limit_errors))
@@ -13306,7 +13309,7 @@ def _agent_run_payload(
             project_root,
         ),
         "worker_prompt_path": rel(
-            _work_paths.worker_prompt(project_root, run_id, task_id), project_root
+            _work_paths.worker_prompt(project_root, work_run_id, task_id), project_root
         ),
         "expected_report_path": _work_output_policy.expected_report(task),
         "stdout_path": rel(paths["stdout"], project_root),
@@ -14042,12 +14045,8 @@ def _retry_refuse_pending(project_root: Path, run_id: str, task_id: str) -> None
 
 
 def _retry_priority(project_root: Path, task: dict[str, Any]) -> None:
-    run_id = task["run_id"]
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-            "cancellation-*.yaml"
-        )
+    if _worker_observation_inputs.cancellation_pending(
+        project_root, _work_paths.assigned_run(task)
     ):
         raise SystemExit("FAIL: cancellation_recovery_pending")
     if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -14260,12 +14259,7 @@ def _check_codex_worker_snapshot(
         != before
     ):
         raise ExecutionError("execution_identity_conflict")
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / before.run_id).glob(
-            "cancellation-*.yaml"
-        )
-    ):
+    if _worker_observation_inputs.cancellation_pending(project_root, before.run_id):
         raise ExecutionError("cancellation_recovery_pending")
 
 
@@ -14891,7 +14885,8 @@ def prepare_worker_run(
     ):
         task["agent_reasoning_effort"] = agent_reasoning_effort
         save_task(project_root, task)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = safe_id(work_run_id, "run")
     capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
     if capsule_status in {"fresh", "legacy"}:
         suffix = (
@@ -14918,9 +14913,7 @@ def prepare_worker_run(
         )
         if status:
             raise SystemExit(status)
-    task = _preparation_task(
-        project_root, task_id, run_id=str(task.get("run_id") or "run")
-    )
+    task = _preparation_task(project_root, task_id, run_id=work_run_id)
     from processforge_core.work.context import validate_execution_contract
 
     prepared_capsule = load_yaml_document(
@@ -14989,7 +14982,7 @@ def prepare_worker_run(
     attempt_root = paths["root"] / "attempts"
     prepared_path = attempt_root / str(attempt) / "prepared-input.json"
     publication_expected = (
-        _worker_phase_snapshot(project_root, run_id, task_id)
+        _worker_phase_snapshot(project_root, run_id, task_id, work_run_id=work_run_id)
         if _publication is not None
         else {}
     )
@@ -15072,7 +15065,7 @@ def prepare_worker_run(
         prepared_input.write_once(prepared_path, document)
     except (OSError, ValueError, RuntimeError) as exc:
         raise SystemExit("FAIL: worker preparation blocked: " + str(exc)) from exc
-    prompt_path = _work_paths.worker_prompt(project_root, run_id, task_id)
+    prompt_path = _work_paths.worker_prompt(project_root, work_run_id, task_id)
     prepared_input.local_file(project_root, rel(prompt_path, project_root))
     prompt_content = _worker_assignment_service.render_prompt(
         project_root, task_id, prepared_input=reference
@@ -15520,13 +15513,9 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id, preflight=True)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    if any(
-        not intent.with_suffix(".applied.json").is_file()
-        for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-            "cancellation-*.yaml"
-        )
-    ):
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = safe_id(work_run_id, "run")
+    if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
         output.write("FAIL: cancellation_recovery_pending")
         return 1
     if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -15567,20 +15556,13 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         running[0] if running else load_agent_run_state(project_root, run_id, task_id)
     )
     with _worker_planning_phase(project_root, run_id, task_id) as publish:
-        task = _preparation_task(
-            project_root, task_id, run_id=str(task.get("run_id") or "run")
-        )
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         current = load_agent_run_state(project_root, run_id, task_id)
         if current != observed or (not running and current.get("status") == "running"):
             from processforge_core.executions.model import ExecutionError
 
             raise ExecutionError("execution_identity_conflict")
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -15588,7 +15570,11 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
             return 1
         if running:
             state, driver, paths = running
-            with publish(_worker_phase_snapshot(project_root, run_id, task_id)):
+            with publish(
+                _worker_phase_snapshot(
+                    project_root, run_id, task_id, work_run_id=work_run_id
+                )
+            ):
                 emit_worker_run_skip(
                     project_root, task, driver, state, "worker.run.prepare_skipped"
                 )
@@ -16178,13 +16164,9 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
         _run_task_inputs.require_flow_root(project_root)
         task_id = safe_id(args.task, "task")
         task = _preparation_task(project_root, task_id, preflight=True)
-        run_id = safe_id(str(task.get("run_id") or "run"), "run")
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        work_run_id = _work_paths.assigned_run(task)
+        run_id = safe_id(work_run_id, "run")
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -16235,7 +16217,8 @@ def _sql_worker_run_start(
 
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = safe_id(work_run_id, "run")
     options = _worker_launch_options(args)
 
     with _worker_commit_locks(
@@ -16243,9 +16226,7 @@ def _sql_worker_run_start(
     ) as workplace:
         from processforge_core.executions.model import ExecutionError
 
-        task = _preparation_task(
-            project_root, task_id, run_id=str(task.get("run_id") or "run")
-        )
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         if admission is not None:
             _check_codex_worker_snapshot(
                 project_root, task_id, options, admission, start=True
@@ -16254,12 +16235,7 @@ def _sql_worker_run_start(
         if selected is None or selected.database.target != repository.database.target:
             raise ExecutionError("execution_identity_conflict")
 
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             output.write("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -16512,21 +16488,15 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
     task = _preparation_task(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    work_run_id = _work_paths.assigned_run(task)
+    run_id = safe_id(work_run_id, "run")
     _retry_refuse_pending(project_root, run_id, task_id)
     detach = bool(getattr(args, "detach", False))
     proc: subprocess.Popen[bytes] | None = None
     with _worker_commit_locks(project_root, run_id, task_id, start=True):
-        task = _preparation_task(
-            project_root, task_id, run_id=str(task.get("run_id") or "run")
-        )
+        task = _preparation_task(project_root, task_id, run_id=work_run_id)
         _retry_refuse_pending(project_root, run_id, task_id)
-        if any(
-            not intent.with_suffix(".applied.json").is_file()
-            for intent in (locate_flow_root(project_root) / "runs" / run_id).glob(
-                "cancellation-*.yaml"
-            )
-        ):
+        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
             print("FAIL: cancellation_recovery_pending")
             return 1
         if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
@@ -17470,7 +17440,7 @@ def supervisor_tick_result(args: argparse.Namespace) -> dict[str, Any]:
     )
     observations = getattr(args, "_inspector_observations", None)
     if getattr(args, "run", None):
-        run_ids = [safe_id(args.run, "run")]
+        run_ids = [_work_paths.run_key(args.run)]
     elif observations is not None:
         run_ids = observations.active_run_ids(project_root)
     else:
@@ -17741,7 +17711,7 @@ def command_supervisor_run(args: argparse.Namespace) -> int:
         max_ticks_arg if max_ticks_arg is not None else (loop.get("max_ticks") or 1)
     )
     run_ids = (
-        [safe_id(args.run, "run")]
+        [_work_paths.run_key(args.run)]
         if getattr(args, "run", None)
         else _run_task_inputs.active_run_ids(project_root)
     )
@@ -18198,7 +18168,7 @@ def command_orchestrator_plan_create(args: argparse.Namespace) -> int:
         declared = as_dict(plan.get("run")).get("id")
         if declared:
             records.check_free(_work_paths.run_key(str(declared)), "")
-        records.check_plan_output(path)
+        records.check_output(path)
         _core_common_yaml_io.write_yaml_file(path, plan)
         _process_event_recorder.emit_process_event(
             project_root,
@@ -18229,7 +18199,7 @@ def command_orchestrator_plan_validate(args: argparse.Namespace) -> int:
             output = Path(args.write_normalized).expanduser()
             if not output.is_absolute():
                 output = (project_root / output).resolve()
-            records.check_plan_output(output)
+            records.check_output(output)
             normalized = _orchestration_config_service.normalized_orchestrator_plan(
                 project_root, plan
             )
@@ -18257,7 +18227,7 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
         ) as records:
             task = _worker_assignment_service.load(project_root, task_id)
             records.check_assignment(task, task_id)
-            return _worker_prompt(args, project_root, task_id, task)
+            return _worker_prompt(args, project_root, task_id, task, records)
     return _worker_prompt(
         args,
         project_root,
@@ -18267,7 +18237,11 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
 
 
 def _worker_prompt(
-    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+    args: argparse.Namespace,
+    project_root: Path,
+    task_id: str,
+    task: dict[str, Any],
+    records: Publications | None = None,
 ) -> int:
     run_id = str(task.get("run_id") or "")
     output = (
@@ -18278,9 +18252,10 @@ def _worker_prompt(
     if not output.is_absolute():
         output = (project_root / output).resolve()
     prompt = _worker_assignment_service.render_prompt(project_root, task_id)
-    if not args.apply or getattr(args, "dry_run", False):
+    if records is None:
         print_plan("worker-launch-prompt create dry run", [output], project_root)
         return 0
+    records.check_output(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(prompt, encoding="utf-8")
     _process_event_recorder.emit_process_event(

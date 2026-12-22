@@ -123,8 +123,8 @@ class Publications:
         ):
             raise StartIntentError(_PENDING)
 
-    def check_plan_output(self, output: Path) -> None:
-        """Check the selected destination independently of the plan's Run ID."""
+    def check_output(self, output: Path) -> None:
+        """Protect reserved documents independently of the writer's own IDs."""
         target = output.resolve()
         directory = self.copies.directory.resolve()
         if target.is_relative_to(directory):
@@ -145,7 +145,7 @@ class Publications:
         self, assignment: dict[str, Any], task_id: str, *, run_id: str = ""
     ) -> str:
         """Check the actual loaded identity as well as the requested key."""
-        owner = WorkPaths.run_key(str(assignment.get("run_id") or "run"))
+        owner = WorkPaths.assigned_run(assignment)
         self.check_free(owner, task_id)
         if assignment.get("id") != task_id or (run_id and owner != run_id):
             raise StartIntentError("work_start_concurrent_change")

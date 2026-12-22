@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from processforge_core.common.ids import safe_id
@@ -23,6 +24,11 @@ class WorkPaths:
             if re.fullmatch(r"[a-z0-9]+(?:-+[a-z0-9]+)*", candidate)
             else safe_id(candidate, "run")
         )
+
+    @classmethod
+    def assigned_run(cls, task: Mapping[str, object]) -> str:
+        """Select Work documents before deriving any physical attempt key."""
+        return cls.run_key(str(task.get("run_id") or "run"))
 
     def run_root(self, project_root: Path, run_id: str) -> Path:
         """Locate the selected run directory below project state."""
