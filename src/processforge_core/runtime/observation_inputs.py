@@ -158,6 +158,18 @@ class WorkerObservationInputService:
             for intent in folder.glob("cancellation-*.yaml")
         )
 
+    def worker_preparation_refusal(
+        self, project_root: Path, task: dict[str, Any], *, terminal_first: bool = False
+    ) -> str | None:
+        """Preserve CLI and direct refusal priority without opening worker storage."""
+        if terminal_first and self.worker_run_work_is_terminal(project_root, task):
+            return "work_is_terminal"
+        if self.cancellation_pending(project_root, self._work_paths.assigned_run(task)):
+            return "cancellation_recovery_pending"
+        if not terminal_first and self.worker_run_work_is_terminal(project_root, task):
+            return "work_is_terminal"
+        return None
+
     def worker_run_work_is_terminal(
         self, project_root: Path, task: dict[str, Any]
     ) -> bool:

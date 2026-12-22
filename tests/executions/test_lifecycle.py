@@ -1474,6 +1474,7 @@ def test_terminal_rejection_precedes_storage_and_provider(
 
     import processforge as core
 
+    from processforge_core.maintenance import first_write
     from processforge_core.prepared import input as prepared_input
 
     root, _repository, args, _driver = sql_cli_fixture
@@ -1490,6 +1491,7 @@ def test_terminal_rejection_precedes_storage_and_provider(
     def forbidden(*args, **kwargs):
         raise AssertionError("rejected request reached a side effect")
 
+    monkeypatch.setattr(first_write, "preflight_existing_execution_storage", forbidden)
     monkeypatch.setattr(core, "_storage_first_write", forbidden)
     monkeypatch.setattr(core, "prepare_worker_run", forbidden)
     monkeypatch.setattr(prepared_input, "load", forbidden)
@@ -1500,6 +1502,85 @@ def test_terminal_rejection_precedes_storage_and_provider(
         "cancellation_recovery_pending" if cancellation else "work_is_terminal"
     ) in capsys.readouterr().out
     assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+def test_direct_terminal_prepare_leaves_pristine_project_unchanged(sql_cli_fixture):
+    """Direct preparation must also refuse before creating even a lock guard."""
+    import processforge as core
+
+    from processforge_core.common.yaml_io import write_yaml_file
+
+    root, _, args, _driver = sql_cli_fixture
+    task = core._worker_assignment_service.load(root, args.task)
+    write_yaml_file(
+        core._work_paths.assignment_document(root, args.task),
+        {**task, "status": "cancelled"},
+    )
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    with pytest.raises(SystemExit, match="work_is_terminal"):
+        core.prepare_worker_run(root, args.task, model_arg="fixture-model")
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"status": "cancelled"}, "work_is_terminal"),
+        ({"run_id": "other-run"}, "work_start_concurrent_change"),
+    ],
+)
+def test_worker_preflight_rechecks_assignment_under_exclusion(
+    sql_cli_fixture, monkeypatch, change, code
+):
+    """Never use the early read to grant preparation across an assignment change."""
+    import processforge as core
+
+    from processforge_core.common.yaml_io import write_yaml_file
+    from processforge_core.maintenance import first_write
+
+    root, _, args, _driver = sql_cli_fixture
+    task = core._worker_assignment_service.load(root, args.task)
+    preflight = first_write.preflight_existing_execution_storage
+
+    def replace_assignment(project, workplace):
+        preflight(project, workplace)
+        path = core._work_paths.assignment_document(project, args.task)
+        write_yaml_file(path, {**task, **change})
+
+    monkeypatch.setattr(
+        first_write, "preflight_existing_execution_storage", replace_assignment
+    )
+    with pytest.raises(ExecutionError) as error:
+        core._preparation_task(root, args.task, preflight=True)
+    assert error.value.code == code
+
+
+def test_worker_preparation_orders_admission_before_nonblocking_start_key(
+    sql_cli_fixture, monkeypatch
+):
+    """Serialize duplicate starts while keeping a worker-only planner nonblocking."""
+    import processforge as core
+
+    from processforge_core.runtime.execution_admission import ExecutionAdmission
+    from processforge_core.work import start_access
+
+    root, _, args, _driver = sql_cli_fixture
+    original = start_access.start_lock
+    checks = []
+
+    def observe(flow, *, timeout):
+        checks.append((ExecutionAdmission.held(root, None), timeout))
+        return original(flow, timeout=timeout)
+
+    monkeypatch.setattr(start_access, "start_lock", observe)
+    task = core._preparation_task(root, args.task, preflight=True)
+    assert core._preparation_task(root, args.task) == task
+    with core.worker_run_lifecycle_lock(root, "run", args.task):
+        assert core._preparation_task(root, args.task, run_id="run") == task
+    with core._worker_commit_locks(root, "run", args.task):
+        assert core._preparation_task(root, args.task, run_id="run") == task
+    assert checks == [(True, 0.0), (True, 0.0), (False, 0.0), (True, 0.0)]
+    assert not ExecutionAdmission.held(root, None)
 
 
 def test_real_missing_id_legacy_cli_refuses_prepare_start_and_retry(

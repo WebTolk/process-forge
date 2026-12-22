@@ -148,6 +148,21 @@ def compatible_write(
         yield lease.compatible
 
 
+@contextmanager
+def preparation_access(
+    project: Path, assignment_id: str, *, worker_locked: bool
+) -> Iterator[Publications]:
+    """Serialize external worker checks with start commits before trying the key."""
+    with ExitStack() as stack:
+        # A planner holding only the worker lock must never wait for admission.
+        if not worker_locked and not _inherited(project):
+            stack.enter_context(
+                ProjectCoordinationStateService().mutation_admission(project, None)
+            )
+        with compatible_write(project, assignment_id=assignment_id) as records:
+            yield records
+
+
 def inspect_publications(project: Path, *, apply: bool) -> dict[str, Any]:
     """Audit history without creating locks, or update under admitted exclusion."""
     metadata = ProjectMetadataReader(project)

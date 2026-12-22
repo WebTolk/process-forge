@@ -8986,11 +8986,21 @@ def _work_document_write(
             raise SystemExit(f"FAIL: {error.code}") from error
 
 
+def _observed_worker_assignment(
+    project_root: Path, task_id: str
+) -> dict[str, Any] | None:
+    # Observe only for early refusal. Missing YAML may be a reserved assignment.
+    if not _work_paths.assignment_document(project_root, task_id).is_file():
+        return None
+    observed = _worker_assignment_service.load(project_root, task_id)
+    return observed if observed.get("id") == task_id else None
+
+
 def _preparation_task(
     project_root: Path, task_id: str, *, run_id: str = "", preflight: bool = False
 ) -> dict[str, Any]:
     from processforge_core.executions.model import ExecutionError
-    from processforge_core.work.start_access import compatible_write
+    from processforge_core.work.start_access import preparation_access
     from processforge_core.work.start_intent import StartIntentError
 
     if preflight:
@@ -8998,14 +9008,34 @@ def _preparation_task(
             preflight_existing_execution_storage,
         )
 
+        observed = _observed_worker_assignment(project_root, task_id)
+        if observed is not None:
+            refusal = _worker_observation_inputs.worker_preparation_refusal(
+                project_root, observed
+            )
+            if refusal:
+                raise ExecutionError(refusal)
+            run_id = run_id or _work_paths.assigned_run(observed)
         manifest = _ProjectMetadataReader(project_root).workplace_manifest()
         preflight_existing_execution_storage(
             project_root, manifest.parent if manifest else None
         )
+    worker_locked = any(
+        lease.active and lease.key[:2] == (os.getpid(), threading.get_ident())
+        for lease in _WORKER_LIFECYCLE_GATES.get()
+    )
     try:
-        with compatible_write(project_root, assignment_id=task_id) as records:
+        with preparation_access(
+            project_root, task_id, worker_locked=worker_locked
+        ) as records:
             task = _worker_assignment_service.load(project_root, task_id)
             records.check_assignment(task, task_id, run_id=run_id)
+            if preflight:
+                refusal = _worker_observation_inputs.worker_preparation_refusal(
+                    project_root, task
+                )
+                if refusal:
+                    raise ExecutionError(refusal)
             return task
     except StartIntentError as error:
         raise ExecutionError(error.code) from error
@@ -14050,13 +14080,14 @@ def _retry_refuse_pending(project_root: Path, run_id: str, task_id: str) -> None
         raise ExecutionError("execution_activity_unknown")
 
 
-def _retry_priority(project_root: Path, task: dict[str, Any]) -> None:
-    if _worker_observation_inputs.cancellation_pending(
-        project_root, _work_paths.assigned_run(task)
-    ):
-        raise SystemExit("FAIL: cancellation_recovery_pending")
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
+def _retry_priority(
+    project_root: Path, task: dict[str, Any], *, terminal_first: bool = False
+) -> None:
+    refusal = _worker_observation_inputs.worker_preparation_refusal(
+        project_root, task, terminal_first=terminal_first
+    )
+    if refusal:
+        raise SystemExit(f"FAIL: {refusal}")
 
 
 def _retry_paths(
@@ -14793,6 +14824,10 @@ def prepare_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
     """Prepare authorized runtime inputs for the selected worker task."""
     output = output or CommandOutput(sys.stdout)
+    observed = _observed_worker_assignment(project_root, task_id)
+    if observed is not None:
+        _retry_priority(project_root, observed, terminal_first=True)
+        _expected_run = _expected_run or _work_paths.assigned_run(observed)
     task = _preparation_task(project_root, task_id, run_id=_expected_run)
     from processforge_core.executions.model import ExecutionError
     from processforge_core.prepared.command import require_resolved_preparation
@@ -14801,9 +14836,7 @@ def prepare_worker_run(
         is_codex_exec_driver,
     )
 
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        raise SystemExit("FAIL: work_is_terminal")
-    _retry_priority(project_root, task)
+    _retry_priority(project_root, task, terminal_first=True)
     options = (driver_arg, executable_override, model_arg, reasoning_effort_arg)
     driver, request = _retry_request(project_root, task, *options)
     codex = is_codex_exec_driver(driver, ROOT)
@@ -15527,12 +15560,6 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     task = _preparation_task(project_root, task_id, preflight=True)
     work_run_id = _work_paths.assigned_run(task)
     run_id = _work_paths.attempt_run_key(work_run_id)
-    if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
-        output.write("FAIL: cancellation_recovery_pending")
-        return 1
-    if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-        output.write("FAIL: work_is_terminal")
-        return 1
     _storage_first_write(project_root)
     if _retry_pending(project_root, run_id, task_id) is not None:
         task, driver, paths = prepare_worker_run(
@@ -16178,12 +16205,6 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
         task = _preparation_task(project_root, task_id, preflight=True)
         work_run_id = _work_paths.assigned_run(task)
         run_id = _work_paths.attempt_run_key(work_run_id)
-        if _worker_observation_inputs.cancellation_pending(project_root, work_run_id):
-            output.write("FAIL: cancellation_recovery_pending")
-            return 1
-        if _worker_observation_inputs.worker_run_work_is_terminal(project_root, task):
-            output.write("FAIL: work_is_terminal")
-            return 1
         _host, configuration = _storage_first_write(project_root)
         _retry_refuse_pending(project_root, run_id, task_id)
         if not _finalize_worker_scratch(
