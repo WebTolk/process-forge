@@ -34,7 +34,7 @@
 
 ### 1.5.0 — Core вместо обратных вызовов фасада
 
-В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты три задачи и закрыты пятнадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
+В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты две задачи и закрыты шестнадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
 
 Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [PR № 263](https://github.com/WebTolk/process-forge/pull/263) добавил [выборку активных метаданных Work и очередь повторных проверок](../../ru/concepts/runtime-state-contracts.md). В подготовленной базе проекта можно проверить связи Run, назначения, закреплённого процесса, капсулы и продолжения v2 (B3). Очередь (B4) проверяется отдельно от работающего Runtime. Для каждой попытки Inspector (B5) различает прежний отказ в базе, действующее требование восстановления и приёмку результата. В Core доступны сводка прохода с повторной доставкой по исходным маршрутам (B6) и повторное чтение каталога после проверки прав и содержимого (B7). Отчёт по подготовленным метрикам учитывает срок и полноту наблюдений по каждому проекту (B8). Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
 
@@ -44,7 +44,6 @@
 | --- | --- | --- |
 | [#235](https://github.com/WebTolk/process-forge/issues/235) | Состояние Runtime без повторного обхода истории | Остались миграция, подключение и сквозные проверки. |
 | [#237](https://github.com/WebTolk/process-forge/issues/237) | Учёт основной сессии Codex | Показывать активное время и доступные счётчики токенов вместе с работой исполнителей. |
-| [#125](https://github.com/WebTolk/process-forge/issues/125) | Проверка незавершённых публикаций при запуске Work | Для [PR #207](https://github.com/WebTolk/process-forge/pull/207) проверить замечания к предыдущей ревизии и повторить приёмку на текущей базе. |
 
 #### Закрытые задачи
 
@@ -53,6 +52,7 @@
 | [#72](https://github.com/WebTolk/process-forge/issues/72) | Измерения повторных чтений в CLI, MCP и Runtime [по статическим декларациям](https://github.com/WebTolk/process-forge/issues/72#issuecomment-7837077275). |
 | [#108](https://github.com/WebTolk/process-forge/issues/108) | Архитектурные доработки P37. Приняты F01, F03 и [F05](https://github.com/WebTolk/process-forge/issues/108#issuecomment-7838934776). Для F02 и F04 [измерены поиск по цели и публикация Work](../../ru/audits/work-start-profile.md) на Windows и Linux. |
 | [#124](https://github.com/WebTolk/process-forge/issues/124) | Сохранена доступность запуска исполнителей при большой истории сессий. |
+| [#125](https://github.com/WebTolk/process-forge/issues/125) | При запуске Work проверяются только ожидающие публикации. Доступны [явная сверка и восстановление индекса](../../ru/concepts/declarative-process-execution.md#восстановление-прерванного-запуска-work). Выбор по цели и проверка прав сохраняют чтение действующих YAML. |
 | [#135](https://github.com/WebTolk/process-forge/issues/135) | Проверку контекста при поиске по проекту выполняет Core (RF15-SEARCH-CONTEXT). |
 | [#136](https://github.com/WebTolk/process-forge/issues/136) | Проекция `/work-state` перенесена в Core (RF15-HOST-STATE, [PR #254](https://github.com/WebTolk/process-forge/pull/254)). |
 | [#227](https://github.com/WebTolk/process-forge/issues/227) | Параллельные сигналы сессий и повторы heartbeat в одну секунду обработаны в действующем механизме. |

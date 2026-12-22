@@ -111,8 +111,8 @@ def scope_fixture_directory(prefix: str) -> Iterator[str]:
         yield str(directory)
 
 
-def assert_scope_conflict_contract():
-    """Assert scope conflict contract."""
+def assert_scope_conflict_contract(*, require_symlink: bool = False) -> None:
+    """Check overlap decisions and require a real directory link on CI hosts."""
     with scope_fixture_directory(prefix="pf-scope-contract-") as directory:
         project = Path(directory)
         files = [
@@ -288,18 +288,24 @@ def assert_scope_conflict_contract():
             ]
             == "other"
         )
+        link = project / "linked"
         try:
-            (project / "linked").symlink_to(project / "a", target_is_directory=True)
+            link.symlink_to(project / "a", target_is_directory=True)
         except (
             OSError,
             NotImplementedError,
         ):
+            if require_symlink:
+                raise
             print("SKIP: directory symlink qualification unavailable")
         else:
-            assert ScopeConflictService(project).overlap("linked/*.txt", "*.txt") == (
-                True,
-                "possible_glob_overlap",
-            )
+            try:
+                assert ScopeConflictService(project).overlap(
+                    "linked/*.txt", "*.txt"
+                ) == (True, "possible_glob_overlap")
+            finally:
+                # The fixture owns this link. Safe tree cleanup refuses links.
+                link.unlink()
 
 
 def assert_future_scope_admission():

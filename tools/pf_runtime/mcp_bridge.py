@@ -163,7 +163,20 @@ def runtime_tool_result(
 
 def runtime_work_start(workplace: Path, arguments: dict[str, Any]) -> dict[str, Any]:
     """Carry native Work inputs, including the operator's optional egress binding."""
-    envelope = _post_runtime(str(workplace), "/work/start", arguments, 120.0)
+    return _operator_result(workplace, "/work/start", arguments)
+
+
+def runtime_start_publications(
+    workplace: Path, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """Route the operator's full audit through the current instance transport."""
+    return _operator_result(workplace, "/work/start-publications", arguments)
+
+
+def _operator_result(
+    workplace: Path, path: str, arguments: dict[str, Any]
+) -> dict[str, Any]:
+    envelope = _post_runtime(str(workplace), path, arguments, 120.0)
     result = envelope.get("result")
     if not isinstance(result, dict):
         raise BackendUnavailable()

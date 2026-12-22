@@ -222,6 +222,48 @@ class _DeferredRuntime:
         return getattr(runtime_bootstrap(), name)
 
 
+def operator_start_publications(
+    arguments: dict[str, Any], workplace: Path, runtime: Any
+) -> dict[str, Any]:
+    """Check or repair publications for a project bound to this Workplace."""
+    from processforge_core.common.request_scope import scoped_request
+    from processforge_core.composition import build_process_execution_service
+    from processforge_core.project.configuration_inputs import configuration_operation
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+
+    if (
+        set(arguments) != {"project_root", "apply"}
+        or not isinstance(arguments["project_root"], str)
+        or not arguments["project_root"].strip()
+        or type(arguments["apply"]) is not bool
+    ):
+        return {
+            "action": "blocked",
+            "reason": "invalid_arguments",
+            "project_write_allowed": False,
+        }
+
+    @scoped_request
+    def execute() -> dict[str, Any]:
+        project = runtime.host.resolve_project(arguments["project_root"], runtime.core)
+        owner = ProjectCoordinationStateService()
+        declared = owner.resolve_project_workplace_manifest(project)
+        if declared is None or declared.parent.resolve() != workplace.resolve():
+            return {
+                "action": "blocked",
+                "reason": "configuration_scope_invalid",
+                "project_write_allowed": False,
+            }
+        with configuration_operation(project, workplace):
+            return build_process_execution_service(
+                project, workplace, runtime.core
+            ).start_publications(apply=arguments["apply"])
+
+    return execute()
+
+
 def operator_work_start(
     arguments: dict[str, Any], workplace: Path, runtime: Any
 ) -> dict[str, Any]:

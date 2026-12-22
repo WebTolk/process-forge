@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from processforge_core.runtime.codex_catalog import CodexLaunchProfile
     from processforge_core.runtime.inspector import InspectorObservations
     from processforge_core.work.resources import WorkResourceService
+    from processforge_core.work.start_index import Publications
 
 
 def _bootstrap_repo_src() -> Path:
@@ -8103,13 +8104,29 @@ def command_assignment_capsule(args: argparse.Namespace) -> int:
         raise SystemExit(
             "FAIL: assignment has no YAML front matter; it is human-readable only and cannot produce an automated capsule"
         )
+    assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
+    run_id = safe_id(str(metadata.get("run_id") or "run"), "run")
+    with _work_document_write(project_root, run_id=run_id, task_id=assn_id):
+        if extract_assignment_front_matter(assignment) != metadata:
+            raise SystemExit("FAIL: work_start_concurrent_change")
+        return _publish_assignment_capsule(
+            args, project_root, assignment, metadata, assn_id
+        )
+
+
+def _publish_assignment_capsule(
+    args: argparse.Namespace,
+    project_root: Path,
+    assignment: Path,
+    metadata: dict[str, Any],
+    assn_id: str,
+) -> int:
     status, reasons, snapshot = project_context_freshness(project_root)
     if status not in {"fresh", "fresh_with_updates"}:
         raise SystemExit(
             "FAIL: project context snapshot is not fresh: "
             + (", ".join(reasons) if reasons else status)
         )
-    assn_id = safe_id(str(metadata.get("id", assignment.stem)), "assignment")
     capsule_path = (
         locate_flow_root(project_root)
         / "contexts"
@@ -8937,6 +8954,81 @@ def write_task_index(project_root: Path, run: dict[str, Any]) -> None:
     )
 
 
+@contextlib.contextmanager
+def _work_document_write(
+    project_root: Path,
+    *,
+    run_id: str = "",
+    task_id: str = "",
+    events: bool = False,
+    nested_worker: bool = False,
+) -> Iterator[Publications]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_access import compatible_write
+    from processforge_core.work.start_intent import StartIntentError
+
+    with contextlib.ExitStack() as stack:
+        try:
+            records = stack.enter_context(
+                compatible_write(
+                    project_root,
+                    run_id=run_id,
+                    assignment_id=task_id,
+                    events=events,
+                    nested_worker=nested_worker,
+                )
+            )
+        except (ExecutionError, StartIntentError) as error:
+            raise SystemExit(f"FAIL: {error.code}") from error
+        try:
+            yield records
+        except StartIntentError as error:
+            raise SystemExit(f"FAIL: {error.code}") from error
+
+
+def _preparation_task(
+    project_root: Path, task_id: str, *, run_id: str = "", preflight: bool = False
+) -> dict[str, Any]:
+    from processforge_core.executions.model import ExecutionError
+    from processforge_core.work.start_access import compatible_write
+    from processforge_core.work.start_intent import StartIntentError
+
+    if preflight:
+        from processforge_core.maintenance.first_write import (
+            preflight_existing_execution_storage,
+        )
+
+        manifest = _ProjectMetadataReader(project_root).workplace_manifest()
+        preflight_existing_execution_storage(
+            project_root, manifest.parent if manifest else None
+        )
+    try:
+        with compatible_write(project_root, assignment_id=task_id) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id, run_id=run_id)
+            return task
+    except StartIntentError as error:
+        raise ExecutionError(error.code) from error
+
+
+@contextlib.contextmanager
+def _task_change(
+    project: Path, task_id: str, *, completion: bool = False
+) -> Iterator[dict[str, Any]]:
+    with _work_document_write(
+        project, task_id=task_id, events=True, nested_worker=completion
+    ) as records:
+        original = _worker_assignment_service.load(project, task_id)
+        run_id = records.check_assignment(original, task_id)
+        with registry_file_lock(
+            _work_paths.run_document(project, run_id),
+            stale_after_seconds=0 if completion else 300,
+        ):
+            current = _worker_assignment_service.load(project, task_id)
+            records.check_assignment(current, task_id, run_id=run_id)
+            yield current
+
+
 def load_run(project_root: Path, run_id: str) -> dict[str, Any]:
     """Load the selected run document from project state."""
     path = _work_paths.run_document(project_root, run_id)
@@ -8956,18 +9048,30 @@ def save_run_locked(
     project_root: Path, run: dict[str, Any], *, include_summary_handoff: bool = False
 ) -> None:
     """Save the run state and artifacts while the caller owns the lock."""
-    run["updated_at"] = _core_common_clock.now_utc()
-    write_run_artifact_bundle(
-        project_root, run, include_summary_handoff=include_summary_handoff
-    )
+    run_id = safe_id(str(run.get("id") or "run"), "run")
+    with _work_document_write(project_root, run_id=run_id):
+        run["updated_at"] = _core_common_clock.now_utc()
+        write_run_artifact_bundle(
+            project_root, run, include_summary_handoff=include_summary_handoff
+        )
 
 
 def save_task(project_root: Path, task: dict[str, Any]) -> None:
     """Persist the task document with an updated timestamp."""
-    task["updated_at"] = _core_common_clock.now_utc()
-    _core_common_yaml_io.write_yaml_file(
-        _work_paths.assignment_document(project_root, str(task.get("id", "task"))), task
-    )
+    task_id = safe_id(str(task.get("id") or "task"), "task")
+    run_id = safe_id(str(task.get("run_id") or "run"), "run")
+    with _work_document_write(project_root, task_id=task_id, run_id=run_id) as records:
+        if _work_paths.assignment_document(project_root, task_id).is_file():
+            records.check_assignment(
+                _worker_assignment_service.load(project_root, task_id),
+                task_id,
+                run_id=run_id,
+            )
+        task["updated_at"] = _core_common_clock.now_utc()
+        _core_common_yaml_io.write_yaml_file(
+            _work_paths.assignment_document(project_root, str(task.get("id", "task"))),
+            task,
+        )
 
 
 def update_run_task_status(
@@ -14670,6 +14774,7 @@ def prepare_worker_run(
     reasoning_effort_arg: str | None = None,
     *,
     output: CommandOutput | None = None,
+    _expected_run: str = "",
     _codex_admission: _CodexWorkerSnapshot | None = None,
     _publication: Callable[
         [dict[Path, bytes | None]], contextlib.AbstractContextManager[None]
@@ -14678,7 +14783,7 @@ def prepare_worker_run(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Path]]:
     """Prepare authorized runtime inputs for the selected worker task."""
     output = output or CommandOutput(sys.stdout)
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id, run_id=_expected_run)
     from processforge_core.executions.model import ExecutionError
     from processforge_core.prepared.command import require_resolved_preparation
     from processforge_core.runtime.codex_catalog import (
@@ -14745,7 +14850,12 @@ def prepare_worker_run(
                 project_root, task_id, options, before, start=False
             )
             return prepare_worker_run(
-                project_root, task_id, *options, output=output, _codex_admission=before
+                project_root,
+                task_id,
+                *options,
+                output=output,
+                _codex_admission=before,
+                _expected_run=task["run_id"],
             )
     if _codex_admission is not None and (not codex or not locked):
         raise ExecutionError("execution_identity_conflict")
@@ -14760,6 +14870,7 @@ def prepare_worker_run(
                 reasoning_effort_arg,
                 output=output,
                 _publication=publish,
+                _expected_run=task["run_id"],
             )
     require_resolved_preparation(project_root, task, sys.modules[__name__])
     agent_model = request["model"]
@@ -14801,7 +14912,7 @@ def prepare_worker_run(
         )
         if status:
             raise SystemExit(status)
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id, run_id=run_id)
     from processforge_core.work.context import validate_execution_contract
 
     prepared_capsule = load_yaml_document(
@@ -15400,7 +15511,7 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id, preflight=True)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     if any(
         not intent.with_suffix(".applied.json").is_file()
@@ -15448,7 +15559,7 @@ def command_worker_run_prepare(args: argparse.Namespace) -> int:
         running[0] if running else load_agent_run_state(project_root, run_id, task_id)
     )
     with _worker_planning_phase(project_root, run_id, task_id) as publish:
-        task = _worker_assignment_service.load(project_root, task_id)
+        task = _preparation_task(project_root, task_id, run_id=run_id)
         current = load_agent_run_state(project_root, run_id, task_id)
         if current != observed or (not running and current.get("status") == "running"):
             from processforge_core.executions.model import ExecutionError
@@ -16056,7 +16167,7 @@ def command_worker_run_start(args: argparse.Namespace) -> int:
     try:
         _run_task_inputs.require_flow_root(project_root)
         task_id = safe_id(args.task, "task")
-        task = _worker_assignment_service.load(project_root, task_id)
+        task = _preparation_task(project_root, task_id, preflight=True)
         run_id = safe_id(str(task.get("run_id") or "run"), "run")
         if any(
             not intent.with_suffix(".applied.json").is_file()
@@ -16113,7 +16224,7 @@ def _sql_worker_run_start(
     from processforge_core.runtime.command import load_configuration_snapshot
 
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     options = _worker_launch_options(args)
 
@@ -16122,6 +16233,7 @@ def _sql_worker_run_start(
     ) as workplace:
         from processforge_core.executions.model import ExecutionError
 
+        task = _preparation_task(project_root, task_id, run_id=run_id)
         if admission is not None:
             _check_codex_worker_snapshot(
                 project_root, task_id, options, admission, start=True
@@ -16387,13 +16499,13 @@ def _legacy_worker_run_start(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    task = _preparation_task(project_root, task_id)
     run_id = safe_id(str(task.get("run_id") or "run"), "run")
     _retry_refuse_pending(project_root, run_id, task_id)
     detach = bool(getattr(args, "detach", False))
     proc: subprocess.Popen[bytes] | None = None
     with _worker_commit_locks(project_root, run_id, task_id, start=True):
-        task = _worker_assignment_service.load(project_root, task_id)
+        task = _preparation_task(project_root, task_id, run_id=run_id)
         _retry_refuse_pending(project_root, run_id, task_id)
         if any(
             not intent.with_suffix(".applied.json").is_file()
@@ -18115,7 +18227,24 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    if args.apply and not getattr(args, "dry_run", False):
+        with _work_document_write(
+            project_root, task_id=task_id, events=True
+        ) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id)
+            return _worker_prompt(args, project_root, task_id, task)
+    return _worker_prompt(
+        args,
+        project_root,
+        task_id,
+        _worker_assignment_service.load(project_root, task_id),
+    )
+
+
+def _worker_prompt(
+    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+) -> int:
     run_id = str(task.get("run_id") or "")
     output = (
         Path(args.output).expanduser()
@@ -18146,6 +18275,42 @@ def command_worker_launch_prompt_create(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_plan_bindings(
+    project: Path,
+    plan: dict[str, Any],
+    run_id: str,
+    records: Publications,
+    *,
+    creating: bool,
+) -> None:
+    if _work_paths.run_document(project, run_id).is_file():
+        _bound_run(project, run_id)
+    elif not creating:
+        raise SystemExit("FAIL: work_start_concurrent_change")
+    for order, worker in enumerate(as_list(plan.get("workers")), start=1):
+        if not isinstance(worker, dict):
+            continue
+        # The creation path has a numbered fallback, the policy and
+        # subsequent launch steps also address the unnumbered default.
+        for default in (f"worker-{order}", "worker"):
+            task_id = safe_id(str(worker.get("id") or default), "worker")
+            records.check_free(run_id, task_id)
+            if _work_paths.assignment_document(project, task_id).is_file():
+                task = _worker_assignment_service.load(project, task_id)
+                records.check_assignment(task, task_id, run_id=run_id)
+            elif not creating:
+                raise SystemExit("FAIL: work_start_concurrent_change")
+            if worker.get("id"):
+                break
+
+
+def _bound_run(project: Path, run_id: str) -> dict[str, Any]:
+    run = load_run(project, run_id)
+    if run.get("id") != safe_id(run_id, "run"):
+        raise SystemExit("FAIL: work_start_concurrent_change")
+    return run
+
+
 def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     """Apply an orchestration plan to the selected project."""
     project_root = Path(args.project_root).expanduser().resolve()
@@ -18162,6 +18327,29 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         return 1
     run = as_dict(plan.get("run"))
     run_id = safe_id(str(run.get("id") or "run"), "run")
+    runtime = as_dict(plan.get("runtime"))
+    workers = as_list(plan.get("workers"))
+    planned = [
+        _work_paths.run_document(project_root, run_id),
+        _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
+        _work_paths.run_root(project_root, run_id) / "worker-prompts",
+        _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml",
+    ]
+    if not args.apply or getattr(args, "dry_run", False):
+        print_plan("orchestrator-plan apply dry run", planned, project_root)
+        return 0
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=True)
+        status = _publish_plan_documents(project_root, run_id, plan)
+        if status:
+            return status
+    return _finish_plan(args, project_root, run_id, runtime, workers, plan)
+
+
+def _publish_plan_documents(
+    project_root: Path, run_id: str, plan: dict[str, Any]
+) -> int:
+    run = as_dict(plan.get("run"))
     title = str(run.get("title") or run_id)
     runtime = as_dict(plan.get("runtime"))
     default_driver = str(runtime.get("default_driver") or "manual")
@@ -18174,15 +18362,6 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         )
     )
     workers = as_list(plan.get("workers"))
-    planned = [
-        _work_paths.run_document(project_root, run_id),
-        _orchestration_config_service.orchestrator_plan_path(project_root, run_id),
-        _work_paths.run_root(project_root, run_id) / "worker-prompts",
-        _work_paths.run_root(project_root, run_id) / "config-resolution-report.yaml",
-    ]
-    if not args.apply or getattr(args, "dry_run", False):
-        print_plan("orchestrator-plan apply dry run", planned, project_root)
-        return 0
     if not _work_paths.run_document(project_root, run_id).is_file():
         status, output = run_command_capture(
             command_run_create,
@@ -18339,58 +18518,74 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
     _orchestration_config_service.write_orchestrator_config_resolution_artifacts(
         project_root, plan
     )
+    return 0
+
+
+def _finish_plan(
+    args: argparse.Namespace,
+    project_root: Path,
+    run_id: str,
+    runtime: dict[str, Any],
+    workers: list[Any],
+    plan: dict[str, Any],
+) -> int:
     command_project_context_refresh(argparse.Namespace(project_root=str(project_root)))
     for worker in workers:
         if not isinstance(worker, dict):
             continue
         task_id = safe_id(str(worker.get("id") or "worker"), "worker")
-        capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
-        if capsule_status in {"fresh", "legacy"}:
-            suffix = (
-                " (legacy capsule without assignment checksum)"
-                if capsule_status == "legacy"
-                else ""
-            )
-            print(f"PRESENT: {capsule_rel}{suffix}")
-        elif capsule_status == "stale":
-            print(
-                f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place"
-            )
-            return 1
-        else:
+        with _work_document_write(
+            project_root, run_id=run_id, task_id=task_id, events=True
+        ) as records:
+            task = _worker_assignment_service.load(project_root, task_id)
+            records.check_assignment(task, task_id, run_id=run_id)
+            capsule_status, capsule_rel = existing_capsule_status(project_root, task_id)
+            if capsule_status in {"fresh", "legacy"}:
+                suffix = (
+                    " (legacy capsule without assignment checksum)"
+                    if capsule_status == "legacy"
+                    else ""
+                )
+                print(f"PRESENT: {capsule_rel}{suffix}")
+            elif capsule_status == "stale":
+                print(
+                    f"FAIL: assignment capsule is stale for {task_id}: {capsule_rel}; create_successor_work; immutable contexts cannot be rebuilt in place"
+                )
+                return 1
+            else:
+                status, output = run_command_capture(
+                    command_assignment_capsule,
+                    argparse.Namespace(
+                        project_root=str(project_root),
+                        assignment=str(
+                            _work_paths.assignment_document(project_root, task_id)
+                        ),
+                        force=bool(plan.get("allow_write_scope_overlap", False)),
+                    ),
+                )
+                print(output, end="")
+                if status:
+                    return status
             status, output = run_command_capture(
-                command_assignment_capsule,
+                command_worker_launch_prompt_create,
                 argparse.Namespace(
                     project_root=str(project_root),
-                    assignment=str(
-                        _work_paths.assignment_document(project_root, task_id)
-                    ),
-                    force=bool(plan.get("allow_write_scope_overlap", False)),
+                    task=task_id,
+                    output=None,
+                    apply=True,
+                    dry_run=False,
                 ),
             )
             print(output, end="")
             if status:
                 return status
-        status, output = run_command_capture(
-            command_worker_launch_prompt_create,
-            argparse.Namespace(
-                project_root=str(project_root),
-                task=task_id,
-                output=None,
-                apply=True,
-                dry_run=False,
-            ),
-        )
-        print(output, end="")
-        if status:
-            return status
-        task_doctor_status = command_task_doctor(
-            argparse.Namespace(project_root=str(project_root), task=task_id)
-        )
-        if task_doctor_status:
-            return task_doctor_status
+            task_doctor_status = command_task_doctor(
+                argparse.Namespace(project_root=str(project_root), task=task_id)
+            )
+            if task_doctor_status:
+                return task_doctor_status
         if str(runtime.get("start_policy") or "manual") == "prepare":
-            prepare_worker_run(project_root, task_id, None, None)
+            prepare_worker_run(project_root, task_id, None, None, _expected_run=run_id)
         if getattr(args, "workplace", None):
             command_agent_lease_grant(
                 argparse.Namespace(
@@ -18421,7 +18616,9 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
                     ttl=3600,
                 )
             )
-    write_orchestration_summary(project_root, plan)
+    with _work_document_write(project_root, run_id=run_id) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=False)
+        write_orchestration_summary(project_root, plan)
     if str(runtime.get("start_policy") or "manual") == "supervisor" and bool(
         getattr(args, "shell_plan", False)
     ):
@@ -18438,17 +18635,19 @@ def command_orchestrator_plan_apply(args: argparse.Namespace) -> int:
         )
         if supervisor_status:
             return supervisor_status
-    doctor_status = command_run_doctor(
-        argparse.Namespace(project_root=str(project_root), run=run_id)
-    )
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "orchestrator.plan.applied",
-        process_id="multi-agent-task-orchestration",
-        subject=run_id,
-        payload={"run_id": run_id, "doctor_status": doctor_status},
-        correlation_id=f"run-{run_id}",
-    )
+    with _work_document_write(project_root, run_id=run_id, events=True) as records:
+        _check_plan_bindings(project_root, plan, run_id, records, creating=False)
+        doctor_status = command_run_doctor(
+            argparse.Namespace(project_root=str(project_root), run=run_id)
+        )
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "orchestrator.plan.applied",
+            process_id="multi-agent-task-orchestration",
+            subject=run_id,
+            payload={"run_id": run_id, "doctor_status": doctor_status},
+            correlation_id=f"run-{run_id}",
+        )
     print(
         f"WROTE: {rel(_work_paths.run_root(project_root, run_id) / 'orchestration-summary.md', project_root)}"
     )
@@ -18524,6 +18723,15 @@ def command_run_create(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     _run_task_inputs.require_flow_root(project_root)
     run_id = safe_id(args.id, "run")
+    if getattr(args, "dry_run", False):
+        return _create_run_documents(args, project_root, run_id)
+    with _work_document_write(project_root, run_id=run_id, events=True):
+        return _create_run_documents(args, project_root, run_id)
+
+
+def _create_run_documents(
+    args: argparse.Namespace, project_root: Path, run_id: str
+) -> int:
     process_id = safe_id(args.process, "task-batch-execution")
     require_official_process_active(project_root, process_id)
     path = _work_paths.run_document(project_root, run_id)
@@ -18648,35 +18856,39 @@ def command_run_doctor(args: argparse.Namespace) -> int:
     """Check the selected run and its persisted artifacts."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = str(args.run or "").strip()
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
-        checks = _run_task_consistency_service.validate_run_consistency(
+    with _work_document_write(project_root, run_id=safe_id(run_id, "run"), events=True):
+        with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+            checks = _run_task_consistency_service.validate_run_consistency(
+                project_root,
+                run_id,
+                include_runtime_events=bool(getattr(args, "runtime_events", False)),
+            )
+        result = print_checks(checks)
+        _process_event_recorder.emit_process_event(
             project_root,
-            run_id,
-            include_runtime_events=bool(getattr(args, "runtime_events", False)),
+            "run.doctor.failed" if result else "run.doctor.passed",
+            severity="error" if result else "info",
+            subject=run_id,
+            payload={"run_id": run_id, "result": "fail" if result else "pass"},
+            correlation_id=f"run-{run_id}",
         )
-    result = print_checks(checks)
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "run.doctor.failed" if result else "run.doctor.passed",
-        severity="error" if result else "info",
-        subject=run_id,
-        payload={"run_id": run_id, "result": "fail" if result else "pass"},
-        correlation_id=f"run-{run_id}",
-    )
-    return result
+        return result
 
 
 def command_run_summary(args: argparse.Namespace) -> int:
     """Render the summary for the selected run."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    with (
+        _work_document_write(project_root, run_id=run_id, events=True),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_run_summary_locked(args)
 
 
 def _command_run_summary_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    run = _bound_run(project_root, args.run)
     run_id = str(run.get("id", safe_id(args.run, "run")))
     summary = _work_paths.summary(project_root, run_id)
     handoff = _work_paths.handoff(project_root, run_id)
@@ -18710,13 +18922,16 @@ def command_run_complete(args: argparse.Namespace) -> int:
     """Complete the selected run when its obligations are satisfied."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_root(project_root, run_id) / "run.yaml"):
+    with (
+        _work_document_write(project_root, run_id=run_id, events=True),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_run_complete_locked(args)
 
 
 def _command_run_complete_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    run = _bound_run(project_root, args.run)
     run_id = str(run.get("id", safe_id(args.run, "run")))
     tasks = (
         [item for item in run.get("tasks", []) if isinstance(item, dict)]
@@ -18772,13 +18987,18 @@ def command_task_create(args: argparse.Namespace) -> int:
     """Create an assignment in the selected process run."""
     project_root = Path(args.project_root).expanduser().resolve()
     run_id = safe_id(args.run, "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
+    with (
+        _work_document_write(
+            project_root, run_id=run_id, task_id=safe_id(args.id, "task"), events=True
+        ),
+        registry_file_lock(_work_paths.run_document(project_root, run_id)),
+    ):
         return _command_task_create_locked(args)
 
 
 def _command_task_create_locked(args: argparse.Namespace) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
-    run = load_run(project_root, args.run)
+    run = _bound_run(project_root, args.run)
     run_id = str(run.get("id", safe_id(args.run, "run")))
     task_id = safe_id(args.id, "task")
     process_id = safe_id(args.process, "task")
@@ -19020,16 +19240,13 @@ def command_task_start(args: argparse.Namespace) -> int:
     """Start the selected assignment through its lifecycle entry point."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(_work_paths.run_document(project_root, run_id)):
-        return _command_task_start_locked(args)
+    with _task_change(project_root, task_id) as task:
+        return _command_task_start_locked(args, task)
 
 
-def _command_task_start_locked(args: argparse.Namespace) -> int:
+def _command_task_start_locked(args: argparse.Namespace, task: dict[str, Any]) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
     require_official_process_active(
         project_root, _run_task_inputs.task_process_id(task)
     )
@@ -19059,19 +19276,17 @@ def command_task_complete(args: argparse.Namespace) -> int:
     """Complete the selected assignment and record its result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
-    run_id = safe_id(str(task.get("run_id") or "run"), "run")
-    with registry_file_lock(
-        _work_paths.run_root(project_root, run_id) / "run.yaml",
-        stale_after_seconds=0 if getattr(args, "completion_id", None) else 300,
-    ):
-        return _command_task_complete_locked(args)
+    with _task_change(
+        project_root, task_id, completion=bool(getattr(args, "completion_id", None))
+    ) as task:
+        return _command_task_complete_locked(args, task)
 
 
-def _command_task_complete_locked(args: argparse.Namespace) -> int:
+def _command_task_complete_locked(
+    args: argparse.Namespace, task: dict[str, Any]
+) -> int:
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
     if getattr(args, "dry_run", False):
         command_output(args).write(f"DRY-RUN: would complete task {task_id}")
         return 0
@@ -19126,36 +19341,44 @@ def command_task_doctor(args: argparse.Namespace) -> int:
     """Check the selected assignment and its lifecycle requirements."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    checks = _run_task_consistency_service.validate_task_consistency(
-        project_root, task_id
-    )
-    result = print_checks(checks)
-    task = _worker_assignment_service.load(project_root, task_id)
-    _process_event_recorder.emit_process_event(
-        project_root,
-        "task.doctor.failed" if result else "task.doctor.passed",
-        severity="error" if result else "info",
-        subject=task_id,
-        assignment_id_value=task_id,
-        assignment_path=rel(
-            _work_paths.assignment_document(project_root, task_id), project_root
-        ),
-        payload={
-            "task_id": task_id,
-            "result": "fail" if result else "pass",
-            "verification_fingerprint": _work_output_policy.fingerprint(
-                project_root, task
+    with _work_document_write(project_root, task_id=task_id, events=True) as records:
+        task = _worker_assignment_service.load(project_root, task_id)
+        records.check_assignment(task, task_id)
+        checks = _run_task_consistency_service.validate_task_consistency(
+            project_root, task_id
+        )
+        result = print_checks(checks)
+        _process_event_recorder.emit_process_event(
+            project_root,
+            "task.doctor.failed" if result else "task.doctor.passed",
+            severity="error" if result else "info",
+            subject=task_id,
+            assignment_id_value=task_id,
+            assignment_path=rel(
+                _work_paths.assignment_document(project_root, task_id), project_root
             ),
-        },
-    )
-    return result
+            payload={
+                "task_id": task_id,
+                "result": "fail" if result else "pass",
+                "verification_fingerprint": _work_output_policy.fingerprint(
+                    project_root, task
+                ),
+            },
+        )
+        return result
 
 
 def command_iteration_add(args: argparse.Namespace) -> int:
     """Add an iteration to the selected task."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    with _task_change(project_root, task_id) as task:
+        return _iteration_add_locked(args, project_root, task_id, task)
+
+
+def _iteration_add_locked(
+    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+) -> int:
     kind = safe_id(args.kind, "work")
     if kind not in ITERATION_KINDS:
         raise SystemExit(f"FAIL: invalid iteration kind: {kind}")
@@ -19223,7 +19446,13 @@ def command_iteration_complete(args: argparse.Namespace) -> int:
     """Complete the selected task iteration and record the result."""
     project_root = Path(args.project_root).expanduser().resolve()
     task_id = safe_id(args.task, "task")
-    task = _worker_assignment_service.load(project_root, task_id)
+    with _task_change(project_root, task_id) as task:
+        return _iteration_complete_locked(args, project_root, task_id, task)
+
+
+def _iteration_complete_locked(
+    args: argparse.Namespace, project_root: Path, task_id: str, task: dict[str, Any]
+) -> int:
     status = args.status
     if status not in _core_work_consistency.ITERATION_STATUSES:
         raise SystemExit(f"FAIL: invalid iteration status: {status}")
@@ -25181,6 +25410,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     agent_entry_commands.register_operations(sub.add_parser)
 
+    work_start = WorkStartCommand(
+        execution_factory=process_execution_service,
+        require_flow_root=_run_task_inputs.require_flow_root,
+        dump_yaml=dump_yaml,
+    )
     work_commands = WorkCommandParser(
         work_cancel=command_work_cancel,
         work_resource_read=WorkResourceReadCommand(
@@ -25188,11 +25422,8 @@ def build_parser() -> argparse.ArgumentParser:
             require_flow_root=_run_task_inputs.require_flow_root,
             dump_yaml=dump_yaml,
         ).execute,
-        work_start=WorkStartCommand(
-            execution_factory=process_execution_service,
-            require_flow_root=_run_task_inputs.require_flow_root,
-            dump_yaml=dump_yaml,
-        ).execute,
+        work_start=work_start.execute,
+        work_start_publications=work_start.publications,
         work_state=WorkStateCommand(
             execution_factory=process_execution_service,
             require_flow_root=_run_task_inputs.require_flow_root,

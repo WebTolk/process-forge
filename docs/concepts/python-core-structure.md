@@ -150,7 +150,11 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/work/bootstrap.py` | Existing guidance/start delegation through explicit summary and deferred typed start dependencies. |
 | `src/processforge_core/work/creation_scope.py` | Existing scope validation/overlay with explicit deferred dependencies, without lifecycle authority. |
 | `src/processforge_core/work/start_documents.py` | Existing pure Run/Assignment construction, preserving fields and references. |
-| `src/processforge_core/work/start_publication.py` | Existing ordered post-capsule start publication through deferred operation dependencies. |
+| `src/processforge_core/work/start_access.py` | Project start exclusion, admission ordering and compatible writes. |
+| `src/processforge_core/work/start_intent.py` | Exact start intent and receipt checks for individual Work records. |
+| `src/processforge_core/work/start_index.py` | Pending selection, historical comparison and repair from primary records. |
+| `src/processforge_core/work/start_witness.py` | Two checksummed copies with pending Run and Assignment identities. |
+| `src/processforge_core/work/start_publication.py` | Publication of an admitted Work and recovery of its original event sequence. |
 | `src/processforge_core/work/continuation_read.py` | Existing bounded control-document reads and Continuation/selection paths with explicit live dependencies. |
 | `src/processforge_core/work/continuation_contract.py` | Existing record version and binding validation with an explicit error provider. |
 | `src/processforge_core/work/continuation_status.py` | Existing live waiting/status/selected reads with explicit dependencies. |
@@ -335,9 +339,9 @@ resource material.
 
 `CreationScopeService` in `work/creation_scope.py` groups existing pure operator-envelope validation and assignment overlay. Cold composition supplies deferred mode normalization and bounded handoff reads; deep copies, predecessor coordination metadata, raw checksum, errors and lookup order are unchanged. CLI/MCP use the canonical static validator. Actual predecessor identity/admission/overlap/capsule authority remains with existing owners; the public scope schema is unchanged.
 
-`WorkStartDocumentBuilder` in `work/start_documents.py` constructs the existing Run/Assignment dictionaries without I/O or Core. Fields, timestamps, title slicing order and shared pin/specialization references are preserved. The lifecycle coordinator still chooses IDs/process/stage, binds sessions/security/scope, validates readiness, publishes the immutable capsule and owns writes/locks/events. No schema or public start behavior changes.
+The coordinator selects the process and identifiers and validates permissions before publication. `WorkStartDocumentBuilder` builds Run and Assignment in memory. All publishers share the project start lock. Blocking waits for this key take place outside the project and Workplace gates. Compatible event writers acquire both gates before locking a Run. Worker preparation and Supervisor waits run outside the plan's publication lock.
 
-`WorkStartPublicationService` in `work/start_publication.py` sequences existing post-capsule publication through eight required deferred method providers. Run/Assignment/plan/index writes, four start events, fresh state, projection and created_new response retain their order. Method lookup precedes argument evaluation; construction has no I/O. Admission, locks and capsule authority remain in ProcessExecutionService, and atomic writers/event storage are reused without a new transaction or recovery policy.
+`WorkStartPublicationService` reserves the identities before recording the intent and confirms the intent before publishing the capsule or YAML. The event transaction still closes before projection. A receipt retires the reservation. Normal discovery checks just two copies and the pending pairs. [Full audit and repair](declarative-process-execution.md#recover-an-interrupted-work-start) run separately from objective selection and scope validation.
 
 `ContinuationRecordReader` in `work/continuation_read.py` owns the existing record/selection paths, 2 MiB bounded reads and worker/lease control-record checks through eight required deferred providers, without Core. Existing decode/dictionary/session rules, terminal worker statuses, wildcard lease predicate, glob/lookup order and errors are unchanged. The coordinator retains overridable read/writer call points and all binding/resume/cancel authority; the control loader stays live and construction performs no reads.
 

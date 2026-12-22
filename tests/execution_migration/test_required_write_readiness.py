@@ -125,7 +125,14 @@ def test_required_forge_refuses_work_before_storage_or_files(
 )
 @pytest.mark.parametrize(
     "operation",
-    ["start", "transition", "continuation-create", "continuation-resume", "cancel"],
+    [
+        "start",
+        "publications",
+        "transition",
+        "continuation-create",
+        "continuation-resume",
+        "cancel",
+    ],
 )
 def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
     tmp_path: Path,
@@ -200,6 +207,7 @@ def test_work_mutation_rechecks_owner_after_waiting_for_workplace(
     }
     calls = {
         "start": lambda: service.start(objective="Owner changed during the request"),
+        "publications": lambda: service.start_publications(apply=True),
         "transition": lambda: service.transition(outcome="completed", **binding),
         "continuation-create": lambda: continuation.request(
             "create", continuation_id="new", **binding, apply=True
@@ -385,6 +393,7 @@ def mcp_work_start(project: Path, workplace: Path) -> dict[str, Any]:
         "prepare",
         "start",
         "work-start",
+        "publications",
         "transition",
         "continuation-create",
         "continuation-resume",
@@ -439,6 +448,8 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
                 scope_intent=None,
             )
             if operation == "work-start"
+            else service.start_publications(apply=True)
+            if operation == "publications"
             else service.transition(
                 outcome="completed",
                 evidence=[],
@@ -462,7 +473,9 @@ def test_legacy_refusal_precedes_all_ordinary_mutation(
     assert not (old_project / ".pf/data").exists()
 
 
-@pytest.mark.parametrize("operation", ["prepare", "start", "work-start", "transition"])
+@pytest.mark.parametrize(
+    "operation", ["prepare", "start", "work-start", "publications", "transition"]
+)
 def test_actual_cli_refuses_unmigrated_project_without_private_paths(
     old_project: Path, operation: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -474,6 +487,8 @@ def test_actual_cli_refuses_unmigrated_project_without_private_paths(
         if operation in {"prepare", "start"}
         else ["work-start", "--objective", "Require migration", "--json"]
         if operation == "work-start"
+        else ["work-start-publications", "--apply", "--json"]
+        if operation == "publications"
         else [
             "work-transition",
             "--run",
@@ -508,7 +523,7 @@ def test_actual_cli_refuses_unmigrated_project_without_private_paths(
     assert not child.stderr
     assert "storage_migration_required" in child.stdout
     assert str(old_project) not in child.stdout
-    if operation in {"work-start", "transition"}:
+    if operation in {"work-start", "publications", "transition"}:
         result = json.loads(child.stdout)
         assert result["action"] == "blocked"
         assert result["reason"] == "storage_migration_required"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -47,10 +48,29 @@ def applied_path(run_path: Path) -> Path:
     return run_path.parent / "start-applied.json"
 
 
+def present(path: Path, *, directory: bool = False) -> bool:
+    """Distinguish a missing document from unreadable or redirected evidence."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise StartIntentError() from error
+    wanted = stat.S_ISDIR if directory else stat.S_ISREG
+    if not wanted(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0)):
+        raise StartIntentError()
+    return True
+
+
+def valid_identifier(value: object) -> bool:
+    """Use the same path-safe identifiers for witnesses and primary records."""
+    return isinstance(value, str) and _ID.fullmatch(value) is not None
+
+
 def read_record(path: Path) -> dict[str, Any]:
     """Read a persisted Work-start intent or application record."""
     try:
-        if path.is_symlink():
+        if not present(path):
             raise StartIntentError()
         with path.open("rb") as stream:
             raw = stream.read(MAX_START_BYTES + 1)
@@ -75,8 +95,8 @@ def validate(intent: dict[str, Any], run_path: Path, project_id: str) -> None:
             or intent["kind"] != "pf.work.start-intent"
             or intent["checksum"] != checksum
             or intent["project_id"] != project_id
-            or not _ID.fullmatch(run_id)
-            or not _ID.fullmatch(assignment_id)
+            or not valid_identifier(run_id)
+            or not valid_identifier(assignment_id)
             or run_id != run_path.parent.name
             or assignment["run_id"] != run_id
             or assignment["stage"] != intent["stage_id"]
@@ -114,7 +134,7 @@ def validate(intent: dict[str, Any], run_path: Path, project_id: str) -> None:
 def applied(intent: dict[str, Any], run_path: Path) -> bool:
     """Check that the applied record matches the start intent."""
     path = applied_path(run_path)
-    if not path.exists():
+    if not present(path):
         return False
     if read_record(path) != {
         "schema_version": 1,
@@ -128,39 +148,20 @@ def applied(intent: dict[str, Any], run_path: Path) -> bool:
 def find_pending(
     flow_root: Path, objective: str, project_id: str
 ) -> dict[str, Any] | None:
-    """Find an unapplied start intent matching the requested Work selection."""
-    selected = None
-    other_pending = False
-    for path in sorted((flow_root / "runs").glob("*/start-intent.json")):
-        run_path = path.with_name("run.yaml")
-        intent = read_record(path)
-        # Any broken record fails closed rather than allowing a duplicate.
-        validate(intent, run_path, project_id)
-        if applied(intent, run_path):
-            continue
-        if intent["objective"] != objective:
-            other_pending = True
-            continue
-        if selected is not None:
-            raise StartIntentError("work_start_ambiguous")
-        selected = intent
-    if selected is None and other_pending:
-        # An incomplete start may not yet have an assignment visible to the
-        # ordinary overlap reader. Reconcile it before admitting new Work.
-        raise StartIntentError("work_start_publication_pending")
-    return selected
+    """Select an exact pending objective, including before first activation."""
+    from .start_index import publications
+
+    return publications(flow_root, project_id).select(objective)
 
 
 def pending_reason(run_path: Path, project_id: str) -> str:
-    """Explain why the selected start intent requires recovery."""
-    path = intent_path(run_path)
-    if not path.exists():
-        return ""
+    """Check selected Work against its own intent, receipt and both witnesses."""
+    from .start_index import selected_pending
+
     try:
-        intent = read_record(path)
-        validate(intent, run_path, project_id)
-        if RENDERING_START.get() == (str(run_path), intent["checksum"]):
-            return ""
-        return "" if applied(intent, run_path) else "work_start_publication_pending"
+        intent = selected_pending(run_path, project_id)
+        if intent and RENDERING_START.get() != (str(run_path), intent["checksum"]):
+            return "work_start_publication_pending"
+        return ""
     except StartIntentError as error:
         return error.code

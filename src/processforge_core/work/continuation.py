@@ -21,6 +21,8 @@ from ..process_execution import (
 from . import permissions as work_permissions
 from .context import scope_allows, validate_execution_contract
 from .resources import WorkResourceError, WorkResourceService
+from .start_access import compatible_write
+from .start_intent import StartIntentError
 
 if TYPE_CHECKING:
     from ..agents.process_events import ProcessEventRecorder
@@ -70,7 +72,7 @@ class ContinuationService:
             if operation not in {"create", "status", "resume", "cancel_work"}:
                 raise ContinuationError("invalid_operation")
             return getattr(self, operation)(**args)
-        except (ContinuationError, WorkResourceError) as exc:
+        except (ContinuationError, WorkResourceError, StartIntentError) as exc:
             return {
                 **(exc.details if isinstance(exc, ContinuationError) else {}),
                 "schema_version": 1,
@@ -298,13 +300,17 @@ class ContinuationService:
 
     @contextmanager
     def _work_write_admission(
-        self, *, apply: bool = True, requires_storage: bool = True
+        self,
+        *,
+        apply: bool = True,
+        requires_storage: bool = True,
+        starting: bool = False,
     ) -> Iterator[None]:
         if apply is not True:
             yield
             return
         with self.work._work_write_admission(
-            requires_storage=requires_storage
+            requires_storage=requires_storage, starting=starting
         ) as blocker:
             if blocker is not None:
                 raise ContinuationError(blocker["reason"], details=blocker)
@@ -358,8 +364,10 @@ class ContinuationService:
             self.project, run_id, assignment_id
         )
         with (
-            self._work_write_admission(apply=apply, requires_storage=False),
-            self.work._start_lock(),
+            self._work_write_admission(
+                apply=apply, requires_storage=False, starting=True
+            ),
+            compatible_write(self.project, run_id=run_id, assignment_id=assignment_id),
             worker_lock,
             self.work._run_lock(run_id),
             leases_lock,

@@ -314,6 +314,7 @@ jobs:
           os.environ["PYTHONPATH"] = os.pathsep.join(paths)
           sys.path[:0] = paths
           for name in ("W3_FIXTURE_ROOT", "PF_TEST_SCRATCH_ROOT", "PF_PRIVATE_PROCESS_TEST_ROOT",
+                       "PF_COMPACT_TEST_ROOT",
                        "PF_W4_TEST_ROOT", "PF_RELEASE_REPORT_TEST_ROOT", "TMPDIR", "TEMP", "TMP", "W52_TMP"):
               directory = scratch / name.lower()
               directory.mkdir(parents=True, exist_ok=True)
@@ -355,6 +356,9 @@ jobs:
                   raise AssertionError("file_only_profile_forbids_service_or_model_launch")
 
           sys.addaudithook(observe)
+          from smoke_work_start_scope import assert_scope_conflict_contract
+          assert_scope_conflict_contract(require_symlink=True)
+          print("PASS: Work scope and directory link cleanup", flush=True)
           selection=[
               "tests/runtime/test_service_state.py",
               "tests/runtime/test_scheduler_admission.py",
@@ -364,7 +368,10 @@ jobs:
               "tests/runtime_monitor/test_uptime.py",
               "tests/core_properties/test_adapters.py",
               "tests/work/test_immutable_publication.py",
+              "tests/work/test_compact_capsules.py::test_symlink_parent_denied_without_following",
               "tests/work/test_start_reliability.py",
+              "tests/work/test_start_index.py",
+              "tests/work/test_start_writers.py",
               "tests/work/test_complete_admission.py",
               "tests/work/test_completion_intent_validation.py",
               "tests/process_journal/test_sqlite_safety.py",
