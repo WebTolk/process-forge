@@ -24,6 +24,8 @@ DIRECTORY = ".start-publications"
 _NAMES = ("start-intent.json", "pending.json")
 _DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 _INVALID = "work_start_index_invalid"
+_KIND = "pf.work.start-publications"
+_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -84,6 +86,14 @@ class Revision:
         """Check the envelope, project binding and uniqueness of both keys."""
         if raw.get("project_id", project_id) != project_id:
             raise StartIntentError("work_start_index_project_mismatch")
+        version = raw.get("schema_version", _VERSION)
+        if (
+            raw.get("kind", _KIND) != _KIND
+            or type(version) is not int
+            or version != _VERSION
+        ):
+            # A surviving sibling cannot authorize a format downgrade.
+            raise StartIntentError("work_start_index_incompatible")
         try:
             checksum = raw.pop("checksum")
             if (
@@ -96,9 +106,6 @@ class Revision:
                     "previous",
                     "entries",
                 }
-                or raw["kind"] != "pf.work.start-publications"
-                or type(raw["schema_version"]) is not int
-                or raw["schema_version"] != 1
                 or not re.fullmatch(r"[a-f0-9]{32}", raw["generation"])
                 or (raw["previous"] != "" and not _DIGEST.fullmatch(raw["previous"]))
                 or not isinstance(raw["entries"], list)
@@ -191,8 +198,8 @@ class Copies:
         if self.matches(entries):
             return self
         raw: dict[str, Any] = {
-            "kind": "pf.work.start-publications",
-            "schema_version": 1,
+            "kind": _KIND,
+            "schema_version": _VERSION,
             "project_id": self.project_id,
             "generation": self.head.generation if self.head else uuid4().hex,
             "previous": self.head.checksum if self.head else "",

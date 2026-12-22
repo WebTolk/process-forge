@@ -64,6 +64,12 @@ copy can be recovered with the other and the original records. On
 consistent backup before retrying. If neither witness is usable, restore the
 consistent set. Never delete the directory to reset the index.
 
+A reservation protects both IDs even if the writer stopped before saving the
+intent. A fresh start or explicit repair can release that reservation after
+checking that no primary records were written. On
+`work_start_index_incompatible`, check the declared document kind and version
+and use the matching Core. Repair does not overwrite an incompatible copy.
+
 Stop older writers before upgrade or rollback and take consistent backups.
 The marker blocks previous intent-aware start readers. Old tools that bypass
 the protocol and a simultaneous rollback of both copies cannot be detected

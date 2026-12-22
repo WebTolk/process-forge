@@ -990,7 +990,8 @@ def test_sql_reservation_wait_does_not_hold_workplace_admission(
     assert len(case.event_ids()) == 5004
 
 
-def test_retry_rechecks_handoff_and_current_writers():
+@pytest.mark.parametrize("cut", ["capsule", "projection"])
+def test_retry_rechecks_handoff_and_current_writers(cut):
     """Reject changed handoff bytes and a newly conflicting scope before replay."""
     import processforge as core
     from process_execution_smoke_support import event_types, fixture
@@ -1018,11 +1019,12 @@ def test_retry_rechecks_handoff_and_current_writers():
             "predecessor_handoff": ".pf/handoffs/transfer.md",
         }
         objective = "Replay a transferred writer"
-        with patch.object(
-            ProcessExecutionService,
-            "_write_projection",
-            side_effect=OSError("interrupted"),
-        ):
+        target = (
+            "processforge_core.work.start_publication.publish_capsule_bytes"
+            if cut == "capsule"
+            else "processforge_core.process_execution.ProcessExecutionService._write_projection"
+        )
+        with patch(target, side_effect=OSError("interrupted")):
             with pytest.raises(OSError, match="interrupted"):
                 service.start(objective=objective, scope_intent=scope)
         flow = project / ".pf"
@@ -1030,7 +1032,17 @@ def test_retry_rechecks_handoff_and_current_writers():
         assert intent
         primary = flow / "runs" / intent["run"]["id"] / "start-intent.json"
         capsule = core.assignment_capsule_path(project, intent["assignment"]["id"])
-        before = (primary.read_bytes(), capsule.read_bytes(), event_types(project))
+        assignment = flow / "assignments" / (intent["assignment"]["id"] + ".yaml")
+        persisted = [primary, capsule, primary.parent / "run.yaml", assignment]
+
+        def state():
+            return [
+                p.read_bytes() if p.exists() else None for p in persisted
+            ], event_types(project)
+
+        before = state()
+        if cut == "capsule":
+            assert before[0][1:] == [None] * 3
         note.write_bytes(b"different content at same path")
         assert (
             service.start(objective=objective, scope_intent=scope)["reason"]
@@ -1052,20 +1064,16 @@ def test_retry_rechecks_handoff_and_current_writers():
             service.start(objective=objective, scope_intent=scope)["reason"]
             == "write_scope_overlap"
         )
-        assert before == (
-            primary.read_bytes(),
-            capsule.read_bytes(),
-            event_types(project),
-        )
+        assert state() == before
         conflict.unlink()
         recovered = service.start(objective=objective, scope_intent=scope)
         assert recovered["run_id"] == intent["run"]["id"]
         assert recovered["assignment_id"] == intent["assignment"]["id"]
-        assert before == (
-            primary.read_bytes(),
-            capsule.read_bytes(),
-            event_types(project),
-        )
+        assert primary.read_bytes() == before[0][0]
+        assert capsule.read_bytes() == intent["capsule_text"].encode("utf-8")
+        assert applied(intent, primary.parent / "run.yaml")
+        if cut == "projection":
+            assert state() == before
 
 
 def test_standalone_adoption_does_not_invert_start_and_project(

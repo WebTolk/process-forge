@@ -255,6 +255,30 @@ def test_repair_uses_the_surviving_copy_and_refuses_unreadable_data(
     assert first.read_bytes() == second.read_bytes() == b"?"
 
 
+@pytest.mark.parametrize(
+    ("field", "value"), [("kind", "other.publications"), ("schema_version", 2)]
+)
+def test_repair_never_overwrites_an_incompatible_declaration(publication, field, value):
+    """Keep both files when one declares a different kind or newer format."""
+    case = publication
+    interrupted(case)
+    first, second = copies(case)
+    raw = read_record(first)
+    raw.pop("checksum")
+    raw[field] = value
+    raw["checksum"] = fingerprint(raw)
+    first.write_bytes(json.dumps(raw).encode())
+    before = first.read_bytes(), second.read_bytes(), case.event_ids()
+    for action in (
+        lambda: find_pending(case.flow, case.run["objective"], "fixture"),
+        lambda: audit(case),
+        lambda: audit(case, True),
+    ):
+        with pytest.raises(StartIntentError, match="work_start_index_incompatible"):
+            action()
+        assert before == (first.read_bytes(), second.read_bytes(), case.event_ids())
+
+
 def test_direct_publish_and_replay_cannot_borrow_a_reservation(publication):
     """Guard the direct null-admission path and preserve all primary bytes."""
     case = publication

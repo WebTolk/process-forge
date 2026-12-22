@@ -4,7 +4,7 @@
 
 [Карта компонентов](components.md) · [Совместимость](compatibility.md) · [Сверка прежних решений](findings.md) · [Указатель модулей](modules.csv) · [Отслеживание в GitHub](https://github.com/WebTolk/process-forge/issues/132)
 
-**Состояние на 21 декабря 2026 года.** [Версия 1.4.0](https://github.com/WebTolk/process-forge/releases/tag/v1.4.0) опубликована 12 декабря. Все девять задач этапа 1.4.0 в таблице ниже закрыты. Следующий этап — [1.5.0](https://github.com/WebTolk/process-forge/milestone/3). Карта компонентов, результаты аудита и указатель модулей описывают исходную ревизию. Текущее распределение обязанностей приведено в [карте Python Core](../../ru/concepts/python-core-structure.md).
+**Состояние на 22 декабря 2026 года.** [Версия 1.4.0](https://github.com/WebTolk/process-forge/releases/tag/v1.4.0) опубликована 12 декабря. Все девять задач этапа 1.4.0 в таблице ниже закрыты. Следующий этап — [1.5.0](https://github.com/WebTolk/process-forge/milestone/3). Карта компонентов, результаты аудита и указатель модулей описывают исходную ревизию. Текущее распределение обязанностей приведено в [карте Python Core](../../ru/concepts/python-core-structure.md).
 
 ## Очередность
 

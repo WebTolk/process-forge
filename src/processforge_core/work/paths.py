@@ -12,17 +12,25 @@ from processforge_core.project.metadata import ProjectMetadataReader
 class WorkPaths:
     """Resolve canonical project-local paths for Work records and artifacts."""
 
-    def run_root(self, project_root: Path, run_id: str) -> Path:
-        """Locate the selected run directory below project state."""
+    @staticmethod
+    def run_key(run_id: str) -> str:
+        """Use the same Run ID for admission, locks and document paths."""
         candidate = str(run_id or "").strip()
         # ProcessExecutionService may append a collision suffix to a truncated id,
         # leaving a valid repeated hyphen such as `review--2`. Preserve that ID.
-        normalized = (
+        return (
             candidate
             if re.fullmatch(r"[a-z0-9]+(?:-+[a-z0-9]+)*", candidate)
             else safe_id(candidate, "run")
         )
-        return ProjectMetadataReader(project_root).flow_root() / "runs" / normalized
+
+    def run_root(self, project_root: Path, run_id: str) -> Path:
+        """Locate the selected run directory below project state."""
+        return (
+            ProjectMetadataReader(project_root).flow_root()
+            / "runs"
+            / self.run_key(run_id)
+        )
 
     def run_document(self, project_root: Path, run_id: str) -> Path:
         """Locate the persisted run document."""
@@ -52,17 +60,11 @@ class WorkPaths:
 
     def handoff(self, project_root: Path, run_id: str) -> Path:
         """Locate the handoff document for a validated run identifier."""
-        candidate = str(run_id or "").strip()
-        normalized = (
-            candidate
-            if re.fullmatch(r"[a-z0-9]+(?:-+[a-z0-9]+)*", candidate)
-            else safe_id(candidate, "run")
-        )
         return (
             ProjectMetadataReader(project_root).flow_root()
             / "handoffs"
             / "runs"
-            / f"{normalized}-handoff.md"
+            / f"{self.run_key(run_id)}-handoff.md"
         )
 
     def worker_prompt(self, project_root: Path, run_id: str, task_id: str) -> Path:

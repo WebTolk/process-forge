@@ -18,7 +18,8 @@ from smoke_hook_sqlite_support import events
 from processforge_core.process_execution import ProcessExecutionService
 from processforge_core.runtime.execution_admission import ExecutionAdmission
 from processforge_core.work.start_access import compatible_write, start_lock
-from processforge_core.work.start_intent import find_pending
+from processforge_core.work.start_intent import find_pending, read_record
+from processforge_core.work.start_witness import Copies
 
 
 def plan(project, run_id, task_ids, policy="manual"):
@@ -82,7 +83,66 @@ def documents(project):
     }
 
 
-@pytest.mark.parametrize("cut", ["capsule", "projection"])
+def run_options(root, run_id):
+    """Provide a valid compatible run-create request."""
+    return Namespace(
+        project_root=str(root),
+        id=run_id,
+        title="Compatible Run",
+        process="task-batch-execution",
+        objective="Unrelated work",
+        status="in_progress",
+        dry_run=False,
+    )
+
+
+def check_plan_writers(project, run_id, blocked):
+    """Check both the plan's identity and an independent output selection."""
+    request = Namespace(
+        project_root=str(project),
+        run=run_id,
+        title="Plan",
+        answers=None,
+        apply=True,
+        dry_run=True,
+    )
+    assert core.command_orchestrator_plan_create(request) == 0
+    request.dry_run = False
+    with pytest.raises(SystemExit, match=blocked):
+        core.command_orchestrator_plan_create(request)
+    review = plan(project, run_id, ["worker"])
+    with pytest.raises(SystemExit, match=blocked):
+        core.command_orchestrator_plan_validate(review)
+    review.write_normalized = ".pf/runs/reviewed/normalized.yaml"
+    with pytest.raises(SystemExit, match=blocked):
+        core.command_orchestrator_plan_validate(review)
+    assert not (project / ".pf/runs/reviewed").exists()
+    disjoint = plan(project, "unrelated-plan", ["worker"])
+    disjoint.write_normalized = f".pf/runs/{run_id}/normalized.yaml"
+    with pytest.raises(SystemExit, match=blocked):
+        core.command_orchestrator_plan_validate(disjoint)
+
+
+def interrupt_start(cut):
+    """Inject a failure after reservation, before the capsule or before projection."""
+    replace = Copies.replace
+
+    def interrupt_reservation(copies, entries):
+        committed = replace(copies, entries)
+        assert committed.synchronized and committed.entries[0].phase == "preparing"
+        raise OSError("interrupted")
+
+    if cut == "reservation":
+        return patch.object(Copies, "replace", interrupt_reservation)
+    target = (
+        "processforge_core.work.start_publication.publish_capsule_bytes"
+        if cut == "capsule"
+        else "processforge_core.process_execution.ProcessExecutionService._write_projection"
+    )
+    return patch(target, side_effect=OSError("interrupted"))
+
+
+@pytest.mark.parametrize("cut", ["reservation", "capsule", "projection"])
 def test_writers_refuse_either_reserved_identity(cut, capsys):
     """Protect missing and existing YAML, with no partial plan or worker setup."""
     with fixture() as (workplace, project, initial):
@@ -93,21 +153,18 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
             ProcessExecutionService(project, workplace, core),
             core._process_event_recorder,
         )
-        target = (
-            "processforge_core.work.start_publication.publish_capsule_bytes"
-            if cut == "capsule"
-            else "processforge_core.process_execution.ProcessExecutionService._write_projection"
-        )
         objective = "Protect interrupted publication"
-        with (
-            patch(target, side_effect=OSError("interrupted")),
-            pytest.raises(OSError, match="interrupted"),
-        ):
+        with interrupt_start(cut), pytest.raises(OSError, match="interrupted"):
             service.start(objective=objective)
         flow = project / ".pf"
         intent = find_pending(flow, objective, core.project_id(project))
-        assert intent
-        run_id, task_id = intent["run"]["id"], intent["assignment"]["id"]
+        (entry,) = Copies.read(flow, core.project_id(project)).entries
+        run_id, task_id = entry.run_id, entry.assignment_id
+        primary = flow / "runs" / run_id / "start-intent.json"
+        if cut == "reservation":
+            assert intent is None and not primary.exists()
+        else:
+            assert intent and intent["checksum"] == entry.checksum
         assert (flow / "assignments" / f"{task_id}.yaml").exists() == (
             cut == "projection"
         )
@@ -121,7 +178,7 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
         before, previous_events = documents(project), events(project)
         blocked = "work_start_publication_pending"
         for command, args in (
-            (core.command_run_create, Namespace(project_root=root, id=run_id)),
+            (core.command_run_create, run_options(project, run_id)),
             (core.command_run_summary, run),
             (core.command_run_complete, run),
             (core.command_run_doctor, run),
@@ -141,10 +198,11 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
         ):
             with pytest.raises(SystemExit, match=blocked):
                 command(args)
+        check_plan_writers(project, run_id, blocked)
         with pytest.raises(SystemExit, match=blocked):
-            core.save_run_locked(project, intent["run"])
+            core.save_run_locked(project, {"id": run_id})
         with pytest.raises(SystemExit, match=blocked):
-            core.save_task(project, intent["assignment"])
+            core.save_task(project, {"id": task_id, "run_id": initial["run_id"]})
         for owner, tasks in (
             (run_id, [task_id]),
             ("unrelated-plan", ["valid-first", task_id]),
@@ -165,6 +223,14 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
         assert documents(project) == before
         assert events(project) == previous_events
         # A disjoint writer can still publish.
+        free = plan(project, "unrelated-plan", ["independent"])
+        free.run = "unrelated-plan"
+        free.title = "Free"
+        free.answers = free.plan
+        assert core.command_orchestrator_plan_create(free) == 0
+        free.write_normalized = ".pf/runs/unrelated-plan/normalized.yaml"
+        assert core.command_orchestrator_plan_validate(free) == 0
+        assert (project / free.write_normalized).is_file()
         assert (
             core.command_run_summary(
                 Namespace(project_root=root, run=initial["run_id"])
@@ -173,6 +239,8 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
         )
         recovered = service.start(objective=objective)
         assert recovered["run_id"] == run_id and recovered["assignment_id"] == task_id
+        current = read_record(primary)
+        assert intent is None or current == intent
         existing_ids = [row.get("event_id") or row["id"] for row in events(project)]
         for kind in (
             "run.created",
@@ -180,9 +248,54 @@ def test_writers_refuse_either_reserved_identity(cut, capsys):
             "assignment.created",
             "process.stage.started",
         ):
-            digest = hashlib.sha256((intent["checksum"] + kind).encode()).hexdigest()
+            digest = hashlib.sha256((current["checksum"] + kind).encode()).hexdigest()
             assert existing_ids.count("evt_" + digest[:32]) == 1
         assert service.start(objective=objective)["action"] == "continue_existing"
+
+
+def test_generated_collision_keeps_exact_run_for_writes_and_recovery():
+    """A truncated seed ending in a hyphen must not select its neighbour."""
+    from processforge_core.composition import bind_process_events
+
+    with fixture() as (workplace, project, _initial):
+        service = bind_process_events(
+            ProcessExecutionService(project, workplace, core),
+            core._process_event_recorder,
+        )
+        stem = "x" * 62
+        objective = stem + "-ab"
+        runs = project / ".pf/runs"
+        (runs / ("garage-" + objective)).mkdir()
+        run_id = "garage-" + stem + "--2"
+        neighbour = run_id.replace("--", "-")
+        assert core.command_run_create(run_options(project, neighbour)) == 0
+        with interrupt_start("projection"), pytest.raises(OSError, match="interrupted"):
+            service.start(objective=objective)
+        intent = find_pending(project / ".pf", objective, core.project_id(project))
+        assert intent and intent["run"]["id"] == run_id
+        selected = Namespace(project_root=str(project), run=run_id)
+        before, original_events = documents(project), events(project)
+        for save in (core.save_run, core.save_run_locked):
+            with pytest.raises(SystemExit, match="work_start_publication_pending"):
+                save(project, dict(intent["run"], title="Must not change"))
+        for command in (core.command_run_summary, core.command_run_doctor):
+            with pytest.raises(SystemExit, match="work_start_publication_pending"):
+                command(selected)
+        assert documents(project) == before and events(project) == original_events
+        assert (
+            core.command_run_summary(
+                Namespace(project_root=str(project), run=neighbour)
+            )
+            == 0
+        )
+        other = runs / neighbour
+        saved = {p: p.read_bytes() for p in other.iterdir() if p.is_file()}
+        assert service.start(objective=objective)["run_id"] == run_id
+        assert core.command_run_summary(selected) == 0
+        assert core.command_run_doctor(selected) == 0
+        assert (runs / run_id / "summary.md").is_file()
+        assert (project / ".pf/handoffs/runs" / (run_id + "-handoff.md")).is_file()
+        assert {p: p.read_bytes() for p in other.iterdir() if p.is_file()} == saved
 
 
 def test_rebinding_after_plan_documents_blocks_follow_up(monkeypatch):
