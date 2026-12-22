@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
+from pathlib import Path
 from sqlite3 import Connection
 from time import time_ns
 
@@ -105,6 +106,28 @@ class DirectorLeases:
         _check_key(key)
         with workplace_state(self._database, self._source) as tx:
             return self._read(tx, key)
+
+    def counts(
+        self, workplace: Path, *, now: int, limit: int, deadline: float | None = None
+    ) -> tuple[dict[str, int], bool]:
+        """Observe current terms without expiring, renewing or authorizing a lease."""
+        _check_second(now)
+        counts = dict.fromkeys(("held", "expired", "inactive"), 0)
+        with workplace_state(
+            self._database, self._source, workplace=workplace, deadline=deadline
+        ) as tx:
+            states, complete = tx.bounded_current(limit)
+            for state in states:
+                lease, _ = _decode_transition(tx, state)
+                if lease.updated_at > now:
+                    raise LeaseDenied("lease observation is in the future")
+                if lease.status is LeaseStatus.ACTIVE:
+                    counts["held" if _in_term(lease, now) else "expired"] += 1
+                elif lease.status is LeaseStatus.EXPIRED:
+                    counts["expired"] += 1
+                else:
+                    counts["inactive"] += 1
+        return counts, complete
 
     def due(self, now: int, limit: int) -> tuple[Lease, ...]:
         """Read an inclusive batch by deadline and full key without claiming it."""
@@ -300,9 +323,14 @@ def _match_active(lease: Lease | None, holder: LeaseHolder, issue: int | None) -
     return lease
 
 
+def _in_term(lease: Lease, now: int) -> bool:
+    """Use the same exclusive end for an observation and a guarded operation."""
+    return lease.issued_at <= now < lease.expires_at
+
+
 def _require_live(lease: Lease, now: int) -> None:
     """Require current time within the live issuance and after its last update."""
-    if now < lease.updated_at or not lease.issued_at <= now < lease.expires_at:
+    if now < lease.updated_at or not _in_term(lease, now):
         raise LeaseDenied("lease is outside its valid term")
 
 

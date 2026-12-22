@@ -53,6 +53,11 @@ _ACTIONS = {
 }
 
 
+def reportable_project_id(project_id: str) -> bool:
+    """Keep exact, path-free project identifiers in Runtime diagnostics."""
+    return re.fullmatch(r"[\w.-]+", project_id) is not None
+
+
 def _code(value: object, fallback: str) -> str:
     if isinstance(value, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,95}", value):
         return value
@@ -161,7 +166,7 @@ class RuntimeHealth:
             if self._warnings.get(key, {}).get("project_id") == project_id:
                 self._warnings.pop(key)
             return
-        if not re.fullmatch(r"[\w.-]+", project_id):
+        if not reportable_project_id(project_id):
             self.shared(operation, "project_identity_invalid", root)
             return
         self._warnings[key] = {

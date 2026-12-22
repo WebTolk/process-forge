@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, replace
 from enum import StrEnum
+from pathlib import Path
 from typing import Literal
 
 from processforge_core.database import Database, DatabaseError, SchemaDefinition
@@ -104,6 +105,16 @@ class PresenceObservation:
         _optional_id(self.task_id)
 
 
+_Status = Literal["online", "stale", "checked_out"]
+
+
+def _status(due_at: int | None, now: int) -> _Status:
+    """Evaluate the Ledger's exclusive freshness deadline."""
+    if due_at is None:
+        return "checked_out"
+    return "stale" if due_at <= now else "online"
+
+
 @dataclass(frozen=True, slots=True)
 class Presence:
     """Return a session observation and its freshness at the requested time."""
@@ -113,7 +124,7 @@ class Presence:
     revision: int
     observation: PresenceObservation
     fresh_until: int | None
-    status: Literal["online", "stale", "checked_out"]
+    status: _Status
 
 
 def _valid_freshness(
@@ -211,21 +222,38 @@ class PresenceRepository:
             if project_id is not None and project_id != actual_project:
                 return None
 
-            status: Literal["online", "stale", "checked_out"]
-            if state.due_at is None:
-                status = "checked_out"
-            elif state.due_at <= now:
-                status = "stale"
-            else:
-                status = "online"
             return Presence(
                 agent_id,
                 session_id,
                 state.revision,
                 value.effective_observation(),
                 state.due_at,
-                status,
+                _status(state.due_at, now),
             )
+
+    def counts(
+        self, workplace: Path, *, now: int, limit: int, deadline: float | None = None
+    ) -> tuple[dict[str, int], bool]:
+        """Count checked current sessions without recording expiry or exposing IDs."""
+        if type(now) is not int:
+            raise ValueError("invalid presence time")
+        counts = dict.fromkeys(("online", "stale", "checked_out"), 0)
+        with workplace_state(
+            self.database,
+            self.source,
+            schemas=_SCHEMAS,
+            workplace=workplace,
+            deadline=deadline,
+        ) as tx:
+            states, complete = tx.bounded_current(limit)
+            for state in states:
+                if state.key.kind != "presence" or len(state.key.parts) != 2:
+                    raise DatabaseError("database_corrupt")
+                value = _decode_presence(tx, state)
+                if value.observation.confirmed_at > now:
+                    raise ValueError("presence observation is in the future")
+                counts[_status(state.due_at, now)] += 1
+        return counts, complete
 
     def _find_indexed(
         self, tx: WorkplaceState, session_id: str, project_id: str | None

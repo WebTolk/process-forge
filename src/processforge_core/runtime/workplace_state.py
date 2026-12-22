@@ -208,6 +208,30 @@ class WorkplaceState:
             raise DatabaseError("database_corrupt")
         return Snapshot(cursor, states)
 
+    def bounded_current(self, limit: int) -> tuple[tuple[State, ...], bool]:
+        """Read at most one extra current key, preferring still-open records."""
+        size = min(_limit(limit), 2**63 - 2)
+        position = self._cursor().position
+        # Walk the partial due index first. If that range fits, the remaining
+        # scan by token skips at most 'size' keys with a deadline.
+        rows = self.connection.execute(
+            _CURRENT
+            + " AND c.due_at IS NOT NULL ORDER BY c.due_at DESC,c.token DESC LIMIT ?",
+            (self._stream, size + 1),
+        )
+        states = list(self._states(rows))
+        if len(states) <= size:
+            rows = self.connection.execute(
+                _CURRENT + " AND c.due_at IS NULL ORDER BY c.token LIMIT ?",
+                (self._stream, size + 1 - len(states)),
+            )
+            states.extend(self._states(rows))
+        complete = len(states) <= size
+        revisions = sum(state.revision for state in states)
+        if revisions > position or (complete and revisions != position):
+            raise DatabaseError("database_corrupt")
+        return tuple(states[:size]), complete
+
     def changes(self, after: Cursor, limit: int) -> tuple[Fact, ...]:
         """Read a contiguous page or force the caller to take a new snapshot."""
         size = _limit(limit)
@@ -355,6 +379,8 @@ def workplace_state(
     *,
     write: bool = False,
     schemas: tuple[SchemaDefinition, ...] = (),
+    workplace: Path | None = None,
+    deadline: float | None = None,
 ) -> Iterator[WorkplaceState]:
     """Bind one operation to an already published and explicitly prepared store."""
     identity = database.target.identity
@@ -362,6 +388,7 @@ def workplace_state(
     if (
         identity.scope != "workplace"
         or not root.is_absolute()
+        or (workplace is not None and root != workplace.absolute())
         or identity.store_id != UUID(source.database_uuid).hex
         or database.target.path != HostRegistry(root).path
     ):
@@ -378,6 +405,7 @@ def workplace_state(
             database.target,
             mode="rw" if write else "ro",
             timeout_ms=database.timeout_ms,
+            deadline=deadline,
         ) as con:
             if not write:
                 con.execute("BEGIN")

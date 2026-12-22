@@ -95,6 +95,16 @@ class ActiveWorkSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class RunCounts:
+    """Report a bounded selection from one confirmed Work generation."""
+
+    binding: StoreBinding
+    in_progress: int
+    blocked: int
+    complete: bool
+
+
+@dataclass(frozen=True, slots=True)
 class PinnedWorkSnapshot:
     """Return one exact continuation and its Work at a single catalog revision."""
 
@@ -163,6 +173,35 @@ class SqlWorkRepository:
         number(state, "catalog_revision", 1)
         number(state, "next_change_seq", 1)
         return state
+
+    def run_counts(
+        self, project_id: str, *, limit: int, deadline: float | None = None
+    ) -> RunCounts:
+        """Validate only the selected Run rows, without loading their members."""
+        if project_id != self._binding.project_id:
+            raise MutationError("mutation_store_mismatch")
+        if type(limit) is not int or not 1 <= limit <= 1000:
+            raise ValueError("invalid run limit")
+        with self._database.read(deadline=deadline) as sql:
+            self._state(sql)
+            selected = rows(
+                sql,
+                "SELECT * FROM work_entities INDEXED BY work_entity_status "
+                "WHERE project_id=? AND kind='run' AND deleted=0 "
+                "AND status_raw IN ('blocked','in_progress') "
+                "ORDER BY status_raw,entity_id LIMIT ?",
+                (project_id, limit + 1),
+            )
+            counts = {"in_progress": 0, "blocked": 0}
+            for row in selected[:limit]:
+                self._checked_entity(row, "run")
+                counts[string(row, "status_raw")] += 1
+            return RunCounts(
+                self._binding,
+                counts["in_progress"],
+                counts["blocked"],
+                len(selected) <= limit,
+            )
 
     def active_work(self) -> ActiveWorkSnapshot:
         """Read recognized active metadata under the store's coverage guarantee.
