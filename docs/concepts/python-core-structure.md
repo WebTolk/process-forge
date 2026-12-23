@@ -89,6 +89,7 @@ See [supported actions](action-discovery.md).
 
 | Module | Responsibility |
 | --- | --- |
+| `src/processforge_core/accounting/` | [Usage accounting](usage-accounting.md) owns explicit receipt ingestion, scope and totals. `rollout` normalizes primary Codex turns. `timeline_sources` verifies file and history access through the existing owners, `timeline_entries` correlates the authorized events, and `timeline` assembles read-only pages. |
 | `src/processforge_core/project/file_templates.py`, `project/runtime_launchers.py` | Existing project files and launcher template bytes through explicit distribution and concrete initialization/discovery inputs. |
 | `src/processforge_core/project/workplace_templates.py`, `project/workplace_terms.py`, `process_catalog/profile_packs.py` | Existing workplace files, terms and official profile pack selection. |
 | `src/processforge_core/project/initialization_discovery.py` | Existing classifier/detection composition, global resource matching and registry text reads; initialization receives an explicit file-generation operation. |

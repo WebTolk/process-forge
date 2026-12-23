@@ -2,17 +2,56 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 from processforge_core.accounting.model import Attribution, identifier, utc
+from processforge_core.common.privacy import contains_secret_value
 
+INTERACTIVE = "codex-interactive-v1"
+INTERACTIVE_PREFIX = "codex-interactive:"
 PROFILES = {
+    INTERACTIVE: "codex",
     "codex-exec-v1": "codex",
     "kimi-code-2.3.0-v1": "kimi",
     "kimi-cli-legacy-unsupported": "kimi",
 }
+
+
+_LABEL = re.compile(r"[\w.:-]{1,256}")
+_PRIVATE_LABEL = re.compile(
+    r"(?i)(?:api[_-]?key|secret|password|credential|authorization|bearer|"
+    r"private[_-]?key|(?:^|[.:-])(?:sk-|gh[pousr]_|github_pat_|token[:_-]))"
+)
+
+
+def public_label(value: Any) -> str | None:
+    """Restrict provider metadata to identifiers safe for the usage view."""
+    if (
+        isinstance(value, str)
+        and _LABEL.fullmatch(value)
+        and not _PRIVATE_LABEL.search(value)
+        and not contains_secret_value(value)
+    ):
+        return value
+    return None
+
+
+def interactive_source(session_id: str) -> str:
+    """Bind the primary thread independently of the filename or import label."""
+    return INTERACTIVE_PREFIX + session_id
+
+
+def counter(data: dict[str, Any], name: str) -> int | None:
+    """Read an optional nonnegative provider counter without coercion."""
+    value = data.get(name)
+    if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
+        raise ValueError("invalid_usage_counter")
+    return value
 
 
 def timestamp(value: object) -> datetime:
@@ -58,7 +97,25 @@ class CollectionBinding:
             value is not None for value in work
         ):
             raise ValueError("incomplete_work_binding")
+        if self.profile == INTERACTIVE:
+            session = self.attribution.session_id
+            if (
+                not public_label(session)
+                or self.source_id != interactive_source(session)
+                or session.startswith(("pf-worker-", "pf-worker:"))
+                or any(value is not None for value in work)
+            ):
+                raise ValueError("interactive_source_mismatch")
         utc(self.observed_at, "observed_at")
+
+    def fingerprint(self) -> str:
+        """Preserve the version-one cursor identity shared by import and history."""
+        data = {
+            "profile": self.profile,
+            "attribution": vars(self.attribution),
+            "observed_at": self.observed_at.isoformat(),
+        }
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     @classmethod
     def from_dict(cls, data: dict[str, Any], *, project_id: str) -> CollectionBinding:

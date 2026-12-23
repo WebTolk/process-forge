@@ -31,6 +31,7 @@ class UsageCommandParser:
             "collect",
             "import",
             "replay",
+            "timeline",
         ):
             command = commands.add_parser(name)
             command.add_argument("--project-root", required=True)
@@ -58,12 +59,8 @@ class UsageCommandParser:
                 )
             else:
                 command.add_argument(
-                    "--scope",
-                    choices=("project", "workplace"),
-                    default="project",
-                    help="Workplace requires explicit local human invocation; unavailable in managed workers.",
+                    "--session-id", help="Restrict to one exact session."
                 )
-                command.add_argument("--project-id")
                 command.add_argument(
                     "--task", dest="assignment_id", required=name in ("task", "attempt")
                 )
@@ -71,13 +68,36 @@ class UsageCommandParser:
                     "--run", dest="run_id", required=name in ("run", "attempt")
                 )
                 command.add_argument("--attempt", type=int, required=name == "attempt")
+                command.add_argument("--limit", type=int, default=100)
+                if name == "timeline":
+                    command.add_argument(
+                        "--sources",
+                        required=True,
+                        help="Explicit project history access manifest.",
+                    )
+                    command.add_argument(
+                        "--cursor", help="Continue a matching snapshot."
+                    )
+                    command.add_argument(
+                        "--include-content",
+                        action="store_true",
+                        help="Include permitted, bounded message and tool excerpts.",
+                    )
+                    command.set_defaults(func=self._execute)
+                    continue
+                command.add_argument(
+                    "--scope",
+                    choices=("project", "workplace"),
+                    default="project",
+                    help="Workplace requires explicit local human invocation; unavailable in managed workers.",
+                )
+                command.add_argument("--project-id")
                 command.add_argument("--source-id")
                 command.add_argument("--model")
                 command.add_argument(
                     "--start", help="Inclusive aware UTC ISO timestamp."
                 )
                 command.add_argument("--end", help="Exclusive aware UTC ISO timestamp.")
-                command.add_argument("--limit", type=int, default=100)
                 command.add_argument("--offset", type=int, default=0)
                 command.add_argument(
                     "--kind", choices=("usage", "activity"), default="usage"

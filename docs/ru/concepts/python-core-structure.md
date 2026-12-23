@@ -90,6 +90,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 
 | Модуль | Обязанность |
 | --- | --- |
+| `src/processforge_core/accounting/` | [Учёт использования](usage-accounting.md) отвечает за явный импорт, область запроса и итоги. `rollout` разбирает ходы основной сессии Codex. `timeline_sources` проверяет доступ к файлам и истории через действующих владельцев, `timeline_entries` связывает доступные события, `timeline` формирует страницы для чтения. |
 | `src/processforge_core/project/file_templates.py`, `project/runtime_launchers.py` | Прежние файлы проекта и байты шаблонов запуска с явным корнем дистрибутива и конкретными входными службами инициализации и обнаружения. |
 | `src/processforge_core/project/workplace_templates.py`, `project/workplace_terms.py`, `process_catalog/profile_packs.py` | Прежние файлы рабочего места, термины и выбор официальных пакетов по профилю. |
 | `src/processforge_core/project/initialization_discovery.py` | Прежняя сборка классификации и обнаружения, подбор общих ресурсов и чтение текста реестров; инициализация получает явную операцию генерации файлов. |

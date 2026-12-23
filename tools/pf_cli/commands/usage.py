@@ -8,7 +8,11 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from processforge_core.accounting.binding import CollectionBinding, timestamp
+from processforge_core.accounting.binding import (
+    INTERACTIVE,
+    CollectionBinding,
+    timestamp,
+)
 from processforge_core.accounting.collectors import ProviderCollector, import_timing
 from processforge_core.accounting.composition import WorkplaceAccounting, read_json
 from processforge_core.accounting.model import QueryFilter
@@ -40,6 +44,8 @@ class UsageCommand:
                     "PF_AGENT_RUN_DIR",
                     "PF_TASK_ID",
                     "PF_WORKER_TASK_ID",
+                    "PF_WORKER_RUN_ID",
+                    "PF_WORKER_ATTEMPT",
                 )
             )
             if managed:
@@ -52,10 +58,35 @@ class UsageCommand:
                 configured = self._discover(project_root)
                 if composition.workplace != configured.workplace:
                     raise PermissionError("managed_workplace_scope_mismatch")
+            if args.usage_command == "timeline":
+                from processforge_core.accounting.timeline import timeline
+
+                page = timeline(
+                    composition,
+                    Path(args.sources),
+                    QueryFilter(
+                        project_id=composition.project_id,
+                        session_id=args.session_id,
+                        assignment_id=args.assignment_id,
+                        run_id=args.run_id,
+                        attempt=args.attempt,
+                        limit=args.limit,
+                    ),
+                    operator=not managed,
+                    include_content=args.include_content,
+                    cursor=args.cursor,
+                )
+                print(json.dumps(page, sort_keys=True))
+                return 0
             if args.usage_command in ("collect", "import", "replay"):
                 binding = CollectionBinding.from_dict(
                     read_json(Path(args.binding)), project_id=composition.project_id
                 )
+                if binding.profile == INTERACTIVE:
+                    if managed:
+                        raise PermissionError("interactive_operator_required")
+                    if args.timing is not None:
+                        raise ValueError("interactive_timing_not_supported")
                 # Validate before creating a store. Imported origin ids remain
                 # explicit so foreign receipts can replay without identity loss.
                 service = composition.service(create=True)
@@ -79,6 +110,7 @@ class UsageCommand:
             allowed = composition.allowed_projects(workplace_scope=wider)
             filters = QueryFilter(
                 project_id=args.project_id,
+                session_id=args.session_id,
                 assignment_id=args.assignment_id,
                 run_id=args.run_id,
                 attempt=args.attempt,
@@ -118,7 +150,14 @@ class UsageCommand:
             code, error = 3, "usage_replay_conflict"
         except AccountingStorageError:
             code, error = 1, "usage_store_unavailable"
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            OverflowError,
+            RecursionError,
+        ):
             code, error = 1, "usage_input_invalid"
         print(json.dumps({"schema_version": 1, "error": error}))
         return code

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 
+from processforge_core.accounting.binding import INTERACTIVE
 from processforge_core.accounting.model import ActivityInterval, QueryFilter
 
 
@@ -87,6 +88,20 @@ def execution_measure(
     aligned_seconds = union_seconds(sorted(aligned_spans))
     if all_aligned:
         return aligned_seconds, partial
+    # A primary thread serializes its completed turns. The UTC endpoints may
+    # only resolve whole seconds while the provider measures milliseconds.
+    if len(values) == len(intervals) and all(
+        item.provenance.adapter_version == INTERACTIVE
+        and item.key.source_id == intervals[0].key.source_id
+        and item.confirmed_end is not None
+        for item in intervals
+    ):
+        ordered = sorted(intervals, key=lambda item: item.start)
+        if all(
+            first.end is not None and first.end <= second.start
+            for first, second in zip(ordered, ordered[1:])
+        ):
+            return sum(values), partial
     # Never sum possibly overlapping measurements of the same agent, including
     # nested, open or backwards-clock observations from different sources.
     return max(max(values), aligned_seconds or 0.0), True
