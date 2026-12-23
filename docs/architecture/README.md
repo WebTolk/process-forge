@@ -90,8 +90,10 @@ Implementation requires a separate decision.
   [Search index](../concepts/resource-search-index.md)
 - **D14 — Storage topology.** The target has a primary Workplace store, a
   primary store per project and a separate derived Search index. The project
-  owns its canonical Work and execution data. Workplace views use summaries and
-  references. Existing journal owners and paths remain explicit at cutover.
+  owns its canonical Work and execution data. Workplace views use project
+  summaries and references. The Workplace store owns its own
+  [Ledger and Director state](../concepts/runtime-state-contracts.md).
+  Existing journal owners and paths remain explicit at cutover.
   [Execution storage](../concepts/execution-storage.md)
 - **D15 — R02 execution authority.** Use the synchronous SQL interface for
   Project execution current state and history. Reserve an attempt before

@@ -7,7 +7,7 @@ import os
 import shutil
 import sqlite3
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -23,6 +23,7 @@ from processforge_core.agents.director_leases import (
     LeaseStatus,
     lease_key,
 )
+from processforge_core.agents.presence import AgentPresenceReader
 from processforge_core.agents.presence_repository import (
     PRESENCE_OWNER,
     PRESENCE_SCHEMA,
@@ -30,11 +31,18 @@ from processforge_core.agents.presence_repository import (
     InvalidPresenceTransition,
     PresenceRepository,
 )
+from processforge_core.agents.registry import AgentWorkplaceRegistry
 from processforge_core.database import DatabaseError
-from processforge_core.maintenance import workplace_import
+from processforge_core.history.store import History
+from processforge_core.maintenance import workplace_import, workplace_inventory
 from processforge_core.maintenance.contracts import MaintenanceError, MigrationSafety
-from processforge_core.maintenance.execution_migration import _hash
+from processforge_core.maintenance.execution_migration import _digest, _hash
 from processforge_core.maintenance.workplace_import import WorkplaceImport
+from processforge_core.runtime.execution_admission import (
+    ExecutionAdmission,
+    registry_file_lock,
+)
+from processforge_core.runtime.host_registry import HostRegistry
 from processforge_core.runtime.state_contracts import Cursor, ForeignSource
 from processforge_core.runtime.workplace_state import workplace_state
 from tests.runtime_state.workplace import prepared_workplace
@@ -119,6 +127,11 @@ def test_presence_replay_and_restored_export(tmp_path: Path) -> None:
     """Preserve file order and closed sessions across lost responses and restore."""
     job = _job(tmp_path)
     plan = job.plan()
+    # A replay of a v1 flat export must keep its original message identities.
+    fingerprint = _hash([[asdict(r) for r in plan.manifest], "freeze-1", 20])
+    assert [change.message_id for change in plan.changes()] == [
+        f"import-v1/{fingerprint}/{position}" for position in (1, 2)
+    ]
     assert [r.name for r in plan.manifest] == ["a.json", "b.json"]
     assert _facts(job) == ()
     job.apply(plan)
@@ -381,3 +394,396 @@ def test_over_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(MaintenanceError, match="inventory_invalid"):
         job.plan()
     assert not _facts(job)
+
+
+def _workplace(tmp_path: Path, owner: str = PRESENCE_OWNER) -> WorkplaceImport:
+    root = tmp_path / "source"
+    host = HostRegistry(root)
+    host.initialize_new_workplace()
+    registry = AgentWorkplaceRegistry()
+    registry.append_agent_ledger_event(
+        root, {"event": "agent.checked_out", "session_id": "old"}
+    )
+    with ExecutionAdmission().workplace(root):
+        host.merge({"sessions": {"old": {"cache_only": True, "session_id": "old"}}})
+    db, source = prepared_workplace(tmp_path / "destination", owner, PRESENCE_SCHEMA)
+    return WorkplaceImport(
+        db, source, root, tmp_path / "backup", 20, lambda _: APPROVAL, "workplace"
+    )
+
+
+def _write(path: Path, value: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value), encoding="utf-8")
+
+
+def _freeze(job: WorkplaceImport) -> None:
+    shutil.copytree(job.documents, job.backup)
+
+
+def test_native_selection_backup_and_restoration(tmp_path: Path) -> None:
+    """Retain all variants, with one first revision per exact opaque pair."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    current, old, agent = reader.locations("a", "Work_42")
+    second = reader.path("a", "work-42")
+    assert old == reader.locations("a", "work-42")[1]
+    stale_task = dict(SESSION, session_id="Work_42", task_id="previous")
+    closed = dict(
+        stale_task,
+        task_id="last",
+        status="checked_out",
+        finished_at=SESSION["last_seen_at"],
+    )
+    _write(old, stale_task)
+    _write(agent, stale_task)
+    _write(current, closed)
+    _write(second, dict(SESSION, session_id="work-42"))
+    assert reader.find(agent_id="a", session_id="Work_42") == closed
+    _freeze(job)
+    plan = job.plan()
+    assert len(plan.manifest) == 2
+    assert {item.name for item in plan.manifest} == {
+        p.relative_to(job.documents).as_posix() for p in (current, second)
+    }
+    assert len(plan.archive) == 7  # Four inputs, registry, selector and witness.
+    for path in (current, old, agent, second, HostRegistry(job.documents).path):
+        key = path.relative_to(job.documents).as_posix()
+        assert dict(plan.archive)[key] == _digest(path.read_bytes())
+    assert job.apply(plan).position == 2
+    facts = _facts(job)
+    assert job.apply(plan).position == 2 and _facts(job) == facts
+    assert "agent-presence" not in repr(facts)
+    repo = PresenceRepository(job.database, job.source)
+    past = repo.find(session_id="Work_42", now=20)
+    assert past and past.status == "checked_out" and past.observation.task_id == "last"
+    live = repo.find(session_id="work-42", now=20)
+    assert live and live.fresh_until == 30
+    assert repo.find(session_id="old", now=20) is None
+    with History(job.documents, "workplace").connection() as con:
+        assert con and con.execute(
+            "SELECT count(*) FROM history_records WHERE kind='ledger'"
+        ).fetchone() == (1,)
+    assert HostRegistry(job.documents).snapshot(sessions=True)["sessions"]["old"][
+        "cache_only"
+    ]
+    moved = job.documents.rename(tmp_path / "unbound")
+    with pytest.raises((MaintenanceError, DatabaseError, ValueError)):
+        replace(job, documents=moved).plan()
+    shutil.copytree(job.backup, job.documents)
+    new_db, new_source = prepared_workplace(
+        tmp_path / "other", PRESENCE_OWNER, PRESENCE_SCHEMA
+    )
+    retry = replace(job, database=new_db, source=new_source)
+    recovered = retry.plan()
+    assert recovered.archive == plan.archive and recovered.manifest == plan.manifest
+    assert retry.apply(recovered).position == 2
+    assert [f.state for f in _facts(retry)] == [f.state for f in facts]
+
+
+def test_hidden_copy_participates_in_admission_and_replay(tmp_path: Path) -> None:
+    """Identical selected states do not permit silent edits to old copies."""
+    job = _workplace(tmp_path)
+    current, legacy, _ = AgentPresenceReader(job.documents).locations("a", "s")
+    _write(current, SESSION)
+    _write(legacy, SESSION)
+    _freeze(job)
+    plan = job.plan()
+    archive_copy = job.backup / legacy.relative_to(job.documents)
+
+    def revise(_):
+        for path in (legacy, archive_copy):
+            _write(path, dict(SESSION, task_id="legacy"))
+        return APPROVAL
+
+    with pytest.raises(MaintenanceError, match="source_changed"):
+        replace(job, verify=revise).apply(plan)
+    assert not _facts(job)
+    fresh = job.plan()
+    assert fresh.manifest == plan.manifest and fresh.archive != plan.archive
+    assert fresh.changes() != plan.changes()
+    with pytest.raises(MaintenanceError, match="plan_changed"):
+        job.apply(plan)
+    job.apply(fresh)
+    for path in (legacy, archive_copy):
+        _write(path, SESSION)
+    with pytest.raises(MaintenanceError, match="conflict"):
+        job.apply(plan)
+    assert [fact.change for fact in _facts(job)] == list(fresh.changes())
+
+
+@pytest.mark.parametrize("canonical", [False, True])
+def test_ambiguous_or_reopened_presence(tmp_path: Path, canonical: bool) -> None:
+    """A shadow checkout cannot be undone by choosing another filename."""
+    job = _workplace(tmp_path)
+    current, legacy, agent = AgentPresenceReader(job.documents).locations("a", "s")
+    _write(current if canonical else legacy, SESSION)
+    _write(agent, dict(SESSION, status="checked_out"))
+    _freeze(job)
+    with pytest.raises(MaintenanceError, match="record_invalid"):
+        job.plan()
+    assert not _facts(job)
+
+
+def test_old_name_and_current_reference(tmp_path: Path) -> None:
+    """Resolve a historical-only session and require the precise workplace link."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    _, legacy, agent = reader.locations("a", "s")
+    row = dict(SESSION, started_at=SESSION["last_seen_at"], run_id="r", process_id="f")
+    _write(legacy, row)
+    _write(agent, row)
+    ref = job.documents / "runtime/current-sessions/p.json"
+    _write(ref, row)
+    _freeze(job)
+    plan = job.plan()
+    assert len(plan.manifest) == 1
+    assert plan.manifest[0].name == legacy.relative_to(job.documents).as_posix()
+    backup = job.backup / ref.relative_to(job.documents)
+    for field in (
+        "agent_id",
+        "session_id",
+        "project_id",
+        "status",
+        "last_seen_at",
+        "run_id",
+    ):
+        for path in (ref, backup):
+            _write(path, {**row, field: "foreign"})
+        with pytest.raises(MaintenanceError, match="record_invalid"):
+            job.apply(plan)
+    for path in (ref, backup):
+        _write(path, row)
+    assert job.apply(plan).position == 1
+
+
+def test_native_lease_exclusion_and_revocation(tmp_path: Path) -> None:
+    """Fence actual v1 grants, recheck access, then read the unextended lease."""
+    job = _workplace(tmp_path, OWNER)
+    directory = AgentWorkplaceRegistry().workplace_agent_leases_dir(job.documents)
+    lease = directory / "l.yaml"
+    lease.write_text(yaml.safe_dump(LEASE), "utf-8")
+    with registry_file_lock(directory / "registry"):
+        pass
+    _freeze(job)
+    with registry_file_lock(directory / "registry"):
+        with pytest.raises(MaintenanceError, match="not_admitted"):
+            job.plan()
+    plan = job.plan()
+    with pytest.raises(MaintenanceError, match="not_admitted"):
+        replace(job, verify=lambda _: replace(APPROVAL, state="unknown")).apply(plan)
+    assert not _facts(job)
+    assert job.apply(plan).position == 1
+    assert not (directory / ".registry.lock").exists()
+    repo = DirectorLeases(job.database, job.source, clock=lambda: 40)
+    key = lease_key("p", "flow", "run", "task", "l")
+    active = repo.read(key)
+    assert active and active.status is LeaseStatus.ACTIVE and active.expires_at == 40
+    with (
+        pytest.raises(LeaseDenied),
+        repo.authorized(active, key=key, holder=active.holder),
+    ):
+        pytest.fail("the imported lease has expired")
+    for root in (job.documents, job.backup):
+        path = root / lease.relative_to(job.documents)
+        path.rename(path.with_name("other.yaml"))
+    with pytest.raises(MaintenanceError, match="record_invalid"):
+        job.plan()
+
+
+def test_native_reject_unproven_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail closed before SQL for a busy, partial or physically shared input."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    path = reader.path("a", "s")
+    _write(path, SESSION)
+    _freeze(job)
+    plan = job.plan()
+    for folder in (
+        job.documents,
+        job.backup,
+        Path(job.database.target.identity.owner_id),
+    ):
+        service = folder / "runtime/pf-runtime/service.json"
+        _write(service, {"status": "stopped", "pid": os.getpid()})
+        with pytest.raises(MaintenanceError, match="not_admitted"):
+            job.apply(plan)
+        service.unlink()
+        marker = service.with_name("runtime.lock")
+        marker.touch()
+        with pytest.raises(MaintenanceError, match="not_admitted"):
+            job.apply(plan)
+        marker.unlink()
+    for root in (
+        job.documents,
+        job.backup,
+        Path(job.database.target.identity.owner_id),
+    ):
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = Path(str(HostRegistry(root).path) + suffix)
+            sidecar.touch()
+            with pytest.raises(MaintenanceError, match="sidecar"):
+                job.apply(plan)
+            sidecar.unlink()
+    database_copy = HostRegistry(job.backup).path
+    original = database_copy.read_bytes()
+    database_copy.write_bytes(original[:-1])
+    with pytest.raises(MaintenanceError, match="backup_mismatch"):
+        job.apply(plan)
+    database_copy.write_bytes(original)
+    other = reader.directory / "another"
+    other.mkdir()
+    (other / "nested").mkdir()
+    with pytest.raises(MaintenanceError, match="inventory_invalid"):
+        job.plan()
+    (other / "nested").rmdir()
+    other.rmdir()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(workplace_inventory, "MAX_BYTES", path.stat().st_size - 1)
+        with pytest.raises(MaintenanceError, match="file_invalid"):
+            job.plan()
+    copy = job.backup / path.relative_to(job.documents)
+    copy.unlink()
+    copy.hardlink_to(path)
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        job.apply(plan)
+    assert not _facts(job)
+
+
+def _frozen_session(tmp_path: Path) -> WorkplaceImport:
+    job = _workplace(tmp_path)
+    _write(AgentPresenceReader(job.documents).path("a", "s"), SESSION)
+    _freeze(job)
+    return job
+
+
+def _assert_unpublished(job: WorkplaceImport, original: bytes) -> None:
+    assert job.database.target.path.read_bytes() == original
+    with workplace_state(job.database, job.source, schemas=(PRESENCE_SCHEMA,)) as tx:
+        assert tx.matches_initial_rows(0)
+        assert tx.connection.execute(
+            "SELECT COUNT(*) FROM ledger_presence_sessions"
+        ).fetchone() == (0,)
+
+
+def test_native_aliased_destination(tmp_path: Path) -> None:
+    """Require a private database before planning and after external approval."""
+    job = _frozen_session(tmp_path)
+    plan = job.plan()
+    database = job.database.target.path
+    original = database.read_bytes()
+    alias = tmp_path / "outside.sqlite3"
+    alias.hardlink_to(database)
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        job.plan()
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        job.apply(plan)
+    assert alias.read_bytes() == original
+    alias.unlink()
+    _assert_unpublished(job, original)
+
+    def link_during_approval(_):
+        alias.hardlink_to(database)
+        return APPROVAL
+
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        replace(job, verify=link_during_approval).apply(plan)
+    assert alias.read_bytes() == original
+    alias.unlink()
+    _assert_unpublished(job, original)
+    with ExecutionAdmission().workplace(plan.workplace):
+        assert job.apply(plan).position == 1
+
+
+@pytest.mark.parametrize("destination", [False, True])
+@pytest.mark.parametrize("kind", ["marker", "service", "redirect"])
+def test_native_unsafe_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: bool, kind: str
+) -> None:
+    """Reject unsafe controls before reading or reaping them on either side."""
+    job = _frozen_session(tmp_path)
+    plan = job.plan()
+    original = job.database.target.path.read_bytes()
+    root = Path(job.database.target.identity.owner_id) if destination else job.documents
+    runtime = root / "runtime/pf-runtime"
+    assert (runtime / ".execution-admission.lock.guard").stat().st_size == 0
+    control = runtime / (
+        "service.json" if kind == "service" else ".execution-admission.lock"
+    )
+    foreign = tmp_path / "foreign" / "record"
+    _write(foreign, {"status": "stopped"})
+    saved = foreign.read_bytes()
+    if kind != "redirect":
+        control.hardlink_to(foreign)
+    elif os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(foreign.parent), str(control))
+    else:
+        control.symlink_to(foreign)
+    before = control.lstat()
+    original_open = Path.open
+
+    def observe_open(path, *args, **kwargs):
+        if path == control:
+            pytest.fail("opened an unsafe control file")
+        return original_open(path, *args, **kwargs)
+
+    def unexpected_approval(_):
+        pytest.fail("unsafe control reached external approval")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", observe_open)
+        with pytest.raises(MaintenanceError, match="file_invalid|source_symlink"):
+            replace(job, verify=unexpected_approval).apply(plan)
+    assert os.path.samestat(control.lstat(), before)
+    assert foreign.read_bytes() == saved
+    _assert_unpublished(job, original)
+
+
+def test_native_inventory_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Include the last allowed document and reject an overrun without a prefix."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    current, old, _ = reader.locations("a", "s")
+    for path in (current, old):
+        _write(path, SESSION)
+    _freeze(job)
+    monkeypatch.setattr(workplace_inventory, "MAX_DOCUMENTS", 2)
+    monkeypatch.setattr(workplace_inventory, "MAX_BYTES", 2 * current.stat().st_size)
+    plan = job.plan()
+    assert len(plan.archive) == 5 and len(plan.manifest) == 1
+    monkeypatch.setattr(workplace_inventory, "MAX_DOCUMENTS", 1)
+    with pytest.raises(MaintenanceError, match="inventory_invalid"):
+        job.apply(plan)
+    assert not _facts(job)
+
+
+@pytest.mark.parametrize(
+    "count", [5000 if os.environ.get("PF_TEST_WORKPLACE_SCALE") == "1" else 32]
+)
+def test_native_inventory_scale(tmp_path: Path, count: int) -> None:
+    """Import one complete stream with distinct positions and deliveries."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    for i in range(count):
+        session = f"session/{i}"
+        _write(reader.path("a", session), dict(SESSION, session_id=session))
+    _freeze(job)
+    plan = job.plan()
+    assert len(plan.manifest) == count and len(plan.archive) == count + 3
+    assert job.apply(plan).position == count
+    with workplace_state(job.database, job.source, schemas=(PRESENCE_SCHEMA,)) as tx:
+        assert tx.matches_initial_rows(count)
+        assert (
+            tuple(f.change for f in tx.pending(PRESENCE_TARGET, count + 1))
+            == plan.changes()
+        )
+    repo = PresenceRepository(job.database, job.source)
+    for i in (0, count // 5, count // 2, count - 1):
+        state = repo.find(session_id=f"session/{i}", now=20)
+        assert state and state.agent_id == "a" and state.fresh_until == 30
