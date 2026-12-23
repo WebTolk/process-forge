@@ -147,6 +147,7 @@ class ChatTranscriptReader:
                         "json_object('message_id',item_id,'session_id',stream,"
                         "'turn_id',turn,'timestamp',json_extract(record,'$.timestamp'),"
                         "'participant_id',json_extract(record,'$.participant.id'),"
+                        "'source_kind',json_extract(record,'$.source.kind'),"
                         "'assignment_id',json_extract(record,'$.assignment.id'),"
                         "'role',role,'content'," + body + ")"
                     )

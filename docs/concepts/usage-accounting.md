@@ -230,9 +230,12 @@ select both views or `--session-id` to select just one.
 Messages join by session and message ID. Tool calls and results join by
 session, turn and call ID. Without a common ID, PF prefers the view with
 more distinct messages per turn or verified attempt. Ties favor the
-transcript, then provider records, then project events. A separate journal
-copy with no turn does not duplicate a turn-bound view. Ambiguity appears
-as `uncorrelated_message_views`. Filtering by the original session ID still
+transcript, then provider records, then project events. When a Codex hook
+omits the turn ID, Host stores a receipt ID in the transcript. The timeline
+shows `turn_id: null` and `turn_unknown` for that message alone. If another
+source identifies the turn, PF keeps the turn-bound view and flags competing
+unlinked records with `uncorrelated_message_views`.
+Filtering by the original session ID still
 selects that session. Where a worker event has no timestamp, `time`
 is null and `attempt_window` reports the independent attempt bounds.
 A missing result is marked in `coverage.gaps` for the selected items.

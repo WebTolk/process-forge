@@ -12,10 +12,14 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+
+from pf_runtime.codex_hooks import native_envelope
+from pf_runtime.host import _conversation_messages
+from pf_runtime.raw_ingress_kernel import NativeAgentEvent, RawReceipt, raw_event_id
 
 from processforge_core.accounting.composition import WorkplaceAccounting
 from processforge_core.agents.presence import AgentPresenceReader
@@ -456,6 +460,90 @@ class TimelineTests(unittest.TestCase):
             users, ["first-message", "second-message", "third-message"]
         )
         self.assertIn("uncorrelated_message_views", data["coverage"]["gaps"])
+
+    def capture_final(self, hook: str, **fields: str) -> str:
+        """Pass a synthetic delivery through Codex admission and Host capture."""
+        envelope = native_envelope(
+            {
+                "hook_event_name": hook,
+                "cwd": str(self.project),
+                "session_id": "main",
+                "last_assistant_message": "Two cities",
+                **fields,
+            }
+        )
+        if envelope is None:
+            self.fail("Codex did not prepare a native envelope")
+        native = NativeAgentEvent(
+            **{k: v for k, v in envelope.items() if not k.startswith("derived_")}
+        )
+        raw_id = raw_event_id(native)
+        core = Mock()
+        core.project_id.return_value = "demo"
+        ids, diagnostics = _conversation_messages(
+            envelope,
+            RawReceipt(raw_id, True, False, None, "accepted"),
+            self.project,
+            self.workplace,
+            core,
+        )
+        self.assertEqual(diagnostics, {})
+        self.assertEqual(len(ids), 1)
+        return raw_id
+
+    def test_stop_without_provider_turn(self) -> None:
+        """An ingress receipt cannot prove a second turn for one final reply."""
+        self.collect()
+        self.route_main()
+        raw_id = self.capture_final("Stop")
+        stored = ChatTranscriptReader(self.project).messages("main")
+        self.assertEqual(stored[0]["turn_id"], raw_id)
+        chat = {"session_id": "main", "transcript": True}
+        for sources in (
+            [chat],
+            [chat, self.receipt],
+            [self.receipt, {**chat, "events": True}],
+        ):
+            with self.subTest(sources=sources):
+                self.sources["sources"] = sources
+                data = self.page()
+                replies = [
+                    i
+                    for i in data["items"]
+                    if i["type"] == "message" and i["author"] == "assistant"
+                ]
+                self.assertEqual(len(replies), 1)
+                self.assertNotIn("content", replies[0])
+                if len(sources) == 1:
+                    self.assertIsNone(replies[0]["turn_id"])
+                    self.assertEqual(replies[0]["message_id"], stored[0]["message_id"])
+                    self.assertIn("turn_unknown", data["coverage"]["gaps"])
+                else:
+                    self.assertEqual(replies[0]["turn_id"], "two")
+                    self.assertEqual(replies[0]["sources"], ["event_msg"])
+                    self.assertIn(
+                        "uncorrelated_message_views", data["coverage"]["gaps"]
+                    )
+
+    def test_fallback_capture_and_independent_turn_ids(self) -> None:
+        """Handle SessionEnd while preserving provider and manual IDs."""
+        self.route_main()
+        raw_id = self.capture_final("SessionEnd")
+        self.capture_final("Stop", turn_id="raw_provider_turn")
+        ChatTranscriptWriter().append_chat_message(
+            self.project,
+            session_id="main",
+            participant_id="operator",
+            participant_role="operator",
+            message_role="user",
+            content="Two cities",
+            turn_id=raw_id,
+        )
+        self.sources["sources"] = [{"session_id": "main", "transcript": True}]
+        rows = self.page()["items"]
+        self.assertCountEqual(
+            [row["turn_id"] for row in rows], [None, "raw_provider_turn", raw_id]
+        )
 
     def test_attempt_message_views_are_not_charged_as_two_reports(self) -> None:
         """Keep the original identities when choosing the report of one attempt."""

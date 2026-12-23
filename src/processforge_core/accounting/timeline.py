@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from dataclasses import asdict
 from pathlib import Path
@@ -24,11 +25,18 @@ def _process_history(
     owner: WorkplaceAccounting, source: Source, entries: Entries
 ) -> None:
     for row in transcript_rows(owner, source, entries.gaps):
+        turn = public_label(row["turn_id"])
+        # Host uses the raw ingress receipt when a Codex hook supplies no turn.
+        # The same spelling in a manual transcript has no such provenance.
+        if row["source_kind"] == "codex_hook" and re.fullmatch(
+            r"raw_[0-9a-f]{64}", turn or ""
+        ):
+            turn = None
         entries.message(
             source,
             "transcript",
             row["message_id"],
-            public_label(row["turn_id"]),
+            turn,
             event_time(row["timestamp"]),
             row["role"],
             row["content"],
