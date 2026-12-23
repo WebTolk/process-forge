@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import yaml
 
@@ -20,6 +22,7 @@ from ..agents.director_leases import (
     initial_lease,
     lease_key,
 )
+from ..agents.presence import AgentPresenceReader
 from ..agents.presence_repository import (
     PRESENCE_OWNER,
     PRESENCE_SCHEMA,
@@ -28,6 +31,7 @@ from ..agents.presence_repository import (
     import_sessions,
     initial_presence,
 )
+from ..common.ids import safe_id
 from ..database import Database, SchemaDefinition
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.host_registry import HostRegistry
@@ -36,6 +40,13 @@ from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
 from .journal_scan import _check_links, _decode, _signature
+from .workplace_inventory import (
+    CURRENT,
+    Archive,
+    inventory,
+    offline_admission,
+    require_offline,
+)
 
 MAX_RECORDS = 1000
 
@@ -60,16 +71,18 @@ class ImportPlan:
     observed_at: int
     manifest: tuple[ImportRecord, ...]
     safety_generation: str
+    archive: Archive = ()
 
     def changes(self) -> tuple[Change, ...]:
         """Address the approved records in source order after admission."""
-        fingerprint = _hash(
-            [
-                [asdict(r) for r in self.manifest],
-                self.safety_generation,
-                self.observed_at,
-            ]
-        )
+        identity: list[object] = [
+            [asdict(r) for r in self.manifest],
+            self.safety_generation,
+            self.observed_at,
+        ]
+        if self.archive:
+            identity.append(self.archive)
+        fingerprint = _hash(identity)
         target = (
             PRESENCE_TARGET if self.source.owner == PRESENCE_OWNER else DELIVERY_TARGET
         )
@@ -236,29 +249,99 @@ def _lease_document(raw: bytes) -> JsonObject:
     return data
 
 
+def _presence_selection(
+    root: Path,
+    rows: dict[str, JsonObject],
+    records: list[ImportRecord],
+    references: dict[str, JsonObject],
+) -> list[ImportRecord]:
+    """Use the exact reader's order without dropping conflicting historical data."""
+    reader = AgentPresenceReader(root)
+    groups: dict[tuple[str, ...], list[tuple[int, ImportRecord]]] = {}
+    for item in records:
+        agent, session = item.state.key.parts
+        if safe_id(agent, "agent") != agent:
+            raise ValueError("unselectable agent")
+        locations = reader.locations(agent, session)
+        names = [path.relative_to(root).as_posix() for path in locations]
+        rank = names.index(item.name)
+        groups.setdefault((agent, session), []).append((rank, item))
+
+    selected = {}
+    for key, candidates in groups.items():
+        rank, chosen = min(candidates, key=lambda pair: pair[0])
+        current = rows[chosen.name]
+        for _, other in candidates:
+            if other is chosen:
+                continue
+            prior = rows[other.name]
+            if (
+                (rank != 0 and prior != current)
+                or _second(prior["last_seen_at"]) > _second(current["last_seen_at"])
+                or (
+                    prior["status"] == "checked_out"
+                    and current["status"] != "checked_out"
+                )
+            ):
+                raise ValueError("conflicting historical presence")
+        selected[key] = chosen
+
+    for name, reference in references.items():
+        project = safe_id(_text(reference["project_id"]), "project")
+        pair = (_text(reference["agent_id"]), _text(reference["session_id"]))
+        row = rows[selected[pair].name]
+        if name != (CURRENT / f"{project}.json").as_posix() or any(
+            reference[field] != row.get(field)
+            for field in (
+                "project_id",
+                "process_id",
+                "run_id",
+                "status",
+                "started_at",
+                "last_seen_at",
+            )
+        ):
+            raise ValueError("current reference does not match the selected session")
+    return sorted(selected.values(), key=lambda record: record.name)
+
+
 def _manifest(
-    source: Source, observed_at: int, files: dict[str, bytes]
+    source: Source, observed_at: int, files: dict[str, bytes], workplace: Path | None
 ) -> tuple[ImportRecord, ...]:
     result = []
     presence = source.owner == PRESENCE_OWNER
     convert = _presence if presence else _lease
-    for name in sorted(files):
-        try:
+    rows = {}
+    references = {}
+    try:
+        for name in sorted(files):
             row = _decode(files[name]) if presence else _lease_document(files[name])
             if type(row["schema_version"]) is not int or row["schema_version"] != 1:
                 raise ValueError("unsupported document version")
+            if workplace is not None:
+                if presence:
+                    if Path(name).parent == CURRENT:
+                        references[name] = row
+                        continue
+                    rows[name] = row
+                elif Path(name).name != f"{safe_id(_text(row['id']), 'lease')}.yaml":
+                    raise ValueError("lease filename mismatch")
             state = convert(source, row, observed_at)
             result.append(ImportRecord(name, _digest(files[name]), state))
-        except (
-            ValueError,
-            KeyError,
-            TypeError,
-            OverflowError,
-            RecursionError,
-            yaml.YAMLError,
-            LeaseDenied,
-        ) as error:
-            raise MaintenanceError("workplace_import_record_invalid") from error
+        if presence and workplace is not None:
+            result = _presence_selection(workplace, rows, result, references)
+    except (
+        ValueError,
+        KeyError,
+        TypeError,
+        OverflowError,
+        RecursionError,
+        yaml.YAMLError,
+        LeaseDenied,
+    ) as error:
+        raise MaintenanceError("workplace_import_record_invalid") from error
+    if not result:
+        raise MaintenanceError("workplace_import_empty")
     if len({item.state.key for item in result}) != len(result):
         raise MaintenanceError("workplace_import_duplicate_key")
     return tuple(result)
@@ -296,11 +379,13 @@ class WorkplaceImport:
     backup: Path
     observed_at: int
     verify: Callable[[ImportPlan], MigrationSafety]
+    layout: Literal["flat", "workplace"] = "flat"
 
     def _root(self) -> Path:
         root = Path(self.database.target.identity.owner_id)
         if (
             self.source.owner not in (PRESENCE_OWNER, OWNER)
+            or self.layout not in ("flat", "workplace")
             or type(self.observed_at) is not int
             or self.database.target.path != HostRegistry(root).path
             or self.database.target.identity.scope != "workplace"
@@ -327,12 +412,39 @@ class WorkplaceImport:
             raise MaintenanceError("workplace_import_overlap")
         return root
 
+    def _admission(self, root: Path) -> AbstractContextManager[None]:
+        if self.layout == "workplace":
+            return offline_admission(
+                self.documents, root, presence=self.source.owner == PRESENCE_OWNER
+            )
+        return ExecutionAdmission().workplace(root)
+
+    def _archive(self, files: dict[str, bytes] | None = None) -> Archive:
+        require_offline(self.backup)
+        presence = self.source.owner == PRESENCE_OWNER
+        archive = inventory(
+            self.documents,
+            presence=presence,
+            destination_id=self.source.database_uuid,
+            documents=files,
+        )
+        if archive != inventory(self.backup, presence=presence, destination_id=None):
+            raise MaintenanceError("workplace_import_backup_mismatch")
+        return archive
+
     def _prepare(self, root: Path) -> ImportPlan:
         suffix = ".json" if self.source.owner == PRESENCE_OWNER else ".yaml"
-        files = _files(self.documents, suffix)
-        if files != _files(self.backup, suffix):
-            raise MaintenanceError("workplace_import_backup_mismatch")
-        manifest = _manifest(self.source, self.observed_at, files)
+        archive: Archive = ()
+        files: dict[str, bytes] = {}
+        if self.layout == "workplace":
+            archive = self._archive(files)
+        else:
+            files = _files(self.documents, suffix)
+            if files != _files(self.backup, suffix):
+                raise MaintenanceError("workplace_import_backup_mismatch")
+        manifest = _manifest(
+            self.source, self.observed_at, files, self.documents if archive else None
+        )
         candidate = ImportPlan(
             root,
             self.source,
@@ -341,6 +453,7 @@ class WorkplaceImport:
             self.observed_at,
             manifest,
             "",
+            archive,
         )
         proof = self.verify(candidate)
         if (
@@ -354,7 +467,12 @@ class WorkplaceImport:
         ):
             raise MaintenanceError("workplace_import_not_admitted")
         plan = replace(candidate, safety_generation=proof.generation)
-        if files != _files(self.documents, suffix) or files != _files(
+        if archive:
+            require_offline(self.documents)
+            require_offline(root)
+            if self._root() != root or archive != self._archive():
+                raise MaintenanceError("migration_source_changed")
+        elif files != _files(self.documents, suffix) or files != _files(
             self.backup, suffix
         ):
             raise MaintenanceError("migration_source_changed")
@@ -367,7 +485,7 @@ class WorkplaceImport:
     def plan(self) -> ImportPlan:
         """Validate both copies and the selected store without writing SQL."""
         root = self._root()
-        with ExecutionAdmission().workplace(root):
+        with self._admission(root):
             with workplace_state(self.database, self.source, schemas=self._schemas):
                 pass
             return self._prepare(root)
@@ -375,7 +493,7 @@ class WorkplaceImport:
     def apply(self, plan: ImportPlan) -> Cursor:
         """Require a fresh destination or an exact, intact committed replay."""
         root = self._root()
-        with ExecutionAdmission().workplace(root):
+        with self._admission(root):
             current = self._prepare(root)
             if plan != current:
                 raise MaintenanceError("workplace_import_plan_changed")

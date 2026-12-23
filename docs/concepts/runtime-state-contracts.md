@@ -496,12 +496,22 @@ and its capsules retain their current owners. The host must authorize the
 exact inputs and destination, exclude old writers through commit, and verify
 the binding and access of every file. An unknown writer blocks the operation.
 
-1. Provide two independent flat directories with identical names and bytes.
-   One contains the v1 documents and the other holds a verified backup.
-   Each rehearsal accepts 1–1,000 records of one kind, up to 64 KiB each.
-   Use JSON for presence and YAML for leases. Preserve the originals, including
-   fields outside the current projection. Do not split a larger inventory into
-   multiple imports to the same stream.
+1. Choose an input layout. Keep the source, backup and destination separate.
+   Preserve fields outside the current projection. Do not split an inventory
+   into several imports to the same stream.
+
+   - The default takes two flat directories with identical names and bytes.
+     Use JSON for presence and YAML for leases. A group of 1–1,000 v1 documents
+     of up to 64 KiB each retains its original message IDs.
+   - With `layout="workplace"`, provide the roots of a stopped Workplace and
+     an exact cold copy. Obtain maintenance authorization and stop all writers
+     before copying. The published Host registry must have ready history, a
+     selector and an identity witness. A WAL, SHM or rollback journal blocks
+     this operation. Never copy a running database by file. Use the SQLite
+     backup API for live databases. One owner can have up to 10,000 documents
+     including duplicates and references, up to 64 KiB per document and
+     64 MiB in total. The registry is checked separately in full.
+
 2. Call `plan()` with the exact source UUID, generation and observation time
    configured on the importer. Review the ordered names, SHA-256 digests,
    exact keys and normalized states. A finished session marked online,
@@ -514,11 +524,35 @@ the binding and access of every file. An unknown writer blocks the operation.
    plan while the freeze holds. A transaction either rolls back or leaves a
    complete set of facts, indexes and pending deliveries. A retry checks them
    without resending. If any evidence differs, stop and investigate. Rehearse
-   recovery in a fresh registry using a separate restore of the backup.
+   recovery by restoring the backup at the original location on the stopped
+   test system and importing into a fresh registry.
+
+### Historical Workplace inputs
+
+For Ledger, check every variant in `runtime/agent-presence` and every reference
+in `runtime/current-sessions`. The key combines the agent and the exact session
+ID. The canonical record takes precedence. Without it, historical variants
+must agree. A newer observation in a shadow copy, a potential reopening of a
+closed session or a conflicting current reference blocks the import. The caller
+must verify project-local references within its authorized scope. For Director,
+check `runtime/agent-leases` under the v1 writer lock. The name must match the
+lease ID.
+
+The private inventory records relative names and digests for every copy.
+SQL receives a single initial revision per key. Its message ID incorporates
+the approved inventory digest. Normal lookups use the key independently of
+historical names. Ledger history, receipts and cached routes stay in the
+source registry. A cached route never creates a session. Restore a cold copy
+at the original root with the original UUID. The rehearsal destination has
+its own UUID and cannot replace the production binding.
 
 [The tests](../../tests/runtime_state/test_workplace_import.py) exercise the
 repositories and the refusal paths. Production cutover, Work import and
 scheduling remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
+
+Set `PF_TEST_WORKPLACE_SCALE=1` in the environment when running
+`test_native_inventory_scale` to check a complete import of 5,000 sessions.
+The regular run checks the same scenario with 32 sessions.
 
 ## Running the contract suite
 

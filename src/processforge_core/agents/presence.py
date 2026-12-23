@@ -35,7 +35,7 @@ class AgentPresenceReader:
             / f"session-{opaque_identity_digest(session_id)}.json"
         )
 
-    def _locations(self, agent_id: str, session_id: str) -> tuple[Path, Path, Path]:
+    def locations(self, agent_id: str, session_id: str) -> tuple[Path, Path, Path]:
         """Order the canonical, legacy session and legacy agent locations."""
         canonical = self.path(agent_id, session_id)
         legacy = canonical.with_name(f"{safe_id(session_id, 'session')}.json")
@@ -68,7 +68,7 @@ class AgentPresenceReader:
             return False
         agent_id = str(selected.get("agent_id") or "")
         session_id = str(selected.get("session_id") or "")
-        canonical, *legacy = self._locations(agent_id, session_id)
+        canonical, *legacy = self.locations(agent_id, session_id)
         current = read_session_json(canonical)
         if current or canonical.is_file():
             return current == selected
@@ -76,7 +76,7 @@ class AgentPresenceReader:
 
     def _exact(self, agent_id: str, session_id: str) -> dict[str, Any]:
         """Prefer the canonical record and verify identities at legacy locations."""
-        locations = self._locations(agent_id, session_id)
+        locations = self.locations(agent_id, session_id)
         for path in locations:
             item = (
                 read_session_json(path)
@@ -108,7 +108,7 @@ class AgentPresenceReader:
                     str(item.get("agent_id") or ""),
                     str(item.get("session_id") or ""),
                 )
-                locations = self._locations(agent_id, session_id)
+                locations = self.locations(agent_id, session_id)
                 if path not in locations:
                     continue
                 key = (agent_id, session_id)
