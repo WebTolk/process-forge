@@ -398,6 +398,10 @@ def _decode_transition(tx: WorkplaceState, state: State) -> tuple[Lease, str]:
     """Validate the stored operation against its immediate predecessor."""
     lease, operation = _decode(tx.source, state)
     previous = tx.previous(state)
+    if operation == "import":
+        if previous is not None:
+            raise LeaseDenied("import requires a new lease key")
+        return lease, operation
     predecessor = None if previous is None else _decode(tx.source, previous)[0]
     expected = _next_lease(
         tx.source,
@@ -412,6 +416,16 @@ def _decode_transition(tx: WorkplaceState, state: State) -> tuple[Lease, str]:
     if lease != expected:
         raise LeaseDenied("stored lease does not match its transition")
     return lease, operation
+
+
+def initial_lease(lease: Lease, message_id: str) -> Change:
+    """Capture a verified issuance in a fresh stream without granting access."""
+    if lease.source.owner != OWNER:
+        raise ForeignSource()
+    due = lease.expires_at if lease.status is LeaseStatus.ACTIVE else None
+    value = _encode(lease, "import")
+    _decode(lease.source, State(lease.key, lease.revision, value, due))
+    return Change(lease.source, lease.key, 0, message_id, value, due, DELIVERY_TARGET)
 
 
 def _encode(lease: Lease, operation: str) -> str:
@@ -460,7 +474,14 @@ def _decode(source: Source, state: State) -> tuple[Lease, str]:
         if operation in ("grant", "renew")
         else _TERMINAL_STATUS.get(operation)
     )
-    if status is not expected_status:
+    if operation == "import":
+        if (
+            state.revision != 1
+            or issue != 1
+            or (status is LeaseStatus.EXPIRED and updated_at < expires_at)
+        ):
+            raise LeaseDenied("invalid initial lease")
+    elif status is not expected_status:
         raise LeaseDenied("stored lease operation and status disagree")
     if issued_at >= expires_at or updated_at < issued_at:
         raise LeaseDenied("stored lease times are out of order")

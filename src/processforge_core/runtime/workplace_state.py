@@ -198,6 +198,17 @@ class WorkplaceState:
                 raise DatabaseError("database_corrupt")
         return state
 
+    def matches_initial_rows(self, size: int) -> bool:
+        """Check full stream coverage during an explicit snapshot import only."""
+        counts = self.connection.execute(
+            "SELECT (SELECT count(*) FROM history_records WHERE kind=? AND stream=?),"
+            "(SELECT count(*) FROM runtime_state_revisions WHERE stream=?),"
+            "(SELECT count(*) FROM runtime_state_current WHERE stream=?),"
+            "(SELECT count(*) FROM runtime_state_pending WHERE stream=?)",
+            (_KIND, self._stream, self._stream, self._stream, self._stream),
+        ).fetchone()
+        return counts == (size,) * 4
+
     def snapshot(self) -> Snapshot:
         """Read the inclusive boundary and current states in one transaction."""
         cursor = self._cursor()

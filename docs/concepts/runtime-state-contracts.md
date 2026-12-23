@@ -486,6 +486,38 @@ or explicit action. Never defer revocation while backing off.
    writers on actual stores. Repeat the profile with isolated project failures,
    missed notifications, stale claims and subscriber retries.
 
+## Rehearsing a Workplace import (C1)
+
+[WorkplaceImport](../../src/processforge_core/maintenance/workplace_import.py)
+checks one frozen export of Ledger presence or Director leases in a separate,
+prepared Host registry. This internal operation has no CLI, automatic discovery,
+schema installation or route switch. Keep serving the original files. Work
+and its capsules retain their current owners. The host must authorize the
+exact inputs and destination, exclude old writers through commit, and verify
+the binding and access of every file. An unknown writer blocks the operation.
+
+1. Provide two independent flat directories with identical names and bytes.
+   One contains the v1 documents and the other holds a verified backup.
+   Each rehearsal accepts 1–1,000 records of one kind, up to 64 KiB each.
+   Use JSON for presence and YAML for leases. Preserve the originals, including
+   fields outside the current projection. Do not split a larger inventory into
+   multiple imports to the same stream.
+2. Call `plan()` with the exact source UUID, generation and observation time
+   configured on the importer. Review the ordered names and SHA-256 digests.
+   `apply(plan)` repeats admission and comparison. A first revision identifies
+   an imported state. Session generations and lease issues start at one in the
+   new stream. No login, heartbeat or grant is inferred. A full lease scope and
+   capsule reference are required. The access digest grants no rights.
+3. Keep the stream isolated from consumers. On interruption, repeat the same
+   plan while the freeze holds. A transaction either rolls back or leaves a
+   complete set of facts, indexes and pending deliveries. A retry checks them
+   without resending. If any evidence differs, stop and investigate. Rehearse
+   recovery in a fresh registry using a separate restore of the backup.
+
+[The tests](../../tests/runtime_state/test_workplace_import.py) exercise the
+repositories and the refusal paths. Production cutover, Work import and
+scheduling remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
+
 ## Running the contract suite
 
 Start at the root of a clean checkout in a fresh shell. Activate an isolated
