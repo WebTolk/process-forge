@@ -301,6 +301,7 @@ class QueryFilter:
     """Half-open calendar window and explicit bounded pagination."""
 
     project_id: str | None = None
+    session_id: str | None = None
     assignment_id: str | None = None
     run_id: str | None = None
     attempt: int | None = None
@@ -313,7 +314,14 @@ class QueryFilter:
 
     def __post_init__(self) -> None:
         """Validate filter identifiers, UTC time range and pagination bounds."""
-        for name in ("project_id", "assignment_id", "run_id", "source_id", "model"):
+        for name in (
+            "project_id",
+            "session_id",
+            "assignment_id",
+            "run_id",
+            "source_id",
+            "model",
+        ):
             value = getattr(self, name)
             if value is not None:
                 identifier(value, name)

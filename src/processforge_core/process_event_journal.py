@@ -747,8 +747,9 @@ class ProcessEventJournal:
         session_id: str | None = None,
         run_id: str | None = None,
         event_type: str | None = None,
+        metadata_only: bool = False,
     ) -> list[tuple[int, dict[str, Any]]]:
-        """Read a cursor-based page of project journal records."""
+        """Read a page, optionally excluding bodies, paths and raw tool data."""
         if (
             type(after) is not int
             or after < 0
@@ -770,9 +771,28 @@ class ProcessEventJournal:
             with self.connection(
                 path, driver=self.driver, storage_host=self.storage_host
             ) as connection:
-                # Each filter clause uses a fixed journal column and a binding.
+                projection = "record"
+                if metadata_only:
+                    projection = (
+                        "json_object('event_id',event_id,'event_type',event_type,"
+                        "'time',time,'session_id',session_id,'run_id',run_id,"
+                        "'assignment_id',assignment_id,"
+                        "'project_id',json_extract(record,'$.project.project_id'),"
+                        "'participant_id',json_extract(record,'$.data.participant.id'),"
+                        "'message_id',json_extract(record,'$.data.message_id'),"
+                        "'role',json_extract(record,'$.data.message.role'),"
+                        "'turn_id',json_extract(record,'$.data.turn_id'),"
+                        "'tool_use_id',json_extract(record,'$.data.tool_use_id'),"
+                        "'call_id',json_extract(record,'$.data.call_id'),"
+                        "'tool_name',json_extract(record,'$.data.tool_name'),"
+                        "'exit_code',json_extract(record,'$.data.exit_code'),"
+                        "'status',json_extract(record,'$.data.status'))"
+                    )
+                # Only fixed projections and bound filter parameters are used.
                 rows = connection.execute(
-                    "SELECT seq, record FROM events WHERE "  # nosec B608
+                    "SELECT seq, "  # nosec B608 - fixed projections, bound filters
+                    + projection
+                    + " FROM events WHERE "
                     + " AND ".join(clauses)
                     + " ORDER BY seq LIMIT ?",
                     (*values, limit),

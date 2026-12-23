@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from processforge_core.maintenance.storage_migration import StorageMigrationHost
 
 
+from processforge_core.accounting.binding import INTERACTIVE, INTERACTIVE_PREFIX
 from processforge_core.accounting.model import (
     ActivityInterval,
     Attribution,
@@ -333,7 +334,13 @@ class SQLiteAccountingRepository:
                     for fact in facts:
                         inserted += self._insert_fact(connection, kind, fact)
                 if cursor is not None:
-                    self._cursor(connection, cursor)
+                    self._cursor(
+                        connection,
+                        cursor,
+                        interactive=any(
+                            cap.adapter_version == INTERACTIVE for cap in capabilities
+                        ),
+                    )
                 for capability in capabilities:
                     self._capability(connection, capability)
         return inserted
@@ -391,7 +398,9 @@ class SQLiteAccountingRepository:
         return 1
 
     @staticmethod
-    def _cursor(connection: sqlite3.Connection, cursor: SourceCursor) -> None:
+    def _cursor(
+        connection: sqlite3.Connection, cursor: SourceCursor, *, interactive: bool
+    ) -> None:
         key = (cursor.origin_id, cursor.source_id)
         payload = _encode(cursor)
         existing = connection.execute(
@@ -399,6 +408,10 @@ class SQLiteAccountingRepository:
             key,
         ).fetchone()
         if existing is not None:
+            if interactive and existing[0] >= cursor.revision:
+                # The prefix was checked against an earlier snapshot. A concurrent
+                # writer won, so roll back all facts from this stale reader.
+                raise RevisionConflict("interactive_cursor_changed")
             if existing[0] == cursor.revision and existing[1] != payload:
                 raise RevisionConflict("accounting_cursor_conflict")
             if existing[0] >= cursor.revision:
@@ -415,6 +428,25 @@ class SQLiteAccountingRepository:
         connection: sqlite3.Connection, capability: SourceCapability
     ) -> None:
         key = (capability.origin_id, capability.source_id, capability.project_id)
+        if capability.source_id.startswith(INTERACTIVE_PREFIX):
+            # Existing profiles accept operator-chosen IDs. Reserve a specific
+            # stream only when the primary profile has claimed it atomically.
+            owners = connection.execute(
+                "SELECT origin_id,project_id,json_extract(payload,'$.adapter_version') "
+                "FROM source_capabilities WHERE source_id=?",
+                (capability.source_id,),
+            )
+            for origin, project, adapter in owners:
+                if INTERACTIVE in (adapter, capability.adapter_version) and (
+                    origin,
+                    project,
+                    adapter,
+                ) != (
+                    capability.origin_id,
+                    capability.project_id,
+                    capability.adapter_version,
+                ):
+                    raise RevisionConflict("interactive_owner_changed")
         observed_at = timestamp(capability.observed_at)
         payload = _encode(capability)
         existing = connection.execute(
@@ -490,6 +522,16 @@ class SQLiteAccountingRepository:
             if value is not None:
                 conditions.append(f"c.{name}=?")
                 values.append(value)
+        if filters.session_id is not None:
+            # The revision is authoritative even when attribution was corrected.
+            # Counts, project lists and detail pages share this predicate.
+            conditions.append(
+                "EXISTS (SELECT 1 FROM revisions v WHERE v.kind=c.kind "
+                "AND v.origin_id=c.origin_id AND v.source_id=c.source_id "
+                "AND v.record_id=c.record_id AND v.revision=c.revision "
+                "AND json_extract(v.payload,'$.attribution.session_id')=?)"
+            )
+            values.append(filters.session_id)
         if filters.end is not None:
             conditions.append("c.started_at < ?")
             values.append(timestamp(filters.end))

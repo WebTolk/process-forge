@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from typing import Literal, cast
 
+from processforge_core.accounting.binding import INTERACTIVE, interactive_source
 from processforge_core.accounting.model import (
     METRICS,
     ActivityInterval,
@@ -237,6 +238,25 @@ class AccountingService:
         if filters.source_id is not None:
             predicate += " AND source_id=?"
             values.append(filters.source_id)
+        if filters.session_id is not None:
+            # A primary thread can be identified even before its first complete
+            # turn. Other sources need a current, visible attribution.
+            predicate += (
+                " AND ((source_id=? AND json_extract(payload,'$.adapter_version')=?) "
+                "OR EXISTS (SELECT 1 FROM current_facts c JOIN revisions r "
+                "USING(kind,origin_id,source_id,record_id,revision) "
+                "WHERE c.valid=1 AND c.project_id=source_capabilities.project_id "
+                "AND c.origin_id=source_capabilities.origin_id "
+                "AND c.source_id=source_capabilities.source_id "
+                "AND json_extract(r.payload,'$.attribution.session_id')=?))"
+            )
+            values.extend(
+                (
+                    interactive_source(filters.session_id),
+                    INTERACTIVE,
+                    filters.session_id,
+                )
+            )
         # Source inventory is current, not a receipt; calendar/task/model filters
         # do not erase missing source declarations for the selected projects.
         # The predicate contains only fixed columns and binding placeholders.
@@ -388,6 +408,8 @@ class AccountingService:
                     [*usage_values, *values],
                 ).fetchone()[0]
         filter_dto: dict[str, object] = asdict(filters)
+        if filters.session_id is None:
+            filter_dto.pop("session_id")
         filter_dto["start"] = timestamp(filters.start) if filters.start else None
         filter_dto["end"] = timestamp(filters.end) if filters.end else None
         return {

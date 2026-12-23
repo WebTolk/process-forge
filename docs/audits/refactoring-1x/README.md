@@ -4,7 +4,7 @@
 
 [Карта компонентов](components.md) · [Совместимость](compatibility.md) · [Сверка прежних решений](findings.md) · [Указатель модулей](modules.csv) · [Отслеживание в GitHub](https://github.com/WebTolk/process-forge/issues/132)
 
-**Состояние на 22 декабря 2026 года.** [Версия 1.4.0](https://github.com/WebTolk/process-forge/releases/tag/v1.4.0) опубликована 12 декабря. Все девять задач этапа 1.4.0 в таблице ниже закрыты. Следующий этап — [1.5.0](https://github.com/WebTolk/process-forge/milestone/3). Карта компонентов, результаты аудита и указатель модулей описывают исходную ревизию. Текущее распределение обязанностей приведено в [карте Python Core](../../ru/concepts/python-core-structure.md).
+**Состояние на 23 декабря 2026 года.** [Версия 1.4.0](https://github.com/WebTolk/process-forge/releases/tag/v1.4.0) опубликована 12 декабря. Все девять задач этапа 1.4.0 в таблице ниже закрыты. Следующий этап — [1.5.0](https://github.com/WebTolk/process-forge/milestone/3). Карта компонентов, результаты аудита и указатель модулей описывают исходную ревизию. Текущее распределение обязанностей приведено в [карте Python Core](../../ru/concepts/python-core-structure.md).
 
 ## Очередность
 
@@ -34,7 +34,7 @@
 
 ### 1.5.0 — Core вместо обратных вызовов фасада
 
-В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) открыты две задачи и закрыты шестнадцать. Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
+В [вехе 1.5.0](https://github.com/WebTolk/process-forge/milestone/3) 18 задач. После приёмки [#237](https://github.com/WebTolk/process-forge/issues/237) остаётся одна задача [#235](https://github.com/WebTolk/process-forge/issues/235). Каждая карточка учитывается один раз. Подзадачи F01 и F03 выделены из [#108](https://github.com/WebTolk/process-forge/issues/108), а [#244](https://github.com/WebTolk/process-forge/issues/244) входит в план [#235](https://github.com/WebTolk/process-forge/issues/235).
 
 Для [#235](https://github.com/WebTolk/process-forge/issues/235) приняты [измерения A0](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7842150703) и [контракты A1](https://github.com/WebTolk/process-forge/issues/235#issuecomment-7904698423). [PR № 262](https://github.com/WebTolk/process-forge/pull/262) добавил поиск сессий Ledger (B1) и аренды Director (B2) в подготовленном реестре рабочего места. [PR № 263](https://github.com/WebTolk/process-forge/pull/263) добавил [выборку активных метаданных Work и очередь повторных проверок](../../ru/concepts/runtime-state-contracts.md). В подготовленной базе проекта можно проверить связи Run, назначения, закреплённого процесса, капсулы и продолжения v2 (B3). Очередь (B4) проверяется отдельно от работающего Runtime. Для каждой попытки Inspector (B5) различает прежний отказ в базе, действующее требование восстановления и приёмку результата. В Core доступны сводка прохода с повторной доставкой по исходным маршрутам (B6) и повторное чтение каталога после проверки прав и содержимого (B7). Отчёт по подготовленным метрикам учитывает срок и полноту наблюдений по каждому проекту (B8). Миграция данных (C1), подключение к приложению (C2) и сквозные проверки поставки (C3) остаются впереди.
 
@@ -43,7 +43,6 @@
 | Задача | Направление | Что осталось |
 | --- | --- | --- |
 | [#235](https://github.com/WebTolk/process-forge/issues/235) | Состояние Runtime без повторного обхода истории | Остались миграция, подключение и сквозные проверки. |
-| [#237](https://github.com/WebTolk/process-forge/issues/237) | Учёт основной сессии Codex | Показывать активное время и доступные счётчики токенов вместе с работой исполнителей. |
 
 #### Закрытые задачи
 
@@ -60,6 +59,7 @@
 | [#229](https://github.com/WebTolk/process-forge/issues/229) | Адресное обновление кандидатов сохраняет кэш других пакетов. |
 | [#230](https://github.com/WebTolk/process-forge/issues/230) | [Статус Runtime](../../ru/concepts/runtime-model.md) разделяет общие отказы и предупреждения проектов. Недоступный соседний проект не блокирует запуск в проверенном проекте с опубликованной регистрацией. |
 | [#236](https://github.com/WebTolk/process-forge/issues/236) | Подготовлено [исследование версионных SQL-миграций](https://github.com/WebTolk/process-forge/issues/236#issuecomment-7840515897). Внедрение требует отдельного решения. |
+| [#237](https://github.com/WebTolk/process-forge/issues/237) | [Учёт основной сессии Codex и хронология проекта](../../ru/concepts/usage-accounting.md). Явный импорт, итоги по сессии и проекту, отдельные длительности и время с учётом перекрытий. |
 | [#242](https://github.com/WebTolk/process-forge/issues/242) | Core разрешает определения процессов (F01 из #108, [PR #251](https://github.com/WebTolk/process-forge/pull/251)). |
 | [#243](https://github.com/WebTolk/process-forge/issues/243) | Сокращены зависимости фиксации перехода Work (F03 из #108, [PR #252](https://github.com/WebTolk/process-forge/pull/252)). |
 | [#244](https://github.com/WebTolk/process-forge/issues/244) | В Core разделены [сбор метрик и отчёт](../../ru/concepts/runtime-state-contracts.md). Ошибка выбора источника исполнений одного проекта не прерывает обработку остальных маршрутов. Подключение новой выборки к службе входит в C2 задачи #235. |

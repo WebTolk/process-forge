@@ -98,9 +98,21 @@ class ChatTranscriptReader:
         return messages
 
     def page(
-        self, session_id: str, roles: set[str], boundary: str, limit: int
+        self,
+        session_id: str,
+        roles: set[str],
+        boundary: str,
+        limit: int,
+        *,
+        excerpt_limit: int | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
-        """Return a role-filtered transcript page and its earlier-page cursor."""
+        """Read a transcript page, optionally projecting only bounded public fields.
+
+        An excerpt limit of zero selects metadata without loading message bodies.
+        Limited reads require SQL history and never enter the legacy file reader.
+        """
+        if excerpt_limit is not None and not 0 <= excerpt_limit <= 512:
+            raise ValueError("invalid_chat_excerpt_limit")
         with self._history().connection() as con:
             if con is not None:
                 self.require_imported(session_id)
@@ -121,14 +133,36 @@ class ChatTranscriptReader:
                         raise KeyError("invalid_cursor")
                     condition += " AND position<?"
                     params.append(match[0])
+                projection = "record"
+                if excerpt_limit is not None:
+                    body = "NULL"
+                    if excerpt_limit:
+                        body = (
+                            "CASE WHEN role IN ('user','assistant') "
+                            "AND length(json_extract(record,'$.message.content'))<=? "
+                            "THEN json_extract(record,'$.message.content') END"
+                        )
+                        params.insert(0, excerpt_limit)
+                    projection = (
+                        "json_object('message_id',item_id,'session_id',stream,"
+                        "'turn_id',turn,'timestamp',json_extract(record,'$.timestamp'),"
+                        "'participant_id',json_extract(record,'$.participant.id'),"
+                        "'source_kind',json_extract(record,'$.source.kind'),"
+                        "'assignment_id',json_extract(record,'$.assignment.id'),"
+                        "'role',role,'content'," + body + ")"
+                    )
                 rows = con.execute(
-                    "SELECT record FROM history_records WHERE "  # nosec B608
+                    "SELECT "  # nosec B608 - fixed projections, bound filters
+                    + projection
+                    + " FROM history_records WHERE "
                     + condition
                     + " ORDER BY position DESC LIMIT ?",
                     (*params, limit + 1),
                 ).fetchall()
                 page = [json.loads(row[0]) for row in reversed(rows[:limit])]
                 return page, (page[0]["message_id"] if len(rows) > limit else None)
+        if excerpt_limit is not None:
+            raise MaintenanceError("history_migration_required")
         messages = [
             row
             for row in self._legacy_messages(session_id)

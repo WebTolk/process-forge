@@ -9,7 +9,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from processforge_core.accounting.binding import CollectionBinding, timestamp
+from processforge_core.accounting.binding import (
+    INTERACTIVE,
+    CollectionBinding,
+    counter,
+    timestamp,
+)
 from processforge_core.accounting.composition import read_json
 from processforge_core.accounting.model import (
     ActivityInterval,
@@ -22,7 +27,9 @@ from processforge_core.accounting.model import (
     TokenCounts,
     UsageRecord,
 )
+from processforge_core.accounting.rollout import InteractiveRollout, codex_tokens
 from processforge_core.accounting.service import AccountingService
+from processforge_core.accounting.storage import RevisionConflict
 
 MAX_LINE = 1024 * 1024
 MAX_FILE = 64 * 1024 * 1024
@@ -34,7 +41,7 @@ def source_capability(
 ) -> SourceCapability:
     """Declare only the pinned adapter's metrics and current collection freshness."""
     metrics: tuple[str, ...] = ("input_total", "output_total", "input_cache_read")
-    if binding.profile == "codex-exec-v1":
+    if binding.profile in ("codex-exec-v1", INTERACTIVE):
         metrics += ("input_cache_write", "output_reasoning", "activity")
     elif binding.profile == "kimi-code-2.3.0-v1":
         metrics += ("input_cache_write",)
@@ -44,7 +51,9 @@ def source_capability(
         origin_id=binding.origin_id,
         source_id=binding.source_id,
         project_id=binding.attribution.project_id or "",
-        adapter_version=ADAPTER_VERSION,
+        adapter_version=INTERACTIVE
+        if binding.profile == INTERACTIVE
+        else ADAPTER_VERSION,
         observed_at=datetime.now(binding.observed_at.tzinfo),
         supported_metrics=metrics,
         status=status,
@@ -59,6 +68,7 @@ class CollectionResult:
     lines: int
     status: str
     error: str | None = None
+    gaps: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the public collection result."""
@@ -68,18 +78,12 @@ class CollectionResult:
             "status": self.status,
             "error": self.error,
             "complete": False,
+            **({"gaps": list(self.gaps)} if self.gaps else {}),
         }
 
 
-def _counter(data: dict[str, Any], name: str) -> int | None:
-    value = data.get(name)
-    if value is not None and (type(value) is not int or not 0 <= value <= 2**63 - 1):
-        raise ValueError("invalid_usage_counter")
-    return value
-
-
 class ProviderCollector:
-    """Normalize only the two pinned explicit primary-receipt profiles."""
+    """Normalize explicitly qualified provider receipts with checkpointed replay."""
 
     def normalize(
         self,
@@ -92,6 +96,8 @@ class ProviderCollector:
         """Map one occurrence, retaining missing counters and observation quality."""
         if binding.profile == "kimi-cli-legacy-unsupported":
             return None
+        if binding.profile == INTERACTIVE:
+            raise ValueError("interactive_turn_context_required")
         kind = event.get("type")
         if binding.profile == "codex-exec-v1":
             if kind != "turn.completed":
@@ -99,13 +105,7 @@ class ProviderCollector:
             usage = event.get("usage")
             if not isinstance(usage, dict):
                 raise ValueError("missing_usage_object")
-            tokens = TokenCounts(
-                input_total=_counter(usage, "input_tokens"),
-                output_total=_counter(usage, "output_tokens"),
-                input_cache_read=_counter(usage, "cached_input_tokens"),
-                input_cache_write=_counter(usage, "cache_write_input_tokens"),
-                output_reasoning=_counter(usage, "reasoning_output_tokens"),
-            )
+            tokens = codex_tokens(usage)
             # The managed attempt is the stable stream; every physical JSON
             # occurrence has a distinct identity even with identical counters.
             record_id = f"line:{line}"
@@ -136,7 +136,7 @@ class ProviderCollector:
             if not isinstance(usage, dict):
                 raise ValueError("missing_usage_object")
             parts = [
-                _counter(usage, name)
+                counter(usage, name)
                 for name in ("inputOther", "inputCacheRead", "inputCacheCreation")
             ]
             total = (
@@ -146,7 +146,7 @@ class ProviderCollector:
             )
             tokens = TokenCounts(
                 input_total=total,
-                output_total=_counter(usage, "output"),
+                output_total=counter(usage, "output"),
                 input_cache_read=parts[1],
                 input_cache_write=parts[2],
             )
@@ -208,16 +208,10 @@ class ProviderCollector:
             )
         previous = service.repository.get_cursor(binding.origin_id, binding.source_id)
         checkpoint = json.loads(previous.position) if previous else None
-        binding_hash = hashlib.sha256(
-            json.dumps(
-                {
-                    "profile": binding.profile,
-                    "attribution": vars(binding.attribution),
-                    "observed_at": binding.observed_at.isoformat(),
-                },
-                sort_keys=True,
-            ).encode()
-        ).hexdigest()
+        binding_hash = binding.fingerprint()
+        rollout = (
+            InteractiveRollout(binding) if binding.profile == INTERACTIVE else None
+        )
         if checkpoint and checkpoint["binding"] != binding_hash:
             raise ValueError("source_binding_changed")
         digest = hashlib.sha256()
@@ -225,6 +219,7 @@ class ProviderCollector:
         line = 0
         last = int(checkpoint["line"]) if checkpoint else 0
         batch: list[UsageRecord] = []
+        intervals: list[ActivityInterval] = []
         revision = previous.revision if previous else 0
         committed = last
         error: str | None = None
@@ -246,9 +241,10 @@ class ProviderCollector:
                 updated_at=datetime.now(binding.observed_at.tzinfo),
             )
             stored += service.ingest(
-                batch, cursor=cursor, capabilities=[capability("partial")]
+                batch, intervals, cursor=cursor, capabilities=[capability("partial")]
             )
             batch.clear()
+            intervals.clear()
             committed = line
 
         if not path.is_file():
@@ -279,8 +275,18 @@ class ProviderCollector:
                         raise ValueError("event_object_required")
                     # Parse old lines as well; prefix equality is established
                     # before any new facts can be committed.
-                    fact = self.normalize(event, binding, line=line + 1, raw=raw)
-                except (ValueError, TypeError, KeyError, OverflowError):
+                    interval = None
+                    if rollout is not None:
+                        # Rebuild incomplete turns even across a committed batch.
+                        # Only the closing line can introduce new facts.
+                        candidate = digest.copy()
+                        candidate.update(raw)
+                        fact, interval = rollout.accept(event, candidate.hexdigest())
+                    else:
+                        fact = self.normalize(event, binding, line=line + 1, raw=raw)
+                except RevisionConflict:
+                    raise
+                except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
                     error = "malformed_receipt"
                     break
                 digest.update(raw)
@@ -294,6 +300,8 @@ class ProviderCollector:
                 if line > last:
                     if fact:
                         batch.append(fact)
+                    if interval:
+                        intervals.append(interval)
                     if line - committed >= 100:
                         commit()
         if line < last:
@@ -304,7 +312,11 @@ class ProviderCollector:
         # Absence of receipts and unavailable model/metrics remain explicit;
         # exhausting a file never proves provider/device completeness.
         return CollectionResult(
-            stored=stored, lines=line, status="partial", error=error
+            stored=stored,
+            lines=line,
+            status="partial",
+            error=error,
+            gaps=tuple(sorted(rollout.limitations())) if rollout else (),
         )
 
 
@@ -347,6 +359,8 @@ def import_timing(
     path: Path, binding: CollectionBinding, service: AccountingService
 ) -> int:
     """Replay an exact managed interval, excluding child/presence aggregation."""
+    if binding.profile == INTERACTIVE:
+        raise ValueError("interactive_timing_not_supported")
     data = read_json(path)
     if (
         data.get("schema_version") != 1
