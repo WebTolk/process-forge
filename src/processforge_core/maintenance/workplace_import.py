@@ -40,9 +40,11 @@ from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
 from .journal_scan import _check_links, _decode, _signature
+from .workplace_access import WorkplacePermit, admitted_generation, mapping
 from .workplace_inventory import (
     CURRENT,
     Archive,
+    Origin,
     inventory,
     isolated_registry_files,
     offline_admission,
@@ -226,24 +228,8 @@ def _lease(source: Source, row: JsonObject, now: int) -> State:
 
 
 def _lease_document(raw: bytes) -> JsonObject:
-    """Reject duplicate fields and aliases before interpreting a v1 ACL."""
-    text = raw.decode("utf8")
-    for event in yaml.parse(text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.AliasEvent):
-            raise ValueError("unexpected alias")
-    node = yaml.compose(text, Loader=yaml.SafeLoader)
-    if not isinstance(node, yaml.MappingNode):
-        raise ValueError("expected a lease mapping")
-    for mapping in (
-        node,
-        *(v for _, v in node.value if isinstance(v, yaml.MappingNode)),
-    ):
-        names = [k.value for k, _ in mapping.value]
-        if len(set(names)) != len(names) or "<<" in names:
-            raise ValueError("ambiguous lease")
-    data = yaml.safe_load(text)
-    if not isinstance(data, dict):
-        raise ValueError("invalid lease")
+    """Preserve v1 timestamps after checking the complete YAML mapping."""
+    data = mapping(raw)
     for key in ("issued_at", "updated_at", "expires_at"):
         if isinstance(data.get(key), datetime):
             data[key] = data[key].isoformat()
@@ -308,7 +294,7 @@ def _presence_selection(
 
 def _manifest(
     source: Source, observed_at: int, files: dict[str, bytes], workplace: Path | None
-) -> tuple[ImportRecord, ...]:
+) -> tuple[tuple[ImportRecord, ...], dict[str, JsonObject]]:
     result = []
     presence = source.owner == PRESENCE_OWNER
     convert = _presence if presence else _lease
@@ -320,11 +306,11 @@ def _manifest(
             if type(row["schema_version"]) is not int or row["schema_version"] != 1:
                 raise ValueError("unsupported document version")
             if workplace is not None:
+                rows[name] = row
                 if presence:
                     if Path(name).parent == CURRENT:
                         references[name] = row
                         continue
-                    rows[name] = row
                 elif Path(name).name != f"{safe_id(_text(row['id']), 'lease')}.yaml":
                     raise ValueError("lease filename mismatch")
             state = convert(source, row, observed_at)
@@ -345,7 +331,7 @@ def _manifest(
         raise MaintenanceError("workplace_import_empty")
     if len({item.state.key for item in result}) != len(result):
         raise MaintenanceError("workplace_import_duplicate_key")
-    return tuple(result)
+    return tuple(result), rows
 
 
 def _reconcile(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
@@ -369,9 +355,9 @@ def _reconcile(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
 class WorkplaceImport:
     """Import one bounded export under a trusted, external maintenance freeze.
 
-    The verifier must cover the exact isolated target, export and backup,
-    exclusive writer fence and authorization of every document in the manifest.
-    The host must keep that fence until return, including across SQL commit.
+    A native import requires a fresh WorkplacePermit independent of the input.
+    A flat laboratory export takes MigrationSafety from its trusted verifier.
+    The host must keep all writers stopped through return, including SQL commit.
     """
 
     database: Database
@@ -379,7 +365,7 @@ class WorkplaceImport:
     documents: Path
     backup: Path
     observed_at: int
-    verify: Callable[[ImportPlan], MigrationSafety]
+    verify: Callable[[ImportPlan], MigrationSafety | WorkplacePermit]
     layout: Literal["flat", "workplace"] = "flat"
 
     def _root(self) -> Path:
@@ -420,30 +406,32 @@ class WorkplaceImport:
             )
         return ExecutionAdmission().workplace(root)
 
-    def _archive(self, files: dict[str, bytes] | None = None) -> Archive:
+    def _archive(self, files: dict[str, bytes] | None = None) -> tuple[Archive, Origin]:
         require_offline(self.backup)
         presence = self.source.owner == PRESENCE_OWNER
-        archive = inventory(
+        archive, origin = inventory(
             self.documents,
             presence=presence,
             destination_id=self.source.database_uuid,
             documents=files,
         )
-        if archive != inventory(self.backup, presence=presence, destination_id=None):
+        backup, _ = inventory(self.backup, presence=presence, destination_id=None)
+        if origin is None or archive != backup:
             raise MaintenanceError("workplace_import_backup_mismatch")
-        return archive
+        return archive, origin
 
     def _prepare(self, root: Path) -> ImportPlan:
         suffix = ".json" if self.source.owner == PRESENCE_OWNER else ".yaml"
         archive: Archive = ()
+        origin = None
         files: dict[str, bytes] = {}
         if self.layout == "workplace":
-            archive = self._archive(files)
+            archive, origin = self._archive(files)
         else:
             files = _files(self.documents, suffix)
             if files != _files(self.backup, suffix):
                 raise MaintenanceError("workplace_import_backup_mismatch")
-        manifest = _manifest(
+        manifest, rows = _manifest(
             self.source, self.observed_at, files, self.documents if archive else None
         )
         candidate = ImportPlan(
@@ -456,7 +444,8 @@ class WorkplaceImport:
             "",
             archive,
         )
-        proof = self.verify(candidate)
+        approval = self.verify(candidate)
+        proof = approval.safety if isinstance(approval, WorkplacePermit) else approval
         if (
             not isinstance(proof, MigrationSafety)
             or proof.state != "proven"
@@ -467,17 +456,22 @@ class WorkplaceImport:
             or not all(isinstance(s, str) and s.strip() for s in proof.evidence)
         ):
             raise MaintenanceError("workplace_import_not_admitted")
-        plan = replace(candidate, safety_generation=proof.generation)
-        if archive:
+        generation = proof.generation
+        if origin is not None:
+            if not isinstance(approval, WorkplacePermit):
+                raise MaintenanceError("workplace_import_not_admitted")
+            generation = admitted_generation(approval, candidate, origin, rows)
             require_offline(self.documents)
             require_offline(root)
-            if self._root() != root or archive != self._archive():
+            if self._root() != root or (archive, origin) != self._archive():
                 raise MaintenanceError("migration_source_changed")
+        elif isinstance(approval, WorkplacePermit):
+            raise MaintenanceError("workplace_import_not_admitted")
         elif files != _files(self.documents, suffix) or files != _files(
             self.backup, suffix
         ):
             raise MaintenanceError("migration_source_changed")
-        return plan
+        return replace(candidate, safety_generation=generation)
 
     def _destination(
         self, root: Path, *, write: bool = False
