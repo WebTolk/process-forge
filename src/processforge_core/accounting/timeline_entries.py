@@ -270,14 +270,15 @@ class Entries:
         known = [row for turn in turns.values() for row in self._message_view(turn)]
         if not known:
             return self._message_view(unbound)
-        # Native chat events can lack a turn, and their PF message IDs need
-        # not match provider IDs. Do not assign them to a guessed turn.
-        origins = {origin for item in known for origin in item["sources"]}
+        # A shared stream distinguishes two separate messages. A match with
+        # one turn cannot rule out a competing view of a different turn.
+        # Compare distinct source sets, bounded by the fixed message origins.
+        views = {frozenset(row["sources"]) for row in known}
         for item in self._message_view(unbound):
-            if origins.intersection(item["sources"]):
-                known.append(item)
-            else:
+            if any(view.isdisjoint(item["sources"]) for view in views):
                 self.gaps.add("uncorrelated_message_views")
+            else:
+                known.append(item)
         return known
 
     def selected(self, filters: QueryFilter) -> list[Row]:

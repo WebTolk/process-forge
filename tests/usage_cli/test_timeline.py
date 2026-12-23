@@ -525,6 +525,47 @@ class TimelineTests(unittest.TestCase):
                         "uncorrelated_message_views", data["coverage"]["gaps"]
                     )
 
+    def test_mixed_captures_preserve_confirmed_turns(self) -> None:
+        """A separate first reply cannot justify a second view of a later reply."""
+        self.collect()
+        self.route_main()
+        self.capture_final("Stop", turn_id="one", last_assistant_message="First reply")
+        self.capture_final("Stop")
+        chat = {"session_id": "main", "transcript": True}
+        events = {"session_id": "main", "events": True}
+        for sources in (
+            [chat],
+            [events, chat],
+            [chat, self.receipt],
+            [self.receipt, chat],
+            [events, self.receipt, chat],
+            [chat, self.receipt, events],
+        ):
+            with self.subTest(sources=sources):
+                self.sources["sources"] = sources
+                data = self.page()
+                replies = [
+                    row
+                    for row in data["items"]
+                    if row["type"] == "message" and row["author"] == "assistant"
+                ]
+                combined = self.receipt in sources
+                self.assertCountEqual(
+                    [row["turn_id"] for row in replies],
+                    ["one", "two" if combined else None],
+                )
+                self.assertEqual(len(data["items"]), 7 if combined else 2)
+                self.assertIn(
+                    "uncorrelated_message_views" if combined else "turn_unknown",
+                    data["coverage"]["gaps"],
+                )
+                for row in replies:
+                    self.assertIn(
+                        "event_msg" if row["turn_id"] == "two" else "transcript",
+                        row["sources"],
+                    )
+                    self.assertNotIn("content", row)
+
     def test_fallback_capture_and_independent_turn_ids(self) -> None:
         """Handle SessionEnd while preserving provider and manual IDs."""
         self.route_main()

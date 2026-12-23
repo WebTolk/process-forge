@@ -232,11 +232,13 @@ session, turn and call ID. Without a common ID, PF prefers the view with
 more distinct messages per turn or verified attempt. Ties favor the
 transcript, then provider records, then project events. When a Codex hook
 omits the turn ID, Host stores a receipt ID in the transcript. The timeline
-shows `turn_id: null` and `turn_unknown` for that message alone. If another
-source identifies the turn, PF keeps the turn-bound view and flags competing
-unlinked records with `uncorrelated_message_views`.
-Filtering by the original session ID still
-selects that session. Where a worker event has no timestamp, `time`
+shows `turn_id: null` and `turn_unknown` when reading that transcript alone.
+In a combined view, PF keeps a message without a turn if a shared source
+distinguishes it from each turn-bound message by the same author role in
+that session. Otherwise it keeps the known turns and reports
+`uncorrelated_message_views`. Select the transcript alone to inspect
+unlinked records. Filtering by session ID selects the original session.
+Where a worker event has no timestamp, `time`
 is null and `attempt_window` reports the independent attempt bounds.
 A missing result is marked in `coverage.gaps` for the selected items.
 The subset `coverage.source_gaps` lists source limitations such as empty
