@@ -418,14 +418,15 @@ def _decode_transition(tx: WorkplaceState, state: State) -> tuple[Lease, str]:
     return lease, operation
 
 
-def initial_lease(lease: Lease, message_id: str) -> Change:
+def initial_lease(lease: Lease) -> State:
     """Capture a verified issuance in a fresh stream without granting access."""
     if lease.source.owner != OWNER:
         raise ForeignSource()
     due = lease.expires_at if lease.status is LeaseStatus.ACTIVE else None
     value = _encode(lease, "import")
-    _decode(lease.source, State(lease.key, lease.revision, value, due))
-    return Change(lease.source, lease.key, 0, message_id, value, due, DELIVERY_TARGET)
+    state = State(lease.key, lease.revision, value, due)
+    _decode(lease.source, state)
+    return state
 
 
 def _encode(lease: Lease, operation: str) -> str:

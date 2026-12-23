@@ -503,7 +503,9 @@ the binding and access of every file. An unknown writer blocks the operation.
    fields outside the current projection. Do not split a larger inventory into
    multiple imports to the same stream.
 2. Call `plan()` with the exact source UUID, generation and observation time
-   configured on the importer. Review the ordered names and SHA-256 digests.
+   configured on the importer. Review the ordered names, SHA-256 digests,
+   exact keys and normalized states. A finished session marked online,
+   incomplete v1 data or a second path to the same directory blocks import.
    `apply(plan)` repeats admission and comparison. A first revision identifies
    an imported state. Session generations and lease issues start at one in the
    new stream. No login, heartbeat or grant is inferred. A full lease scope and

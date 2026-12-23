@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
 import yaml
 
 from ..agents.director_leases import (
+    DELIVERY_TARGET,
     OWNER,
     Lease,
     LeaseDenied,
@@ -21,6 +23,7 @@ from ..agents.director_leases import (
 from ..agents.presence_repository import (
     PRESENCE_OWNER,
     PRESENCE_SCHEMA,
+    PRESENCE_TARGET,
     PresenceObservation,
     import_sessions,
     initial_presence,
@@ -28,13 +31,22 @@ from ..agents.presence_repository import (
 from ..database import Database, SchemaDefinition
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.host_registry import HostRegistry
-from ..runtime.state_contracts import Change, Cursor, Source
+from ..runtime.state_contracts import Change, Cursor, Source, State
 from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
 from .journal_scan import _check_links, _decode, _signature
 
 MAX_RECORDS = 1000
+
+
+@dataclass(frozen=True)
+class ImportRecord:
+    """Keep the original file digest and its exact first state together."""
+
+    name: str
+    sha256: str
+    state: State
 
 
 @dataclass(frozen=True)
@@ -46,8 +58,33 @@ class ImportPlan:
     documents: Path
     backup: Path
     observed_at: int
-    manifest: tuple[tuple[str, str], ...]
+    manifest: tuple[ImportRecord, ...]
     safety_generation: str
+
+    def changes(self) -> tuple[Change, ...]:
+        """Address the approved records in source order after admission."""
+        fingerprint = _hash(
+            [
+                [asdict(r) for r in self.manifest],
+                self.safety_generation,
+                self.observed_at,
+            ]
+        )
+        target = (
+            PRESENCE_TARGET if self.source.owner == PRESENCE_OWNER else DELIVERY_TARGET
+        )
+        return tuple(
+            Change(
+                self.source,
+                item.state.key,
+                0,
+                f"import-v1/{fingerprint}/{position}",
+                item.state.value,
+                item.state.due_at,
+                target,
+            )
+            for position, item in enumerate(self.manifest, 1)
+        )
 
 
 def _files(root: Path, suffix: str) -> dict[str, bytes]:
@@ -84,10 +121,23 @@ def _second(value: object) -> int:
     return int(stamp.timestamp())
 
 
-def _presence(source: Source, row: JsonObject, now: int, message: str) -> Change:
+def _presence(source: Source, row: JsonObject, now: int) -> State:
+    for field in ("roles", "capabilities"):
+        if not isinstance(row[field], list) or not all(
+            isinstance(item, str) for item in row[field]
+        ):
+            raise ValueError("invalid presence metadata")
+    if not all(
+        isinstance(row.get(field, ""), str) for field in ("run_id", "process_id")
+    ):
+        raise ValueError("invalid presence scope")
     seen = _second(row["last_seen_at"])
     ttl = row["heartbeat_ttl_seconds"]
     status = row["status"]
+    if "finished_at" in row and (
+        status != "checked_out" or _second(row["finished_at"]) > now
+    ):
+        raise ValueError("inconsistent session completion")
     if (
         status not in ("online", "stale", "checked_out")
         or type(ttl) is not int
@@ -110,11 +160,12 @@ def _presence(source: Source, row: JsonObject, now: int, message: str) -> Change
             None if task == "" else _text(task),
         ),
         None if status == "checked_out" else seen + ttl,
-        message,
     )
 
 
-def _lease(source: Source, row: JsonObject, now: int, message: str) -> Change:
+def _lease(source: Source, row: JsonObject, now: int) -> State:
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", _text(row["id"])):
+        raise ValueError("invalid lease id")
     scope, access = row["scope"], row["access"]
     if not isinstance(scope, dict) or not isinstance(access, dict):
         raise ValueError("missing lease binding")
@@ -156,8 +207,7 @@ def _lease(source: Source, row: JsonObject, now: int, message: str) -> Change:
             issued,
             _second(row["expires_at"]),
             updated,
-        ),
-        message,
+        )
     )
 
 
@@ -186,18 +236,19 @@ def _lease_document(raw: bytes) -> JsonObject:
     return data
 
 
-def _changes(plan: ImportPlan, files: dict[str, bytes]) -> tuple[Change, ...]:
-    fingerprint = _hash([plan.manifest, plan.safety_generation, plan.observed_at])
+def _manifest(
+    source: Source, observed_at: int, files: dict[str, bytes]
+) -> tuple[ImportRecord, ...]:
     result = []
-    for position, (name, _) in enumerate(plan.manifest, 1):
-        message = f"import-v1/{fingerprint}/{position}"
-        presence = plan.source.owner == PRESENCE_OWNER
+    presence = source.owner == PRESENCE_OWNER
+    convert = _presence if presence else _lease
+    for name in sorted(files):
         try:
             row = _decode(files[name]) if presence else _lease_document(files[name])
             if type(row["schema_version"]) is not int or row["schema_version"] != 1:
                 raise ValueError("unsupported document version")
-            convert = _presence if presence else _lease
-            result.append(convert(plan.source, row, plan.observed_at, message))
+            state = convert(source, row, observed_at)
+            result.append(ImportRecord(name, _digest(files[name]), state))
         except (
             ValueError,
             KeyError,
@@ -208,7 +259,7 @@ def _changes(plan: ImportPlan, files: dict[str, bytes]) -> tuple[Change, ...]:
             LeaseDenied,
         ) as error:
             raise MaintenanceError("workplace_import_record_invalid") from error
-    if len({item.key for item in result}) != len(result):
+    if len({item.state.key for item in result}) != len(result):
         raise MaintenanceError("workplace_import_duplicate_key")
     return tuple(result)
 
@@ -260,16 +311,28 @@ class WorkplaceImport:
             if not directory.is_absolute() or ".." in directory.parts:
                 raise MaintenanceError("workplace_import_path_invalid")
             _check_links(directory, "migration_source_symlink")
-        if len(set(roots)) != 3 or any(x in y.parents for x in roots for y in roots):
+        try:
+            if any(not directory.stat().st_ino for directory in roots):
+                raise MaintenanceError("workplace_import_identity_unknown")
+            overlap = any(
+                left.samefile(parent)
+                for i, left in enumerate(roots)
+                for j, right in enumerate(roots)
+                if i != j
+                for parent in (right, *right.parents)
+            )
+        except OSError as error:
+            raise MaintenanceError("migration_source_unavailable") from error
+        if overlap:
             raise MaintenanceError("workplace_import_overlap")
         return root
 
-    def _prepare(self, root: Path) -> tuple[ImportPlan, tuple[Change, ...]]:
+    def _prepare(self, root: Path) -> ImportPlan:
         suffix = ".json" if self.source.owner == PRESENCE_OWNER else ".yaml"
         files = _files(self.documents, suffix)
         if files != _files(self.backup, suffix):
             raise MaintenanceError("workplace_import_backup_mismatch")
-        manifest = tuple((name, _digest(files[name])) for name in sorted(files))
+        manifest = _manifest(self.source, self.observed_at, files)
         candidate = ImportPlan(
             root,
             self.source,
@@ -295,7 +358,7 @@ class WorkplaceImport:
             self.backup, suffix
         ):
             raise MaintenanceError("migration_source_changed")
-        return plan, _changes(plan, files)
+        return plan
 
     @property
     def _schemas(self) -> tuple[SchemaDefinition, ...]:
@@ -307,15 +370,16 @@ class WorkplaceImport:
         with ExecutionAdmission().workplace(root):
             with workplace_state(self.database, self.source, schemas=self._schemas):
                 pass
-            return self._prepare(root)[0]
+            return self._prepare(root)
 
     def apply(self, plan: ImportPlan) -> Cursor:
         """Require a fresh destination or an exact, intact committed replay."""
         root = self._root()
         with ExecutionAdmission().workplace(root):
-            current, changes = self._prepare(root)
+            current = self._prepare(root)
             if plan != current:
                 raise MaintenanceError("workplace_import_plan_changed")
+            changes = current.changes()
             with workplace_state(
                 self.database, self.source, write=True, schemas=self._schemas
             ) as tx:

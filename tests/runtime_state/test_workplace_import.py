@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sqlite3
 from contextlib import closing
@@ -15,6 +16,7 @@ import pytest
 import yaml
 
 from processforge_core.agents.director_leases import (
+    DELIVERY_TARGET,
     OWNER,
     DirectorLeases,
     LeaseDenied,
@@ -24,6 +26,7 @@ from processforge_core.agents.director_leases import (
 from processforge_core.agents.presence_repository import (
     PRESENCE_OWNER,
     PRESENCE_SCHEMA,
+    PRESENCE_TARGET,
     InvalidPresenceTransition,
     PresenceRepository,
 )
@@ -67,6 +70,8 @@ SESSION = {
     "task_id": "task",
     "last_seen_at": "1970-01-01T00:00:10Z",
     "heartbeat_ttl_seconds": 20,
+    "roles": ["author"],
+    "capabilities": [],
     "status": "online",
 }
 
@@ -90,7 +95,15 @@ def _job(tmp_path: Path, owner: str = PRESENCE_OWNER) -> WorkplaceImport:
     else:
         (documents / "b.json").write_text(json.dumps(SESSION), "utf8")
         (documents / "a.json").write_text(
-            json.dumps(dict(SESSION, session_id="closed", status="checked_out")), "utf8"
+            json.dumps(
+                dict(
+                    SESSION,
+                    session_id="closed",
+                    status="checked_out",
+                    finished_at=SESSION["last_seen_at"],
+                )
+            ),
+            "utf8",
         )
     backup = shutil.copytree(documents, tmp_path / "backup")
     db, source = prepared_workplace(tmp_path / "destination", owner, PRESENCE_SCHEMA)
@@ -106,11 +119,19 @@ def test_presence_replay_and_restored_export(tmp_path: Path) -> None:
     """Preserve file order and closed sessions across lost responses and restore."""
     job = _job(tmp_path)
     plan = job.plan()
-    assert [name for name, _ in plan.manifest] == ["a.json", "b.json"]
+    assert [r.name for r in plan.manifest] == ["a.json", "b.json"]
     assert _facts(job) == ()
     job.apply(plan)
     assert replace(job).apply(plan).position == 2
     facts = _facts(job)
+    assert [f.state for f in facts] == [r.state for r in plan.manifest]
+    assert [json.loads(f.state.value)["operation"] for f in facts] == [
+        "import_closed",
+        "import_open",
+    ]
+    assert [f.state.due_at for f in facts] == [None, 30]
+    with workplace_state(job.database, job.source) as tx:
+        assert tx.pending(PRESENCE_TARGET, 3) == facts
     assert [f.change.key.parts for f in facts] == [("a", "closed"), ("a", "s")]
     repo = PresenceRepository(job.database, job.source)
     live = repo.find(session_id="s", now=20, project_id="p")
@@ -161,6 +182,16 @@ def test_lease_deadline_and_holder(tmp_path: Path) -> None:
     job.apply(plan)
     job.apply(plan)
     key = lease_key("p", "flow", "run", "task", "l")
+    facts = _facts(job)
+    assert [f.state.key for f in facts] == [
+        key,
+        lease_key("p", "flow", "run", "task", "past"),
+    ]
+    assert [f.state for f in facts] == [r.state for r in plan.manifest]
+    assert [f.state.due_at for f in facts] == [40, None]
+    assert all(json.loads(f.state.value)["operation"] == "import" for f in facts)
+    with workplace_state(job.database, job.source) as tx:
+        assert tx.pending(DELIVERY_TARGET, 3) == facts
     repo = DirectorLeases(job.database, job.source, clock=lambda: 40)
     lease = repo.read(key)
     assert lease and lease.expires_at == 40 and lease.issued_at == 10
@@ -184,9 +215,67 @@ def test_changed_admission(
     """Obtain fresh proof after planning, even for an otherwise valid target."""
     job = _job(tmp_path)
     plan = job.plan()
-    proof = MigrationSafety(state, "other", ("proof",))
-    with pytest.raises(MaintenanceError, match="not_admitted|plan_changed"):
+    proof = replace(
+        APPROVAL,
+        state=state,
+        generation="other" if state == "proven" else APPROVAL.generation,
+    )
+    with pytest.raises(
+        MaintenanceError, match="plan_changed" if state == "proven" else "not_admitted"
+    ):
         replace(job, verify=lambda _: proof).apply(plan)
+    assert not _facts(job)
+
+
+def test_approval_pins_keys_and_values(tmp_path: Path) -> None:
+    """Inspect normalized records before admission and reject a changed projection."""
+    seen: list[tuple[workplace_import.ImportRecord, ...]] = []
+
+    def approve(candidate: workplace_import.ImportPlan) -> MigrationSafety:
+        seen.append(candidate.manifest)
+        return APPROVAL
+
+    job = replace(_job(tmp_path), verify=approve)
+    plan = job.plan()
+    assert seen == [plan.manifest]
+    closed, live = plan.manifest
+    assert live.state.key.parts == ("a", "s")
+    assert json.loads(live.state.value)["observation"]["task_id"] == "task"
+    changed = replace(live, state=replace(live.state, due_at=31))
+    with pytest.raises(MaintenanceError, match="plan_changed"):
+        job.apply(replace(plan, manifest=(closed, changed)))
+    assert seen == [plan.manifest] * 2
+    assert _facts(job) == ()
+
+
+def test_alias_of_source_is_not_a_backup(tmp_path: Path) -> None:
+    """Use a second absolute spelling of the source on the actual filesystem."""
+    job = _job(tmp_path)
+    alias = (
+        Path("//" + str(job.documents).lstrip("/"))
+        if os.name == "posix"
+        else Path("\\\\?\\" + str(job.documents))
+    )
+    assert alias != job.documents and alias.samefile(job.documents)
+    with pytest.raises(MaintenanceError, match="overlap"):
+        replace(job, backup=alias).plan()
+    assert _facts(job) == ()
+
+
+def test_invalid_presence_group(tmp_path: Path) -> None:
+    """Reject stale exit evidence and damaged v1 metadata before any import."""
+    job = _job(tmp_path)
+    for row in (
+        dict(SESSION, finished_at="1970-01-01T00:00:09Z"),
+        {k: v for k, v in SESSION.items() if k != "roles"},
+        dict(SESSION, capabilities=[42]),
+        dict(SESSION, roles="author"),
+        dict(SESSION, run_id=7),
+    ):
+        for path in (job.documents, job.backup):
+            (path / "b.json").write_text(json.dumps(row), "utf8")
+        with pytest.raises(MaintenanceError, match="record_invalid"):
+            job.plan()
     assert not _facts(job)
 
 
@@ -224,6 +313,7 @@ def test_invalid_lease_and_duplicate(tmp_path: Path) -> None:
         dict(LEASE, scope={}),
         dict(LEASE, access={}),
         dict(LEASE, schema_version=True),
+        dict(LEASE, id="unsuitable_lease"),
         LEASE,
     ):
         for path in (job.documents, job.backup):

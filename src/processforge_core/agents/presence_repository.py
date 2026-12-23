@@ -482,8 +482,7 @@ def initial_presence(
     session_id: str,
     observation: PresenceObservation,
     fresh_until: int | None,
-    message_id: str,
-) -> Change:
+) -> State:
     """Describe the first observation in an isolated import, without a new login."""
     operation = (
         _Operation.IMPORT_CLOSED if fresh_until is None else _Operation.IMPORT_OPEN
@@ -494,14 +493,11 @@ def initial_presence(
         or not _valid_freshness(operation, observation.confirmed_at, fresh_until)
     ):
         raise ValueError("invalid initial observation")
-    return Change(
-        source,
+    return State(
         _session_key(agent_id, session_id),
-        0,
-        message_id,
+        1,
         _PresenceValue(operation, observation, observation.task_id).encode(),
         fresh_until,
-        PRESENCE_TARGET,
     )
 
 
