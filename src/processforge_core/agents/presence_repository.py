@@ -68,6 +68,8 @@ class _Operation(StrEnum):
     CHECK_IN = "check_in"
     HEARTBEAT = "heartbeat"
     CHECK_OUT = "check_out"
+    IMPORT_OPEN = "import_open"
+    IMPORT_CLOSED = "import_closed"
 
 
 def _optional_id(value: str | None) -> None:
@@ -131,7 +133,7 @@ def _valid_freshness(
     operation: _Operation, confirmed_at: int, fresh_until: int | None
 ) -> bool:
     """Require an expiry strictly after confirmation for an open session."""
-    if operation is _Operation.CHECK_OUT:
+    if operation in (_Operation.CHECK_OUT, _Operation.IMPORT_CLOSED):
         return fresh_until is None
     return type(fresh_until) is int and fresh_until > confirmed_at
 
@@ -167,7 +169,18 @@ class _PresenceValue:
                 and task_id != observed_task
             )
             or (operation is _Operation.CHECK_OUT and observed_task is not None)
-            or (state.revision == 1 and operation is not _Operation.CHECK_IN)
+            or (
+                state.revision == 1
+                and operation in (_Operation.HEARTBEAT, _Operation.CHECK_OUT)
+            )
+            or (
+                operation in (_Operation.IMPORT_OPEN, _Operation.IMPORT_CLOSED)
+                and (
+                    state.revision != 1
+                    or observation.generation != 1
+                    or task_id != observed_task
+                )
+            )
             or not _valid_freshness(operation, observation.confirmed_at, state.due_at)
         ):
             raise DatabaseError("database_corrupt")
@@ -421,6 +434,10 @@ def _next_task(
     observation: PresenceObservation,
 ) -> str | None:
     """Check generation, project and time before resolving the next task."""
+    if operation in (_Operation.IMPORT_OPEN, _Operation.IMPORT_CLOSED):
+        if previous is not None:
+            raise InvalidPresenceTransition("import requires a new session key")
+        return observation.task_id
     if (
         previous is not None
         and observation.confirmed_at < previous.observation.confirmed_at
@@ -435,7 +452,7 @@ def _next_task(
         return observation.task_id
     if (
         previous is None
-        or previous.operation is _Operation.CHECK_OUT
+        or previous.operation in (_Operation.CHECK_OUT, _Operation.IMPORT_CLOSED)
         or previous.observation.generation != observation.generation
         or previous.observation.project_id != observation.project_id
     ):
@@ -457,6 +474,54 @@ def _decode_presence(tx: WorkplaceState, state: State) -> _PresenceValue:
     if value.task_id != task_id:
         raise DatabaseError("database_corrupt")
     return value
+
+
+def initial_presence(
+    source: Source,
+    agent_id: str,
+    session_id: str,
+    observation: PresenceObservation,
+    fresh_until: int | None,
+) -> State:
+    """Describe the first observation in an isolated import, without a new login."""
+    operation = (
+        _Operation.IMPORT_CLOSED if fresh_until is None else _Operation.IMPORT_OPEN
+    )
+    if (
+        source.owner != PRESENCE_OWNER
+        or observation.generation != 1
+        or not _valid_freshness(operation, observation.confirmed_at, fresh_until)
+    ):
+        raise ValueError("invalid initial observation")
+    return State(
+        _session_key(agent_id, session_id),
+        1,
+        _PresenceValue(operation, observation, observation.task_id).encode(),
+        fresh_until,
+    )
+
+
+def import_sessions(
+    tx: WorkplaceState, facts: tuple[Fact, ...], *, create: bool
+) -> bool:
+    """Build an empty session index or compare the full imported projection."""
+    binding = (tx.source.database_uuid, tx.source.generation)
+    rows = tx.connection.execute(
+        "SELECT agent_id,session_id,project_id FROM ledger_presence_sessions "
+        "WHERE database_uuid=? AND binding_generation=? LIMIT ?",
+        (*binding, len(facts) + 1),
+    )
+    existing = set(rows)
+    if create and existing:
+        return False
+    expected = set()
+    for fact in facts:
+        state = fact.state
+        project = _decode_presence(tx, state).observation.project_id
+        if create:
+            _index_session(tx, state.key, project)
+        expected.add((*state.key.parts, project))
+    return create or existing == expected
 
 
 def _index_session(tx: WorkplaceState, key: Key, project_id: str | None) -> None:
