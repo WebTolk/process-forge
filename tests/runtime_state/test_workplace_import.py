@@ -616,7 +616,11 @@ def test_native_reject_unproven_sources(
         with pytest.raises(MaintenanceError, match="not_admitted"):
             job.apply(plan)
         marker.unlink()
-    for root in (job.documents, job.backup):
+    for root in (
+        job.documents,
+        job.backup,
+        Path(job.database.target.identity.owner_id),
+    ):
         for suffix in ("-wal", "-shm", "-journal"):
             sidecar = Path(str(HostRegistry(root).path) + suffix)
             sidecar.touch()
@@ -646,6 +650,97 @@ def test_native_reject_unproven_sources(
     with pytest.raises(MaintenanceError, match="file_invalid"):
         job.apply(plan)
     assert not _facts(job)
+
+
+def _frozen_session(tmp_path: Path) -> WorkplaceImport:
+    job = _workplace(tmp_path)
+    _write(AgentPresenceReader(job.documents).path("a", "s"), SESSION)
+    _freeze(job)
+    return job
+
+
+def _assert_unpublished(job: WorkplaceImport, original: bytes) -> None:
+    assert job.database.target.path.read_bytes() == original
+    with workplace_state(job.database, job.source, schemas=(PRESENCE_SCHEMA,)) as tx:
+        assert tx.matches_initial_rows(0)
+        assert tx.connection.execute(
+            "SELECT COUNT(*) FROM ledger_presence_sessions"
+        ).fetchone() == (0,)
+
+
+def test_native_aliased_destination(tmp_path: Path) -> None:
+    """Require a private database before planning and after external approval."""
+    job = _frozen_session(tmp_path)
+    plan = job.plan()
+    database = job.database.target.path
+    original = database.read_bytes()
+    alias = tmp_path / "outside.sqlite3"
+    alias.hardlink_to(database)
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        job.plan()
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        job.apply(plan)
+    assert alias.read_bytes() == original
+    alias.unlink()
+    _assert_unpublished(job, original)
+
+    def link_during_approval(_):
+        alias.hardlink_to(database)
+        return APPROVAL
+
+    with pytest.raises(MaintenanceError, match="file_invalid"):
+        replace(job, verify=link_during_approval).apply(plan)
+    assert alias.read_bytes() == original
+    alias.unlink()
+    _assert_unpublished(job, original)
+    with ExecutionAdmission().workplace(plan.workplace):
+        assert job.apply(plan).position == 1
+
+
+@pytest.mark.parametrize("destination", [False, True])
+@pytest.mark.parametrize("kind", ["marker", "service", "redirect"])
+def test_native_unsafe_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: bool, kind: str
+) -> None:
+    """Reject unsafe controls before reading or reaping them on either side."""
+    job = _frozen_session(tmp_path)
+    plan = job.plan()
+    original = job.database.target.path.read_bytes()
+    root = Path(job.database.target.identity.owner_id) if destination else job.documents
+    runtime = root / "runtime/pf-runtime"
+    assert (runtime / ".execution-admission.lock.guard").stat().st_size == 0
+    control = runtime / (
+        "service.json" if kind == "service" else ".execution-admission.lock"
+    )
+    foreign = tmp_path / "foreign" / "record"
+    _write(foreign, {"status": "stopped"})
+    saved = foreign.read_bytes()
+    if kind != "redirect":
+        control.hardlink_to(foreign)
+    elif os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(foreign.parent), str(control))
+    else:
+        control.symlink_to(foreign)
+    before = control.lstat()
+    original_open = Path.open
+
+    def observe_open(path, *args, **kwargs):
+        if path == control:
+            pytest.fail("opened an unsafe control file")
+        return original_open(path, *args, **kwargs)
+
+    def unexpected_approval(_):
+        pytest.fail("unsafe control reached external approval")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", observe_open)
+        with pytest.raises(MaintenanceError, match="file_invalid|source_symlink"):
+            replace(job, verify=unexpected_approval).apply(plan)
+    assert os.path.samestat(control.lstat(), before)
+    assert foreign.read_bytes() == saved
+    _assert_unpublished(job, original)
 
 
 def test_native_inventory_limits(

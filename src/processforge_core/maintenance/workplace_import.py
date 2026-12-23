@@ -32,7 +32,7 @@ from ..agents.presence_repository import (
     initial_presence,
 )
 from ..common.ids import safe_id
-from ..database import Database, SchemaDefinition
+from ..database import Database
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.host_registry import HostRegistry
 from ..runtime.state_contracts import Change, Cursor, Source, State
@@ -44,6 +44,7 @@ from .workplace_inventory import (
     CURRENT,
     Archive,
     inventory,
+    isolated_registry_files,
     offline_admission,
     require_offline,
 )
@@ -478,15 +479,20 @@ class WorkplaceImport:
             raise MaintenanceError("migration_source_changed")
         return plan
 
-    @property
-    def _schemas(self) -> tuple[SchemaDefinition, ...]:
-        return (PRESENCE_SCHEMA,) if self.source.owner == PRESENCE_OWNER else ()
+    def _destination(
+        self, root: Path, *, write: bool = False
+    ) -> AbstractContextManager[WorkplaceState]:
+        """Check the target under admission, including after external approval."""
+        if self.layout == "workplace":
+            isolated_registry_files(root)
+        schemas = (PRESENCE_SCHEMA,) if self.source.owner == PRESENCE_OWNER else ()
+        return workplace_state(self.database, self.source, write=write, schemas=schemas)
 
     def plan(self) -> ImportPlan:
         """Validate both copies and the selected store without writing SQL."""
         root = self._root()
         with self._admission(root):
-            with workplace_state(self.database, self.source, schemas=self._schemas):
+            with self._destination(root):
                 pass
             return self._prepare(root)
 
@@ -498,9 +504,7 @@ class WorkplaceImport:
             if plan != current:
                 raise MaintenanceError("workplace_import_plan_changed")
             changes = current.changes()
-            with workplace_state(
-                self.database, self.source, write=True, schemas=self._schemas
-            ) as tx:
+            with self._destination(root, write=True) as tx:
                 if tx.matches_initial_rows(0):
                     if tx.snapshot().cursor.position != 0:
                         raise MaintenanceError("workplace_import_conflict")

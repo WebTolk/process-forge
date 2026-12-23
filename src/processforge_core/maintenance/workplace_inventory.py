@@ -41,16 +41,28 @@ def _absent_or_stat(path: Path) -> os.stat_result | None:
         raise MaintenanceError("migration_source_unavailable") from error
 
 
+def _isolated_file(path: Path) -> os.stat_result | None:
+    """Check an optional file without following redirects or accepting aliases."""
+    _check_links(path, "migration_source_symlink")
+    info = _absent_or_stat(path)
+    if info is not None and (
+        not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_nlink != 1
+    ):
+        raise MaintenanceError("workplace_import_file_invalid")
+    return info
+
+
 def require_offline(root: Path) -> None:
     """Reject live and uncertain service state even with external approval."""
     runtime = root / "runtime/pf-runtime"
     _check_links(runtime, "migration_source_symlink")
     if _absent_or_stat(runtime / "runtime.lock") is not None:
         raise MaintenanceError("workplace_import_not_admitted")
-    try:
-        state = RuntimeServiceStateStore._control(runtime / "service.json")
-    except FileNotFoundError:
+    service = runtime / "service.json"
+    if _isolated_file(service) is None:
         return
+    try:
+        state = RuntimeServiceStateStore._control(service)
     except (OSError, ValueError) as error:
         raise MaintenanceError("storage_runtime_state_invalid") from error
     pid = state.get("pid")
@@ -67,11 +79,8 @@ def require_offline(root: Path) -> None:
 
 def _guard(path: Path) -> None:
     """A permanent lock guard has no data and must never alias a document."""
-    _check_links(path, "migration_source_symlink")
-    info = _absent_or_stat(path)
-    if info is not None and (
-        not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size
-    ):
+    info = _isolated_file(path)
+    if info is not None and info.st_size:
         raise MaintenanceError("workplace_import_file_invalid")
 
 
@@ -84,9 +93,11 @@ def offline_admission(
     with ExitStack() as locks:
         for root in sorted((source, destination)):
             require_offline(root)
-            _guard(root / "runtime/pf-runtime/.execution-admission.lock.guard")
-            _check_links(HostRegistry(root).path, "migration_source_symlink")
-            if _absent_or_stat(HostRegistry(root).path) is None:
+            runtime = root / "runtime/pf-runtime"
+            _guard(runtime / ".execution-admission.lock.guard")
+            # ExecutionAdmission can read and retire a stale owner on entry.
+            _isolated_file(runtime / ".execution-admission.lock")
+            if _isolated_file(HostRegistry(root).path) is None:
                 raise MaintenanceError("workplace_import_source_invalid")
             locks.enter_context(admission.workplace(root))
         if not presence:
@@ -131,21 +142,24 @@ def _documents(
             yield path
 
 
-def _cold_registry(root: Path) -> Archive:
-    """Preserve the complete Host, including old routes, receipts and history."""
+def isolated_registry_files(root: Path) -> tuple[Path, ...]:
+    """Require a private cold registry and binding before SQLite opens it."""
     host = HostRegistry(root)
-    _check_links(host.directory, "migration_source_symlink")
+    files = (host.selector, host.witness, host.path)
+    if any(_isolated_file(path) is None for path in files):
+        raise MaintenanceError("workplace_import_source_invalid")
     for suffix in ("-wal", "-shm", "-journal"):
         if _absent_or_stat(Path(str(host.path) + suffix)) is not None:
             raise MaintenanceError("workplace_import_sidecar")
-    result = []
-    for path in (host.selector, host.witness, host.path):
-        _check_links(path, "migration_source_symlink")
-        if path.stat().st_nlink != 1:
-            raise MaintenanceError("workplace_import_file_invalid")
-        checksum = "sha256:" + _snapshot(path)["sha256"]
-        result.append((path.relative_to(root).as_posix(), checksum))
-    return tuple(result)
+    return files
+
+
+def _cold_registry(root: Path) -> Archive:
+    """Preserve the complete Host, including old routes, receipts and history."""
+    return tuple(
+        (path.relative_to(root).as_posix(), "sha256:" + _snapshot(path)["sha256"])
+        for path in isolated_registry_files(root)
+    )
 
 
 def _published(root: Path, destination_id: str) -> None:

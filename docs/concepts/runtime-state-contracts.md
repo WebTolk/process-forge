@@ -506,15 +506,18 @@ the binding and access of every file. An unknown writer blocks the operation.
    - With `layout="workplace"`, provide the roots of a stopped Workplace and
      an exact cold copy. Obtain maintenance authorization and stop all writers
      before copying. The published Host registry must have ready history, a
-     selector and an identity witness. A WAL, SHM or rollback journal blocks
-     this operation. Never copy a running database by file. Use the SQLite
+     selector and an identity witness. All three registries require independent
+     database, selector and witness files without WAL, SHM or rollback journals.
+     The importer checks service state files and admission markers before reading
+     them. Never copy a running database by file. Use the SQLite
      backup API for live databases. One owner can have up to 10,000 documents
      including duplicates and references, up to 64 KiB per document and
      64 MiB in total. The registry is checked separately in full.
 
-2. Call `plan()` with the exact source UUID, generation and observation time
-   configured on the importer. Review the ordered names, SHA-256 digests,
-   exact keys and normalized states. A finished session marked online,
+2. Set `Source.database_uuid` to the destination registry UUID. Configure its
+   stream generation and the observation time. The importer checks the original
+   Workplace UUID separately. Call `plan()` and review the ordered names,
+   SHA-256 digests, exact keys and normalized states. A finished session marked online,
    incomplete v1 data or a second path to the same directory blocks import.
    `apply(plan)` repeats admission and comparison. A first revision identifies
    an imported state. Session generations and lease issues start at one in the
