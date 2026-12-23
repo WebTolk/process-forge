@@ -214,13 +214,14 @@ def _page(
     include_content: bool,
     cursor: str | None,
 ) -> Row:
+    source_gaps = sorted(entries.gaps)
     rows = entries.selected(filters)
     gaps = sorted(entries.gaps)
     # This digest only identifies a view. Every request authorizes its sources
     # again and resolves a cursor against the re-read, filtered snapshot.
     snapshot = hashlib.sha256(
         json.dumps(
-            [scope, asdict(filters), include_content, gaps, rows],
+            [scope, asdict(filters), include_content, source_gaps, gaps, rows],
             sort_keys=True,
             separators=(",", ":"),
         ).encode()
@@ -242,7 +243,12 @@ def _page(
         "schema_version": 1,
         "project_id": filters.project_id,
         "items": page,
-        "coverage": {"complete": False, "basis": "authorized_sources", "gaps": gaps},
+        "coverage": {
+            "complete": False,
+            "basis": "authorized_sources",
+            "source_gaps": source_gaps,
+            "gaps": gaps,
+        },
         "pagination": {
             "limit": filters.limit,
             "total": len(rows),

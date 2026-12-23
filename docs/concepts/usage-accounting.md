@@ -228,10 +228,16 @@ run, assignment and attempt. Each needs its own entry. Use `--task` to
 select both views or `--session-id` to select just one.
 
 Messages join by session and message ID. Tool calls and results join by
-session, turn and call ID. Unlinked parallel message views use source
-priority and report a gap. Where a worker event has no timestamp, `time`
+session, turn and call ID. Without a common ID, PF prefers the view with
+more distinct messages per turn or verified attempt. Ties favor the
+transcript, then provider records, then project events. A separate journal
+copy with no turn does not duplicate a turn-bound view. Ambiguity appears
+as `uncorrelated_message_views`. Filtering by the original session ID still
+selects that session. Where a worker event has no timestamp, `time`
 is null and `attempt_window` reports the independent attempt bounds.
-`coverage.gaps` also flags missing results, empty sources and pending tails.
+A missing result is marked in `coverage.gaps` for the selected items.
+The subset `coverage.source_gaps` lists source limitations such as empty
+journals or pending tails, independently of the task filter.
 
 Showing excerpts requires `--include-content` and the corresponding entry's
 `messages` or `tools` flag. Only short plain messages and selected scalar

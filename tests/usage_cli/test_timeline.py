@@ -313,7 +313,7 @@ class TimelineTests(unittest.TestCase):
         _write(self.root / "sources.json", self.sources)
         return self.cli("timeline", "--sources", "sources.json", *args, **kwargs)
 
-    def worker(self) -> None:
+    def worker(self, *messages: str) -> None:
         """Import an explicit, overlapping managed receipt without launching an agent."""
         binding = _binding(True)
         _write(self.root / "exec.json", binding)
@@ -348,6 +348,17 @@ class TimelineTests(unittest.TestCase):
                             "exit_code": 0,
                         },
                     },
+                    *(
+                        {
+                            "type": "item.completed",
+                            "item": {
+                                "id": f"item_{i}",
+                                "type": "agent_message",
+                                "text": text,
+                            },
+                        }
+                        for i, text in enumerate(messages)
+                    ),
                     {
                         "type": "turn.completed",
                         "usage": {"input_tokens": 6, "output_tokens": 3},
@@ -376,6 +387,110 @@ class TimelineTests(unittest.TestCase):
                 "tools": True,
             }
         )
+
+    def route_main(self) -> Path:
+        """Route only the declared session through the actual presence reader."""
+        route = AgentPresenceReader(self.workplace).path("codex", "main")
+        route.parent.mkdir(parents=True, exist_ok=True)
+        _write(
+            route,
+            {
+                "agent_id": "codex",
+                "session_id": "main",
+                "project_id": "demo",
+                "project_root": str(self.project),
+            },
+        )
+        return route
+
+    def record_message(self, key: str, *, worker: bool = False) -> None:
+        """Write native PF participant metadata and an independent message ID."""
+        ChatTranscriptWriter().append_chat_message(
+            self.project,
+            session_id=WORKER_CHAT if worker else "main",
+            participant_id="codex" if worker else "operator",
+            participant_role="worker" if worker else "operator",
+            message_role="assistant" if worker else "user",
+            content="Completed" if worker else "Count cities",
+            turn_id="worker-turn:run:task:attempt:1" if worker else "one",
+            message_id=key,
+            assignment_id_value="task" if worker else None,
+        )
+
+    def test_journal_participant_independent_of_grant_order(self) -> None:
+        """A message's participant and the technical event sender are distinct."""
+        self.route_main()
+        self.record_message("msg_from_hook")
+        events = {"session_id": "main", "events": True}
+        chat = {"session_id": "main", "transcript": True}
+        for sources in ([events], [events, chat], [chat, events]):
+            with self.subTest(sources=sources):
+                self.sources["sources"] = sources
+                rows = self.page()["items"]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["participant_id"], "operator")
+                self.assertEqual(rows[0]["author"], "user")
+        ProcessEventRecorder().emit_process_event(
+            self.project,
+            "chat.message.recorded",
+            session_id="main",
+            data={"message_id": "unattributed", "message": {"role": "assistant"}},
+        )
+        self.sources["sources"] = [events]
+        unknown = next(
+            item
+            for item in self.page()["items"]
+            if item["message_id"] == "unattributed"
+        )
+        self.assertNotIn("participant_id", unknown)
+
+    def test_unlinked_event_does_not_duplicate_provider_messages(self) -> None:
+        """PF's independent message ID has no turn in the journal projection."""
+        self.collect()
+        self.route_main()
+        self.record_message("msg_from_hook")
+        self.sources["sources"].append({"session_id": "main", "events": True})
+        data = self.page()
+        users = [i["message_id"] for i in data["items"] if i["author"] == "user"]
+        self.assertCountEqual(
+            users, ["first-message", "second-message", "third-message"]
+        )
+        self.assertIn("uncorrelated_message_views", data["coverage"]["gaps"])
+
+    def test_attempt_message_views_are_not_charged_as_two_reports(self) -> None:
+        """Keep the original identities when choosing the report of one attempt."""
+        self.worker("Completed")
+        self.record_message("report", worker=True)
+        self.sources["sources"] = self.sources["sources"][1:] + [
+            {
+                "session_id": WORKER_CHAT,
+                "binding": "exec.json",
+                "transcript": True,
+            }
+        ]
+        data = self.page("--task", "task")
+        messages = [i for i in data["items"] if i["type"] == "message"]
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["message_id"], "report")
+        self.assertEqual(messages[0]["accounting_session_id"], WORKER_SESSION)
+        self.assertIn("uncorrelated_message_views", data["coverage"]["gaps"])
+        only = self.page("--session-id", WORKER_SESSION)
+        self.assertIn("item_0", [row.get("message_id") for row in only["items"]])
+
+    def test_distinct_attempt_messages_survive_report_selection(self) -> None:
+        """Two separate item IDs remain distinct even with an unlinked PF report."""
+        self.worker("Completed", "Completed")
+        self.record_message("report", worker=True)
+        self.sources["sources"] = [
+            {"session_id": WORKER_CHAT, "binding": "exec.json", "transcript": True},
+            self.sources["sources"][1],
+        ]
+        data = self.page("--run", "run", "--attempt", "1")
+        self.assertCountEqual(
+            [row["message_id"] for row in data["items"] if row["type"] == "message"],
+            ["item_0", "item_1"],
+        )
+        self.assertIn("uncorrelated_message_views", data["coverage"]["gaps"])
 
     def test_import_resume_and_overlapping_attempt(self) -> None:
         """Prove 18 primary seconds, 30 summed seconds and 25 occupied seconds."""
@@ -429,17 +544,7 @@ class TimelineTests(unittest.TestCase):
             self.worker()
             self.assertEqual(main.result()["collection"]["stored"], 4)
         self.assertEqual(self.cli("summary")["totals"]["total"], 45)
-        route = AgentPresenceReader(self.workplace).path("codex", "main")
-        route.parent.mkdir(parents=True, exist_ok=True)
-        _write(
-            route,
-            {
-                "agent_id": "codex",
-                "session_id": "main",
-                "project_id": "demo",
-                "project_root": str(self.project),
-            },
-        )
+        route = self.route_main()
         writer = ChatTranscriptWriter()
         for key in ("first-message", "second-message"):
             writer.append_chat_message(
@@ -540,7 +645,10 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(len(only), 1)
         self.assertIsNone(only[0]["time"])
         self.assertNotIn("result", only[0])
-        self.assertEqual(self.page("--task", "task", "--attempt", "2")["items"], [])
+        missing = self.page("--task", "task", "--attempt", "2")
+        self.assertEqual(missing["items"], [])
+        self.assertNotIn("message_identity_missing", missing["coverage"]["gaps"])
+        self.assertNotIn("message_identity_missing", worker["coverage"]["gaps"])
         self.assertEqual(only[0]["attempt_window"]["start"][:19], "2026-12-01T00:00:05")
         self.page("--limit", "3", "--cursor", first, code=1)
         self.page(
@@ -555,6 +663,8 @@ class TimelineTests(unittest.TestCase):
         )
         self.assertEqual(fingerprints(), before)
         self.assertNotIn(CANARY.encode(), self.owner.database.read_bytes())
+        self.record_message("new-message")
+        self.page("--limit", "3", "--include-content", "--cursor", first, code=1)
         self.receipt["messages"] = False
         self.receipt["tools"] = False
         restricted = self.page("--include-content")
@@ -607,7 +717,7 @@ class TimelineTests(unittest.TestCase):
         self.page(code=1)
         self.receipt["read_file"] = True
         self.receipt["file"] = "missing.jsonl"
-        self.assertIn("receipt_missing", self.page()["coverage"]["gaps"])
+        self.assertIn("receipt_missing", self.page()["coverage"]["source_gaps"])
         self.receipt["file"] = "main.jsonl"
         _write(self.root / "main.json", {**_binding(), "origin_id": "other"})
         self.page(code=1)

@@ -778,7 +778,7 @@ class ProcessEventJournal:
                         "'time',time,'session_id',session_id,'run_id',run_id,"
                         "'assignment_id',assignment_id,"
                         "'project_id',json_extract(record,'$.project.project_id'),"
-                        "'actor_id',json_extract(record,'$.actor.id'),"
+                        "'participant_id',json_extract(record,'$.data.participant.id'),"
                         "'message_id',json_extract(record,'$.data.message_id'),"
                         "'role',json_extract(record,'$.data.message.role'),"
                         "'turn_id',json_extract(record,'$.data.turn_id'),"

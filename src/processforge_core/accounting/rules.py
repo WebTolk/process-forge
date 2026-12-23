@@ -90,7 +90,9 @@ def execution_measure(
         return aligned_seconds, partial
     # A primary thread serializes its completed turns. The UTC endpoints may
     # only resolve whole seconds while the provider measures milliseconds.
-    if len(values) == len(intervals) and all(
+    # A clipped interval with an unknown elapsed fraction sets partial above.
+    # It cannot reduce the sum of measurements wholly inside the window.
+    if all(
         item.provenance.adapter_version == INTERACTIVE
         and item.key.source_id == intervals[0].key.source_id
         and item.confirmed_end is not None

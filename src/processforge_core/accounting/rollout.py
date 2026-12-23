@@ -68,6 +68,7 @@ class _Turn:
     primary: TokenCounts | None = None
     reported: TokenCounts | None = None
     legacy: TokenCounts | None = None
+    snapshots: set[TokenCounts] = field(default_factory=set)
     models: set[str] = field(default_factory=set)
     incomplete: bool = False
 
@@ -175,20 +176,28 @@ class InteractiveRollout:
                 return
             if previous is not None and (not turn or turn.primary is not None):
                 return
-            self._previous = current
             if not turn or turn.primary is not None:
+                self._previous = current
                 return
             last = info.get("last_token_usage")
             sample = (
                 codex_tokens(last, reported=True) if isinstance(last, dict) else None
             )
             if previous is None:
-                # A nonzero starting total is not an implicit receipt.
+                # A first sample can anchor later differences even when it
+                # contains earlier work that cannot be attributed to this turn.
+                self._previous = current
                 if sample != current or self._finished:
                     raise ValueError("missing_count_baseline")
                 delta = current
             else:
+                if current.total == 0 and sample == current:
+                    self._previous = current
+                    raise ValueError("counter_reset")
+                # Validate monotonicity before advancing. A replayed decrease
+                # must never become the baseline for the next observation.
                 delta = _combine(current, previous, -1)
+                self._previous = current
                 if sample is not None and any(
                     getattr(sample, field) is not None
                     and getattr(delta, field) is not None
@@ -196,6 +205,10 @@ class InteractiveRollout:
                     for field in METRICS
                 ):
                     raise ValueError("inconsistent_count_delta")
+            if current in turn.snapshots:
+                # Even a repeated explicit reset cannot re-bill this turn.
+                raise ValueError("repeated_counter_sequence")
+            turn.snapshots.add(current)
             turn.legacy = (
                 delta if turn.legacy is None else _combine(turn.legacy, delta, 1)
             )

@@ -83,11 +83,7 @@ def _matches(item: Row, filters: QueryFilter) -> bool:
     )
 
 
-def _message_rank(item: Row) -> int:
-    for rank, name in enumerate(("transcript", "response_item", "exec", "event_msg")):
-        if name in item["sources"]:
-            return rank
-    return 4
+_MESSAGE_SOURCES = ("transcript", "response_item", "exec", "event_msg", "journal")
 
 
 class Entries:
@@ -150,10 +146,10 @@ class Entries:
             item["accounting_session_id"] = source.binding.attribution.session_id
         if origin == "journal":
             item["event_id"] = public_label(evidence.get("event_id"))
-        if actor := public_label(
-            evidence.get("participant_id") or evidence.get("actor_id")
-        ):
-            item.setdefault("participant_id", actor)
+        if participant := public_label(evidence.get("participant_id")):
+            if item.get("participant_id", participant) != participant:
+                raise ValueError("timeline_participant_conflict")
+            item["participant_id"] = participant
         return item
 
     def message(
@@ -173,10 +169,9 @@ class Entries:
         if role not in ("assistant", "user"):
             return
         message_id = public_label(key)
-        if not message_id:
+        if not message_id and not line:
             self.gaps.add("message_identity_missing")
-            if not line:
-                return
+            return
         item = self._entry(
             source,
             origin,
@@ -238,35 +233,67 @@ class Entries:
                 if fields := _fields(raw):
                     item.setdefault(field, {}).update(fields)
 
+    def _message_view(self, group: list[Row]) -> list[Row]:
+        """Prefer the most complete stream, using a fixed order for ties."""
+        if len(group) < 2:
+            return group
+        best = max(
+            _MESSAGE_SOURCES,
+            key=lambda name: sum(name in item["sources"] for item in group),
+        )
+        # A shared ID connects views. Keep other distinct IDs in those views.
+        # Neither equal text nor close timestamps establish such a link.
+        linked = {
+            origin
+            for item in group
+            if best in item["sources"]
+            for origin in item["sources"]
+        }
+        kept = [
+            item
+            for item in group
+            if best in item["sources"]
+            or (item["message_id"] and linked.intersection(item["sources"]))
+        ]
+        if len(kept) != len(group):
+            self.gaps.add("uncorrelated_message_views")
+        return kept
+
+    def _messages(self, group: list[Row]) -> list[Row]:
+        """Compare worker views within a proven attempt and main views per turn."""
+        if "accounting_session_id" in group[0]:
+            return self._message_view(group)
+        turns: dict[str | None, list[Row]] = {}
+        for item in group:
+            turns.setdefault(item["turn_id"], []).append(item)
+        unbound = turns.pop(None, [])
+        known = [row for turn in turns.values() for row in self._message_view(turn)]
+        if not known:
+            return self._message_view(unbound)
+        # Native chat events can lack a turn, and their PF message IDs need
+        # not match provider IDs. Do not assign them to a guessed turn.
+        origins = {origin for item in known for origin in item["sources"]}
+        for item in self._message_view(unbound):
+            if origins.intersection(item["sources"]):
+                known.append(item)
+            else:
+                self.gaps.add("uncorrelated_message_views")
+        return known
+
     def selected(self, filters: QueryFilter) -> list[Row]:
         """Resolve missing correlations and filter the full set before pagination."""
-        candidates = [row for row in self.items.values() if _matches(row, filters)]
         rows: list[Row] = []
-        messages: dict[tuple[str, str, str], list[Row]] = {}
-        for item in candidates:
-            if item["type"] == "message" and item["turn_id"]:
-                key = (item["session_id"], item["turn_id"], item["author"])
-                messages.setdefault(key, []).append(item)
+        messages: dict[tuple[str, str], list[Row]] = {}
+        for item in self.items.values():
+            if not _matches(item, filters):
+                continue
+            if item["type"] == "message":
+                session = item.get("accounting_session_id") or item["session_id"]
+                messages.setdefault((session, item["author"]), []).append(item)
             else:
                 rows.append(item)
         for group in messages.values():
-            # A common message ID links the two views. Preserve their other
-            # distinct IDs, even when only part of the chat reached PF.
-            preferred = min(group, key=_message_rank)
-            rank = _message_rank(preferred)
-            linked = {
-                origin
-                for item in group
-                if _message_rank(item) == rank
-                for origin in item["sources"]
-            }
-            for item in group:
-                if _message_rank(item) == rank or (
-                    item["message_id"] and linked.intersection(item["sources"])
-                ):
-                    rows.append(item)
-                else:
-                    self.gaps.add("uncorrelated_message_views")
+            rows.extend(self._messages(group))
         self._mark_incomplete(rows)
         return sorted(
             rows, key=lambda row: (row["time"] is None, row["time"], row["id"])
@@ -278,6 +305,8 @@ class Entries:
                 self.gaps.add("event_time_unknown")
             if not item["turn_id"]:
                 self.gaps.add("turn_unknown")
+            if item["type"] == "message" and not item["message_id"]:
+                self.gaps.add("message_identity_missing")
             if item["type"] == "tool":
                 if "started_at" not in item:
                     self.gaps.add("call_missing")

@@ -173,6 +173,68 @@ class RolloutTests(unittest.TestCase):
         self.assertEqual(self.summary()["totals"]["total"], 36)
         self.assertEqual(self.summary()["coverage"]["partial_usage"], 1)
 
+    def test_repeated_snapshots_in_one_open_turn(self) -> None:
+        """A duplicated group across a checkpoint cannot charge the same delta."""
+        prefix = [HEADER, start(), snapshot(1, 1), snapshot(2, 1)]
+        self.assertIn("open_turn", self.collect(*prefix)["gaps"])
+        rows = [*prefix, snapshot(1, 1), snapshot(2, 1), finish()]
+        result = self.collect(*rows)
+        self.assertIn("unverified_counter_delta", result["gaps"])
+        self.assertEqual(self.summary()["totals"]["total"], 24)
+        self.assertEqual(self.collect(*rows)["stored"], 0)
+        self.assertEqual(self.summary()["totals"]["total"], 24)
+        self.collect(*rows, start("two", 120), snapshot(3, 1), finish("two", 130))
+        self.assertEqual(self.summary()["totals"]["total"], 36)
+
+    def test_repeated_reset_does_not_repeat_a_contribution(self) -> None:
+        """Only previously unobserved, verified growth contributes after a reset."""
+        result = self.collect(
+            HEADER,
+            start(),
+            snapshot(0, 0),
+            snapshot(1, 1),
+            snapshot(0, 0),
+            snapshot(1, 1),
+            snapshot(2, 1),
+            finish(),
+        )
+        self.assertIn("unverified_counter_delta", result["gaps"])
+        self.assertEqual(self.summary()["totals"]["total"], 24)
+        self.assertEqual(self.summary()["coverage"]["partial_usage"], 1)
+
+    def test_clipped_discrepant_turn_preserves_known_work(self) -> None:
+        """An unknown fraction cannot erase two fully measured, disjoint turns."""
+        self.collect(
+            HEADER,
+            start(),
+            finish(duration=10125),
+            start("two", 160),
+            finish("two", 168, 8125),
+            start("three", 180),
+            finish("three", 190, 10125),
+        )
+        self.assertEqual(
+            self.summary(end=datetime.fromtimestamp(180, timezone.utc))[
+                "execution_seconds"
+            ],
+            18.25,
+        )
+        filters = QueryFilter(
+            session_id="primary", end=datetime.fromtimestamp(185, timezone.utc)
+        )
+        report: Row = self.service.details(["p"], filters, kind="activity").to_dict()
+        self.assertEqual(report["execution_seconds"], 18.25)
+        self.assertEqual(report["execution_quality"], "lower_bound")
+        self.assertEqual(report["occupied_seconds"], 23)
+        self.assertEqual(report["coverage"]["unknown_duration"], 1)
+        intervals = {item["key"]["record_id"]: item for item in report["items"]}
+        self.assertEqual(set(intervals), {"one", "two", "three"})
+        self.assertEqual(
+            intervals["three"]["start"], "1970-01-01T00:03:00.000000+00:00"
+        )
+        self.assertEqual(intervals["three"]["end"], "1970-01-01T00:03:10.000000+00:00")
+        self.assertEqual(self.summary()["execution_seconds"], 28.375)
+
     def test_repeated_turn_preserves_cumulative_baseline(self) -> None:
         """A duplicated earlier turn cannot turn a repeated total into new work."""
         first = [start(), snapshot(1, 1), finish()]
