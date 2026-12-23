@@ -6,6 +6,7 @@ import os
 import stat
 from collections.abc import Generator, Iterator
 from contextlib import ExitStack, closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -18,18 +19,26 @@ from ..runtime.execution_admission import (
     prepare_registry_owner,
     try_registry_file_lock,
 )
-from ..runtime.host_registry import HostRegistry
+from ..runtime.host_registry import HostRegistry, route_identity
 from ..runtime.metrics import Budget
 from ..runtime.observation_inputs import WorkerObservationInputService
 from ..runtime_service_state import RuntimeServiceStateStore
 from .contracts import MaintenanceError
 from .execution_migration import _digest
-from .journal_scan import _check_links, _snapshot, execution_bytes
+from .journal_scan import _check_links, _snapshot, _stat_signature
 
 MAX_DOCUMENTS = 10_000
 MAX_BYTES = 64 * 1024**2
 CURRENT = Path("runtime/current-sessions")
 Archive = tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Keep the original store identity and routes from the checked registry."""
+
+    store_id: str
+    routes: tuple[tuple[Path, str | None], ...]
 
 
 def _absent_or_stat(path: Path) -> os.stat_result | None:
@@ -50,6 +59,31 @@ def _isolated_file(path: Path) -> os.stat_result | None:
     ):
         raise MaintenanceError("workplace_import_file_invalid")
     return info
+
+
+def isolated_bytes(path: Path, limit: int) -> bytes | None:
+    """Read one optional bounded file with a single identity check on each side."""
+    before = _isolated_file(path)
+    if before is None:
+        return None
+    if before.st_size > limit:
+        raise MaintenanceError("execution_source_too_large")
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (
+            opened.st_nlink != 1
+            or _stat_signature(opened)[:4] != _stat_signature(before)[:4]
+        ):
+            raise MaintenanceError("migration_source_changed")
+        raw = stream.read(limit + 1)
+    after = _isolated_file(path)
+    if (
+        after is None
+        or _stat_signature(after) != _stat_signature(before)
+        or len(raw) != before.st_size
+    ):
+        raise MaintenanceError("migration_source_changed")
+    return raw
 
 
 def require_offline(root: Path) -> None:
@@ -162,13 +196,14 @@ def _cold_registry(root: Path) -> Archive:
     )
 
 
-def _published(root: Path, destination_id: str) -> None:
+def _published(root: Path, destination_id: str) -> Origin:
     """Validate the source with its owners without resolving cached project paths."""
     history = History(root, "workplace")
     try:
         database = history.database()
         if (
             database is None
+            or not database.target.identity.store_id
             or database.target.identity.store_id == UUID(destination_id).hex
         ):
             raise MaintenanceError("workplace_import_source_invalid")
@@ -178,6 +213,10 @@ def _published(root: Path, destination_id: str) -> None:
         with history.connection() as connection:
             if connection is None:
                 raise MaintenanceError("workplace_import_source_invalid")
+        return Origin(
+            database.target.identity.store_id,
+            tuple(route_identity(item) for item in state["projects"]),
+        )
     except MaintenanceError:
         raise
     except (ValueError, TypeError) as error:
@@ -202,22 +241,25 @@ def inventory(
     presence: bool,
     destination_id: str | None,
     documents: dict[str, bytes] | None = None,
-) -> Archive:
+) -> tuple[Archive, Origin | None]:
     """Pin every source file. Only the original is opened as a bound registry."""
     original = destination_id is not None
     total = 0
     checksums: list[tuple[str, str]] = []
     try:
         registry = _cold_registry(root)
-        if destination_id is not None:
-            _published(root, destination_id)
+        origin = (
+            _published(root, destination_id) if destination_id is not None else None
+        )
         with closing(_owner_paths(root, presence, original)) as paths:
             for path in paths:
                 if len(checksums) >= MAX_DOCUMENTS:
                     raise MaintenanceError("workplace_import_inventory_invalid")
-                raw = execution_bytes(path)
+                raw = isolated_bytes(path, 65536)
+                if raw is None:
+                    raise MaintenanceError("migration_source_changed")
                 total += len(raw)
-                if total > MAX_BYTES or path.stat().st_nlink != 1:
+                if total > MAX_BYTES:
                     raise MaintenanceError("workplace_import_file_invalid")
                 name = path.relative_to(root).as_posix()
                 checksums.append((name, _digest(raw)))
@@ -227,4 +269,4 @@ def inventory(
         raise MaintenanceError("migration_source_unavailable") from error
     if not checksums:
         raise MaintenanceError("workplace_import_empty")
-    return registry + tuple(sorted(checksums))
+    return registry + tuple(sorted(checksums)), origin

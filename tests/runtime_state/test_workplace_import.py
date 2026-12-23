@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from smoke_garage_mode_not_promoted_by_session import cli
+from smoke_sql_project import initialize_sql_project
 
 from processforge_core.agents.director_leases import (
     DELIVERY_TARGET,
@@ -37,6 +39,7 @@ from processforge_core.history.store import History
 from processforge_core.maintenance import workplace_import, workplace_inventory
 from processforge_core.maintenance.contracts import MaintenanceError, MigrationSafety
 from processforge_core.maintenance.execution_migration import _digest, _hash
+from processforge_core.maintenance.workplace_access import LeasePermit, WorkplacePermit
 from processforge_core.maintenance.workplace_import import WorkplaceImport
 from processforge_core.runtime.execution_admission import (
     ExecutionAdmission,
@@ -339,6 +342,21 @@ def test_invalid_lease_and_duplicate(tmp_path: Path) -> None:
     assert not _facts(job)
 
 
+def test_ambiguous_acl_yaml(tmp_path: Path) -> None:
+    """Reject duplicate permission fields and aliases even in identical copies."""
+    job = _job(tmp_path, OWNER)
+    valid = yaml.safe_dump(LEASE)
+    for raw in (
+        valid.replace("access:\n", "access:\n  allowed_files: ['**']\n"),
+        valid + "extra: &value hidden\nsecond: *value\n",
+    ):
+        for root in (job.documents, job.backup):
+            (root / "active.yaml").write_text(raw, "utf8")
+        with pytest.raises(MaintenanceError, match="record_invalid"):
+            job.plan()
+    assert not _facts(job)
+
+
 def test_target_binding_and_schema(tmp_path: Path) -> None:
     """Verify UUID, owner generation and required namespaces before import."""
     job = _job(tmp_path)
@@ -396,20 +414,70 @@ def test_over_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert not _facts(job)
 
 
-def _workplace(tmp_path: Path, owner: str = PRESENCE_OWNER) -> WorkplaceImport:
-    root = tmp_path / "source"
+def _native(
+    tmp_path: Path,
+    root: Path,
+    project_id: str,
+    project: Path,
+    leases: tuple[LeasePermit, ...] = (),
+) -> WorkplaceImport:
     host = HostRegistry(root)
-    host.initialize_new_workplace()
     registry = AgentWorkplaceRegistry()
+    registry.ensure_agent_workplace_dirs(root)
     registry.append_agent_ledger_event(
         root, {"event": "agent.checked_out", "session_id": "old"}
     )
+    route = {"project_id": project_id, "project_root": str(project)}
     with ExecutionAdmission().workplace(root):
-        host.merge({"sessions": {"old": {"cache_only": True, "session_id": "old"}}})
-    db, source = prepared_workplace(tmp_path / "destination", owner, PRESENCE_SCHEMA)
-    return WorkplaceImport(
-        db, source, root, tmp_path / "backup", 20, lambda _: APPROVAL, "workplace"
+        host.merge(
+            {
+                "projects": [route],
+                "sessions": {"old": {"cache_only": True, "session_id": "old"}},
+            }
+        )
+    store_id = host._marker()
+    assert store_id
+    owner = OWNER if leases else PRESENCE_OWNER
+    destination = tmp_path / "destination"
+    db, source = prepared_workplace(destination, owner, PRESENCE_SCHEMA)
+    permit = WorkplacePermit(
+        APPROVAL,
+        root,
+        store_id,
+        tmp_path / "backup",
+        destination,
+        source,
+        20,
+        ((project_id, project),),
+        leases,
     )
+    return WorkplaceImport(
+        db, source, root, permit.backup, 20, lambda _: permit, "workplace"
+    )
+
+
+def _workplace(tmp_path: Path) -> WorkplaceImport:
+    root = tmp_path / "source"
+    HostRegistry(root).initialize_new_workplace()
+    project = tmp_path / "p"
+    _write(project / ".pf/process-forge.yaml", {"project": {"id": "p"}})
+    _write(
+        project / ".pf/process-forge.local.yaml",
+        {"workplace": {"manifest": str(root / "workplace.yaml")}},
+    )
+    return _native(tmp_path, root, "p", project)
+
+
+def _permit(job: WorkplaceImport, plan: workplace_import.ImportPlan) -> WorkplacePermit:
+    permit = job.verify(plan)
+    assert isinstance(permit, WorkplacePermit)
+    return permit
+
+
+def _with_approval(
+    job: WorkplaceImport, approval: MigrationSafety | WorkplacePermit
+) -> WorkplaceImport:
+    return replace(job, verify=lambda _: approval)
 
 
 def _write(path: Path, value: dict[str, object]) -> None:
@@ -474,7 +542,12 @@ def test_native_selection_backup_and_restoration(tmp_path: Path) -> None:
     new_db, new_source = prepared_workplace(
         tmp_path / "other", PRESENCE_OWNER, PRESENCE_SCHEMA
     )
-    retry = replace(job, database=new_db, source=new_source)
+    replacement = replace(
+        _permit(job, plan), workplace=tmp_path / "other", source=new_source
+    )
+    retry = replace(
+        job, database=new_db, source=new_source, verify=lambda _: replacement
+    )
     recovered = retry.plan()
     assert recovered.archive == plan.archive and recovered.manifest == plan.manifest
     assert retry.apply(recovered).position == 2
@@ -494,7 +567,7 @@ def test_hidden_copy_participates_in_admission_and_replay(tmp_path: Path) -> Non
     def revise(_):
         for path in (legacy, archive_copy):
             _write(path, dict(SESSION, task_id="legacy"))
-        return APPROVAL
+        return _permit(job, plan)
 
     with pytest.raises(MaintenanceError, match="source_changed"):
         replace(job, verify=revise).apply(plan)
@@ -535,6 +608,7 @@ def test_old_name_and_current_reference(tmp_path: Path) -> None:
     _write(agent, row)
     ref = job.documents / "runtime/current-sessions/p.json"
     _write(ref, row)
+    _write(tmp_path / "p/.pf/runtime/current-session.json", row)
     _freeze(job)
     plan = job.plan()
     assert len(plan.manifest) == 1
@@ -557,12 +631,78 @@ def test_old_name_and_current_reference(tmp_path: Path) -> None:
     assert job.apply(plan).position == 1
 
 
-def test_native_lease_exclusion_and_revocation(tmp_path: Path) -> None:
+@pytest.fixture(scope="module")
+def lease_source(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path, LeasePermit]:
+    """Get a real Run, Work pin and ACL independently of the lease documents."""
+    base = tmp_path_factory.mktemp("lease")
+    root, project = base / "workplace", base / "project"
+    cli("workplace-init", "--workplace", str(root), "--apply")
+    initialize_sql_project(project, root)
+    scope = base / "permissions.json"
+    _write(
+        scope,
+        {
+            "schema_version": 1,
+            "assignment": {
+                "allowed_actions": ["read", "write_product", "write_artifact"],
+                "allowed_files": ["docs/**"],
+                "allowed_read_files": ["notes/**"],
+                "forbidden_files": ["private/**"],
+                "ownership": {"owner_id": "a", "writer": True, "role": "developer"},
+            },
+        },
+    )
+    result = cli(
+        "work-start",
+        "--workplace",
+        str(root),
+        "--project-root",
+        str(project),
+        "--objective",
+        "Lease access fixture",
+        "--scope-file",
+        str(scope),
+        "--json",
+    )
+    started = json.loads(result.stdout)
+    assert started["action"] == "created_new"
+    process = started["work_state"]["process"]["id"]
+    task, run = started["assignment_id"], started["run_id"]
+    key = lease_key("project", process, run, task, "l")
+    return root, project, LeasePermit(key, "a", "s", started["context"]["checksum"])
+
+
+@pytest.fixture
+def lease_job(
+    tmp_path: Path, lease_source: tuple[Path, Path, LeasePermit]
+) -> WorkplaceImport:
+    root, project, grant = lease_source
+    job = _native(tmp_path, root, "project", project, (grant,))
+    _, process, run, task, _ = grant.key.parts
+    lease = AgentWorkplaceRegistry().workplace_agent_leases_dir(root) / "l.yaml"
+    access = {
+        "capsule": f".pf/contexts/assignment-capsules/{task}.capsule.yaml",
+        "allowed_files": ["docs/**"],
+        "allowed_read_files": ["notes/**"],
+        "forbidden_files": ["private/**"],
+    }
+    scope = {
+        "project_id": "project",
+        "process_id": process,
+        "run_id": run,
+        "task_id": task,
+    }
+    lease.write_text(yaml.safe_dump(dict(LEASE, scope=scope, access=access)), "utf8")
+    return job
+
+
+def test_native_lease_exclusion_and_revocation(lease_job: WorkplaceImport) -> None:
     """Fence actual v1 grants, recheck access, then read the unextended lease."""
-    job = _workplace(tmp_path, OWNER)
+    job = lease_job
     directory = AgentWorkplaceRegistry().workplace_agent_leases_dir(job.documents)
     lease = directory / "l.yaml"
-    lease.write_text(yaml.safe_dump(LEASE), "utf-8")
     with registry_file_lock(directory / "registry"):
         pass
     _freeze(job)
@@ -571,12 +711,17 @@ def test_native_lease_exclusion_and_revocation(tmp_path: Path) -> None:
             job.plan()
     plan = job.plan()
     with pytest.raises(MaintenanceError, match="not_admitted"):
-        replace(job, verify=lambda _: replace(APPROVAL, state="unknown")).apply(plan)
+        replace(
+            job,
+            verify=lambda _: replace(
+                _permit(job, plan), safety=replace(APPROVAL, state="unknown")
+            ),
+        ).apply(plan)
     assert not _facts(job)
     assert job.apply(plan).position == 1
     assert not (directory / ".registry.lock").exists()
     repo = DirectorLeases(job.database, job.source, clock=lambda: 40)
-    key = lease_key("p", "flow", "run", "task", "l")
+    key = _permit(job, plan).leases[0].key
     active = repo.read(key)
     assert active and active.status is LeaseStatus.ACTIVE and active.expires_at == 40
     with (
@@ -584,11 +729,14 @@ def test_native_lease_exclusion_and_revocation(tmp_path: Path) -> None:
         repo.authorized(active, key=key, holder=active.holder),
     ):
         pytest.fail("the imported lease has expired")
-    for root in (job.documents, job.backup):
-        path = root / lease.relative_to(job.documents)
-        path.rename(path.with_name("other.yaml"))
-    with pytest.raises(MaintenanceError, match="record_invalid"):
-        job.plan()
+    try:
+        for root in (job.documents, job.backup):
+            path = root / lease.relative_to(job.documents)
+            path.rename(path.with_name("other.yaml"))
+        with pytest.raises(MaintenanceError, match="record_invalid"):
+            job.plan()
+    finally:
+        lease.with_name("other.yaml").rename(lease)
 
 
 def test_native_reject_unproven_sources(
@@ -668,6 +816,335 @@ def _assert_unpublished(job: WorkplaceImport, original: bytes) -> None:
         ).fetchone() == (0,)
 
 
+def test_workplace_requires_exact_authority(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deny wrong roots, uncovered routes and changed proof even at the same epoch."""
+    job = _frozen_session(tmp_path)
+    plan = job.plan()
+    permit = _permit(job, plan)
+    destination = job.database.target.path
+    original = destination.read_bytes()
+    other = tmp_path / "unauthorized"
+    unsafe = (
+        APPROVAL,
+        replace(permit, documents=other),
+        replace(permit, workplace=other),
+        replace(permit, backup=other),
+        replace(permit, observed_at=19),
+        replace(permit, store_id=uuid4().hex),
+        replace(permit, source=replace(job.source, generation=2)),
+        replace(permit, projects=()),
+        replace(permit, projects=(("p", other),)),
+        replace(permit, projects=permit.projects * 2),
+        replace(permit, projects=(*permit.projects, ("unknown", other))),
+    )
+    original_open = Path.open
+
+    def observe_open(path, *args, **kwargs):
+        if path.is_relative_to(other) or path.is_relative_to(tmp_path / "p"):
+            pytest.fail("opened a project without complete route approval")
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "open", observe_open)
+        for proof in unsafe:
+            with pytest.raises(MaintenanceError, match="not_admitted|project_mismatch"):
+                _with_approval(job, proof).apply(plan)
+    changed = replace(permit, safety=replace(APPROVAL, evidence=("different",)))
+    retry = _with_approval(job, changed)
+    with pytest.raises(MaintenanceError, match="plan_changed"):
+        retry.apply(plan)
+    _assert_unpublished(job, original)
+    job.apply(plan)
+    facts = _facts(job)
+    with pytest.raises(MaintenanceError, match="conflict"):
+        retry.apply(retry.plan())
+    assert _facts(job) == facts
+    with workplace_state(job.database, job.source, schemas=(PRESENCE_SCHEMA,)) as tx:
+        assert tx.pending(PRESENCE_TARGET, 2) == facts and tx.matches_initial_rows(1)
+    assert PresenceRepository(job.database, job.source).find(session_id="s", now=20)
+
+
+def test_pinned_project_and_shadow_binding(tmp_path: Path) -> None:
+    """Stop when a trusted project, or only an older presence copy, changes."""
+    job = _workplace(tmp_path)
+    root = tmp_path / "p"
+    flow = root / ".pf"
+    manifest, local = flow / "process-forge.yaml", flow / "process-forge.local.yaml"
+    current, old, _ = AgentPresenceReader(job.documents).locations("a", "s")
+    row = dict(SESSION, project_root_ref="project-root", project_root=str(root))
+    _write(current, row)
+    _write(old, row)
+    _freeze(job)
+    plan = job.plan()
+    for path, invalid in (
+        (manifest, {"project": {}}),
+        (manifest, {"project": {"id": "q"}}),
+        (local, {"workplace": {"manifest": str(job.backup / "workplace.yaml")}}),
+    ):
+        before = path.read_bytes()
+        _write(path, dict(invalid))
+        with pytest.raises(MaintenanceError, match="project_mismatch|evidence_invalid"):
+            job.apply(plan)
+        path.write_bytes(before)
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    with pytest.raises(MaintenanceError, match="plan_changed"):
+        job.apply(plan)
+    for field in ({"project_id": "q"}, {"project_root": str(tmp_path / "q")}):
+        for folder in (job.documents, job.backup):
+            _write(folder / old.relative_to(job.documents), {**row, **field})
+        with pytest.raises(MaintenanceError, match="project_mismatch"):
+            job.plan()
+    assert not _facts(job)
+
+
+def test_current_reference_in_both_directions(tmp_path: Path) -> None:
+    """A project-only reference, a host-only reference and a stale link all block."""
+    job = _workplace(tmp_path)
+    row = dict(
+        SESSION, process_id="flow", run_id="run", started_at=SESSION["last_seen_at"]
+    )
+    _write(AgentPresenceReader(job.documents).path("a", "s"), row)
+    local = tmp_path / "p/.pf/runtime/current-session.json"
+    _write(local, row)
+    _freeze(job)
+    with pytest.raises(MaintenanceError, match="reference_mismatch"):
+        job.plan()
+    for root in (job.documents, job.backup):
+        _write(root / "runtime/current-sessions/p.json", row)
+    plan = job.plan()
+    local.unlink()
+    with pytest.raises(MaintenanceError, match="reference_mismatch"):
+        job.apply(plan)
+    _write(local, dict(row, session_id="S"))
+    with pytest.raises(MaintenanceError, match="reference_mismatch"):
+        job.apply(plan)
+    assert not _facts(job)
+    _write(local, row)
+    before = local.read_bytes()
+    assert job.apply(plan).position == 1
+    assert local.read_bytes() == before
+
+
+def _check_link_before_open(
+    job: WorkplaceImport, path: Path, alias: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = Path.open
+
+    def check_open(file, *args, **kwargs):
+        if file in (path, alias):
+            pytest.fail("opened a shared input")
+        return original(file, *args, **kwargs)
+
+    alias.hardlink_to(path)
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(Path, "open", check_open)
+            with pytest.raises(MaintenanceError, match="file_invalid"):
+                job.plan()
+    finally:
+        alias.unlink()
+
+
+def test_native_size_limit_before_open(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject an oversized document before reading the first byte."""
+    job = _frozen_session(tmp_path)
+    document = AgentPresenceReader(job.documents).path("a", "s")
+    document.write_bytes(b" " * 65537)
+    original = Path.open
+
+    def checked_open(file, *args, **kwargs):
+        if file == document:
+            pytest.fail("opened an oversized document")
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", checked_open)
+    with pytest.raises(MaintenanceError, match="execution_source_too_large"):
+        job.plan()
+    assert not _facts(job)
+
+
+def test_no_open_of_shared_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deny owner and project evidence before opening an aliased body."""
+    job = _frozen_session(tmp_path)
+    for path in (
+        AgentPresenceReader(job.documents).path("a", "s"),
+        AgentPresenceReader(job.backup).path("a", "s"),
+        tmp_path / "p/.pf/process-forge.yaml",
+        tmp_path / "p/.pf/process-forge.local.yaml",
+    ):
+        _check_link_before_open(job, path, tmp_path / "alias", monkeypatch)
+    assert not _facts(job)
+
+
+def test_lease_holder_scope_and_acl(lease_job: WorkplaceImport) -> None:
+    """Require independent authority for every issuance and every v1 access field."""
+    job = lease_job
+    _freeze(job)
+    plan = job.plan()
+    permit = _permit(job, plan)
+    grant = permit.leases[0]
+    for leases in (
+        (),
+        (grant, grant),
+        (replace(grant, session_id="S"),),
+        (replace(grant, agent_id="other"),),
+        (replace(grant, capsule_checksum="sha256:" + "0" * 64),),
+        (
+            replace(
+                grant, key=replace(grant.key, parts=(*grant.key.parts[:4], "other"))
+            ),
+        ),
+    ):
+        with pytest.raises(MaintenanceError, match="lease_mismatch|work_mismatch"):
+            _with_approval(job, replace(permit, leases=leases)).apply(plan)
+    lease = (
+        AgentWorkplaceRegistry().workplace_agent_leases_dir(job.documents) / "l.yaml"
+    )
+    copy = job.backup / lease.relative_to(job.documents)
+    original = lease.read_bytes()
+    item = yaml.safe_load(original)
+    try:
+        for field, update in (
+            ("access", {"allowed_files": ["**"]}),
+            ("access", {"allowed_read_files": ["**"]}),
+            ("access", {"forbidden_files": []}),
+            ("access", {"capsule": "../../foreign.yaml"}),
+            ("access", {"extra": True}),
+            ("scope", {"process_id": "foreign"}),
+            ("scope", {"task_id": "", "run_id": ""}),
+        ):
+            changed = dict(item)
+            changed[field] = {**item[field], **update}
+            for path in (lease, copy):
+                path.write_text(yaml.safe_dump(changed), "utf8")
+            with pytest.raises(
+                MaintenanceError, match="access_mismatch|lease_mismatch|record_invalid"
+            ):
+                job.plan()
+        for path in (lease, copy):
+            path.write_text(yaml.safe_dump(dict(item, session_id="")), "utf8")
+        with pytest.raises(MaintenanceError, match="record_invalid"):
+            job.plan()
+        assert not _facts(job)
+    finally:
+        lease.write_bytes(original)
+
+
+def test_pinned_work_state_and_readiness(
+    lease_job: WorkplaceImport,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject changed, inactive or blocked Work independently of a matching ACL."""
+    from processforge_core.project.coordination_state import (
+        ProjectCoordinationStateService,
+    )
+    from processforge_core.work.context import fingerprint
+
+    def unexpected_provider(*args, **kwargs):
+        pytest.fail("offline import consulted live providers")
+
+    monkeypatch.setattr(
+        ProjectCoordinationStateService,
+        "resolve_project_workplace_manifest",
+        unexpected_provider,
+    )
+    job = lease_job
+    _freeze(job)
+    plan = job.plan()
+    permit = _permit(job, plan)
+    grant = permit.leases[0]
+    flow = permit.projects[0][1] / ".pf"
+    _, _, run_id, task, _ = grant.key.parts
+    assignment = flow / "assignments" / f"{task}.yaml"
+    capsule = flow / "contexts/assignment-capsules" / f"{task}.capsule.yaml"
+    run = flow / "runs" / run_id / "run.yaml"
+    saved = {path: path.read_bytes() for path in (assignment, capsule, run)}
+    try:
+        capsule.write_bytes(saved[capsule] + b"\n")
+        with pytest.raises(MaintenanceError, match="work_mismatch"):
+            job.apply(plan)
+        capsule.write_bytes(saved[capsule])
+        metadata = yaml.safe_load(saved[assignment])
+        assignment.write_text(yaml.safe_dump(dict(metadata, status="done")), "utf8")
+        with pytest.raises(MaintenanceError, match="work_inactive"):
+            job.apply(plan)
+        assignment.write_text(
+            yaml.safe_dump(dict(metadata, allowed_files=["**"])), "utf8"
+        )
+        with pytest.raises(MaintenanceError, match="work_mismatch"):
+            job.apply(plan)
+        # Re-pin every checksum. A valid but blocked execution contract still fails.
+        body = yaml.safe_load(saved[capsule])
+        contract = body["execution_contract"]
+        contract["readiness"] = {
+            "status": "blocked",
+            "blockers": [{"code": "capability_missing"}],
+        }
+        del contract["contract_checksum"]
+        contract["contract_checksum"] = fingerprint(contract)
+        capsule.write_text(yaml.safe_dump(body, sort_keys=False), "utf8")
+        digest = _digest(capsule.read_bytes())
+        for path in (assignment, run):
+            content = yaml.safe_load(saved[path])
+            content["process_execution"]["assignment_capsule_checksum"] = digest
+            path.write_text(yaml.safe_dump(content, sort_keys=False), "utf8")
+        new_permit = replace(permit, leases=(replace(grant, capsule_checksum=digest),))
+        with pytest.raises(MaintenanceError, match="work_mismatch"):
+            _with_approval(job, new_permit).plan()
+        assert not _facts(job)
+    finally:
+        for path, data in saved.items():
+            path.write_bytes(data)
+
+
+def test_indirect_start_evidence(
+    lease_job: WorkplaceImport,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deny even a redirected Work-start witness before the contract reader runs."""
+    from processforge_core.work import start_witness
+    from processforge_core.work.start_intent import applied_path, intent_path
+
+    job = lease_job
+    _freeze(job)
+    plan = job.plan()
+    permit = _permit(job, plan)
+    _, _, run_id, task, _ = permit.leases[0].key.parts
+    flow = permit.projects[0][1] / ".pf"
+    run = flow / "runs" / run_id / "run.yaml"
+    paths = (
+        run,
+        flow / "assignments" / f"{task}.yaml",
+        flow / "contexts/assignment-capsules" / f"{task}.capsule.yaml",
+        intent_path(run),
+        applied_path(run),
+        *(
+            flow / "runs" / start_witness.DIRECTORY / name
+            for name in start_witness._NAMES
+        ),
+    )
+    for path in paths:
+        _check_link_before_open(job, path, tmp_path / "alias", monkeypatch)
+    receipt = applied_path(run)
+    original = receipt.read_bytes()
+    receipt.unlink()
+    try:
+        with pytest.raises(MaintenanceError, match="work_mismatch"):
+            job.apply(plan)
+        assert not _facts(job)
+    finally:
+        receipt.write_bytes(original)
+    assert job.apply(plan).position == job.apply(plan).position == 1
+
+
 def test_native_aliased_destination(tmp_path: Path) -> None:
     """Require a private database before planning and after external approval."""
     job = _frozen_session(tmp_path)
@@ -686,7 +1163,7 @@ def test_native_aliased_destination(tmp_path: Path) -> None:
 
     def link_during_approval(_):
         alias.hardlink_to(database)
-        return APPROVAL
+        return _permit(job, plan)
 
     with pytest.raises(MaintenanceError, match="file_invalid"):
         replace(job, verify=link_during_approval).apply(plan)

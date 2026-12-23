@@ -530,14 +530,54 @@ the binding and access of every file. An unknown writer blocks the operation.
    recovery by restoring the backup at the original location on the stopped
    test system and importing into a fresh registry.
 
+### Offline authorization for the native layout
+
+The trusted host authorizes the three roots before opening them and keeps
+writers stopped across the transaction. On each plan and apply, including
+retries, its verifier supplies a fresh
+[WorkplacePermit](../../src/processforge_core/maintenance/workplace_access.py).
+The permit binds the original Host store ID (32 hexadecimal digits), source
+and backup roots, destination root and `Source`, observation time, maintenance
+generation and private evidence. The host supplies these values independently
+of the import. A bare `MigrationSafety` is sufficient only for flat laboratory
+exports. An absent, revoked or incomplete permit stops a native import.
+
+1. Supply every approved project ID and absolute root. The complete set must
+   match the published Host routes before the importer reads a project. Each
+   project must declare its ID and bind locally to the original Workplace
+   manifest by absolute path. An unreadable project blocks this full offline
+   operation. Normal Runtime isolation is unchanged. With 1.4.0, onboarding
+   alone can leave a project absent from Host. Check registration before
+   freezing the source. In an isolated fixture, `runtime-host status` with
+   the explicit project and Workplace publishes the route. It changes Host
+   state, so do not run it against the frozen input or its backup.
+2. Ledger checks the project of every record, including historical copies.
+   An explicit project root must agree. The current reference in each project
+   and its archived Workplace counterpart must be byte-identical or both
+   absent. The importer never follows a path supplied by a session.
+3. For Director supply one `LeasePermit` per lease with the full lease key,
+   exact agent and session, and independently confirmed capsule checksum.
+   The importer checks the pinned Run, assignment, immutable Work capsule,
+   start publication, declared readiness and complete file permissions.
+   Active leases require an in-progress Run, membership and assignment.
+   A handoff without a task or capsule, a missing session, or incomplete
+   permissions stop the entire batch. Keep the originals for reconciliation.
+   This check reads no arbitrary Work inputs or live provider lists and
+   grants no right to execute Work.
+
+The plan incorporates a digest of the evidence and checked project documents.
+Changed evidence invalidates the plan even at the same generation. Use a new
+plan only after reconciling changes. A previously populated stream still
+requires exact replay. The importer neither issues maintenance permissions
+nor stops unrelated legacy processes. Production cutover remains pending.
+
 ### Historical Workplace inputs
 
 For Ledger, check every variant in `runtime/agent-presence` and every reference
 in `runtime/current-sessions`. The key combines the agent and the exact session
 ID. The canonical record takes precedence. Without it, historical variants
 must agree. A newer observation in a shadow copy, a potential reopening of a
-closed session or a conflicting current reference blocks the import. The caller
-must verify project-local references within its authorized scope. For Director,
+closed session or a conflicting current reference blocks the import. For Director,
 check `runtime/agent-leases` under the v1 writer lock. The name must match the
 lease ID.
 
