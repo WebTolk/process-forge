@@ -16,6 +16,7 @@ from ..runtime.state_contracts import Key, Source
 from ..work import start_witness
 from ..work.context import fingerprint, validate_execution_contract
 from ..work.context_documents import ContextContractInputs
+from ..work.permissions import permission_readiness
 from ..work.start_intent import (
     MAX_START_BYTES,
     applied_path,
@@ -199,15 +200,19 @@ def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...
         or capsule["scope"] != contract["scope"]
     ):
         raise MaintenanceError("workplace_import_work_mismatch")
-    if row["status"] == "active" and (
-        assignment["status"] != "in_progress"
-        or run["status"] != "in_progress"
-        or not any(
-            t["id"] == task and t["status"] == "in_progress" for t in run["tasks"]
-        )
-    ):
-        raise MaintenanceError("workplace_import_work_inactive")
     scope = contract["scope"]
+    if row["status"] == "active":
+        if (
+            assignment["status"] != "in_progress"
+            or run["status"] != "in_progress"
+            or not any(
+                t["id"] == task and t["status"] == "in_progress" for t in run["tasks"]
+            )
+        ):
+            raise MaintenanceError("workplace_import_work_inactive")
+        mode = contract["assignment_intent"]["execution_mode"]
+        if permission_readiness(scope, mode)["status"] != "ready":
+            raise MaintenanceError("workplace_import_access_mismatch")
     actions = scope["allowed_actions"]
     fields = ("allowed_files", "allowed_read_files", "forbidden_files")
     if (

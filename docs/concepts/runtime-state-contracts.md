@@ -560,6 +560,9 @@ exports. An absent, revoked or incomplete permit stops a native import.
    The importer checks the pinned Run, assignment, immutable Work capsule,
    start publication, declared readiness and complete file permissions.
    Active leases require an in-progress Run, membership and assignment.
+   Work also checks that the granted permissions support the pinned execution
+   mode. Read-only access suffices for a read-only task. An active task that
+   requires code changes must have permission to write product files.
    A handoff without a task or capsule, a missing session, or incomplete
    permissions stop the entire batch. Keep the originals for reconciliation.
    This check reads no arbitrary Work inputs or live provider lists and

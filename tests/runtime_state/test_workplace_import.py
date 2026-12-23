@@ -1104,6 +1104,92 @@ def test_pinned_work_state_and_readiness(
             path.write_bytes(data)
 
 
+@pytest.mark.parametrize(
+    ("mode", "status"),
+    [
+        ("implementation", "active"),
+        ("read_only", "active"),
+        ("implementation", "released"),
+    ],
+)
+def test_lease_permission_readiness(
+    lease_job: WorkplaceImport, mode: str, status: str
+) -> None:
+    """Matching read-only ACLs cannot authorize active implementation work."""
+    from processforge_core.common.yaml_dump import dump_yaml
+    from processforge_core.work.context import assignment_intent, fingerprint
+    from processforge_core.work.context_documents import ContextContractInputs
+
+    job = lease_job
+    _freeze(job)
+    permit = _permit(job, job.plan())
+    grant = permit.leases[0]
+    project = permit.projects[0][1]
+    flow = project / ".pf"
+    _, _, run_id, task, _ = grant.key.parts
+    assignment = flow / "assignments" / f"{task}.yaml"
+    capsule = flow / "contexts/assignment-capsules" / f"{task}.capsule.yaml"
+    run = flow / "runs" / run_id / "run.yaml"
+    lease = (
+        AgentWorkplaceRegistry().workplace_agent_leases_dir(job.documents) / "l.yaml"
+    )
+    saved = {path: path.read_bytes() for path in (assignment, capsule, run, lease)}
+    try:
+        # Seal consistent read-only grants independently of the required mode.
+        metadata = yaml.safe_load(saved[assignment])
+        metadata.update(
+            allowed_files=[],
+            allowed_actions=["read"],
+            ownership={"owner_id": "a", "writer": False},
+            execution_mode={
+                "kind": mode,
+                "code_changes_allowed": mode == "implementation",
+                "artifact_changes_allowed": False,
+            },
+        )
+        intent = assignment_intent(
+            project, assignment, metadata, ContextContractInputs()
+        )
+        body = yaml.safe_load(saved[capsule])
+        contract = body["execution_contract"]
+        assert contract["readiness"] == {"status": "ready", "blockers": []}
+        body["assignment"]["execution_mode"] = intent["execution_mode"]
+        body["scope"] = intent["scope"]
+        contract["scope"] = intent["scope"]
+        contract["assignment_intent"] = intent
+        contract["assignment_intent_checksum"] = fingerprint(intent)
+        del contract["contract_checksum"]
+        contract["contract_checksum"] = fingerprint(contract)
+        capsule.write_text(dump_yaml(body), "utf8")
+        digest = _digest(capsule.read_bytes())
+        for path, data in ((assignment, metadata), (run, yaml.safe_load(saved[run]))):
+            data["process_execution"]["assignment_capsule_checksum"] = digest
+            path.write_text(yaml.safe_dump(data, sort_keys=False), "utf8")
+        item = yaml.safe_load(saved[lease])
+        item["access"]["allowed_files"] = []
+        item.update(status=status, updated_at="1970-01-01T00:00:15Z")
+        for path in (lease, job.backup / lease.relative_to(job.documents)):
+            path.write_text(yaml.safe_dump(item), "utf8")
+        updated = replace(permit, leases=(replace(grant, capsule_checksum=digest),))
+        job = _with_approval(job, updated)
+        if mode == "implementation" and status == "active":
+            with pytest.raises(
+                MaintenanceError, match="workplace_import_access_mismatch"
+            ):
+                job.plan()
+            with workplace_state(job.database, job.source) as tx:
+                assert tx.matches_initial_rows(0)
+            return
+        assert job.apply(job.plan()).position == 1
+        record = DirectorLeases(job.database, job.source, clock=lambda: 20).read(
+            grant.key
+        )
+        assert record and record.status is LeaseStatus(status)
+    finally:
+        for path, raw in saved.items():
+            path.write_bytes(raw)
+
+
 def test_indirect_start_evidence(
     lease_job: WorkplaceImport,
     tmp_path: Path,
