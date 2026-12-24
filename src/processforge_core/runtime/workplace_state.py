@@ -102,6 +102,17 @@ class WorkplaceState:
     source: Source
     _stream: str
 
+    @classmethod
+    def bind(cls, connection: sqlite3.Connection, source: Source) -> WorkplaceState:
+        """Check the owner's generation inside a validated Workplace transaction."""
+        stream = json.dumps(
+            (source.owner, source.database_uuid, source.generation),
+            separators=(",", ":"),
+        )
+        store = cls(connection, source, stream)
+        store._cursor()
+        return store
+
     def _cursor(self) -> Cursor:
         """Validate the live binding and read its inclusive stream boundary."""
         row = self.connection.execute(
@@ -384,16 +395,15 @@ class WorkplaceState:
 
 
 @contextmanager
-def workplace_state(
+def workplace_connection(
     database: Database,
     source: Source,
     *,
     write: bool = False,
-    schemas: tuple[SchemaDefinition, ...] = (),
     workplace: Path | None = None,
     deadline: float | None = None,
-) -> Iterator[WorkplaceState]:
-    """Bind one operation to an already published and explicitly prepared store."""
+) -> Iterator[sqlite3.Connection]:
+    """Open one Host transaction after checking its binding and existing history."""
     identity = database.target.identity
     root = Path(identity.owner_id)
     if (
@@ -421,15 +431,26 @@ def workplace_state(
             if not write:
                 con.execute("BEGIN")
             with transaction(con) if write else nullcontext():
-                if (
-                    not history._prepare(con, database, write=False, migrate=False)
-                    or _status(con, identity, (SCHEMA, *schemas)).state != "ready"
-                ):
+                if not history._prepare(con, database, write=False, migrate=False):
                     raise DatabaseError("database_schema_unsupported")
-                stream = json.dumps(
-                    (source.owner, source.database_uuid, source.generation),
-                    separators=(",", ":"),
-                )
-                store = WorkplaceState(con, source, stream)
-                store._cursor()
-                yield store
+                yield con
+
+
+@contextmanager
+def workplace_state(
+    database: Database,
+    source: Source,
+    *,
+    write: bool = False,
+    schemas: tuple[SchemaDefinition, ...] = (),
+    workplace: Path | None = None,
+    deadline: float | None = None,
+) -> Iterator[WorkplaceState]:
+    """Bind one operation to an already published and explicitly prepared store."""
+    with workplace_connection(
+        database, source, write=write, workplace=workplace, deadline=deadline
+    ) as con:
+        status = _status(con, database.target.identity, (SCHEMA, *schemas))
+        if status.state != "ready":
+            raise DatabaseError("database_schema_unsupported")
+        yield WorkplaceState.bind(con, source)

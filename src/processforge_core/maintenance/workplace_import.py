@@ -1,10 +1,10 @@
-"""Rehearse one frozen v1 snapshot in a separate, prepared Host registry."""
+"""Plan and reconcile one owner at a time. Rehearse in a separate registry."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -45,9 +45,13 @@ from .workplace_inventory import (
     CURRENT,
     Archive,
     Origin,
-    inventory,
+    cold_registry,
+    independent_roots,
     isolated_registry_files,
+    lease_admission,
     offline_admission,
+    owner_inventory,
+    published_origin,
     require_offline,
 )
 
@@ -76,8 +80,8 @@ class ImportPlan:
     safety_generation: str
     archive: Archive = ()
 
-    def changes(self) -> tuple[Change, ...]:
-        """Address the approved records in source order after admission."""
+    def fingerprint(self) -> str:
+        """Keep the original v1 message identity stable for exact replays."""
         identity: list[object] = [
             [asdict(r) for r in self.manifest],
             self.safety_generation,
@@ -85,7 +89,15 @@ class ImportPlan:
         ]
         if self.archive:
             identity.append(self.archive)
-        fingerprint = _hash(identity)
+        return _hash(identity)
+
+    def checkpoint(self) -> bytes:
+        """Bind even an empty import to its owner, store and generation."""
+        return _hash([asdict(self.source), self.fingerprint()]).encode("ascii")
+
+    def changes(self) -> tuple[Change, ...]:
+        """Address the approved records in source order after admission."""
+        fingerprint = self.fingerprint()
         target = (
             PRESENCE_TARGET if self.source.owner == PRESENCE_OWNER else DELIVERY_TARGET
         )
@@ -332,14 +344,78 @@ def _manifest(
         LeaseDenied,
     ) as error:
         raise MaintenanceError("workplace_import_record_invalid") from error
-    if not result:
-        raise MaintenanceError("workplace_import_empty")
     if len({item.state.key for item in result}) != len(result):
         raise MaintenanceError("workplace_import_duplicate_key")
     return tuple(result), rows
 
 
-def _reconcile(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
+def import_root(
+    database: Database, source: Source, observed_at: int, *inputs: Path
+) -> Path:
+    """Check the target and independence of every supplied input."""
+    root = Path(database.target.identity.owner_id)
+    if (
+        source.owner not in (PRESENCE_OWNER, OWNER)
+        or type(observed_at) is not int
+        or database.target.path != HostRegistry(root).path
+        or database.target.identity.scope != "workplace"
+    ):
+        raise MaintenanceError("workplace_import_target_invalid")
+    independent_roots(root, *inputs)
+    return root
+
+
+def approved_plan(
+    workplace: Path,
+    source: Source,
+    documents: Path,
+    backup: Path,
+    observed_at: int,
+    *,
+    files: dict[str, bytes],
+    archive: Archive,
+    origin: Origin | None,
+    verify: Callable[[ImportPlan], MigrationSafety | WorkplacePermit],
+) -> ImportPlan:
+    """Normalize once and require current independent authority for all rows."""
+    manifest, rows = _manifest(
+        source, observed_at, files, documents if origin is not None else None
+    )
+    if not manifest and workplace != documents:
+        raise MaintenanceError("workplace_import_empty")
+    candidate = ImportPlan(
+        workplace, source, documents, backup, observed_at, manifest, "", archive
+    )
+    approval = verify(candidate)
+    proof = approval.safety if isinstance(approval, WorkplacePermit) else approval
+    if (
+        not isinstance(proof, MigrationSafety)
+        or proof.state != "proven"
+        or not isinstance(proof.generation, str)
+        or not proof.generation.strip()
+        or type(proof.evidence) is not tuple
+        or not proof.evidence
+        or not all(isinstance(s, str) and s.strip() for s in proof.evidence)
+    ):
+        raise MaintenanceError("workplace_import_not_admitted")
+    generation = proof.generation
+    if origin is not None:
+        if not isinstance(approval, WorkplacePermit):
+            raise MaintenanceError("workplace_import_not_admitted")
+        # The verifier ran outside Core. Check both cold paths again before
+        # reading any Ledger evidence through SQLite.
+        require_offline(documents)
+        require_offline(backup)
+        isolated_registry_files(documents, rollback=workplace == documents)
+        isolated_registry_files(backup, rollback=workplace == documents)
+        generation = admitted_generation(approval, candidate, origin, rows)
+    elif isinstance(approval, WorkplacePermit):
+        raise MaintenanceError("workplace_import_not_admitted")
+    return replace(candidate, safety_generation=generation)
+
+
+def reconcile_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
+    """Require the exact complete snapshot, ordered facts and projections."""
     size = len(changes)
     snapshot = tx.snapshot()
     facts = tx.changes(Cursor(tx.source, 0), size + 1)
@@ -347,13 +423,26 @@ def _reconcile(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
         snapshot.cursor.position != size
         or tuple(f.change for f in facts) != changes
         or set(snapshot.states) != {f.state for f in facts}
-        or tx.pending(changes[0].target, size + 1) != facts
+        or (changes and tx.pending(changes[0].target, size + 1) != facts)
         or not tx.matches_initial_rows(size)
     ):
         raise MaintenanceError("workplace_import_conflict")
     if tx.source.owner == PRESENCE_OWNER:
         if not import_sessions(tx, facts, create=False):
             raise MaintenanceError("workplace_import_session_conflict")
+
+
+def publish_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> Cursor:
+    """Publish only into a fresh binding, then reconcile in the same transaction."""
+    if not tx.matches_initial_rows(0) or tx.snapshot().cursor.position != 0:
+        raise MaintenanceError("workplace_import_conflict")
+    written = tuple(tx.apply(change) for change in changes)
+    if tx.source.owner == PRESENCE_OWNER and not import_sessions(
+        tx, written, create=True
+    ):
+        raise MaintenanceError("workplace_import_session_conflict")
+    reconcile_import(tx, changes)
+    return Cursor(tx.source, len(changes))
 
 
 @dataclass(frozen=True)
@@ -374,56 +463,41 @@ class WorkplaceImport:
     layout: Literal["flat", "workplace"] = "flat"
 
     def _root(self) -> Path:
-        root = Path(self.database.target.identity.owner_id)
-        if (
-            self.source.owner not in (PRESENCE_OWNER, OWNER)
-            or self.layout not in ("flat", "workplace")
-            or type(self.observed_at) is not int
-            or self.database.target.path != HostRegistry(root).path
-            or self.database.target.identity.scope != "workplace"
-        ):
+        if self.layout not in ("flat", "workplace"):
             raise MaintenanceError("workplace_import_target_invalid")
-        roots = (root, self.documents, self.backup)
-        for directory in roots:
-            if not directory.is_absolute() or ".." in directory.parts:
-                raise MaintenanceError("workplace_import_path_invalid")
-            _check_links(directory, "migration_source_symlink")
-        try:
-            if any(not directory.stat().st_ino for directory in roots):
-                raise MaintenanceError("workplace_import_identity_unknown")
-            overlap = any(
-                left.samefile(parent)
-                for i, left in enumerate(roots)
-                for j, right in enumerate(roots)
-                if i != j
-                for parent in (right, *right.parents)
-            )
-        except OSError as error:
-            raise MaintenanceError("migration_source_unavailable") from error
-        if overlap:
-            raise MaintenanceError("workplace_import_overlap")
-        return root
+        return import_root(
+            self.database, self.source, self.observed_at, self.documents, self.backup
+        )
 
-    def _admission(self, root: Path) -> AbstractContextManager[None]:
+    @contextmanager
+    def _admission(self, root: Path) -> Iterator[None]:
         if self.layout == "workplace":
-            return offline_admission(
-                self.documents, root, presence=self.source.owner == PRESENCE_OWNER
+            guard = (
+                lease_admission(self.documents)
+                if self.source.owner == OWNER
+                else nullcontext()
             )
-        return ExecutionAdmission().workplace(root)
+            with offline_admission(self.documents, root), guard:
+                yield
+        else:
+            with ExecutionAdmission().workplace(root):
+                yield
 
     def _archive(self, files: dict[str, bytes] | None = None) -> tuple[Archive, Origin]:
         require_offline(self.backup)
         presence = self.source.owner == PRESENCE_OWNER
-        archive, origin = inventory(
-            self.documents,
-            presence=presence,
-            destination_id=self.source.database_uuid,
-            documents=files,
+        registry = cold_registry(self.documents)
+        backup = cold_registry(self.backup)
+        origin = published_origin(self.documents, self.source.database_uuid)
+        records = owner_inventory(
+            self.documents, presence=presence, locked=not presence, documents=files
         )
-        backup, _ = inventory(self.backup, presence=presence, destination_id=None)
-        if origin is None or archive != backup:
+        copied = owner_inventory(self.backup, presence=presence)
+        if not records or not copied:
+            raise MaintenanceError("workplace_import_empty")
+        if registry != backup or records != copied:
             raise MaintenanceError("workplace_import_backup_mismatch")
-        return archive, origin
+        return registry + records, origin
 
     def _prepare(self, root: Path) -> ImportPlan:
         suffix = ".json" if self.source.owner == PRESENCE_OWNER else ".yaml"
@@ -436,47 +510,27 @@ class WorkplaceImport:
             files = _files(self.documents, suffix)
             if files != _files(self.backup, suffix):
                 raise MaintenanceError("workplace_import_backup_mismatch")
-        manifest, rows = _manifest(
-            self.source, self.observed_at, files, self.documents if archive else None
-        )
-        candidate = ImportPlan(
+        plan = approved_plan(
             root,
             self.source,
             self.documents,
             self.backup,
             self.observed_at,
-            manifest,
-            "",
-            archive,
+            files=files,
+            archive=archive,
+            origin=origin,
+            verify=self.verify,
         )
-        approval = self.verify(candidate)
-        proof = approval.safety if isinstance(approval, WorkplacePermit) else approval
-        if (
-            not isinstance(proof, MigrationSafety)
-            or proof.state != "proven"
-            or not isinstance(proof.generation, str)
-            or not proof.generation.strip()
-            or type(proof.evidence) is not tuple
-            or not proof.evidence
-            or not all(isinstance(s, str) and s.strip() for s in proof.evidence)
-        ):
-            raise MaintenanceError("workplace_import_not_admitted")
-        generation = proof.generation
         if origin is not None:
-            if not isinstance(approval, WorkplacePermit):
-                raise MaintenanceError("workplace_import_not_admitted")
-            generation = admitted_generation(approval, candidate, origin, rows)
             require_offline(self.documents)
             require_offline(root)
             if self._root() != root or (archive, origin) != self._archive():
                 raise MaintenanceError("migration_source_changed")
-        elif isinstance(approval, WorkplacePermit):
-            raise MaintenanceError("workplace_import_not_admitted")
         elif files != _files(self.documents, suffix) or files != _files(
             self.backup, suffix
         ):
             raise MaintenanceError("migration_source_changed")
-        return replace(candidate, safety_generation=generation)
+        return plan
 
     def _destination(
         self, root: Path, *, write: bool = False
@@ -505,14 +559,6 @@ class WorkplaceImport:
             changes = current.changes()
             with self._destination(root, write=True) as tx:
                 if tx.matches_initial_rows(0):
-                    if tx.snapshot().cursor.position != 0:
-                        raise MaintenanceError("workplace_import_conflict")
-                    written = tuple(tx.apply(change) for change in changes)
-                    if self.source.owner == PRESENCE_OWNER and not import_sessions(
-                        tx, written, create=True
-                    ):
-                        raise MaintenanceError("workplace_import_session_conflict")
-                elif not tx.matches_initial_rows(len(changes)):
-                    raise MaintenanceError("workplace_import_conflict")
-                _reconcile(tx, changes)
+                    return publish_import(tx, changes)
+                reconcile_import(tx, changes)
                 return Cursor(self.source, len(changes))

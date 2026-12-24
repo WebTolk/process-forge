@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from ..database import SQLiteDriver
 
 from ..common.ids import opaque_identity_digest
-from ..database import Database, SchemaDefinition, SchemaManager
+from ..database import Database, DatabaseError, SchemaDefinition, SchemaManager
 from ..database.schema import _status
 from ..maintenance.contracts import MaintenanceError
 from ..maintenance.execution_migration import _hash
@@ -134,13 +134,10 @@ class History:
             return True
         if status.state != "migration_required":
             raise MaintenanceError("history_schema_unsupported")
-        known = {name: (version, digest) for name, version, digest in status.versions}
-        if any(
-            definition.namespace in known
-            and known[definition.namespace] != (definition.version, definition.checksum)
-            for definition in schemas
-        ):
-            raise MaintenanceError("history_schema_unsupported")
+        try:
+            missing = status.missing(schemas)
+        except DatabaseError as error:
+            raise MaintenanceError("history_schema_unsupported") from error
         if not write:
             return False
         from .migration import sources
@@ -150,14 +147,7 @@ class History:
             next(sources(self), None) is not None or has_native_sources(self)
         ):
             raise MaintenanceError("history_migration_required")
-        SchemaManager._register(
-            con,
-            tuple(
-                definition
-                for definition in schemas
-                if definition.namespace not in known
-            ),
-        )
+        SchemaManager._register(con, missing)
         con.execute(
             "INSERT OR IGNORE INTO history_control VALUES(1,?)",
             ("importing" if migrate else "ready",),
