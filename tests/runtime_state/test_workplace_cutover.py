@@ -131,6 +131,74 @@ def test_independent_empty_owners(tmp_path: Path, first: str) -> None:
     assert job.database.target.path.read_bytes() == final
 
 
+@pytest.mark.parametrize("first", [PRESENCE_OWNER, OWNER])
+@pytest.mark.parametrize("stage", ["intent", "rename", "closed"])
+def test_finish_before_another_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first: str, stage: str
+) -> None:
+    """An interrupted preparation must not lose its recovery point to another owner."""
+    job = _frozen(tmp_path, first, empty=True)
+    plan = job.plan()
+    root = plan.workplace
+    second = OWNER if first == PRESENCE_OWNER else PRESENCE_OWNER
+    other = _operation(root, second)
+    shutil.copytree(root, other.backup)
+    earlier = other.plan()
+    original = job.database.target.path.read_bytes()
+    publish = workplace_cutover.publish_immutable_bytes
+
+    def stop(path: Path, data: bytes) -> None:
+        if not data and stage == "rename":
+            raise PermissionError("after rename")
+        publish(path, data)
+        if (data and stage == "intent") or (not data and stage == "closed"):
+            raise PermissionError("after publication")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(workplace_cutover, "publish_immutable_bytes", stop)
+        with pytest.raises(MaintenanceError, match="cutover_unavailable"):
+            job.apply(plan)
+    with pytest.raises(MaintenanceError, match="cutover_pending"):
+        other.plan()
+    with pytest.raises(MaintenanceError, match="cutover_pending"):
+        other.apply(earlier)
+    assert job.database.target.path.read_bytes() == original
+    assert job.plan() == plan
+    assert job.apply(plan).position == 0
+    with pytest.raises(MaintenanceError, match="backup_mismatch"):
+        other.plan()
+
+
+@pytest.mark.parametrize("damage", ["marker", "proof", "copy", "receipt", "binding"])
+def test_prior_evidence(tmp_path: Path, damage: str) -> None:
+    """A second publication requires the prior cutover in the Host and its copy."""
+    first = _frozen(tmp_path)
+    plan = first.plan()
+    assert first.apply(plan).position == 1
+    other = _operation(plan.workplace, OWNER)
+    if damage == "receipt":
+        with History(plan.workplace, "workplace").write_connection() as con:
+            con.execute(
+                "UPDATE history_records SET record='{}' WHERE kind='workplace_cutover'"
+            )
+    elif damage == "binding":
+        with History(plan.workplace, "workplace").write_connection() as con:
+            con.execute("UPDATE runtime_state_sources SET generation=8")
+    shutil.copytree(plan.workplace, other.backup)
+    source = AgentPresenceReader(plan.workplace).directory
+    if damage == "marker":
+        source.unlink()
+    elif damage == "proof":
+        (source.parent / ".agent-presence.cutover").write_bytes(b"other")
+    elif damage == "copy":
+        AgentPresenceReader(other.backup).directory.unlink()
+    original = first.database.target.path.read_bytes()
+    with pytest.raises(MaintenanceError, match="cutover_conflict"):
+        other.plan()
+    assert first.database.target.path.read_bytes() == original
+    assert not (source.parent / ".agent-leases.cutover").exists()
+
+
 def test_director_guard(tmp_path: Path) -> None:
     """Check contention and preserve the original guard across the rename."""
     job = _frozen(tmp_path, OWNER, empty=True)

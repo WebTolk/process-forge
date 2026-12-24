@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from uuid import UUID
 
+from ..agents.director_leases import OWNER as LEASE_OWNER
 from ..agents.presence_repository import PRESENCE_OWNER, PRESENCE_SCHEMA
 from ..database import Database, SchemaDefinition, SchemaManager
 from ..database.schema import _status
@@ -18,7 +19,7 @@ from ..history.store import History, encode
 from ..runtime.state_contracts import Cursor, Source
 from ..runtime.workplace_state import SCHEMA, WorkplaceState, workplace_connection
 from .contracts import JsonObject, MaintenanceError
-from .journal_scan import _check_links
+from .journal_scan import _check_links, _decode
 from .project_event_publication import (
     _publish_staged,
     _sync_parent,
@@ -48,6 +49,20 @@ from .workplace_inventory import (
 _KIND = "workplace_cutover"
 
 
+def _stored_receipt(con: sqlite3.Connection, owner: str) -> str | None:
+    """Require one unambiguous receipt per switched owner."""
+    rows = con.execute(
+        "SELECT item_id,position,record FROM history_records "
+        "WHERE kind=? AND stream=? LIMIT 2",
+        (_KIND, owner),
+    ).fetchall()
+    if not rows:
+        return None
+    if len(rows) != 1 or rows[0][:2] != ("v1", 1) or not isinstance(rows[0][2], str):
+        raise MaintenanceError("workplace_cutover_conflict")
+    return rows[0][2]
+
+
 @dataclass(frozen=True)
 class _OwnerFiles:
     """Distinguish a live directory, an interrupted rename and a closed path."""
@@ -57,12 +72,20 @@ class _OwnerFiles:
     proof: bytes | None
     closed: bool
 
+    @staticmethod
+    def evidence(active: Path) -> tuple[Path, Path]:
+        """Locate the plan digest and saved directory for this v1 path."""
+        return (
+            active.with_name(f".{active.name}.cutover"),
+            active.with_name(f".{active.name}.v1"),
+        )
+
     @classmethod
     def inspect(cls, active: Path) -> _OwnerFiles:
-        retired = active.with_name(f".{active.name}.v1")
+        intent, retired = cls.evidence(active)
         _check_links(active, "migration_source_symlink")
         _check_links(retired, "migration_source_symlink")
-        proof = isolated_bytes(active.with_name(f".{active.name}.cutover"), 128)
+        proof = isolated_bytes(intent, 128)
         saved = _absent_or_stat(retired)
         if saved is None:
             current = _absent_or_stat(active)
@@ -78,8 +101,7 @@ class _OwnerFiles:
     def exclude_writer(self, checkpoint: bytes) -> _OwnerFiles:
         """Pin the approved plan before moving anything. Never reopen a v1 path."""
         active = self.active
-        intent = active.with_name(f".{active.name}.cutover")
-        retired = active.with_name(f".{active.name}.v1")
+        intent, retired = self.evidence(active)
         publish_immutable_bytes(intent, checkpoint)
         if self.retired is None:
             if _absent_or_stat(retired) is not None:
@@ -161,6 +183,46 @@ class WorkplaceCutover:
             "position": len(plan.manifest),
         }
 
+    def _require_prior_commit(self, con: sqlite3.Connection, root: Path) -> None:
+        """Do not invalidate a pending owner's cold copy by committing another."""
+        owner = LEASE_OWNER if self._presence else PRESENCE_OWNER
+        active = owner_directory(root, presence=not self._presence)
+        stored = _stored_receipt(con, owner)
+        if stored is None:
+            evidence = _OwnerFiles.evidence(active)
+            if any(_absent_or_stat(path) is not None for path in evidence):
+                raise MaintenanceError("workplace_cutover_pending")
+            return
+
+        # Inspect only shared cutover evidence. Admission and reconciliation
+        # of the other owner's documents belong to its own operation.
+        prior = _OwnerFiles.inspect(active)
+        copied = _OwnerFiles.inspect(
+            owner_directory(self.backup, presence=not self._presence)
+        )
+        try:
+            receipt = _decode(stored.encode("utf-8"))
+        except ValueError as error:
+            raise MaintenanceError("workplace_cutover_conflict") from error
+        binding = con.execute(
+            "SELECT generation,position FROM runtime_state_sources WHERE owner=?",
+            (owner,),
+        ).fetchone()
+        digest = receipt.get("checkpoint")
+        if (
+            not prior.closed
+            or not copied.closed
+            or prior.proof != copied.proof
+            or receipt.get("owner") != owner
+            or receipt.get("database_uuid") != self.source.database_uuid
+            or type(receipt.get("generation")) is not int
+            or type(receipt.get("position")) is not int
+            or binding != (receipt["generation"], receipt["position"])
+            or not isinstance(digest, str)
+            or digest.encode("utf-8") != prior.proof
+        ):
+            raise MaintenanceError("workplace_cutover_conflict")
+
     def _inspect(
         self, con: sqlite3.Connection, plan: ImportPlan, paths: _OwnerFiles
     ) -> tuple[SchemaDefinition, ...] | None:
@@ -170,17 +232,9 @@ class WorkplaceCutover:
         schemas = (SCHEMA, PRESENCE_SCHEMA) if self._presence else (SCHEMA,)
         status = _status(con, self.database.target.identity, schemas)
         missing = status.missing(schemas)
-        receipts = con.execute(
-            "SELECT item_id,position,record FROM history_records "
-            "WHERE kind=? AND stream=? LIMIT 2",
-            (_KIND, self.source.owner),
-        ).fetchall()
-        if receipts:
-            if (
-                missing
-                or not paths.closed
-                or receipts != [("v1", 1, encode(self._receipt(plan)))]
-            ):
+        stored = _stored_receipt(con, self.source.owner)
+        if stored is not None:
+            if missing or not paths.closed or stored != encode(self._receipt(plan)):
                 raise MaintenanceError("workplace_cutover_conflict")
             reconcile_import(WorkplaceState.bind(con, self.source), plan.changes())
             return None
@@ -192,6 +246,7 @@ class WorkplaceCutover:
             ).fetchone()
         ):
             raise MaintenanceError("workplace_cutover_conflict")
+        self._require_prior_commit(con, plan.workplace)
         return missing
 
     def _prepare(self, root: Path) -> tuple[ImportPlan, _OwnerFiles, bool]:
@@ -274,8 +329,8 @@ class WorkplaceCutover:
                     item_id="v1",
                     position=1,
                 )
-                if closed != _OwnerFiles.inspect(paths.active) or History.find(
-                    con, _KIND, self.source.owner, "v1"
-                ) != (1, self._receipt(current)):
+                if closed != _OwnerFiles.inspect(paths.active) or _stored_receipt(
+                    con, self.source.owner
+                ) != encode(self._receipt(current)):
                     raise MaintenanceError("workplace_cutover_conflict")
                 return cursor

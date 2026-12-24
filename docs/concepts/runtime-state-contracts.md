@@ -58,10 +58,12 @@ The internal [Workplace adapter](../../src/processforge_core/runtime/workplace_s
 supports Ledger presence, Director leases and scheduled rechecks.
 The Host registry already holds Workplace history. Each operation uses one
 connection and preserves the existing SQLite journal mode. The adapter
-opens an existing file in read-only or read-write mode. Only the
-[disposable fixture](../../tests/runtime_state/workplace.py) installs the
-new namespaces and seeds a binding. Existing readers and writers
-remain in service until the migration and integration steps in #235.
+opens an existing file in read-only or read-write mode. The
+[disposable fixture](../../tests/runtime_state/workplace.py) prepares test
+bindings. During explicit offline maintenance,
+[WorkplaceCutover](../../src/processforge_core/maintenance/workplace_cutover.py)
+can register the missing namespaces and first binding for presence or leases.
+Ordinary client integration remains a separate step in #235.
 
 The caller supplies an admitted operation, a pinned database and a source.
 A writer enters Workplace admission before opening a SQL transaction. The
@@ -635,10 +637,15 @@ installation or restart an old client after either switch.
    through commit and verification. Workplace admission alone cannot stop 1.4.0.
    A 1.4.0 `runtime-host status` can change Host data. Publish routes before
    copying. Never use that command as a probe during maintenance.
-2. Take a complete cold copy **before each owner**. Keep the first copy and take
-   a fresh one including the first commit for the second owner. The host verifies
-   the complete backup and preserves permissions. Core compares the selected
-   inventory, registry, selector and witness. Keep the existing Host UUID, ready
+2. Complete one owner at a time. Take a complete cold copy **before each
+   owner**. If a switch is interrupted, finish or reconcile it first. Starting
+   another switch would invalidate the first owner's recovery point. Keep the
+   first copy. For the second owner take a new copy including the first commit,
+   its saved directory, plan digest and closed path. Core checks that evidence
+   and the first owner's generation and position against its receipt before
+   allowing another publication. The host verifies the complete backup and
+   preserves permissions. Core compares the selected inventory, registry,
+   selector and witness. Keep the existing UUID, ready
    history and SQLite DELETE mode. The same document limits and independent
    approvals as for the native rehearsal apply. In `WorkplacePermit` both
    `documents` and `workplace` name the original root. Use the original UUID in
