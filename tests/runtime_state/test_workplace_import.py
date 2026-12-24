@@ -431,7 +431,7 @@ def _native(
     with ExecutionAdmission().workplace(root):
         host.merge(
             {
-                "projects": [route],
+                "projects": [route] if project_id else [],
                 "sessions": {"old": {"cache_only": True, "session_id": "old"}},
             }
         )
@@ -448,7 +448,7 @@ def _native(
         destination,
         source,
         20,
-        ((project_id, project),),
+        ((project_id, project),) if project_id else (),
         leases,
     )
     return WorkplaceImport(
@@ -717,6 +717,8 @@ def test_native_lease_exclusion_and_revocation(lease_job: WorkplaceImport) -> No
                 _permit(job, plan), safety=replace(APPROVAL, state="unknown")
             ),
         ).apply(plan)
+    with pytest.raises(MaintenanceError, match="lease_mismatch"):
+        _authorize(job, ("a", "s")).apply(plan)
     assert not _facts(job)
     assert job.apply(plan).position == 1
     assert not (directory / ".registry.lock").exists()
@@ -816,12 +818,191 @@ def _assert_unpublished(job: WorkplaceImport, original: bytes) -> None:
         ).fetchone() == (0,)
 
 
+STANDALONE = dict(
+    SESSION,
+    project_id="",
+    project_root="",
+    project_root_ref="",
+    process_id="",
+    run_id="",
+    task_id="",
+    started_at=SESSION["last_seen_at"],
+)
+
+
+def _check_in(job: WorkplaceImport, **changes: object) -> None:
+    AgentWorkplaceRegistry().append_agent_ledger_event(
+        job.documents, {**STANDALONE, "event": "agent.checked_in", **changes}
+    )
+
+
+def test_workplace_only_session(tmp_path: Path) -> None:
+    """A published Host with no projects can admit its own session."""
+    root = tmp_path / "source"
+    HostRegistry(root).initialize_new_workplace()
+    job = _native(tmp_path, root, "", tmp_path / "absent")
+    reader = AgentPresenceReader(root)
+    _write(reader.path("a", "s"), STANDALONE)
+    _check_in(job)
+    _freeze(job)
+    original = job.database.target.path.read_bytes()
+    with pytest.raises(MaintenanceError, match="project_mismatch"):
+        job.plan()
+    _assert_unpublished(job, original)
+    approved = _authorize(job, ("a", "s"))
+    plan = approved.plan()
+    assert approved.apply(plan).position == 1
+    repo = PresenceRepository(job.database, job.source)
+    result = repo.find(session_id="s", now=20)
+    assert result and result.observation.project_id is None
+    assert result.observation.task_id is None and result.status == "online"
+    assert repo.find(session_id="s", project_id="p", now=20) is None
+
+
+def _authorize(job: WorkplaceImport, *keys: tuple[str, str]) -> WorkplaceImport:
+    def approve(plan: workplace_import.ImportPlan) -> WorkplacePermit:
+        return replace(_permit(job, plan), workplace_sessions=frozenset(keys))
+
+    return replace(job, verify=approve)
+
+
+def test_mixed_session_grants(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Count passes across agents and check revocation before and after commit."""
+    job = _workplace(tmp_path)
+    reader = AgentPresenceReader(job.documents)
+    _write(reader.path("a", "linked"), dict(SESSION, session_id="linked"))
+    for agent in ("a", "b"):
+        _write(reader.path(agent, "s"), dict(STANDALONE, agent_id=agent))
+        _check_in(job, agent_id=agent)
+    _write(reader.legacy_path("a"), STANDALONE)
+    _freeze(job)
+    entries = History.entries
+    calls: list[str] = []
+
+    def observe(self, kind, stream=""):
+        calls.append(kind)
+        return entries(self, kind, stream)
+
+    monkeypatch.setattr(History, "entries", observe)
+    keys = (("a", "s"), ("b", "s"))
+    approved = _authorize(job, *keys)
+    original = job.database.target.path.read_bytes()
+    plan = approved.plan()
+    assert calls == ["ledger"] and len(plan.manifest) == 3
+    for invalid in (keys[:1], (*keys, ("a", "S")), (*keys, ("a", "linked"))):
+        with pytest.raises(MaintenanceError, match="project_mismatch"):
+            _authorize(job, *invalid).apply(plan)
+    _assert_unpublished(job, original)
+    assert approved.apply(plan).position == 3
+    facts = _facts(job)
+    with pytest.raises(MaintenanceError, match="project_mismatch"):
+        job.apply(plan)
+    assert approved.apply(plan).position == 3 and _facts(job) == facts
+    assert calls == ["ledger"] * 3
+
+
+@pytest.mark.parametrize("case", ["missing", "agent", "session", "scope", "start"])
+def test_require_matching_latest_entry(tmp_path: Path, case: str) -> None:
+    """An old valid check-in cannot authorize a different generation."""
+    job = _workplace(tmp_path)
+    _write(AgentPresenceReader(job.documents).path("a", "s"), STANDALONE)
+    if case in ("scope", "start"):
+        _check_in(job)
+        if case == "scope":
+            _check_in(job, project_id="p")
+        else:
+            _check_in(job, started_at="1970-01-01T00:00:11Z")
+    elif case == "agent":
+        _check_in(job, agent_id="other")
+    elif case == "session":
+        _check_in(job, session_id="S")
+    _freeze(job)
+    original = job.database.target.path.read_bytes()
+    with pytest.raises(MaintenanceError, match="session_mismatch"):
+        _authorize(job, ("a", "s")).plan()
+    _assert_unpublished(job, original)
+
+
+@pytest.mark.parametrize("case", ["online", "stale", "checked_out", "new"])
+def test_workplace_checkout_order(tmp_path: Path, case: str) -> None:
+    """A surviving old document cannot reopen a confirmed exit."""
+    job = _workplace(tmp_path)
+    current, old, _ = AgentPresenceReader(job.documents).locations("a", "s")
+    _check_in(job)
+    AgentWorkplaceRegistry().append_agent_ledger_event(
+        job.documents,
+        {"event": "agent.checked_out", "agent_id": "a", "session_id": "s"},
+    )
+    if case == "new":
+        later = "1970-01-01T00:00:12Z"
+        _check_in(job, started_at=later)
+        _write(current, dict(STANDALONE, started_at=later, last_seen_at=later))
+    elif case == "checked_out":
+        _write(old, STANDALONE)
+        _write(
+            current, dict(STANDALONE, status=case, finished_at=SESSION["last_seen_at"])
+        )
+    else:
+        _write(old, dict(STANDALONE, status=case, heartbeat_ttl_seconds=5))
+    _freeze(job)
+    approved = _authorize(job, ("a", "s"))
+    if case in ("online", "stale"):
+        original = job.database.target.path.read_bytes()
+        with pytest.raises(MaintenanceError, match="session_mismatch"):
+            approved.plan()
+        _assert_unpublished(job, original)
+        return
+    assert approved.apply(approved.plan()).position == 1
+    result = PresenceRepository(job.database, job.source).find(session_id="s", now=20)
+    assert result and result.status == ("online" if case == "new" else "checked_out")
+
+
+def test_unbound_shadow_and_reference(tmp_path: Path) -> None:
+    """Inspect every historical binding, including a project claim on a hidden copy."""
+    job = _workplace(tmp_path)
+    current, old, _ = AgentPresenceReader(job.documents).locations("a", "s")
+    _write(current, STANDALONE)
+    _check_in(job)
+    _freeze(job)
+    original = job.database.target.path.read_bytes()
+    approved = _authorize(job, ("a", "s"))
+    for field in (
+        "project_id",
+        "project_root",
+        "project_root_ref",
+        "process_id",
+        "run_id",
+        "task_id",
+        "started_at",
+    ):
+        partial = dict(STANDALONE)
+        del partial[field]
+        for invalid in (partial, {**STANDALONE, field: "p"}):
+            for folder in (job.documents, job.backup):
+                _write(folder / old.relative_to(job.documents), invalid)
+            with pytest.raises(
+                MaintenanceError,
+                match="project_mismatch|evidence_invalid|record_invalid",
+            ):
+                approved.plan()
+    reference = dict(STANDALONE, project_id="p")
+    for folder in (job.documents, job.backup):
+        _write(folder / old.relative_to(job.documents), STANDALONE)
+        _write(folder / "runtime/current-sessions/p.json", reference)
+    _write(tmp_path / "p/.pf/runtime/current-session.json", reference)
+    with pytest.raises(MaintenanceError, match="record_invalid"):
+        approved.plan()
+    _assert_unpublished(job, original)
+
+
 def test_workplace_requires_exact_authority(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Deny wrong roots, uncovered routes and changed proof even at the same epoch."""
     job = _frozen_session(tmp_path)
-    plan = job.plan()
+    with monkeypatch.context() as scoped:
+        scoped.setattr(History, "entries", lambda *args: pytest.fail("ledger scan"))
+        plan = job.plan()
     permit = _permit(job, plan)
     destination = job.database.target.path
     original = destination.read_bytes()
