@@ -594,7 +594,7 @@ The plan incorporates a digest of the evidence and checked project documents.
 Changed evidence invalidates the plan even at the same generation. Use a new
 plan only after reconciling changes. A previously populated stream still
 requires exact replay. The importer neither issues maintenance permissions
-nor stops unrelated legacy processes. Production cutover remains pending.
+nor stops unrelated legacy processes. Keep all normal clients offline for cutover.
 
 ### Historical Workplace inputs
 
@@ -615,12 +615,85 @@ at the original root with the original UUID. The rehearsal destination has
 its own UUID and cannot replace the production binding.
 
 [The tests](../../tests/runtime_state/test_workplace_import.py) exercise the
-repositories and the refusal paths. Production cutover, Work import and
-scheduling remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
+repositories and the refusal paths. Work import, scheduling and service
+integration remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
 
 Set `PF_TEST_WORKPLACE_SCALE=1` in the environment when running
 `test_native_inventory_scale` to check a complete import of 5,000 sessions.
 The regular run checks the same scenario with 32 sessions.
+
+## Switching a Workplace owner in place (C1)
+
+[WorkplaceCutover](../../src/processforge_core/maintenance/workplace_cutover.py)
+is an internal, offline Core operation for Ledger presence and Director leases.
+Keep both owners out of service throughout. C2 still has to connect the normal
+readers and writers. There is no cutover command. Do not run this on a working
+installation or restart an old client after either switch.
+
+1. Authorize the original Workplace and a separate cold copy. Stop all clients,
+   including hooks, Runtime and any process with an open file. Prevent restarts
+   through commit and verification. Workplace admission alone cannot stop 1.4.0.
+   A 1.4.0 `runtime-host status` can change Host data. Publish routes before
+   copying. Never use that command as a probe during maintenance.
+2. Take a complete cold copy **before each owner**. Keep the first copy and take
+   a fresh one including the first commit for the second owner. The host verifies
+   the complete backup and preserves permissions. Core compares the selected
+   inventory, registry, selector and witness. Keep the existing Host UUID, ready
+   history and SQLite DELETE mode. The same document limits and independent
+   approvals as for the native rehearsal apply. In `WorkplacePermit` both
+   `documents` and `workplace` name the original root. Use the original UUID in
+   `Source`. The two owners have separate generations and positions.
+3. Review `plan()` and retain its checkpoint and the host's attempt record.
+   An existing empty directory gives position zero. A missing directory blocks
+   the switch. `apply(plan)` repeats the checks under admission. Director takes
+   and releases its old registry lock in the original directory before moving it.
+   Core publishes the plan digest in `runtime/.agent-presence.cutover`, saves
+   the directory as `runtime/.agent-presence.v1` and closes the old directory
+   name with an empty regular file. Director uses the equivalent names for
+   `agent-leases`. Preserve the archive, lock guard, evidence and both current
+   session references. A recreated directory is a conflict.
+4. Only then can one SQL transaction register missing namespaces, bind the owner
+   and commit initial facts, current states, due times, pending deliveries, the
+   Ledger session index and a `workplace_cutover` history receipt. Existing
+   schema versions stay unchanged. A lost response permits a read-only replay
+   of this exact result with the original copy and renewed approval. Reconcile
+   later writes or acknowledgements separately before considering rollback.
+
+A legacy status read can appear empty. `ContinuationRecordReader` still checks
+lease YAML. Neither is evidence that the new store is ready.
+
+### Interrupted offline switch
+
+After a rename or a clean SQL rollback, keep writers stopped. Recheck the
+archive, physical protection, original backup, plan digest and authority.
+An interrupted rename can leave the old name absent before commit. Only the
+same plan may complete it. Never recreate missing protection on a committed
+owner. Check the [recovery tests](../../tests/runtime_state/test_workplace_cutover.py).
+
+Any `-journal`, `-wal` or `-shm` file blocks both calls before SQLite opens.
+An abrupt exit can leave a [hot rollback journal](https://www.sqlite.org/lockingv3.html#dealing_with_hot_journals).
+Recovery requires separate, explicitly authorized maintenance.
+
+1. Reestablish external exclusion and hold Workplace admission. Prove from the
+   host attempt record that the exact interrupted pair belongs to this plan.
+   Verify the original root, selector, witness, UUID, generation, approval,
+   checkpoint, sealed path and cold backup. Stop for uncertain ownership, live
+   processes, redirects, file aliases, WAL or SHM. A filename or header alone
+   cannot establish ownership.
+2. Preserve the interrupted Host including database and journal. Verify byte
+   identity and physical independence of the retained and trial copies. Let
+   SQLite recover the **trial pair** with unchanged names, opening it read-write
+   without application writes. Require `PRAGMA integrity_check` to return `ok`,
+   DELETE mode, ready history, the original UUID, no commit for this owner
+   and exact pre-switch database and control bytes. Preserve any previous
+   owner's commit. Stop on any discrepancy.
+3. Only for the proven initial state and unchanged original pair, let SQLite
+   perform the same recovery at the original path and repeat all checks.
+   If an inactive journal remains, isolate the entire interrupted set and
+   restore only a verified clean recovered set with all permissions and other
+   files preserved. Never delete an unknown journal or copy an older database
+   over later state. Start a fresh process, require clean paths and repeat
+   `plan()` and `apply(plan)` against the pinned checkpoint.
 
 ## Running the contract suite
 

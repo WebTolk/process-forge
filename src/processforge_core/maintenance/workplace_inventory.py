@@ -118,14 +118,34 @@ def _guard(path: Path) -> None:
         raise MaintenanceError("workplace_import_file_invalid")
 
 
+def independent_roots(*roots: Path) -> None:
+    """Reject ambiguous, linked, nested or aliased roots before opening inputs."""
+    for directory in roots:
+        if not directory.is_absolute() or ".." in directory.parts:
+            raise MaintenanceError("workplace_import_path_invalid")
+        _check_links(directory, "migration_source_symlink")
+    try:
+        if any(not directory.stat().st_ino for directory in roots):
+            raise MaintenanceError("workplace_import_identity_unknown")
+        overlap = any(
+            left.samefile(parent)
+            for i, left in enumerate(roots)
+            for j, right in enumerate(roots)
+            if i != j
+            for parent in (right, *right.parents)
+        )
+    except OSError as error:
+        raise MaintenanceError("migration_source_unavailable") from error
+    if overlap:
+        raise MaintenanceError("workplace_import_overlap")
+
+
 @contextmanager
-def offline_admission(
-    source: Path, destination: Path, *, presence: bool
-) -> Iterator[None]:
-    """Take both gates in stable order, then the v1 Director writer lock."""
+def offline_admission(*roots: Path) -> Iterator[None]:
+    """Take the selected Workplace gates in stable order."""
     admission = ExecutionAdmission()
     with ExitStack() as locks:
-        for root in sorted((source, destination)):
+        for root in sorted(roots):
             require_offline(root)
             runtime = root / "runtime/pf-runtime"
             _guard(runtime / ".execution-admission.lock.guard")
@@ -134,22 +154,28 @@ def offline_admission(
             if _isolated_file(HostRegistry(root).path) is None:
                 raise MaintenanceError("workplace_import_source_invalid")
             locks.enter_context(admission.workplace(root))
-        if not presence:
-            leases = AgentWorkplaceRegistry().workplace_agent_leases_dir(source)
-            _guard(leases / ".registry.lock.guard")
-            info = _absent_or_stat(leases)
-            if info is None or not stat.S_ISDIR(info.st_mode):
-                raise MaintenanceError("workplace_import_inventory_invalid")
-            try:
-                result = locks.enter_context(
-                    try_registry_file_lock(
-                        leases / "registry", owner=prepare_registry_owner()
-                    )
+        yield
+
+
+@contextmanager
+def lease_admission(root: Path) -> Iterator[None]:
+    """Hold the v1 Director lock only while its original directory is open."""
+    leases = AgentWorkplaceRegistry().workplace_agent_leases_dir(root)
+    _guard(leases / ".registry.lock.guard")
+    info = _absent_or_stat(leases)
+    if info is None or not stat.S_ISDIR(info.st_mode):
+        raise MaintenanceError("workplace_import_inventory_invalid")
+    with ExitStack() as locks:
+        try:
+            result = locks.enter_context(
+                try_registry_file_lock(
+                    leases / "registry", owner=prepare_registry_owner()
                 )
-            except OSError as error:
-                raise MaintenanceError("workplace_import_not_admitted") from error
-            if result != "acquired":
-                raise MaintenanceError("workplace_import_not_admitted")
+            )
+        except OSError as error:
+            raise MaintenanceError("workplace_import_not_admitted") from error
+        if result != "acquired":
+            raise MaintenanceError("workplace_import_not_admitted")
         yield
 
 
@@ -176,7 +202,7 @@ def _documents(
             yield path
 
 
-def isolated_registry_files(root: Path) -> tuple[Path, ...]:
+def isolated_registry_files(root: Path, *, rollback: bool = False) -> tuple[Path, ...]:
     """Require a private cold registry and binding before SQLite opens it."""
     host = HostRegistry(root)
     files = (host.selector, host.witness, host.path)
@@ -185,18 +211,27 @@ def isolated_registry_files(root: Path) -> tuple[Path, ...]:
     for suffix in ("-wal", "-shm", "-journal"):
         if _absent_or_stat(Path(str(host.path) + suffix)) is not None:
             raise MaintenanceError("workplace_import_sidecar")
+    if rollback:
+        # Even a read-only WAL connection can create -wal and -shm. SQLite
+        # file format 1.3.3 reserves header bytes 18 and 19 for these versions.
+        try:
+            with host.path.open("rb") as stream:
+                if stream.read(20)[18:20] != b"\x01\x01":
+                    raise MaintenanceError("workplace_import_source_invalid")
+        except OSError as error:
+            raise MaintenanceError("migration_source_unavailable") from error
     return files
 
 
-def _cold_registry(root: Path) -> Archive:
+def cold_registry(root: Path, *, rollback: bool = False) -> Archive:
     """Preserve the complete Host, including old routes, receipts and history."""
     return tuple(
         (path.relative_to(root).as_posix(), "sha256:" + _snapshot(path)["sha256"])
-        for path in isolated_registry_files(root)
+        for path in isolated_registry_files(root, rollback=rollback)
     )
 
 
-def _published(root: Path, destination_id: str) -> Origin:
+def published_origin(root: Path, destination_id: str | None = None) -> Origin:
     """Validate the source with its owners without resolving cached project paths."""
     history = History(root, "workplace")
     try:
@@ -204,7 +239,10 @@ def _published(root: Path, destination_id: str) -> Origin:
         if (
             database is None
             or not database.target.identity.store_id
-            or database.target.identity.store_id == UUID(destination_id).hex
+            or (
+                destination_id is not None
+                and database.target.identity.store_id == UUID(destination_id).hex
+            )
         ):
             raise MaintenanceError("workplace_import_source_invalid")
         state = HostRegistry(root).published_snapshot(budget=Budget(), sessions=True)
@@ -223,35 +261,38 @@ def _published(root: Path, destination_id: str) -> Origin:
         raise MaintenanceError("workplace_import_source_invalid") from error
 
 
-def _owner_paths(
-    root: Path, presence: bool, original: bool
-) -> Generator[Path, None, None]:
+def owner_directory(root: Path, *, presence: bool) -> Path:
+    """Use the original writer's name even when reading an archived copy."""
     if presence:
-        yield from _documents(AgentPresenceReader(root).directory, agents=True)
-        if _absent_or_stat(root / CURRENT) is not None:
-            yield from _documents(root / CURRENT)
-    else:
-        directory = AgentWorkplaceRegistry().workplace_agent_leases_dir(root)
-        yield from _documents(directory, leases=True, locked=original)
+        return AgentPresenceReader(root).directory
+    return AgentWorkplaceRegistry().workplace_agent_leases_dir(root)
 
 
-def inventory(
+def _owner_paths(
+    root: Path, directory: Path, presence: bool, locked: bool
+) -> Generator[Path, None, None]:
+    yield from _documents(
+        directory, agents=presence, leases=not presence, locked=locked
+    )
+    if presence and _absent_or_stat(root / CURRENT) is not None:
+        yield from _documents(root / CURRENT)
+
+
+def owner_inventory(
     root: Path,
     *,
     presence: bool,
-    destination_id: str | None,
+    locked: bool = False,
+    retired: Path | None = None,
     documents: dict[str, bytes] | None = None,
-) -> tuple[Archive, Origin | None]:
-    """Pin every source file. Only the original is opened as a bound registry."""
-    original = destination_id is not None
+) -> Archive:
+    """Pin every owner document under its original Workplace-relative name."""
+    original = owner_directory(root, presence=presence)
+    directory = retired or original
     total = 0
     checksums: list[tuple[str, str]] = []
     try:
-        registry = _cold_registry(root)
-        origin = (
-            _published(root, destination_id) if destination_id is not None else None
-        )
-        with closing(_owner_paths(root, presence, original)) as paths:
+        with closing(_owner_paths(root, directory, presence, locked)) as paths:
             for path in paths:
                 if len(checksums) >= MAX_DOCUMENTS:
                     raise MaintenanceError("workplace_import_inventory_invalid")
@@ -261,12 +302,12 @@ def inventory(
                 total += len(raw)
                 if total > MAX_BYTES:
                     raise MaintenanceError("workplace_import_file_invalid")
+                if retired is not None and path.is_relative_to(retired):
+                    path = original / path.relative_to(retired)
                 name = path.relative_to(root).as_posix()
                 checksums.append((name, _digest(raw)))
                 if documents is not None:
                     documents[name] = raw
     except OSError as error:
         raise MaintenanceError("migration_source_unavailable") from error
-    if not checksums:
-        raise MaintenanceError("workplace_import_empty")
-    return registry + tuple(sorted(checksums)), origin
+    return tuple(sorted(checksums))

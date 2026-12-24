@@ -48,9 +48,13 @@ from processforge_core.runtime.execution_admission import (
 from processforge_core.runtime.host_registry import HostRegistry
 from processforge_core.runtime.state_contracts import Cursor, ForeignSource
 from processforge_core.runtime.workplace_state import workplace_state
-from tests.runtime_state.workplace import prepared_workplace
+from tests.runtime_state.workplace import (
+    APPROVAL,
+    SESSION,
+    STANDALONE,
+    prepared_workplace,
+)
 
-APPROVAL = MigrationSafety("proven", "freeze-1", ("isolated-test",))
 ACCESS = {
     "capsule": "task.yaml",
     "allowed_files": ["a"],
@@ -72,18 +76,6 @@ LEASE = {
     },
     "issued_at": "1970-01-01T00:00:10Z",
     "expires_at": "1970-01-01T00:00:40Z",
-}
-SESSION = {
-    "schema_version": 1,
-    "agent_id": "a",
-    "session_id": "s",
-    "project_id": "p",
-    "task_id": "task",
-    "last_seen_at": "1970-01-01T00:00:10Z",
-    "heartbeat_ttl_seconds": 20,
-    "roles": ["author"],
-    "capabilities": [],
-    "status": "online",
 }
 
 
@@ -816,18 +808,6 @@ def _assert_unpublished(job: WorkplaceImport, original: bytes) -> None:
         assert tx.connection.execute(
             "SELECT COUNT(*) FROM ledger_presence_sessions"
         ).fetchone() == (0,)
-
-
-STANDALONE = dict(
-    SESSION,
-    project_id="",
-    project_root="",
-    project_root_ref="",
-    process_id="",
-    run_id="",
-    task_id="",
-    started_at=SESSION["last_seen_at"],
-)
 
 
 def _check_in(job: WorkplaceImport, **changes: object) -> None:

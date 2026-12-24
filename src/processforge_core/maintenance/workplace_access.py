@@ -46,9 +46,9 @@ class LeasePermit:
 class WorkplacePermit:
     """Authenticated host input, never inferred from the documents being moved.
 
-    The host authorizes the three roots before entering the importer and
-    maintains exclusion of all other writers through the end of the operation.
-    It must recheck the permit on each call, including committed retries.
+    The host authorizes all roots before access and keeps other writers
+    stopped through return. For an in-place cutover, documents and workplace
+    are the same root. Recheck the permit even on a committed retry.
     """
 
     safety: MigrationSafety
@@ -105,6 +105,15 @@ def _document(path: Path) -> tuple[JsonObject, str]:
     return mapping(raw), _digest(raw)
 
 
+def _evidence_path(path: Path, plan: ImportPlan) -> str:
+    """Keep rehearsal IDs stable. Pin the actual spelling for an in-place retry."""
+    # A Windows Host stores its owner ID in normalized case. A fresh process
+    # can recover the same authorized directory through that spelling.
+    if plan.documents == plan.workplace:
+        return str(path.resolve(strict=True))
+    return str(path)
+
+
 def _project(
     project_id: str, root: Path, plan: ImportPlan, archive: dict[str, str]
 ) -> tuple[str, ...]:
@@ -116,7 +125,12 @@ def _project(
         or Path(local["workplace"]["manifest"]) != plan.documents / "workplace.yaml"
     ):
         raise MaintenanceError("workplace_import_project_mismatch")
-    evidence: tuple[str, ...] = (project_id, str(root), declaration, binding)
+    evidence: tuple[str, ...] = (
+        project_id,
+        _evidence_path(root, plan),
+        declaration,
+        binding,
+    )
     if plan.source.owner == PRESENCE_OWNER:
         raw = isolated_bytes(flow / "runtime/current-session.json", 65536)
         reference = _digest(raw) if raw is not None else None
@@ -397,9 +411,9 @@ def admitted_generation(
                 permit.safety.generation,
                 permit.safety.evidence,
                 origin.store_id,
-                str(plan.documents),
-                str(plan.backup),
-                str(plan.workplace),
+                _evidence_path(plan.documents, plan),
+                _evidence_path(plan.backup, plan),
+                _evidence_path(plan.workplace, plan),
                 bindings,
                 evidence,
             ]

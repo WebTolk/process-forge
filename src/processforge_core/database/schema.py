@@ -64,6 +64,22 @@ class SchemaStatus:
     state: Literal["missing", "ready", "migration_required", "unsupported"]
     versions: tuple[tuple[str, int, str], ...]
 
+    def missing(
+        self, schemas: tuple[SchemaDefinition, ...]
+    ) -> tuple[SchemaDefinition, ...]:
+        """Select new namespaces only. Never accept a change to an installed one."""
+        _requirements(schemas)
+        if self.state not in ("ready", "migration_required"):
+            raise DatabaseError("database_schema_unsupported")
+        known = {name: (version, digest) for name, version, digest in self.versions}
+        for schema in schemas:
+            if schema.namespace in known and known[schema.namespace] != (
+                schema.version,
+                schema.checksum,
+            ):
+                raise DatabaseError("database_schema_unsupported")
+        return tuple(schema for schema in schemas if schema.namespace not in known)
+
 
 def _requirements(schemas: tuple[SchemaDefinition, ...]) -> None:
     if (
@@ -198,22 +214,7 @@ class SchemaManager:
             connection.execute("BEGIN IMMEDIATE").close()
             try:
                 before = _status(connection, database.target.identity, schemas)
-                known = {
-                    namespace: (version, checksum)
-                    for namespace, version, checksum in before.versions
-                }
-                for schema in schemas:
-                    if schema.namespace in known and known[schema.namespace] != (
-                        schema.version,
-                        schema.checksum,
-                    ):
-                        raise DatabaseError("database_schema_unsupported")
-                self._register(
-                    connection,
-                    tuple(
-                        schema for schema in schemas if schema.namespace not in known
-                    ),
-                )
+                self._register(connection, before.missing(schemas))
                 result = _status(connection, database.target.identity, schemas)
                 connection.commit()
                 return result
