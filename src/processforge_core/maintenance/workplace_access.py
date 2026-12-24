@@ -11,6 +11,7 @@ import yaml
 from ..agents.director_leases import lease_key
 from ..agents.presence_repository import PRESENCE_OWNER
 from ..common.ids import safe_id
+from ..history.store import History
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.state_contracts import Key, Source
 from ..work import start_witness
@@ -59,6 +60,7 @@ class WorkplacePermit:
     observed_at: int
     projects: tuple[tuple[str, Path], ...]
     leases: tuple[LeasePermit, ...] = ()
+    workplace_sessions: frozenset[tuple[str, str]] = frozenset()
 
 
 def mapping(raw: bytes) -> JsonObject:
@@ -236,29 +238,93 @@ def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...
     return (selected, execution, checksum, *start)
 
 
-def _records(
+def _unbound(row: JsonObject) -> bool:
+    """Require the explicit empty scope emitted by v1.4.0 agent-checkin."""
+    fields = (
+        "project_id",
+        "project_root",
+        "project_root_ref",
+        "process_id",
+        "run_id",
+        "task_id",
+    )
+    return all(row.get(field) == "" for field in fields)
+
+
+def _check_ins(
+    root: Path, selected: dict[tuple[str, str], JsonObject]
+) -> list[tuple[str, ...]]:
+    """Verify all approved pairs in a single ordered pass over the frozen ledger."""
+    if not selected:
+        return []
+    confirmed: set[tuple[str, str]] = set()
+    for event in History(root, "workplace").entries("ledger"):
+        action = event.get("event")
+        if action not in ("agent.checked_in", "agent.checked_out"):
+            continue
+        key = (event.get("agent_id", ""), event.get("session_id", ""))
+        row = selected.get(key)
+        if row is None:
+            continue
+        if type(event.get("schema_version")) is not int or event["schema_version"] != 1:
+            raise MaintenanceError("workplace_import_session_mismatch")
+        if action == "agent.checked_in":
+            if _unbound(event) and event.get("started_at") == row["started_at"]:
+                confirmed.add(key)
+            else:
+                confirmed.discard(key)
+        elif row["status"] != "checked_out":
+            confirmed.discard(key)
+    if confirmed != selected.keys():
+        raise MaintenanceError("workplace_import_session_mismatch")
+    return [(*key, selected[key]["started_at"]) for key in sorted(confirmed)]
+
+
+def _presence_evidence(
+    permit: WorkplacePermit,
+    projects: dict[str, Path],
+    rows: dict[str, JsonObject],
+    plan: ImportPlan,
+) -> list[tuple[str, ...]]:
+    """Check every copy against the same grant, including shadowed v1 files."""
+    if permit.leases:
+        raise MaintenanceError("workplace_import_lease_mismatch")
+    selected = {}
+    for item in plan.manifest:
+        agent, session = item.state.key.parts
+        if (agent, session) in permit.workplace_sessions:
+            selected[agent, session] = rows[item.name]
+    if selected.keys() != permit.workplace_sessions:
+        raise MaintenanceError("workplace_import_project_mismatch")
+    for row in rows.values():
+        current = selected.get((row["agent_id"], row["session_id"]))
+        if current is not None:
+            if not _unbound(row) or row["started_at"] != current["started_at"]:
+                raise MaintenanceError("workplace_import_project_mismatch")
+            continue
+        root = projects.get(row["project_id"])
+        if (
+            root is None
+            or ("project_root" in row and Path(row["project_root"]) != root)
+            or ("project_root_ref" in row and row["project_root_ref"] != "project-root")
+        ):
+            raise MaintenanceError("workplace_import_project_mismatch")
+    return _check_ins(permit.documents, selected)
+
+
+def _lease_evidence(
     permit: WorkplacePermit,
     projects: dict[str, Path],
     rows: dict[str, JsonObject],
 ) -> list[tuple[str, ...]]:
-    """Check all rows, including presence copies shadowed by a canonical name."""
+    """Match the full set of leases to independently approved Work grants."""
+    if permit.workplace_sessions:
+        raise MaintenanceError("workplace_import_lease_mismatch")
     evidence: list[tuple[str, ...]] = []
     grants = {item.key: item for item in permit.leases}
     if len(grants) != len(permit.leases):
         raise MaintenanceError("workplace_import_lease_mismatch")
     for row in rows.values():
-        if permit.source.owner == PRESENCE_OWNER:
-            root = projects.get(row["project_id"])
-            if (
-                root is None
-                or ("project_root" in row and Path(row["project_root"]) != root)
-                or (
-                    "project_root_ref" in row
-                    and row["project_root_ref"] != "project-root"
-                )
-            ):
-                raise MaintenanceError("workplace_import_project_mismatch")
-            continue
         scope = row["scope"]
         key = lease_key(
             scope["project_id"],
@@ -294,6 +360,7 @@ def admitted_generation(
         or permit.backup != plan.backup
         or permit.workplace != plan.workplace
         or permit.source != plan.source
+        or not isinstance(permit.workplace_sessions, frozenset)
         or type(permit.observed_at) is not int
         or permit.observed_at != plan.observed_at
         or not ExecutionAdmission.held(None, plan.documents)
@@ -320,7 +387,11 @@ def admitted_generation(
         bindings = [
             _project(key, root, plan, archive) for key, root in sorted(projects.items())
         ]
-        work = _records(permit, projects, rows)
+        evidence = (
+            _presence_evidence(permit, projects, rows, plan)
+            if permit.source.owner == PRESENCE_OWNER
+            else _lease_evidence(permit, projects, rows)
+        )
         return _hash(
             [
                 permit.safety.generation,
@@ -330,7 +401,7 @@ def admitted_generation(
                 str(plan.backup),
                 str(plan.workplace),
                 bindings,
-                work,
+                evidence,
             ]
         )
     except MaintenanceError:

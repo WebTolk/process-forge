@@ -247,6 +247,11 @@ def _presence_selection(
     groups: dict[tuple[str, ...], list[tuple[int, ImportRecord]]] = {}
     for item in records:
         agent, session = item.state.key.parts
+        row = rows[item.name]
+        if row.get("project_id") == "" and _second(row["started_at"]) > _second(
+            row["last_seen_at"]
+        ):
+            raise ValueError("session starts after the last observation")
         if safe_id(agent, "agent") != agent:
             raise ValueError("unselectable agent")
         locations = reader.locations(agent, session)

@@ -551,10 +551,32 @@ exports. An absent, revoked or incomplete permit stops a native import.
    freezing the source. In an isolated fixture, `runtime-host status` with
    the explicit project and Workplace publishes the route. It changes Host
    state, so do not run it against the frozen input or its backup.
-2. Ledger checks the project of every record, including historical copies.
+2. Ledger checks the binding of every record, including historical copies.
    An explicit project root must agree. The current reference in each project
    and its archived Workplace counterpart must be byte-identical or both
    absent. The importer never follows a path supplied by a session.
+
+   For sessions without a project, supply `WorkplacePermit.workplace_sessions`
+   as a `frozenset` of exact `(agent_id, session_id)` pairs independently
+   authorized by the host. It defaults to empty. Never derive it from presence
+   files. The project list must still match all published routes. With no
+   routes, only confirmed Workplace sessions are eligible. For Director this
+   set must be empty.
+
+   A v1.4.0 CLI check-in without project or work scope writes six explicit
+   empty strings in `project_id`, `project_root`, `project_root_ref`,
+   `process_id`, `run_id` and `task_id`. Every copy must have these fields.
+   Its `started_at` must match the latest such `agent.checked_in` for the
+   pair. A subsequent project check-in invalidates that confirmation.
+   After `agent.checked_out`, an open snapshot requires a new check-in.
+   When pairs are authorized, each plan preparation, including revalidation
+   during apply, reads the Ledger once in recorded order. A history entry
+   alone never creates presence.
+
+   An extra or revoked grant, incomplete scope or conflicting history stops
+   the entire import. Preserve both input sets and check the login and logout
+   history, session copies and host authorization. Do not skip a record or
+   assign a project to it.
 3. For Director supply one `LeasePermit` per lease with the full lease key,
    exact agent and session, and independently confirmed capsule checksum.
    The importer checks the pinned Run, assignment, immutable Work capsule,
