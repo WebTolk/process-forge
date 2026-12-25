@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..work.start_intent import MAX_START_BYTES, valid_identifier
-from ..work.start_witness import DIRECTORY
+from ..work.start_witness import DIRECTORY, FILENAMES
 from .contracts import MaintenanceError
 from .execution_migration import _digest, _hash
 from .import_checks import isolated_bytes, isolated_file, optional_stat
@@ -50,7 +50,12 @@ def _paths(flow: Path) -> Iterator[Path]:
                 raise MaintenanceError("work_import_unexpected_entry")
             yield folder_path
             continue
-        if folder_path.name != DIRECTORY and (
+        if folder_path.name == DIRECTORY:
+            # Even an empty directory switches the file owner to indexed reads.
+            # Enforce both witnesses on every source and backup pass.
+            if any(isolated_file(folder_path / name) is None for name in FILENAMES):
+                raise MaintenanceError("work_import_incomplete_index")
+        elif (
             not valid_identifier(folder_path.name)
             or isolated_file(folder_path / "run.yaml") is None
         ):

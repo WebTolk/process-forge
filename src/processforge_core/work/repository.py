@@ -16,7 +16,7 @@ from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import CompactError, JsonValue, ObjectRef
-from .import_store import CatalogImport, ImportCheckpoint
+from .import_store import CatalogImport, ImportCheckpoint, has_rehearsal
 from .mutation_codec import (
     association_history,
     digest,
@@ -54,6 +54,7 @@ from .selection_update import (
     checked_body,
     entity,
     insert,
+    member_fields,
     number,
     one,
     rows,
@@ -473,7 +474,11 @@ class SqlWorkRepository:
 
     def _writable(self, sql: SqlSession) -> Row:
         state = self._state(sql)
-        if state["migration_id"] is not None or state["plan_hash"] is not None:
+        if (
+            state["migration_id"] is not None
+            or state["plan_hash"] is not None
+            or has_rehearsal(sql)
+        ):
             raise MutationError("work_import_read_only")
         return state
 
@@ -821,14 +826,7 @@ class SqlWorkRepository:
                 )
             else:
                 decoded = decode_canonical(change.after.body)
-                ref = (
-                    raw_text(decoded.get("id")) if isinstance(decoded, Mapping) else ""
-                )
-                status = (
-                    raw_text(decoded.get("status"))
-                    if isinstance(decoded, Mapping)
-                    else ""
-                )
+                ref, status = member_fields(decoded)
                 if old is None:
                     insert(
                         sql,

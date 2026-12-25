@@ -43,6 +43,15 @@ _PIN = (
     "snapshot_checksum",
 )
 _METADATA = ("id", "status", "objective", "process", "created_at", "updated_at")
+_RUN_DOCUMENTS = {
+    "start-intent.json",
+    "start-applied.json",
+    "start-failure.json",
+    # Orchestration artifacts stay in the frozen file set, never in the grant.
+    "orchestrator-plan.yaml",
+    "orchestrator-shell-plan.normalized.yaml",
+    "config-resolution-report.yaml",
+}
 _CONTINUATION = ContinuationContractPolicy(error=lambda: MaintenanceError)
 
 
@@ -53,6 +62,20 @@ def _require(ok: object) -> None:
 
 def _version(data: JsonObject) -> None:
     _require(type(data["schema_version"]) is int and data["schema_version"] == 1)
+
+
+def _check_failure(raw: bytes, start: JsonObject) -> None:
+    """Keep earlier diagnostics only for this exact, independently applied start."""
+    failure = execution_json(raw)
+    _version(failure)
+    _require(
+        failure["run_id"] == start["run"]["id"]
+        and failure["assignment_id"] == start["assignment"]["id"]
+        and failure["checksum"] == start["checksum"]
+        and isinstance(failure["phase"], str)
+        and bool(failure["phase"].strip())
+        and type(failure["code"]) in (str, int)
+    )
 
 
 def _edit(
@@ -169,7 +192,7 @@ class WorkCatalog:
                     task = stem.removesuffix(".applied.json").removesuffix(".yaml")
                     _require(valid_identifier(task))
                     _require(stem in {task + ".applied.json", task + ".yaml"})
-                elif path.name not in {"start-intent.json", "start-applied.json"}:
+                elif path.name not in _RUN_DOCUMENTS:
                     _require(path.suffix == ".md")
 
     def _runs(self) -> None:
@@ -188,11 +211,14 @@ class WorkCatalog:
                     and entry["status"] in _TASK
                 )
                 self.members.append(MemberChange(run_id, ordinal, encode(entry)))
+            failure = self.files.get(prefix + "start-failure.json")
             if "process_execution" in run:
                 start = execution_json(self.files[prefix + "start-intent.json"])
                 applied = execution_json(self.files[prefix + "start-applied.json"])
                 _version(start)
                 _version(applied)
+                if failure is not None:
+                    _check_failure(failure, start)
                 initial = start["assignment"]
                 task = self.tasks[initial["id"]]
                 pin = run["process_execution"]
@@ -205,7 +231,9 @@ class WorkCatalog:
                     and pin["definition"]["version"] == pin["process_version"]
                 )
             else:
-                _require(prefix + "start-intent.json" not in self.files)
+                _require(
+                    failure is None and prefix + "start-intent.json" not in self.files
+                )
             self.edits.append(
                 _edit(
                     EntityKey("run", run_id),

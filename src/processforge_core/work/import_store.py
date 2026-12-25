@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from itertools import zip_longest
+from typing import Any
 
-from ..database import SqlSession, SqlStatement
-from .mutation_codec import digest, encode
+from ..database import SqlRow, SqlSession, SqlStatement
+from .mutation_codec import digest, encode, raw_text
 from .mutation_model import (
+    Encoded,
     EntityEdit,
     ExpectedEntity,
     MemberChange,
@@ -20,7 +23,19 @@ from .mutation_model import (
 )
 from .schema import work_migration_schema, work_schema
 from .selection_schema import selection_schema
-from .selection_update import Row, as_row, checked_body, insert, one, rows, write
+from .selection_update import (
+    Row,
+    as_row,
+    checked_body,
+    contribution,
+    edge_facts,
+    insert,
+    member_fields,
+    one,
+    rows,
+    run_projection,
+    write,
+)
 
 SCHEMAS = (work_schema(), selection_schema(), work_migration_schema())
 REHEARSAL_ID = "work-catalog-rehearsal-v1"
@@ -53,6 +68,42 @@ class CatalogImport:
     manifest: str
     entities: tuple[EntityEdit, ...] = field(repr=False)
     members: tuple[MemberChange, ...] = field(repr=False)
+
+
+def has_rehearsal(sql: SqlSession) -> bool:
+    """Check the independent receipt even if both state markers have been lost."""
+    # The migration namespace is optional for ordinary B3 stores.
+    if (
+        one(
+            sql,
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_migrations'",
+            (),
+        )
+        is None
+    ):
+        return False
+    return (
+        one(sql, "SELECT 1 FROM work_migrations WHERE migration_id=?", (REHEARSAL_ID,))
+        is not None
+    )
+
+
+def _prepared(value: Encoded) -> dict[str, Any]:
+    """Read an immutable input already validated as CJ1 by Encoded.__post_init__.
+
+    Never use this for files or database rows. Stored entities still pass
+    checked_body and member payloads must match the prepared bytes exactly.
+    """
+    data = json.loads(value.body)
+    if not isinstance(data, dict):
+        raise MutationError("work_import_projection_mismatch")
+    return data
+
+
+def _expect_row(stored: Iterator[SqlRow], expected: Row) -> None:
+    row = next(stored, None)
+    if row is None or as_row(row) != expected:
+        raise MutationError("work_import_selection_mismatch")
 
 
 def _require_empty(sql: SqlSession, tables: set[str] | frozenset[str]) -> None:
@@ -187,6 +238,9 @@ class ImportCheckpoint:
                     entity["project_id"] != self.binding.project_id
                     or entity["generation"] != self.binding.generation
                     or entity["changed_seq"] != seq
+                    or entity["revision"] != 1
+                    or entity["integrity"] != after.integrity
+                    or entity["payload_version"] != after.payload.version
                     or entity["kind"] != after.key.kind
                     or entity["entity_id"] != after.key.entity_id
                     or entity["source_order"] != after.source_order
@@ -201,26 +255,108 @@ class ImportCheckpoint:
                 if (
                     event["project_id"] != self.binding.project_id
                     or event["seq"] != seq
+                    or event["operation_id"] != REHEARSAL_ID
+                    or event["entity_revision"] != 1
+                    or event["record_version"] != edit.history.version
+                    or event["history_kind"] != edit.history_kind
+                    or event["occurred_at"] != edit.occurred_at
                     or event["entity_kind"] != edit.after.key.kind
                     or event["entity_id"] != edit.after.key.entity_id
                     or event["body_hash"] != digest(edit.history)
                     or event["body"] != edit.history.body.decode("utf-8")
                 ):
                     raise MutationError("work_import_projection_mismatch")
-        members = SqlStatement(
-            "SELECT project_id,run_id,ordinal,member_payload FROM work_members "
-            "ORDER BY project_id,run_id,ordinal"
-        )
-        with self.sql.stream(members) as stored:
-            for member, position in zip_longest(self.source.members, stored):
-                if (
-                    member is None
-                    or member.after is None
-                    or position is None
-                    or position["project_id"] != self.binding.project_id
-                    or position["run_id"] != member.run_id
-                    or position["ordinal"] != member.ordinal
-                    or position["member_payload"] != member.after.body.decode("utf-8")
-                ):
-                    raise MutationError("work_import_membership_mismatch")
+        self._verify_selection()
         return _fingerprint(self.sql)
+
+    def _member(
+        self, member: MemberChange, position: SqlRow | None
+    ) -> tuple[str, dict[str, Any]]:
+        if member.after is None or position is None:
+            raise MutationError("work_import_membership_mismatch")
+        raw = _prepared(member.after)
+        ref, status = member_fields(raw)
+        if (
+            position["project_id"] != self.binding.project_id
+            or position["assignment_ref"] != ref
+            or position["member_status"] != status
+            or position["run_id"] != member.run_id
+            or position["ordinal"] != member.ordinal
+            or position["member_payload"] != member.after.body.decode("utf-8")
+        ):
+            raise MutationError("work_import_membership_mismatch")
+        return ref, raw
+
+    def _verify_selection(self) -> None:
+        """Rebuild expected selection rows from the prepared input, one Run at a time."""
+        p = self.binding.project_id
+        revision = 2 if self.source.entities else 1
+        if rows(self.sql, "SELECT * FROM work_selection_state LIMIT 2", ()) != (
+            dict(p=p, catalog_revision=revision, coverage_complete=1),
+        ):
+            raise MutationError("work_import_selection_mismatch")
+        # Index references to the original bytes, not a second decoded catalog.
+        tasks = {
+            edit.after.key.entity_id: edit.after.payload
+            for edit in self.source.entities
+            if edit.after.key.kind == "assignment"
+        }
+        installer = tasks.get("first-assignment")
+        standalone: tuple[Row, ...] = ()
+        if installer is not None:
+            data = _prepared(installer)
+            standalone = (
+                dict(
+                    p=p,
+                    a="first-assignment",
+                    objective_raw=raw_text(data.get("objective")),
+                    status_raw=raw_text(data.get("status")),
+                    process_raw=raw_text(data.get("process")),
+                    revision=1,
+                ),
+            )
+        if (
+            rows(self.sql, "SELECT * FROM work_standalone_selection LIMIT 2", ())
+            != standalone
+        ):
+            raise MutationError("work_import_selection_mismatch")
+
+        occurrences = SqlStatement(
+            "SELECT * FROM work_members ORDER BY project_id,run_id,ordinal"
+        )
+        summaries = SqlStatement("SELECT * FROM work_run_selection ORDER BY p,r")
+        positions = SqlStatement(
+            "SELECT * FROM work_selection_edges ORDER BY p,r,ordinal"
+        )
+        # WorkCatalog emits Runs and their occurrences in primary-key order.
+        members = iter(self.source.members)
+        member = next(members, None)
+        with (
+            self.sql.stream(occurrences) as stored,
+            self.sql.stream(summaries) as runs,
+            self.sql.stream(positions) as edges,
+        ):
+            for edit in self.source.entities:
+                run = edit.after
+                if run.key.kind != "run":
+                    continue
+                r = run.key.entity_id
+                counts = list(contribution(None))
+                if member is None or member.run_id != r:
+                    empty = edge_facts(p, r, -1, None, {})
+                    _expect_row(edges, dict(empty, revision=1))
+                    counts = list(contribution(empty))
+                while member is not None and member.run_id == r:
+                    ref, raw = self._member(member, next(stored, None))
+                    task = _prepared(tasks[ref])
+                    edge = edge_facts(p, r, member.ordinal, raw, task)
+                    _expect_row(edges, dict(edge, revision=1))
+                    for i, count in enumerate(contribution(edge)):
+                        counts[i] += count
+                    member = next(members, None)
+                facts = run_projection(_prepared(run.payload), run.source_order, counts)
+                _expect_row(runs, dict(p=p, r=r, **facts))
+            if member is not None or next(stored, None) is not None:
+                raise MutationError("work_import_membership_mismatch")
+            if next(runs, None) is not None or next(edges, None) is not None:
+                raise MutationError("work_import_selection_mismatch")

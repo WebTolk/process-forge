@@ -8,7 +8,7 @@ Initial coverage is an importer/writer-fence obligation, not inferred here.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import cast
 
 from ..database import SqlRow, SqlSession, SqlStatement, SqlValue
@@ -141,6 +141,13 @@ def checked_body(row: Row) -> tuple[Mapping[str, JsonValue], Pin | None]:
 
 def _get(data: Mapping[str, JsonValue], key: str) -> str:
     return raw_text(data.get(key))
+
+
+def member_fields(member: JsonValue) -> tuple[str, str]:
+    """Resolve the assignment reference and the occurrence's own status."""
+    if not isinstance(member, Mapping):
+        return "", ""
+    return _get(member, "id"), _get(member, "status")
 
 
 def run_facts(data: Mapping[str, JsonValue], order: str) -> Row:
@@ -287,6 +294,29 @@ def _counts(row: Row) -> tuple[int, ...]:
     return values
 
 
+def run_projection(
+    data: Mapping[str, JsonValue],
+    order: str,
+    deltas: Sequence[int],
+    before: Row | None = None,
+) -> Row:
+    """Combine the Run facts and all counter changes for one revision."""
+    facts = run_facts(data, order)
+    old = _counts(before) if before is not None else contribution(None)
+    counts = tuple(integer(n + d) for n, d in zip(old, deltas, strict=True))
+    facts.update(dict(zip(_COUNTERS, counts, strict=True)))
+    boot = cast(int, facts["run_bootstrap"])
+    facts.update(
+        cur_n=integer(counts[1] + (1 - boot) * counts[2]),
+        cur_local_n=integer(counts[3] + (1 - boot) * counts[4]),
+    )
+    _counts(facts)
+    facts["revision"] = (
+        integer(number(before, "revision", 1) + 1, 1) if before is not None else 1
+    )
+    return facts
+
+
 class SelectionUpdater:
     """Private fixed algorithm owned by one repository transaction."""
 
@@ -383,8 +413,7 @@ class SelectionUpdater:
         if member is None:
             return None
         raw = decode_canonical(string(member, "member_payload").encode("utf-8"))
-        ref = _get(raw, "id") if isinstance(raw, Mapping) else ""
-        status = _get(raw, "status") if isinstance(raw, Mapping) else ""
+        ref, status = member_fields(raw)
         if member["assignment_ref"] != ref or member["member_status"] != status:
             raise MutationError("selection_invariant_failed")
         if ref and EntityKey("assignment", ref) not in self.read_set:
@@ -413,20 +442,8 @@ class SelectionUpdater:
             data = body(current)
             if data is None:
                 raise MutationError("selection_invariant_failed")
-            facts = run_facts(data, string(current, "source_order"))
-            old = _counts(before) if before is not None else (0,) * 7
-            counts = tuple(integer(old[i] + deltas[r][i]) for i in range(7))
-            facts.update(dict(zip(_COUNTERS, counts)))
-            boot = cast(int, facts["run_bootstrap"])
-            facts.update(
-                cur_n=integer(counts[1] + (1 - boot) * counts[2]),
-                cur_local_n=integer(counts[3] + (1 - boot) * counts[4]),
-            )
-            _counts(facts)
-            facts["revision"] = (
-                integer(number(before, "revision", 1) + 1, 1)
-                if before is not None
-                else 1
+            facts = run_projection(
+                data, string(current, "source_order"), deltas[r], before
             )
             if before is None:
                 insert(self.sql, "work_run_selection", dict(p=self.p, r=r, **facts))

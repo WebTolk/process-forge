@@ -529,18 +529,29 @@ The host separately verifies the full backup, including resources, worker
 prompts and artifacts. Resolve pending starts, transitions and cancellations
 with the file owner before trying again.
 
+A legacy project can have no `.start-publications` directory. When the
+directory exists, both witnesses must be intact in the source and backup.
+After recovery, keep `start-failure.json` with its original start. Its Run,
+assignment and checksum must match the intent. Only `start-applied.json`
+confirms publication.
+
 [The catalog](../../src/processforge_core/maintenance/work_catalog.py)
 preserves each membership position and its own status. A standalone
 `first-assignment` retains its logical Run in history. Executable Work requires
 one exact membership and the original capsule. A bound session is metadata.
 Version 2 continuations retain their distinct IDs and exact links. Legacy
 continuations and session selections remain files. The import neither restores
-a session nor rechecks current resource access.
+a session nor rechecks current resource access. The orchestration plan, its
+normalized copy and the configuration report remain files. A worker capsule
+captured later for a legacy Run (`legacy_run_new_context`) cannot establish
+an original process pin. Such a catalog requires separate review before import.
 
 [The repository](../../src/processforge_core/work/import_store.py) writes
 the catalog, history, selection indexes and verified checkpoint in one
-transaction, including for an empty project. It checks the projection and
-seals the stored values. Ordinary Work writes stay blocked after reopening.
+transaction, including for an empty project. Before saving the checksum it
+recomputes expected selection rows and counters from the input and compares
+them with the stored rows in batches. The same check runs on retry.
+Ordinary Work writes stay blocked after reopening.
 No events are sent. [Recovery tests](../../tests/work/test_catalog_import.py)
 cover these cases.
 

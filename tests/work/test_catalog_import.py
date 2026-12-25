@@ -9,7 +9,9 @@ import shutil
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -250,6 +252,7 @@ def test_retry_detects_damage(tmp_path: Path, damage: str) -> None:
             "body,body_hash,occurred_at FROM work_history WHERE seq=2",
             "work_import_incomplete",
         ),
+        ("DELETE FROM work_history WHERE seq=5", "work_import_incomplete"),
         (
             "UPDATE work_entities SET changed_seq=100 WHERE changed_seq=2",
             "work_import_projection_mismatch",
@@ -267,6 +270,42 @@ def test_retry_detects_damage(tmp_path: Path, damage: str) -> None:
             "assignment_ref,member_status,member_payload FROM work_members "
             "WHERE ordinal=256",
             "work_import_membership_mismatch",
+        ),
+        (
+            "UPDATE work_members SET assignment_ref='other' WHERE ordinal=255",
+            "work_import_membership_mismatch",
+        ),
+        (
+            "DELETE FROM work_selection_edges WHERE ordinal=256",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "INSERT INTO work_selection_state VALUES('other',2,1)",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "UPDATE work_selection_edges SET a='other' WHERE ordinal=255",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "UPDATE work_selection_edges SET cur_local=0 WHERE ordinal=0",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "UPDATE work_selection_edges SET ordinal=257 WHERE ordinal=256",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "DELETE FROM work_selection_edges WHERE ordinal=-1",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "UPDATE work_run_selection SET cat_local_n=0 WHERE r='closed'",
+            "work_import_selection_mismatch",
+        ),
+        (
+            "UPDATE work_standalone_selection SET process_raw='other'",
+            "work_import_selection_mismatch",
         ),
     ],
 )
@@ -295,9 +334,118 @@ def test_projection_before_seal(
         patch.setattr(ImportCheckpoint, "finish", corrupt)
         with pytest.raises(MaintenanceError, match=reason):
             job.apply(plan)
+    with closing(sqlite3.connect(_path(permit))) as conn:
+        assert conn.execute("SELECT 1 FROM work_state").fetchone() is None
+        assert conn.execute("SELECT 1 FROM work_migrations").fetchone() is None
+        assert conn.execute("SELECT 1 FROM work_selection_edges").fetchone() is None
     receipt = job.apply(plan)
     assert receipt.plan.members == 257
     assert job.apply(plan) == receipt
+    with _database(_path(permit), permit.binding).read() as sql:
+        selected = CanonicalSelectionQueries(
+            sql, project_uuid="project"
+        ).current_active()
+        assert [(row.assignment_id, row.key.ordinal) for row in selected.rows] == [
+            (entry["id"], i) for i, entry in enumerate(links)
+        ]
+
+
+@pytest.mark.parametrize("size", [255, 256, 257])
+def test_exact_batch_sizes(tmp_path: Path, size: int) -> None:
+    """Compare equal numbers of entities, history rows, members and derived edges."""
+    permit = _kit(tmp_path, empty=True)
+    names = [f"task-{i:03d}" for i in range(size - 1)]
+    links = [{"id": name, "status": "done"} for name in [*names, names[0]]]
+    for root in (permit.project, permit.backup):
+        _write(
+            root / ".pf/runs/one/run.yaml", id="one", status="completed", tasks=links
+        )
+        for name in names:
+            _write(
+                root / f".pf/assignments/{name}.yaml",
+                id=name,
+                run_id="one",
+                status="open",
+            )
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    assert plan.entities == plan.members == size
+    assert job.apply(plan) == job.apply(plan)
+    with _database(_path(permit), permit.binding).read() as sql:
+        result = CanonicalSelectionQueries(sql, project_uuid="project").current_active()
+        assert [(row.assignment_id, row.key.ordinal) for row in result.rows] == [
+            (entry["id"], i) for i, entry in enumerate(links)
+        ]
+
+
+def test_orchestration_artifacts_do_not_supply_a_process_pin(tmp_path: Path) -> None:
+    """Keep the plan and resolution files opaque. Refuse an unproven worker pin."""
+    permit = _kit(tmp_path)
+    for root in (permit.project, permit.backup):
+        for name in (
+            "orchestrator-plan.yaml",
+            "orchestrator-shell-plan.normalized.yaml",
+            "config-resolution-report.yaml",
+        ):
+            _write(root / ".pf/runs/closed" / name, run={"id": "closed"})
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    assert plan.entities == 4
+    for root in (permit.project, permit.backup):
+        _write(
+            root / ".pf/contexts/assignment-capsules/task.capsule.yaml",
+            capsule={"assignment_id": "task"},
+            process_execution={"capture_origin": "legacy_run_new_context"},
+        )
+    with pytest.raises(MaintenanceError, match="work_import_invalid_catalog"):
+        job.plan()
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+@pytest.mark.parametrize("where", ["backup", "second_check"])
+def test_empty_publication_directory(tmp_path: Path, sealed: bool, where: str) -> None:
+    """An empty witness directory is not a legacy catalog without an index."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    receipt = job.apply(plan) if sealed else None
+    root = permit.backup if where == "backup" else permit.project
+    directory = root / ".pf/runs/.start-publications"
+    if where == "backup":
+        directory.mkdir()
+
+    def alter() -> WorkImportPermit:
+        if where == "second_check":
+            directory.mkdir()
+        return permit
+
+    answers = iter([lambda: permit, alter])
+    with pytest.raises(MaintenanceError, match="work_import_incomplete_index"):
+        ProjectWorkImport(lambda: next(answers)()).apply(plan)
+    with closing(sqlite3.connect(_path(permit))) as db:
+        assert db.execute("SELECT COUNT(*) FROM work_migrations").fetchone() == (
+            int(sealed),
+        )
+    directory.rmdir()
+    result = job.apply(plan)
+    if receipt is not None:
+        assert result == receipt
+    assert job.apply(plan) == result
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_checkpoint_alone_still_blocks_normal_writes(
+    tmp_path: Path, empty: bool
+) -> None:
+    """Losing both state markers does not remove a persisted rehearsal receipt."""
+    permit = _kit(tmp_path, empty=empty)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    job.apply(plan)
+    _change(permit, "UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
+    _blocked_after_reopen(permit)
+    with pytest.raises(MaintenanceError):
+        job.apply(plan)
 
 
 def test_unavailable_permit_does_not_expose_host_details() -> None:
@@ -369,6 +517,7 @@ def test_changed_source_same_time_and_size(tmp_path: Path) -> None:
         ),
         (".pf/runs/empty/completion-intent.yaml", "{}"),
         (".pf/runs/closed/start-intent.json", "{}"),
+        (".pf/runs/closed/start-failure.json", "{}"),
         (".pf/assignments/task.lock", ""),
         (".pf/data/pf.sqlite3-wal", ""),
     ],
@@ -416,7 +565,8 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
         execution = bind_process_events(
             ProcessExecutionService(original, workplace, core), events
         )
-        started = execution.start(
+        start = partial(
+            execution.start,
             objective="Check project catalog",
             session_id="bound-session",
             scope_intent={
@@ -433,6 +583,16 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
                 },
             },
         )
+        with (
+            patch.object(
+                ProcessExecutionService,
+                "_write_projection",
+                side_effect=OSError("interrupted"),
+            ),
+            pytest.raises(OSError, match="interrupted"),
+        ):
+            start()
+        started = start()
         selected = dict(
             run_id=started["run_id"],
             assignment_id=started["assignment_id"],
@@ -486,6 +646,11 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
         for entry in (path, backup):
             entry.write_bytes(raw)
 
+    failure = run.parent / "start-failure.json"
+    original_failure = failure.read_bytes()
+    assert json.loads(original_failure)["phase"] == "projection"
+    for field in ("run_id", "assignment_id", "checksum"):
+        rejected(failure, field, value="other")
     rejected(run.parent / "start-applied.json")
     rejected(next(cancelled.glob("cancellation-*.applied.json")))
     rejected(capsule)
@@ -501,6 +666,8 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
     rejected(cancelled / "run.yaml", "tasks", 0, "status", value="in_progress")
     assert job.plan() == plan
     assert job.apply(plan) == job.apply(plan)
+    for root in (project, permit.backup):
+        assert (root / failure.relative_to(project)).read_bytes() == original_failure
     db = _database(_path(permit), binding)
     repo = SqlWorkRepository(db, binding)
     for name, status in (("next-one", "resumed"), ("next-two", "waiting")):
