@@ -1,0 +1,515 @@
+"""Compare a stopped Work catalog, its cold copy and an isolated SQL rehearsal."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from processforge_core.database import (
+    Database,
+    DatabaseFactory,
+    DatabaseIdentity,
+    DatabaseTarget,
+    SchemaManager,
+    SqlStatement,
+)
+from processforge_core.executions.schema import EXECUTION_SCHEMA
+from processforge_core.maintenance.contracts import MaintenanceError, MigrationSafety
+from processforge_core.maintenance.work_import import (
+    ProjectWorkImport,
+    WorkImportPermit,
+)
+from processforge_core.work.import_store import SCHEMAS, ImportCheckpoint
+from processforge_core.work.mutation_codec import encode
+from processforge_core.work.mutation_model import (
+    EntityAfter,
+    EntityEdit,
+    EntityKey,
+    ExpectedEntity,
+    MutationError,
+    MutationPlan,
+    ReadProof,
+    StoreBinding,
+)
+from processforge_core.work.repository import SqlWorkRepository
+from processforge_core.work.selection_queries import CanonicalSelectionQueries
+
+_BINDING = StoreBinding("project", "a" * 32, "project", 7)
+_TASK = ".pf/assignments/task.yaml"
+_STORE = ".pf/data/pf.sqlite3"
+_LINKS = [
+    {"id": "task", "status": "done", "label": "first"},
+    {"id": "task", "status": "blocked", "label": "second"},
+]
+
+
+def _write(path: Path, **record: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": 1, **record}), encoding="utf-8")
+
+
+def _database(path: Path, binding: StoreBinding) -> Database:
+    identity = DatabaseIdentity(binding.store_id, "project", binding.project_id)
+    return Database(DatabaseFactory.resolve_driver(), DatabaseTarget(path, identity))
+
+
+def _copies(base: Path, project: Path, binding: StoreBinding) -> WorkImportPermit:
+    backup = base / "backup"
+    restore = base / "restore"
+    shutil.copytree(project, backup)
+    restore.mkdir()
+    shutil.copy2(backup / _STORE, restore / "work-rehearsal.sqlite3")
+    return WorkImportPermit(
+        project,
+        backup,
+        restore,
+        binding,
+        MigrationSafety("proven", "generation", ("stopped", "archived", "restored")),
+    )
+
+
+def _kit(base: Path, *, empty: bool = False) -> WorkImportPermit:
+    project = base / "source"
+    flow = project / ".pf"
+    _write(flow / "process-forge.yaml", project={"id": "project"})
+    _write(
+        flow / "data/execution-storage.json",
+        project_id="project",
+        profile_id="project_main",
+        target_relative_path="data/pf.sqlite3",
+        store_id=_BINDING.store_id,
+    )
+    db = _database(project / _STORE, _BINDING)
+    SchemaManager().initialize(db, (EXECUTION_SCHEMA, *SCHEMAS))
+    with db.transaction() as sql:
+        sql.execute(
+            SqlStatement(
+                "INSERT INTO execution_state VALUES(1,'project',1,'sql','ready','complete',1,1,NULL,NULL)"
+            )
+        )
+    if not empty:
+        _write(
+            flow / "runs/closed/run.yaml", id="closed", status="completed", tasks=_LINKS
+        )
+        _write(flow / "runs/empty/run.yaml", id="empty", status="draft", tasks=[])
+        _write(project / _TASK, id="task", run_id="closed", status="open")
+        _write(
+            flow / "assignments/first-assignment.yaml",
+            id="first-assignment",
+            run_id="project-onboarding-project",
+            process="project-onboarding",
+            status="open",
+        )
+    return _copies(base, project, _BINDING)
+
+
+def _path(permit: WorkImportPermit) -> Path:
+    return permit.restore / "work-rehearsal.sqlite3"
+
+
+def _change(permit: WorkImportPermit, sql: str) -> None:
+    with closing(sqlite3.connect(_path(permit))) as connection, connection:
+        connection.execute(sql)
+
+
+def _blocked_after_reopen(permit: WorkImportPermit) -> None:
+    repo = SqlWorkRepository(_database(_path(permit), permit.binding), permit.binding)
+    key = EntityKey("run", "new")
+    value = encode({"id": "new", "status": "draft"})
+    plan = MutationPlan(
+        "write",
+        None,
+        value,
+        value,
+        value,
+        ReadProof(
+            repo.active_work().catalog_revision,
+            (ExpectedEntity(key, None),),
+            permit.binding,
+        ),
+        (EntityEdit(EntityAfter(key, value), value, ""),),
+    )
+    with pytest.raises(MutationError, match="^work_import_read_only$"):
+        repo.apply(plan)
+
+
+def test_order_active_rows_and_installer_history(tmp_path: Path) -> None:
+    """Preserve both occurrence statuses and the standalone installer assignment."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    original = (permit.project / _STORE).read_bytes()
+    plan = job.plan()
+    assert (plan.entities, plan.members) == (4, 2)
+    assert _path(permit).read_bytes() == original
+    receipt = job.apply(plan)
+    assert ProjectWorkImport(lambda: permit).apply(plan) == receipt
+    db = _database(_path(permit), permit.binding)
+    repo = SqlWorkRepository(db, permit.binding)
+    active = repo.active_work()
+    assert [r.key.entity_id for r in active.runs] == ["empty"]
+    assert [t.key.entity_id for t in active.assignments] == ["first-assignment", "task"]
+    installer = EntityKey("assignment", "first-assignment")
+    history = json.loads(repo.history(installer).records[0].body.body)
+    raw = (permit.backup / ".pf" / history["path"]).read_bytes()
+    assert history["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+    assert history["run_id"] == "project-onboarding-project"
+    with db.read() as sql:
+        selected = CanonicalSelectionQueries(
+            sql, project_uuid="project"
+        ).current_active()
+        assert [(row.assignment_id, row.key.ordinal) for row in selected.rows] == [
+            ("task", 0),
+            ("task", 1),
+        ]
+    with closing(sqlite3.connect(_path(permit))) as conn:
+        links = conn.execute("SELECT member_payload FROM work_members ORDER BY ordinal")
+        assert [json.loads(row[0]) for row in links] == _LINKS
+        assert conn.execute("SELECT origin FROM work_operations").fetchall() == [
+            ("legacy_import",)
+        ]
+        assert conn.execute("SELECT 1 FROM work_events").fetchone() is None
+        assert conn.execute("SELECT 1 FROM work_outbox").fetchone() is None
+    _blocked_after_reopen(permit)
+    assert (
+        (permit.project / _STORE).read_bytes()
+        == (permit.backup / _STORE).read_bytes()
+        == original
+    )
+
+
+@pytest.mark.parametrize("empty", [False, True])
+def test_checkpoint_rollback_and_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, empty: bool
+) -> None:
+    """Undo a pre-commit interruption and reconcile a lost reply after commit."""
+    permit = _kit(tmp_path, empty=empty)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    finish = ImportCheckpoint.finish
+
+    def interrupt(checkpoint: ImportCheckpoint) -> str:
+        finish(checkpoint)
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ImportCheckpoint, "finish", interrupt)
+        with pytest.raises(MaintenanceError):
+            job.apply(plan)
+    with closing(sqlite3.connect(_path(permit))) as db:
+        assert db.execute("SELECT 1 FROM work_state").fetchall() == []
+        assert db.execute("SELECT 1 FROM work_migrations").fetchall() == []
+    receipt = job.apply(plan)
+    assert plan.entities == (0 if empty else 4)
+    assert ProjectWorkImport(lambda: permit).apply(plan) == receipt
+    _blocked_after_reopen(permit)
+    _change(permit, "DELETE FROM work_selection_state")
+    with pytest.raises(MaintenanceError):
+        job.apply(plan)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "UPDATE work_entities SET status_raw='completed' WHERE entity_id='task'",
+        "DELETE FROM work_history",
+        "DELETE FROM work_members",
+        "DELETE FROM work_operation_state",
+        "DELETE FROM work_run_selection",
+        "UPDATE work_migrations SET cursor='other'",
+        "DELETE FROM work_migrations",
+        "DROP INDEX work_entity_status",
+    ],
+)
+def test_retry_detects_damage(tmp_path: Path, damage: str) -> None:
+    """Recheck the projection and derived values, including the checkpoint itself."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    job.apply(plan)
+    _change(permit, damage)
+    with pytest.raises(MaintenanceError):
+        job.apply(plan)
+    with pytest.raises(MaintenanceError):
+        job.plan()
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        (
+            "INSERT INTO work_history SELECT project_id,seq+100,operation_id,"
+            "entity_kind,entity_id,entity_revision+1,record_version,history_kind,"
+            "body,body_hash,occurred_at FROM work_history WHERE seq=2",
+            "work_import_incomplete",
+        ),
+        (
+            "UPDATE work_entities SET changed_seq=100 WHERE changed_seq=2",
+            "work_import_projection_mismatch",
+        ),
+        (
+            "DELETE FROM work_members WHERE ordinal=256",
+            "work_import_membership_mismatch",
+        ),
+        (
+            "UPDATE work_members SET ordinal=257 WHERE ordinal=256",
+            "work_import_membership_mismatch",
+        ),
+        (
+            "INSERT INTO work_members SELECT project_id,run_id,run_kind,257,"
+            "assignment_ref,member_status,member_payload FROM work_members "
+            "WHERE ordinal=256",
+            "work_import_membership_mismatch",
+        ),
+    ],
+)
+def test_projection_before_seal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str, reason: str
+) -> None:
+    """Check all rows across a fetch boundary before any receipt can mask damage."""
+    permit = _kit(tmp_path)
+    links = [dict(_LINKS[0], label=str(i)) for i in range(257)]
+    for root in (permit.project, permit.backup):
+        _write(
+            root / ".pf/runs/closed/run.yaml",
+            id="closed",
+            status="completed",
+            tasks=links,
+        )
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    finish = ImportCheckpoint.finish
+
+    def corrupt(checkpoint: ImportCheckpoint) -> str:
+        assert checkpoint.sql.execute(SqlStatement(damage)).affected_rows == 1
+        return finish(checkpoint)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ImportCheckpoint, "finish", corrupt)
+        with pytest.raises(MaintenanceError, match=reason):
+            job.apply(plan)
+    receipt = job.apply(plan)
+    assert receipt.plan.members == 257
+    assert job.apply(plan) == receipt
+
+
+def test_unavailable_permit_does_not_expose_host_details() -> None:
+    """Stop before any file access if the independent verifier fails."""
+
+    def unavailable() -> WorkImportPermit:
+        raise RuntimeError("private host diagnostics")
+
+    with pytest.raises(MaintenanceError, match="^work_import_not_admitted$"):
+        ProjectWorkImport(unavailable).plan()
+
+
+@pytest.mark.parametrize("committed", [False, True])
+def test_recheck_admission_and_backup(tmp_path: Path, committed: bool) -> None:
+    """A saved plan or successful write conveys no host permission on retry."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    if committed:
+        job.apply(plan)
+    changed = replace(permit, safety=replace(permit.safety, generation="new"))
+    with pytest.raises(MaintenanceError, match="work_import_plan_mismatch"):
+        ProjectWorkImport(lambda: changed).apply(plan)
+    for check in (1, 2):
+        refused = replace(permit, safety=replace(permit.safety, evidence=()))
+        answers = iter([permit] * (check - 1) + [refused])
+        with pytest.raises(MaintenanceError, match="work_import_not_admitted"):
+            ProjectWorkImport(lambda: next(answers)).apply(plan)
+    (permit.backup / _TASK).unlink()
+    with pytest.raises(MaintenanceError, match="work_import_backup_mismatch"):
+        job.apply(plan)
+
+
+def test_changed_source_same_time_and_size(tmp_path: Path) -> None:
+    """Match contents on both sides of the independent host call."""
+    permit = _kit(tmp_path)
+    plan = ProjectWorkImport(lambda: permit).plan()
+    source = permit.project / _TASK
+    stamp = source.stat()
+
+    def alter() -> WorkImportPermit:
+        source.write_bytes(source.read_bytes().replace(b"open", b"done"))
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        return permit
+
+    answers = iter([lambda: permit, alter])
+    with pytest.raises(MaintenanceError, match="migration_source_changed"):
+        ProjectWorkImport(lambda: next(answers)()).apply(plan)
+    shutil.copy2(source, permit.backup / _TASK)
+    with pytest.raises(MaintenanceError, match="work_import_plan_mismatch"):
+        ProjectWorkImport(lambda: permit).apply(plan)
+
+
+@pytest.mark.parametrize(
+    "entry,body",
+    [
+        (
+            _TASK,
+            '{"schema_version":1,"id":"task","status":"ready","status":"done","run_id":"closed"}',
+        ),
+        (
+            _TASK,
+            '{"schema_version":1,"id":"task","status":"unknown","run_id":"closed"}',
+        ),
+        (_TASK, '{"schema_version":1,"id":"task","status":"ready","run_id":"other"}'),
+        (
+            ".pf/assignments/orphan.yaml",
+            '{"schema_version":1,"id":"orphan","status":"ready","run_id":"empty"}',
+        ),
+        (".pf/runs/empty/completion-intent.yaml", "{}"),
+        (".pf/runs/closed/start-intent.json", "{}"),
+        (".pf/assignments/task.lock", ""),
+        (".pf/data/pf.sqlite3-wal", ""),
+    ],
+)
+def test_incomplete_or_ambiguous_source(tmp_path: Path, entry: str, body: str) -> None:
+    """Refuse an invalid catalog even with matching backup bytes."""
+    permit = _kit(tmp_path)
+    for root in (permit.project, permit.backup):
+        (root / entry).write_text(body, encoding="utf-8")
+    with pytest.raises(MaintenanceError):
+        ProjectWorkImport(lambda: permit).plan()
+
+
+def test_restore_boundaries(tmp_path: Path) -> None:
+    """Reject the source itself, hard links and a valid but unrelated restore."""
+    permit = _kit(tmp_path)
+    nested = replace(permit, backup=permit.project)
+    with pytest.raises(MaintenanceError, match="work_import_path_invalid"):
+        ProjectWorkImport(lambda: nested).plan()
+    _path(permit).unlink()
+    os.link(permit.backup / _STORE, _path(permit))
+    with pytest.raises(MaintenanceError, match="work_import_path_invalid"):
+        ProjectWorkImport(lambda: permit).plan()
+    _path(permit).unlink()
+    shutil.copy2(permit.backup / _STORE, _path(permit))
+    _change(permit, "CREATE TABLE unrelated(n INTEGER)")
+    with pytest.raises(MaintenanceError, match="work_import_restore_mismatch"):
+        ProjectWorkImport(lambda: permit).plan()
+
+
+def test_publication_session_and_continuations(tmp_path: Path) -> None:
+    """Import real published Work and verify precise links without resuming it."""
+    import processforge as core
+    import yaml
+    from process_execution_smoke_support import fixture
+
+    from processforge_core.agents.process_events import ProcessEventRecorder
+    from processforge_core.composition import bind_process_events
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.work.continuation import ContinuationService
+
+    project = tmp_path / "source"
+    with fixture() as (workplace, original, first):
+        events = ProcessEventRecorder()
+        execution = bind_process_events(
+            ProcessExecutionService(original, workplace, core), events
+        )
+        started = execution.start(
+            objective="Check project catalog",
+            session_id="bound-session",
+            scope_intent={
+                "schema_version": 1,
+                "assignment": {
+                    "allowed_actions": ["read", "write_product", "write_artifact"],
+                    "allowed_files": ["docs/**"],
+                    "allowed_read_files": ["notes/**"],
+                    "ownership": {
+                        "owner_id": "author",
+                        "writer": True,
+                        "role": "developer",
+                    },
+                },
+            },
+        )
+        selected = dict(
+            run_id=started["run_id"],
+            assignment_id=started["assignment_id"],
+            context_id=started["context"]["id"],
+        )
+        service = ContinuationService(original, workplace, core, events=events)
+        for name in ("next-one", "next-two"):
+            service.create(continuation_id=name, **selected, apply=True)
+        service.resume(continuation_id="next-one", session_id="bound-session")
+        service.cancel_work(
+            run_id=first["run_id"],
+            assignment_id=first["assignment_id"],
+            context_id=first["context"]["id"],
+            capsule_checksum=first["context"]["checksum"],
+            reason="Finish isolated example",
+            apply=True,
+        )
+        shutil.copytree(original, project)
+
+    source = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
+    owner = source["project_id"]
+    binding = StoreBinding(owner, source["store_id"], owner, 2)
+    SchemaManager().apply(_database(project / _STORE, binding), SCHEMAS)
+    permit = _copies(tmp_path, project, binding)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    flow = project / ".pf"
+    run = flow / "runs" / started["run_id"] / "run.yaml"
+    cancelled = flow / "runs" / first["run_id"]
+    capsule = core.assignment_capsule_path(project, started["assignment_id"])
+    continuation = flow / "continuations/next-one.yaml"
+    selection = next((flow / "continuations/selections").glob("*.yaml"))
+    task = flow / "assignments" / (started["assignment_id"] + ".yaml")
+    ended = flow / "assignments" / (first["assignment_id"] + ".yaml")
+
+    def rejected(path: Path, *fields: str | int, value: object = None) -> None:
+        raw = path.read_bytes()
+        backup = permit.backup / path.relative_to(project)
+        if fields:
+            record = nested = yaml.safe_load(raw)
+            for key in fields[:-1]:
+                nested = nested[key]
+            nested[fields[-1]] = value
+            for entry in (path, backup):
+                entry.write_text(json.dumps(record), encoding="utf-8")
+        else:
+            for entry in (path, backup):
+                entry.unlink()
+        with pytest.raises(MaintenanceError):
+            job.plan()
+        for entry in (path, backup):
+            entry.write_bytes(raw)
+
+    rejected(run.parent / "start-applied.json")
+    rejected(next(cancelled.glob("cancellation-*.applied.json")))
+    rejected(capsule)
+    rejected(continuation)
+    rejected(run, "tasks", value=yaml.safe_load(run.read_bytes())["tasks"] * 2)
+    rejected(capsule, "capsule", "immutable", value=False)
+    rejected(continuation, "work", "context_id", value="other")
+    rejected(selection, "work", "context_id", value="other")
+    rejected(task, "session", "id", value="other")
+    rejected(task, "context_id", value="foreign")
+    rejected(ended, "result", "status", value="done")
+    rejected(cancelled / "run.yaml", "status", value="in_progress")
+    rejected(cancelled / "run.yaml", "tasks", 0, "status", value="in_progress")
+    assert job.plan() == plan
+    assert job.apply(plan) == job.apply(plan)
+    db = _database(_path(permit), binding)
+    repo = SqlWorkRepository(db, binding)
+    for name, status in (("next-one", "resumed"), ("next-two", "waiting")):
+        result = repo.pinned_work(**selected, continuation_id=name)
+        assert result.continuation_status == status
+        assert result.pin.work.capsule_checksum == started["context"]["checksum"]
+        assert len(result.memberships) == 1
+    with db.read() as sql:
+        candidates = CanonicalSelectionQueries(sql, project_uuid=owner).current_active()
+        assert [(row.assignment_id, row.session_id) for row in candidates.rows] == [
+            (started["assignment_id"], "bound-session")
+        ]

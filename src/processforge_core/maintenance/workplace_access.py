@@ -15,8 +15,6 @@ from ..history.store import History
 from ..runtime.execution_admission import ExecutionAdmission
 from ..runtime.state_contracts import Key, Source
 from ..work import start_witness
-from ..work.context import fingerprint, validate_execution_contract
-from ..work.context_documents import ContextContractInputs
 from ..work.permissions import permission_readiness
 from ..work.start_intent import (
     MAX_START_BYTES,
@@ -26,8 +24,10 @@ from ..work.start_intent import (
 )
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
+from .import_checks import isolated_bytes, mapping
 from .lease_archive import ClosedLease
-from .workplace_inventory import CURRENT, Origin, isolated_bytes
+from .work_evidence import frozen_contract
+from .workplace_inventory import CURRENT, Origin
 
 if TYPE_CHECKING:
     from .workplace_import import ImportPlan
@@ -63,41 +63,6 @@ class WorkplacePermit:
     leases: tuple[LeasePermit, ...] = ()
     workplace_sessions: frozenset[tuple[str, str]] = frozenset()
     closed_leases: tuple[ClosedLease, ...] = ()
-
-
-def mapping(raw: bytes) -> JsonObject:
-    """Read one unambiguous YAML mapping without aliases, merges or duplicate keys."""
-    loader = yaml.SafeLoader(raw.decode("utf-8-sig"))
-    try:
-        root = loader.get_single_node()
-        if not isinstance(root, yaml.MappingNode):
-            raise ValueError("expected a mapping")
-        pending: list[yaml.Node] = [root]
-        seen: set[int] = set()
-        while pending:
-            node = pending.pop()
-            if id(node) in seen:
-                raise ValueError("unexpected alias")
-            seen.add(id(node))
-            if isinstance(node, yaml.MappingNode):
-                names: set[str] = set()
-                for key, value in node.value:
-                    if (
-                        key.tag != "tag:yaml.org,2002:str"
-                        or key.value in names
-                        or key.value == "<<"
-                    ):
-                        raise ValueError("ambiguous key")
-                    names.add(key.value)
-                    pending.extend((key, value))
-            elif isinstance(node, yaml.SequenceNode):
-                pending.extend(node.value)
-        data = loader.construct_document(root)
-        if not isinstance(data, dict):
-            raise ValueError("expected a dictionary")
-        return data
-    finally:
-        loader.dispose()
 
 
 def _document(path: Path) -> tuple[JsonObject, str]:
@@ -173,52 +138,16 @@ def _work(
     assignment, selected = _document(assignment_path)
     run, execution = _document(run_path)
     capsule, checksum = _document(project / context)
-    pin = assignment["process_execution"]
-    run_pin = run["process_execution"]
-    identity = capsule["capsule"]
     if (
         assignment["id"] != task
-        or assignment["run_id"] != run_id
+        or run["id"] != run_id
         or assignment["process"] != process
-        or pin["process_id"] != process
-        or pin["assignment_capsule"] != context
-        or checksum != pin["assignment_capsule_checksum"]
         or checksum != expected_checksum
-        or any(run_pin[field] != value for field, value in pin.items())
-        or run_pin["process_fingerprint"] != fingerprint(run_pin["definition"])
-        or identity["assignment_id"] != task
-        or identity["assignment_path"]
-        != assignment_path.relative_to(project).as_posix()
-        or identity["immutable"] is not True
-        or identity["worker_may_rebuild_context"] is not False
     ):
         raise MaintenanceError("workplace_import_work_mismatch")
     start = _start_evidence(run_path)
-    validation = validate_execution_contract(
-        project,
-        assignment_path,
-        assignment,
-        capsule,
-        ContextContractInputs(),
-        check_sources=False,
-    )
-    contract = capsule["execution_contract"]
-    if (
-        validation.get("status") != "valid"
-        or validation.get("readiness") != {"status": "ready", "blockers": []}
-        or contract["identity"]["kind"] != "work"
-        or contract["identity"]["project_id"] != project_id
-        or contract["process"]
-        != {
-            "id": process,
-            "version": pin["process_version"],
-            "fingerprint": pin["process_fingerprint"],
-        }
-        or contract["snapshot"]
-        != {"id": pin["snapshot_id"], "checksum": pin["snapshot_checksum"]}
-        or not capsule["process_execution"]
-        or capsule["scope"] != contract["scope"]
-    ):
+    contract = frozen_contract(project, project_id, run, assignment, capsule, checksum)
+    if contract is None or contract["readiness"] != {"status": "ready", "blockers": []}:
         raise MaintenanceError("workplace_import_work_mismatch")
     scope = contract["scope"]
     if any(row["status"] == "active" for row in rows):

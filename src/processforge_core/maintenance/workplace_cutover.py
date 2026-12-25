@@ -19,6 +19,7 @@ from ..history.store import History, encode
 from ..runtime.state_contracts import Cursor, Source
 from ..runtime.workplace_state import SCHEMA, WorkplaceState, workplace_connection
 from .contracts import JsonObject, MaintenanceError
+from .import_checks import isolated_bytes, optional_stat
 from .journal_scan import _check_links, _decode
 from .lease_archive import archive_present
 from .project_event_publication import (
@@ -35,9 +36,7 @@ from .workplace_import import (
 )
 from .workplace_inventory import (
     Archive,
-    _absent_or_stat,
     cold_registry,
-    isolated_bytes,
     lease_admission,
     offline_admission,
     owner_directory,
@@ -86,9 +85,9 @@ class _OwnerFiles:
         _check_links(active, "migration_source_symlink")
         _check_links(retired, "migration_source_symlink")
         proof = isolated_bytes(intent, 128)
-        saved = _absent_or_stat(retired)
+        saved = optional_stat(retired)
         if saved is None:
-            current = _absent_or_stat(active)
+            current = optional_stat(active)
             if current is None or not stat.S_ISDIR(current.st_mode):
                 raise MaintenanceError("workplace_import_inventory_invalid")
             return cls(active, None, proof, False)
@@ -104,7 +103,7 @@ class _OwnerFiles:
         intent, retired = self.evidence(active)
         publish_immutable_bytes(intent, checkpoint)
         if self.retired is None:
-            if _absent_or_stat(retired) is not None:
+            if optional_stat(retired) is not None:
                 raise MaintenanceError("workplace_cutover_conflict")
             if os.name == "nt":
                 _publish_staged(active, retired)
@@ -191,7 +190,7 @@ class WorkplaceCutover:
         stored = _stored_receipt(con, owner)
         if stored is None:
             evidence = _OwnerFiles.evidence(active)
-            if any(_absent_or_stat(path) is not None for path in evidence):
+            if any(optional_stat(path) is not None for path in evidence):
                 raise MaintenanceError("workplace_cutover_pending")
             return
 

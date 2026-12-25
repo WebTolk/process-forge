@@ -39,6 +39,7 @@ from ..runtime.state_contracts import Change, Cursor, Source, State
 from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
+from .import_checks import independent_roots, mapping, proven_safety
 from .journal_scan import _check_links, _decode, _signature
 from .lease_archive import (
     ArchivedLease,
@@ -47,13 +48,12 @@ from .lease_archive import (
     publish_archive,
     reconcile_archive,
 )
-from .workplace_access import WorkplacePermit, admitted_generation, mapping
+from .workplace_access import WorkplacePermit, admitted_generation
 from .workplace_inventory import (
     CURRENT,
     Archive,
     Origin,
     cold_registry,
-    independent_roots,
     isolated_registry_files,
     lease_admission,
     offline_admission,
@@ -479,15 +479,7 @@ def approved_plan(
     )
     approval = verify(candidate)
     proof = approval.safety if isinstance(approval, WorkplacePermit) else approval
-    if (
-        not isinstance(proof, MigrationSafety)
-        or proof.state != "proven"
-        or not isinstance(proof.generation, str)
-        or not proof.generation.strip()
-        or type(proof.evidence) is not tuple
-        or not proof.evidence
-        or not all(isinstance(s, str) and s.strip() for s in proof.evidence)
-    ):
+    if not isinstance(proof, MigrationSafety) or not proven_safety(proof):
         raise MaintenanceError("workplace_import_not_admitted")
     generation = proof.generation
     if origin is not None:

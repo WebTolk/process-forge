@@ -11,7 +11,7 @@ import re
 from collections.abc import Mapping
 from typing import cast
 
-from ..database import SqlSession, SqlStatement, SqlValue
+from ..database import SqlRow, SqlSession, SqlStatement, SqlValue
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import JsonValue
@@ -37,16 +37,21 @@ _COUNTERS = (
 )
 
 
+def as_row(row: SqlRow) -> Row:
+    """Map one detached result to its unique column names."""
+    return dict(zip(row.columns, row.values, strict=True))
+
+
 def one(sql: SqlSession, query: str, args: tuple[SqlValue, ...]) -> Row | None:
     """Detach one fixed-query row without leaking SQL sessions to the caller."""
     result = sql.fetch_one(SqlStatement(query, args))
-    return None if result is None else dict(zip(result.columns, result.values))
+    return None if result is None else as_row(result)
 
 
 def rows(sql: SqlSession, query: str, args: tuple[SqlValue, ...]) -> tuple[Row, ...]:
     """Consume only explicitly indexed current fanout, never history for mutation."""
     with sql.stream(SqlStatement(query, args)) as stream:
-        return tuple(dict(zip(row.columns, row.values)) for row in stream)
+        return tuple(as_row(row) for row in stream)
 
 
 def write(sql: SqlSession, query: str, args: tuple[SqlValue, ...]) -> None:
