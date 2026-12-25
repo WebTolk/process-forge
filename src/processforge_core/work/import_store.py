@@ -69,6 +69,13 @@ class CatalogImport:
     entities: tuple[EntityEdit, ...] = field(repr=False)
     members: tuple[MemberChange, ...] = field(repr=False)
 
+    def operation_payloads(self) -> tuple[Encoded, Encoded]:
+        """Bind the import request and its receipt to this exact catalog."""
+        return (
+            encode({"descriptor": self.descriptor, "manifest": self.manifest}),
+            encode({"entities": len(self.entities), "members": len(self.members)}),
+        )
+
 
 def has_rehearsal(sql: SqlSession) -> bool:
     """Check the independent receipt even if both state markers have been lost."""
@@ -171,11 +178,7 @@ class ImportCheckpoint:
     def initialize(self) -> MutationPlan | None:
         """Seed the isolated catalog, including the valid empty catalog case."""
         binding, source = self.binding, self.source
-        write(
-            self.sql,
-            "INSERT INTO work_state VALUES(?,1,'sql','ready',?,1,1,'complete',1,'[]',?,?)",
-            (binding.project_id, binding.generation, REHEARSAL_ID, source.descriptor),
-        )
+        insert(self.sql, "work_state", self._state(populated=False))
         write(
             self.sql,
             "INSERT INTO work_selection_state VALUES(?,1,1)",
@@ -183,13 +186,13 @@ class ImportCheckpoint:
         )
         if not source.entities:
             return None
-        request = encode({"descriptor": source.descriptor, "manifest": source.manifest})
+        request, receipt = source.operation_payloads()
         return MutationPlan(
             REHEARSAL_ID,
             None,
             request,
             request,
-            encode({"entities": len(source.entities), "members": len(source.members)}),
+            receipt,
             ReadProof(
                 1,
                 tuple(ExpectedEntity(edit.after.key, None) for edit in source.entities),
@@ -223,8 +226,68 @@ class ImportCheckpoint:
             last_error_code="",
         )
 
+    def _state(self, *, populated: bool) -> Row:
+        return dict(
+            project_id=self.binding.project_id,
+            singleton=1,
+            authority="sql",
+            readiness="ready",
+            generation=self.binding.generation,
+            catalog_revision=2 if populated else 1,
+            next_change_seq=len(self.source.entities) + 2 if populated else 1,
+            active_coverage="complete",
+            protocol_version=1,
+            required_features="[]",
+            migration_id=REHEARSAL_ID,
+            plan_hash=self.source.descriptor,
+        )
+
+    def _verify_operation(self) -> None:
+        """Check the sequence, read-only markers and single applied import."""
+        populated = bool(self.source.entities)
+        expected = self._state(populated=populated)
+        if one(self.sql, "SELECT * FROM work_state", ()) != expected:
+            raise MutationError("work_import_checkpoint_mismatch")
+        if not populated:
+            _require_empty(self.sql, {"work_operations", "work_operation_state"})
+            return
+        request, receipt = self.source.operation_payloads()
+        request_hash = digest(request)
+        request_body = request.body.decode("utf-8")
+        operation: Row = dict(
+            project_id=self.binding.project_id,
+            operation_id=REHEARSAL_ID,
+            operation_kind="metadata",
+            client_key=None,
+            request_version=request.version,
+            request_hash=request_hash,
+            request_body=request_body,
+            accepted_version=request.version,
+            accepted_hash=request_hash,
+            accepted_body=request_body,
+            receipt_version=receipt.version,
+            receipt=receipt.body.decode("utf-8"),
+            receipt_hash=digest(receipt),
+            accepted_seq=1,
+            origin="legacy_import",
+        )
+        state: Row = dict(
+            project_id=self.binding.project_id,
+            operation_id=REHEARSAL_ID,
+            revision=1,
+            state="applied",
+            next_due_at="",
+            last_error_code="",
+            pending_steps=0,
+        )
+        operations = rows(self.sql, "SELECT * FROM work_operations LIMIT 2", ())
+        states = rows(self.sql, "SELECT * FROM work_operation_state LIMIT 2", ())
+        if operations != (operation,) or states != (state,):
+            raise MutationError("work_import_checkpoint_mismatch")
+
     def _verify(self) -> str:
         """Compare every primary value with the prepared input before sealing."""
+        self._verify_operation()
         edits = self.source.entities
         current = SqlStatement("SELECT * FROM work_entities ORDER BY changed_seq")
         with self.sql.stream(current) as entities:

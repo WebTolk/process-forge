@@ -253,6 +253,27 @@ def test_retry_detects_damage(tmp_path: Path, damage: str) -> None:
             "work_import_incomplete",
         ),
         ("DELETE FROM work_history WHERE seq=5", "work_import_incomplete"),
+        ("DELETE FROM work_operation_state", "work_import_checkpoint_mismatch"),
+        (
+            "UPDATE work_operation_state SET last_error_code='failed'",
+            "work_import_checkpoint_mismatch",
+        ),
+        (
+            "UPDATE work_operations SET accepted_seq=77",
+            "work_import_checkpoint_mismatch",
+        ),
+        (
+            "UPDATE work_operations SET accepted_body=request_body||' '",
+            "work_import_checkpoint_mismatch",
+        ),
+        (
+            "UPDATE work_state SET next_change_seq=700",
+            "work_import_checkpoint_mismatch",
+        ),
+        (
+            "UPDATE work_state SET migration_id=NULL,plan_hash=NULL",
+            "work_import_checkpoint_mismatch",
+        ),
         (
             "UPDATE work_entities SET changed_seq=100 WHERE changed_seq=2",
             "work_import_projection_mismatch",

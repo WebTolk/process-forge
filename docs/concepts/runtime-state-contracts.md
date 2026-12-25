@@ -549,8 +549,11 @@ an original process pin. Such a catalog requires separate review before import.
 [The repository](../../src/processforge_core/work/import_store.py) writes
 the catalog, history, selection indexes and verified checkpoint in one
 transaction, including for an empty project. Before saving the checksum it
-recomputes expected selection rows and counters from the input and compares
-them with the stored rows in batches. The same check runs on retry.
+checks the read-only markers and the next sequence number. A nonempty
+catalog must have exactly one applied import with the expected request and
+receipt. An empty catalog must have no operations. The repository recomputes
+selection rows and counters from the input and compares them with the stored
+rows in batches. All checks run again on retry.
 Ordinary Work writes stay blocked after reopening.
 No events are sent. [Recovery tests](../../tests/work/test_catalog_import.py)
 cover these cases.
