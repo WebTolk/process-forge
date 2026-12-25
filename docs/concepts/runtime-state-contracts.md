@@ -63,7 +63,8 @@ opens an existing file in read-only or read-write mode. The
 bindings. During explicit offline maintenance,
 [WorkplaceCutover](../../src/processforge_core/maintenance/workplace_cutover.py)
 can register the missing namespaces and first binding for presence or leases.
-Ordinary client integration remains a separate step in #235.
+[B4 preparation](#preparing-the-recheck-queue-for-the-first-time-c1) binds
+an empty queue separately. Ordinary client integration remains a separate step in #235.
 
 The caller supplies an admitted operation, a pinned database and a source.
 A writer enters Workplace admission before opening a SQL transaction. The
@@ -818,6 +819,56 @@ Recovery requires separate, explicitly authorized maintenance.
    files preserved. Never delete an unknown journal or copy an older database
    over later state. Start a fresh process, require clean paths and repeat
    `plan()` and `apply(plan)` against the pinned checkpoint.
+
+## Preparing the recheck queue for the first time (C1)
+
+Version 1.4.0 has no persistent queue to import. [RuntimeSchedule](../../src/processforge_core/runtime/schedule.py)
+keeps the monotonic time of each completed attempt in memory. A new instance
+checks Ledger once for the Workplace and evaluates Director, Inspector and
+projection for each admitted project. The job reports in the service snapshot
+lack the exact key, reservation and pending signal. Leave those reports, pending
+captures and execution history with their owners.
+
+Use [QueuePreparation](../../src/processforge_core/maintenance/queue_preparation.py)
+only on an isolated, stopped Workplace. It prepares storage in the existing Host
+registry. It does not start a scheduler, grant execution rights or switch clients.
+
+1. Exclude all writers, including 1.4.0, through the end of the operation.
+   Complete any interrupted Ledger or Director switch first. Take a new, full
+   cold backup and retain its permissions. Record this attempt and the approved
+   inputs independently of the registry. The host must attest to the backup and
+   the freeze. The Core checks the selector, witness, database, published routes,
+   ready history and evidence of previous switches.
+2. Supply a verifier that independently returns a fresh `QueuePermit` for every
+   call. It binds the original Workplace, separate backup, approved
+   `scheduler.due_queue` source (Host UUID and generation) and maintenance
+   approval. Save the result of `plan()`. It checks the input without changing SQL.
+   A pre-existing queue, partial binding or incompatible schema requires separate
+   investigation.
+3. Run `apply(plan)`. One transaction in DELETE mode installs the missing
+   namespaces, binds the empty queue at position zero and records a
+   `workplace_cutover` receipt for this source. If the response is lost, keep
+   clients stopped and repeat with the original approval generation, backup and
+   plan. The same receipt, schemas, binding and unused queue must still agree.
+   A surviving turn cursor proves prior use even after the last key is gone.
+   Never reset the queue to repair a failed check.
+
+If a journal remains, preserve the complete database and journal pair. Follow
+[the separate recovery procedure](#interrupted-offline-switch) for the interrupted
+transaction. B4 has no legacy directory to retire. Preserve any previous
+owner's protection. Loss of all local evidence requires the host's attempt record.
+
+After the first enqueue, use the existing binding for a normal restart. For
+disaster recovery, reconcile later writes and outstanding workers before restoring
+a verified, consistent Workplace at the original path. Preserve the UUID,
+generation, reservation, next signal and project turn together. An expired
+reservation permits another check. Confirm the exact attempt and current
+authority with the owner before any side effect. See the [recovery tests](../../tests/runtime_state/test_queue_preparation.py).
+
+C2 still has to connect the clients, reconcile eligible work with its owners
+on startup and schedule bounded follow-up checks. Ledger and Director retain
+their deadlines. Inspector must recheck the selected attempt and its evidence.
+General job execution remains separate in [#188](https://github.com/WebTolk/process-forge/issues/188).
 
 ## Running the contract suite
 

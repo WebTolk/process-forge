@@ -21,9 +21,14 @@ from processforge_core.database import DatabaseError, SchemaManager, SQLiteDrive
 from processforge_core.history.store import History
 from processforge_core.maintenance import workplace_cutover
 from processforge_core.maintenance.contracts import MaintenanceError
+from processforge_core.maintenance.queue_preparation import (
+    QueuePermit,
+    QueuePreparation,
+)
 from processforge_core.maintenance.workplace_access import WorkplacePermit
 from processforge_core.maintenance.workplace_cutover import WorkplaceCutover
 from processforge_core.maintenance.workplace_import import ImportPlan
+from processforge_core.runtime.due_queue import DUE_OWNER, DueQueue
 from processforge_core.runtime.execution_admission import (
     ExecutionAdmission,
     registry_file_lock,
@@ -82,6 +87,14 @@ def _frozen(
     return job
 
 
+def _queue(root: Path, source: Source) -> QueuePreparation:
+    """Use a separate backup that reflects all previous Workplace operations."""
+    backup = root.parent / "queue"
+    shutil.copytree(root, backup)
+    permit = QueuePermit(root, backup, replace(source, owner=DUE_OWNER), APPROVAL)
+    return QueuePreparation(lambda: permit)
+
+
 def _receipt(plan: ImportPlan) -> dict:
     history = History(plan.workplace, "workplace")
     (record,) = history.entries("workplace_cutover", plan.source.owner)
@@ -117,9 +130,14 @@ def test_independent_empty_owners(tmp_path: Path, first: str) -> None:
     assert other.apply(next_plan).position == 0
     assert next_plan.checkpoint() != plan.checkpoint()
     assert _receipt(next_plan)["owner"] == second
+    queue = _queue(root, job.source)
+    prepared = queue.plan()
+    assert queue.apply(prepared) == Cursor(prepared.source, 0)
+    assert DueQueue(job.database, prepared.source).next_due() is None
     with pytest.raises(FileExistsError):
         AgentWorkplaceRegistry().ensure_agent_workplace_dirs(root)
     final = job.database.target.path.read_bytes()
+    assert queue.apply(prepared) == Cursor(prepared.source, 0)
     for operation, approved in ((job, plan), (other, next_plan)):
         assert operation.plan() == approved
         assert operation.apply(approved).position == 0
@@ -144,6 +162,8 @@ def test_finish_before_another_owner(
     other = _operation(root, second)
     shutil.copytree(root, other.backup)
     earlier = other.plan()
+    queue = _queue(root, job.source)
+    initial = queue.plan()
     original = job.database.target.path.read_bytes()
     publish = workplace_cutover.publish_immutable_bytes
 
@@ -162,6 +182,8 @@ def test_finish_before_another_owner(
         other.plan()
     with pytest.raises(MaintenanceError, match="cutover_pending"):
         other.apply(earlier)
+    with pytest.raises(MaintenanceError, match="cutover_pending"):
+        queue.apply(initial)
     assert job.database.target.path.read_bytes() == original
     assert job.plan() == plan
     assert job.apply(plan).position == 0
