@@ -37,6 +37,7 @@ from processforge_core.agents.registry import AgentWorkplaceRegistry
 from processforge_core.database import DatabaseError
 from processforge_core.history.store import History
 from processforge_core.maintenance import (
+    work_evidence,
     workplace_access,
     workplace_import,
     workplace_inventory,
@@ -769,7 +770,7 @@ def test_shared_work_and_separate_history(
         return replace(approved, leases=(grant, second), closed_leases=(proof,))
 
     calls = 0
-    validate = workplace_access.validate_execution_contract
+    validate = work_evidence.validate_execution_contract
 
     def count(*args, **kwargs):
         nonlocal calls
@@ -781,7 +782,7 @@ def test_shared_work_and_separate_history(
         _write(other, dict(released, id=other_id, agent_id="b", session_id="session-b"))
         old.write_bytes(past)
         _freeze(job)
-        monkeypatch.setattr(workplace_access, "validate_execution_contract", count)
+        monkeypatch.setattr(work_evidence, "validate_execution_contract", count)
         plan = job.plan()
         assert calls == 1
         assert [r.state.key.parts[-1] for r in plan.manifest] == sorted(["l", other_id])

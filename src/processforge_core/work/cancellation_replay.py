@@ -56,6 +56,15 @@ class CancellationEventReader(Protocol):
         ...
 
 
+def cancellation_result(intent: dict) -> dict:
+    """Describe the exact assignment result recorded for this cancellation."""
+    return {
+        "status": "cancelled",
+        "summary": intent["reason"],
+        "artifacts": intent["evidence"],
+    }
+
+
 @dataclass(frozen=True, kw_only=True)
 class CancellationReplayService:
     """Replay prepared cancellation effects and confirm the preserved binding."""
@@ -96,11 +105,7 @@ class CancellationReplayService:
         self.binding_reader()(binding, executable=False, terminal=True)
         run, assignment = copy.deepcopy(before_run), copy.deepcopy(before_assignment)
         assignment.update(status="cancelled", updated_at=intent["cancelled_at"])
-        assignment["result"] = {
-            "status": "cancelled",
-            "summary": intent["reason"],
-            "artifacts": intent["evidence"],
-        }
+        assignment["result"] = cancellation_result(intent)
         self.work()._set_run_task_status(run, assignment["id"], "cancelled")
         if all(
             t.get("status") in {"done", "completed", "cancelled", "failed"}

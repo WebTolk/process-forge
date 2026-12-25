@@ -25,7 +25,8 @@ from ..runtime.observation_inputs import WorkerObservationInputService
 from ..runtime_service_state import RuntimeServiceStateStore
 from .contracts import MaintenanceError
 from .execution_migration import _digest
-from .journal_scan import _check_links, _snapshot, _stat_signature
+from .import_checks import isolated_bytes, isolated_file, optional_stat
+from .journal_scan import _check_links, _snapshot
 
 MAX_DOCUMENTS = 10_000
 MAX_BYTES = 64 * 1024**2
@@ -41,59 +42,14 @@ class Origin:
     routes: tuple[tuple[Path, str | None], ...]
 
 
-def _absent_or_stat(path: Path) -> os.stat_result | None:
-    try:
-        return path.lstat()
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise MaintenanceError("migration_source_unavailable") from error
-
-
-def _isolated_file(path: Path) -> os.stat_result | None:
-    """Check an optional file without following redirects or accepting aliases."""
-    _check_links(path, "migration_source_symlink")
-    info = _absent_or_stat(path)
-    if info is not None and (
-        not stat.S_ISREG(info.st_mode) or not info.st_ino or info.st_nlink != 1
-    ):
-        raise MaintenanceError("workplace_import_file_invalid")
-    return info
-
-
-def isolated_bytes(path: Path, limit: int) -> bytes | None:
-    """Read one optional bounded file with a single identity check on each side."""
-    before = _isolated_file(path)
-    if before is None:
-        return None
-    if before.st_size > limit:
-        raise MaintenanceError("execution_source_too_large")
-    with path.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        if (
-            opened.st_nlink != 1
-            or _stat_signature(opened)[:4] != _stat_signature(before)[:4]
-        ):
-            raise MaintenanceError("migration_source_changed")
-        raw = stream.read(limit + 1)
-    after = _isolated_file(path)
-    if (
-        after is None
-        or _stat_signature(after) != _stat_signature(before)
-        or len(raw) != before.st_size
-    ):
-        raise MaintenanceError("migration_source_changed")
-    return raw
-
-
 def require_offline(root: Path) -> None:
     """Reject live and uncertain service state even with external approval."""
     runtime = root / "runtime/pf-runtime"
     _check_links(runtime, "migration_source_symlink")
-    if _absent_or_stat(runtime / "runtime.lock") is not None:
+    if optional_stat(runtime / "runtime.lock") is not None:
         raise MaintenanceError("workplace_import_not_admitted")
     service = runtime / "service.json"
-    if _isolated_file(service) is None:
+    if isolated_file(service) is None:
         return
     try:
         state = RuntimeServiceStateStore._control(service)
@@ -113,31 +69,9 @@ def require_offline(root: Path) -> None:
 
 def _guard(path: Path) -> None:
     """A permanent lock guard has no data and must never alias a document."""
-    info = _isolated_file(path)
+    info = isolated_file(path)
     if info is not None and info.st_size:
         raise MaintenanceError("workplace_import_file_invalid")
-
-
-def independent_roots(*roots: Path) -> None:
-    """Reject ambiguous, linked, nested or aliased roots before opening inputs."""
-    for directory in roots:
-        if not directory.is_absolute() or ".." in directory.parts:
-            raise MaintenanceError("workplace_import_path_invalid")
-        _check_links(directory, "migration_source_symlink")
-    try:
-        if any(not directory.stat().st_ino for directory in roots):
-            raise MaintenanceError("workplace_import_identity_unknown")
-        overlap = any(
-            left.samefile(parent)
-            for i, left in enumerate(roots)
-            for j, right in enumerate(roots)
-            if i != j
-            for parent in (right, *right.parents)
-        )
-    except OSError as error:
-        raise MaintenanceError("migration_source_unavailable") from error
-    if overlap:
-        raise MaintenanceError("workplace_import_overlap")
 
 
 @contextmanager
@@ -150,8 +84,8 @@ def offline_admission(*roots: Path) -> Iterator[None]:
             runtime = root / "runtime/pf-runtime"
             _guard(runtime / ".execution-admission.lock.guard")
             # ExecutionAdmission can read and retire a stale owner on entry.
-            _isolated_file(runtime / ".execution-admission.lock")
-            if _isolated_file(HostRegistry(root).path) is None:
+            isolated_file(runtime / ".execution-admission.lock")
+            if isolated_file(HostRegistry(root).path) is None:
                 raise MaintenanceError("workplace_import_source_invalid")
             locks.enter_context(admission.workplace(root))
         yield
@@ -162,7 +96,7 @@ def lease_admission(root: Path) -> Iterator[None]:
     """Hold the v1 Director lock only while its original directory is open."""
     leases = AgentWorkplaceRegistry().workplace_agent_leases_dir(root)
     _guard(leases / ".registry.lock.guard")
-    info = _absent_or_stat(leases)
+    info = optional_stat(leases)
     if info is None or not stat.S_ISDIR(info.st_mode):
         raise MaintenanceError("workplace_import_inventory_invalid")
     with ExitStack() as locks:
@@ -206,10 +140,10 @@ def isolated_registry_files(root: Path, *, rollback: bool = False) -> tuple[Path
     """Require a private cold registry and binding before SQLite opens it."""
     host = HostRegistry(root)
     files = (host.selector, host.witness, host.path)
-    if any(_isolated_file(path) is None for path in files):
+    if any(isolated_file(path) is None for path in files):
         raise MaintenanceError("workplace_import_source_invalid")
     for suffix in ("-wal", "-shm", "-journal"):
-        if _absent_or_stat(Path(str(host.path) + suffix)) is not None:
+        if optional_stat(Path(str(host.path) + suffix)) is not None:
             raise MaintenanceError("workplace_import_sidecar")
     if rollback:
         # Even a read-only WAL connection can create -wal and -shm. SQLite
@@ -274,7 +208,7 @@ def _owner_paths(
     yield from _documents(
         directory, agents=presence, leases=not presence, locked=locked
     )
-    if presence and _absent_or_stat(root / CURRENT) is not None:
+    if presence and optional_stat(root / CURRENT) is not None:
         yield from _documents(root / CURRENT)
 
 

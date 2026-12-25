@@ -16,6 +16,7 @@ from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import CompactError, JsonValue, ObjectRef
+from .import_store import CatalogImport, ImportCheckpoint, has_rehearsal
 from .mutation_codec import (
     association_history,
     digest,
@@ -53,6 +54,7 @@ from .selection_update import (
     checked_body,
     entity,
     insert,
+    member_fields,
     number,
     one,
     rows,
@@ -447,6 +449,39 @@ class SqlWorkRepository:
             )
             return None if operation is None else self._result(sql, operation)
 
+    def rehearse_import(
+        self, source: CatalogImport, *, restored: bool, apply: bool = False
+    ) -> str | None:
+        """Check or populate an isolated restore under external host admission.
+
+        Only the maintenance owner verifies backup provenance and file identity.
+        No schema installation, external callbacks or file reads occur here.
+        """
+        operation = self._database.transaction if apply else self._database.read
+        with operation() as sql:
+            checkpoint = ImportCheckpoint(sql, self._binding, source)
+            saved = checkpoint.inspect(restored=restored)
+            if saved is not None:
+                self._state(sql)
+                return saved
+            if not apply:
+                return None
+            initial = checkpoint.initialize()
+            if initial is not None:
+                self._apply(sql, initial, importing=True)
+            self._state(sql)
+            return checkpoint.finish()
+
+    def _writable(self, sql: SqlSession) -> Row:
+        state = self._state(sql)
+        if (
+            state["migration_id"] is not None
+            or state["plan_hash"] is not None
+            or has_rehearsal(sql)
+        ):
+            raise MutationError("work_import_read_only")
+        return state
+
     def apply(self, plan: MutationPlan) -> MutationResult:
         """Accept only after commit; database ambiguity preserves recovery ID."""
         if type(plan) is not MutationPlan:
@@ -462,7 +497,7 @@ class SqlWorkRepository:
             # recover exact identity for all driver/cleanup failures, never retry.
             try:
                 with self._database.read() as sql:
-                    self._state(sql)
+                    self._writable(sql)
                     recovered = self._replay(sql, plan)
                 if recovered is not None:
                     return recovered
@@ -520,10 +555,12 @@ class SqlWorkRepository:
             task = self._pinned_entity(sql, "assignment", ident)
             self._memberships(sql, task, runs)
 
-    def _apply(self, sql: SqlSession, plan: MutationPlan) -> MutationResult:
+    def _apply(
+        self, sql: SqlSession, plan: MutationPlan, *, importing: bool = False
+    ) -> MutationResult:
         # Bind every replay to the actual current store before reading receipts.
         # This gate checks storage readiness, never the stale entity/read proof.
-        state = self._state(sql)
+        state = self._state(sql) if importing else self._writable(sql)
         replay = self._replay(sql, plan)
         if replay is not None:
             return replay
@@ -630,7 +667,7 @@ class SqlWorkRepository:
                 receipt=plan.receipt.body.decode("utf-8"),
                 receipt_hash=digest(plan.receipt),
                 accepted_seq=base,
-                origin=plan.origin,
+                origin="legacy_import" if importing else plan.origin,
             ),
         )
         for obj in plan.objects:
@@ -789,14 +826,7 @@ class SqlWorkRepository:
                 )
             else:
                 decoded = decode_canonical(change.after.body)
-                ref = (
-                    raw_text(decoded.get("id")) if isinstance(decoded, Mapping) else ""
-                )
-                status = (
-                    raw_text(decoded.get("status"))
-                    if isinstance(decoded, Mapping)
-                    else ""
-                )
+                ref, status = member_fields(decoded)
                 if old is None:
                     insert(
                         sql,

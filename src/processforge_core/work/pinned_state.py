@@ -114,7 +114,16 @@ def parse_pin(data: _Document, key: EntityKey, project: str) -> Pin:
     is_run = key.kind == "run"
     fields = {"id", "status", "process", "pin", "objective", "created_at", "updated_at"}
     if not is_run:
-        fields.update(("run_id", "context_id"))
+        fields.update(("run_id", "context_id", "session"))
+        if "session" in data:
+            session = data["session"]
+            if (
+                not isinstance(session, Mapping)
+                or set(session) != {"status", "id"}
+                or session["status"] != "bound"
+            ):
+                raise MutationError("work_pin_invalid")
+            _text(session, "id")
     if (
         not set(data) <= fields
         or not isinstance(pin, Mapping)

@@ -180,16 +180,18 @@ continuation stores its own ID, version, status and exact `work` reference.
 
 `SqlWorkRepository.pinned_work` takes Run, assignment, context and
 continuation IDs. It returns their checked links, ordered memberships, the
-stored statuses and revisions from one read transaction. Different IDs can
-refer to the same Work. A stored status alone cannot establish readiness.
-The method neither selects a continuation nor resumes Work.
+stored statuses and revisions from one read transaction. Different continuation
+IDs can refer to the same Work. A stored status and verified SQL links do not,
+by themselves, establish readiness or authorize resumption. The method neither
+selects a continuation nor resumes Work.
 
 [Write tests](../../tests/work/test_pinned_state.py) cover the store binding,
 expected revisions and atomic membership checks. Stage and status can change.
 Replacing a pin, dropping it or breaking the last link aborts the transaction.
-The file owner still checks the original documents, unique membership,
-capsule bytes and current access. SQL preserves repeated positions for
-inspection. Migration, coverage of every writer and cutover belong to C.
+Until cutover, Work files remain authoritative. The file owner still checks
+the original documents, unique membership, capsule bytes and current access.
+SQL preserves repeated positions for inspection. The C1 rehearsal below
+checks a separate restore. Cover every writer before switching ownership.
 
 ## Inspector observations (B5)
 
@@ -473,20 +475,99 @@ or explicit action. Never defer revocation while backing off.
    an installed migration facility.
 2. C1 checks access, identity, generations, schema readiness, external edits,
    old writers and restorable backups per owner. Fence mutations before import.
-   For B3, fence all paths above, including compatibility commands and
-   recovery. Redirect them to the new owner only at cutover.
+   For B3, fence every legacy write path, including recovery and compatibility
+   commands. Redirect them to the new owner only at cutover.
    Preserve stable IDs, ordering, links, values, checksums, receipts and pending
-   intents. Checkpoint and reconcile before switching. Until then the existing
-   authority and its recovery rules apply.
+   intents. Checkpoint and reconcile before switching. If migration stops
+   before cutover, follow the original owner's recovery rules and use the last
+   confirmed checkpoint, if one exists.
 3. Commit one authority switch per owner. Refuse an obsolete writer or replay
-   against a new binding. After interruption resume from the durable checkpoint
-   on the recorded side of the switch. Any rollback after new writes requires
-   explicit reconciliation. Treat compatible file output as a projection only
-   after cutover. No dual writers or automatic switch on ordinary reads.
+   against a new binding. If interrupted after cutover, resume from the durable
+   checkpoint on the recorded side of the switch. Rolling back after new
+   writes requires explicit reconciliation. Only after cutover can compatible
+   files serve as read-only projections. Never enable dual writers or switch
+   ownership on an ordinary read.
 4. C2 owns composition, host wiring, CLI/MCP and shared schema registration.
    C3 checks platform behavior, upgrade, recovery, load, delivery and concurrent
    writers on actual stores. Repeat the profile with isolated project failures,
    missed notifications, stale claims and subscriber retries.
+
+## Rehearsing a project Work import (C1)
+
+[ProjectWorkImport](../../src/processforge_core/maintenance/work_import.py)
+checks a stopped project on separate copies. The original Work files remain
+authoritative under D01 and D15. The service has no CLI, MCP or automatic
+startup path. An operator can inspect the restored catalog through the B3
+readers. The rehearsal grants no permission to run or resume Work.
+
+### Prepare three independent directories
+
+1. The host excludes all writers, including recovery and compatibility commands,
+   and verifies the project, access, source generation and backup provenance.
+   Keep the original and a complete cold backup. On a separate project copy,
+   explicitly apply the Work, selection and migration schemas with
+   `SchemaManager.apply`. Preserve the existing project database UUID.
+   Check the execution data and other tables against the pre-schema backup.
+2. Close the prepared copy, make a complete cold copy of it and restore its
+   `.pf/data/pf.sqlite3` as `work-rehearsal.sqlite3` in a dedicated directory.
+   Leave the project manifest out of that directory. The three database files
+   must initially match byte for byte. Links, overlapping roots, hot sources
+   and an occupied Work catalog block the first import.
+3. Keep the exclusion in force through each operation. A host callback supplies
+   a fresh `WorkImportPermit` before reading the inputs and confirms it again
+   before the final comparison. `plan()` binds the directories, host evidence,
+   store identity, generation and file inventory. `apply(plan)` repeats the
+   checks. The caller cannot grant access through a plan.
+
+### Compare Work and recover
+
+[The inventory](../../src/processforge_core/maintenance/work_inventory.py)
+covers the manifests, database binding and bytes, Runs, assignments, capsules,
+publication records, continuations and session selections. It checks up to
+10,000 files of at most 8 MiB each and 64 MiB total, excluding database bytes.
+The host separately verifies the full backup, including resources, worker
+prompts and artifacts. Resolve pending starts, transitions and cancellations
+with the file owner before trying again.
+
+A legacy project can have no `.start-publications` directory. When the
+directory exists, both witnesses must be intact in the source and backup.
+After recovery, keep `start-failure.json` with its original start. Its Run,
+assignment and checksum must match the intent. Only `start-applied.json`
+confirms publication.
+
+[The catalog](../../src/processforge_core/maintenance/work_catalog.py)
+preserves each membership position and its own status. A standalone
+`first-assignment` retains its logical Run in history. Executable Work requires
+one exact membership and the original capsule. A bound session is metadata.
+Version 2 continuations retain their distinct IDs and exact links. Legacy
+continuations and session selections remain files. The import neither restores
+a session nor rechecks current resource access. The orchestration plan, its
+normalized copy and the configuration report remain files. A worker capsule
+captured later for a legacy Run (`legacy_run_new_context`) cannot establish
+an original process pin. Such a catalog requires separate review before import.
+
+[The repository](../../src/processforge_core/work/import_store.py) writes
+the catalog, history, selection indexes and verified checkpoint in one
+transaction, including for an empty project. Before saving the checksum it
+checks the read-only markers and the next sequence number. A nonempty
+catalog must have exactly one applied import with the expected request and
+receipt. An empty catalog must have no operations. The repository recomputes
+selection rows and counters from the input and compares them with the stored
+rows in batches. All checks run again on retry.
+Ordinary Work writes stay blocked after reopening.
+No events are sent. [Recovery tests](../../tests/work/test_catalog_import.py)
+cover these cases.
+
+- After an interruption or a lost response, obtain fresh host confirmation
+  and retry the same plan. A matching checkpoint requires a full comparison.
+  A fresh attempt requires a verified cold restore.
+- Stop on conflicting evidence, changed input or a damaged checkpoint.
+  Preserve the failed copy. Verify a separate restore with the original UUID.
+  Never delete a journal to make a source appear cold.
+- If both destination and local evidence are lost, an empty database cannot
+  prove that no attempt occurred. The host needs an independent attempt record
+  before live integration. Switching writers and rollback require a separate
+  decision.
 
 ## Rehearsing a Workplace import (C1)
 
@@ -652,8 +733,8 @@ still stops the whole import. Flat exports and Ledger reject archive selection.
 destinations, withdrawn confirmation, interrupted writes and damaged history.
 
 [The tests](../../tests/runtime_state/test_workplace_import.py) exercise the
-repositories and the refusal paths. Work import, scheduling and service
-integration remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
+repositories and the refusal paths. Scheduling and service integration
+remain separate steps of [#235](https://github.com/WebTolk/process-forge/issues/235).
 
 Set `PF_TEST_WORKPLACE_SCALE=1` in the environment when running
 `test_native_inventory_scale` to check a complete import of 5,000 sessions.
@@ -764,8 +845,8 @@ Director leases (B2), Work links (B3), the queue (B4) and observations (B5). Cho
 second command to include the Host, scheduler and Inspector tests.
 
 ```sh
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py
-python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py tests/work/test_catalog_import.py
+python -m pytest -q -s -ra -p no:cacheprovider tests/runtime_state tests/work/test_active_work.py tests/work/test_pinned_state.py tests/work/test_catalog_import.py tests/runtime/test_host_work_state.py tests/runtime/test_schedule.py tests/runtime/test_inspector_runs.py
 ```
 
 The fixture in `tests/runtime_state/conftest.py` runs the common A1 examples
