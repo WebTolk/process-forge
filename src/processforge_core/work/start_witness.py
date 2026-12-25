@@ -21,7 +21,7 @@ from .start_intent import (
 
 # A legacy */start-intent.json reader must refuse to publish after activation.
 DIRECTORY = ".start-publications"
-_NAMES = ("start-intent.json", "pending.json")
+FILENAMES = ("start-intent.json", "pending.json")
 _DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 _INVALID = "work_start_index_invalid"
 _KIND = "pf.work.start-publications"
@@ -156,7 +156,9 @@ class Copies:
             directory, directory=True
         ):
             return cls(directory, project_id)
-        first, second = (_read(directory / name, project_id, audit) for name in _NAMES)
+        first, second = (
+            _read(directory / name, project_id, audit) for name in FILENAMES
+        )
         head = first or second
         if head is None:
             raise StartIntentError(_INVALID)
@@ -210,7 +212,7 @@ class Copies:
         if len(data) > MAX_START_BYTES:
             raise StartIntentError("work_start_index_too_large")
         self.directory.mkdir(parents=True, exist_ok=True)
-        for name in _NAMES:
+        for name in FILENAMES:
             path = self.directory / name
             with atomic_staging(path) as temporary:
                 temporary.write_bytes(data)
