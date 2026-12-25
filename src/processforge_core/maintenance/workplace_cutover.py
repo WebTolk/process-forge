@@ -20,6 +20,7 @@ from ..runtime.state_contracts import Cursor, Source
 from ..runtime.workplace_state import SCHEMA, WorkplaceState, workplace_connection
 from .contracts import JsonObject, MaintenanceError
 from .journal_scan import _check_links, _decode
+from .lease_archive import archive_present
 from .project_event_publication import (
     _publish_staged,
     _sync_parent,
@@ -30,7 +31,6 @@ from .workplace_import import (
     ImportPlan,
     approved_plan,
     import_root,
-    publish_import,
     reconcile_import,
 )
 from .workplace_inventory import (
@@ -132,6 +132,7 @@ class WorkplaceCutover:
     backup: Path
     observed_at: int
     verify: Callable[[ImportPlan], WorkplacePermit]
+    archive_ids: frozenset[str] = frozenset()
 
     @property
     def _presence(self) -> bool:
@@ -236,8 +237,10 @@ class WorkplaceCutover:
         if stored is not None:
             if missing or not paths.closed or stored != encode(self._receipt(plan)):
                 raise MaintenanceError("workplace_cutover_conflict")
-            reconcile_import(WorkplaceState.bind(con, self.source), plan.changes())
+            reconcile_import(WorkplaceState.bind(con, self.source), plan)
             return None
+        if not self._presence and archive_present(con):
+            raise MaintenanceError("workplace_import_archive_conflict")
         if (
             SCHEMA not in missing
             and con.execute(
@@ -271,6 +274,7 @@ class WorkplaceCutover:
                 archive=archive,
                 origin=origin,
                 verify=self.verify,
+                archive_ids=self.archive_ids,
             )
         # The v1 lease marker must have been released in the original directory.
         if paths.proof is not None and paths.proof != plan.checkpoint():
@@ -320,7 +324,7 @@ class WorkplaceCutover:
                     (self.source.owner, self.source.generation),
                 )
                 tx = WorkplaceState.bind(con, self.source)
-                cursor = publish_import(tx, current.changes())
+                cursor = reconcile_import(tx, current, publish=True)
                 History.insert(
                     con,
                     _KIND,

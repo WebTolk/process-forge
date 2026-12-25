@@ -26,6 +26,7 @@ from ..work.start_intent import (
 )
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
+from .lease_archive import ClosedLease
 from .workplace_inventory import CURRENT, Origin, isolated_bytes
 
 if TYPE_CHECKING:
@@ -61,6 +62,7 @@ class WorkplacePermit:
     projects: tuple[tuple[str, Path], ...]
     leases: tuple[LeasePermit, ...] = ()
     workplace_sessions: frozenset[tuple[str, str]] = frozenset()
+    closed_leases: tuple[ClosedLease, ...] = ()
 
 
 def mapping(raw: bytes) -> JsonObject:
@@ -146,7 +148,7 @@ def _start_evidence(run_path: Path) -> tuple[str, ...]:
     paths = (
         intent_path(run_path),
         applied_path(run_path),
-        *(witnesses / name for name in start_witness._NAMES),
+        *(witnesses / name for name in start_witness.FILENAMES),
     )
     values = []
     for path in paths:
@@ -155,16 +157,18 @@ def _start_evidence(run_path: Path) -> tuple[str, ...]:
     return tuple(values)
 
 
-def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...]:
-    """Use the pinned Work contract without live provider or required-source reads."""
-    project_id, process, run_id, task, _ = permit.key.parts
+def _work(
+    project: Path, binding: tuple[str, ...], rows: list[JsonObject]
+) -> tuple[str, ...]:
+    """Validate one frozen Work pin and every lease referring to it."""
+    project_id, process, run_id, task, expected_checksum = binding
     if not valid_identifier(task) or not valid_identifier(run_id):
         raise MaintenanceError("workplace_import_lease_mismatch")
     flow = project / ".pf"
     assignment_path = flow / "assignments" / f"{task}.yaml"
     run_path = flow / "runs" / run_id / "run.yaml"
     context = f".pf/contexts/assignment-capsules/{task}.capsule.yaml"
-    if row["access"]["capsule"] != context:
+    if any(row["access"]["capsule"] != context for row in rows):
         raise MaintenanceError("workplace_import_lease_mismatch")
     assignment, selected = _document(assignment_path)
     run, execution = _document(run_path)
@@ -179,7 +183,7 @@ def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...
         or pin["process_id"] != process
         or pin["assignment_capsule"] != context
         or checksum != pin["assignment_capsule_checksum"]
-        or checksum != permit.capsule_checksum
+        or checksum != expected_checksum
         or any(run_pin[field] != value for field, value in pin.items())
         or run_pin["process_fingerprint"] != fingerprint(run_pin["definition"])
         or identity["assignment_id"] != task
@@ -217,7 +221,7 @@ def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...
     ):
         raise MaintenanceError("workplace_import_work_mismatch")
     scope = contract["scope"]
-    if row["status"] == "active":
+    if any(row["status"] == "active" for row in rows):
         if (
             assignment["status"] != "in_progress"
             or run["status"] != "in_progress"
@@ -231,8 +235,9 @@ def _work(project: Path, permit: LeasePermit, row: JsonObject) -> tuple[str, ...
             raise MaintenanceError("workplace_import_access_mismatch")
     actions = scope["allowed_actions"]
     fields = ("allowed_files", "allowed_read_files", "forbidden_files")
+    expected_access = {"capsule": context, **{k: scope[k] for k in fields}}
     if (
-        row["access"] != {"capsule": context, **{k: scope[k] for k in fields}}
+        any(row["access"] != expected_access for row in rows)
         or (not scope["allowed_files"] and not scope["allowed_read_files"])
         or (scope["allowed_files"] and scope["ownership"]["writer"] is not True)
         or (scope["allowed_read_files"] and "read" not in actions)
@@ -334,7 +339,8 @@ def _lease_evidence(
     """Match the full set of leases to independently approved Work grants."""
     if permit.workplace_sessions:
         raise MaintenanceError("workplace_import_lease_mismatch")
-    evidence: list[tuple[str, ...]] = []
+    groups: dict[tuple[str, ...], list[JsonObject]] = {}
+    order = []
     grants = {item.key: item for item in permit.leases}
     if len(grants) != len(permit.leases):
         raise MaintenanceError("workplace_import_lease_mismatch")
@@ -355,10 +361,17 @@ def _lease_evidence(
             or len(scope) != 4
         ):
             raise MaintenanceError("workplace_import_lease_mismatch")
-        evidence.append(_work(projects[scope["project_id"]], grant, row))
+        binding = (*key.parts[:4], grant.capsule_checksum)
+        groups.setdefault(binding, []).append(row)
+        order.append(binding)
     if grants:
         raise MaintenanceError("workplace_import_lease_mismatch")
-    return evidence
+    # One admission only. Preserve v1 evidence order even for interleaved pins.
+    verified = {
+        binding: _work(projects[binding[0]], binding, leases)
+        for binding, leases in groups.items()
+    }
+    return [verified[binding] for binding in order]
 
 
 def admitted_generation(
@@ -382,6 +395,12 @@ def admitted_generation(
     ):
         raise MaintenanceError("workplace_import_not_admitted")
     try:
+        if (
+            not isinstance(permit.closed_leases, tuple)
+            or len(permit.closed_leases) != len(plan.lease_history)
+            or set(permit.closed_leases) != {item.proof for item in plan.lease_history}
+        ):
+            raise MaintenanceError("workplace_import_archive_mismatch")
         # Validate the entire published routing set before touching any project.
         projects = dict(permit.projects)
         if (

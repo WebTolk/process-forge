@@ -10,7 +10,7 @@ from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import yaml
@@ -36,17 +36,23 @@ from processforge_core.agents.presence_repository import (
 from processforge_core.agents.registry import AgentWorkplaceRegistry
 from processforge_core.database import DatabaseError
 from processforge_core.history.store import History
-from processforge_core.maintenance import workplace_import, workplace_inventory
+from processforge_core.maintenance import (
+    workplace_access,
+    workplace_import,
+    workplace_inventory,
+)
 from processforge_core.maintenance.contracts import MaintenanceError, MigrationSafety
 from processforge_core.maintenance.execution_migration import _digest, _hash
+from processforge_core.maintenance.lease_archive import ClosedLease
 from processforge_core.maintenance.workplace_access import LeasePermit, WorkplacePermit
+from processforge_core.maintenance.workplace_cutover import WorkplaceCutover
 from processforge_core.maintenance.workplace_import import WorkplaceImport
 from processforge_core.runtime.execution_admission import (
     ExecutionAdmission,
     registry_file_lock,
 )
 from processforge_core.runtime.host_registry import HostRegistry
-from processforge_core.runtime.state_contracts import Cursor, ForeignSource
+from processforge_core.runtime.state_contracts import Cursor, ForeignSource, Source
 from processforge_core.runtime.workplace_state import workplace_state
 from tests.runtime_state.workplace import (
     APPROVAL,
@@ -623,12 +629,8 @@ def test_old_name_and_current_reference(tmp_path: Path) -> None:
     assert job.apply(plan).position == 1
 
 
-@pytest.fixture(scope="module")
-def lease_source(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> tuple[Path, Path, LeasePermit]:
+def _lease_source(base: Path) -> tuple[Path, Path, LeasePermit]:
     """Get a real Run, Work pin and ACL independently of the lease documents."""
-    base = tmp_path_factory.mktemp("lease")
     root, project = base / "workplace", base / "project"
     cli("workplace-init", "--workplace", str(root), "--apply")
     initialize_sql_project(project, root)
@@ -666,12 +668,7 @@ def lease_source(
     return root, project, LeasePermit(key, "a", "s", started["context"]["checksum"])
 
 
-@pytest.fixture
-def lease_job(
-    tmp_path: Path, lease_source: tuple[Path, Path, LeasePermit]
-) -> WorkplaceImport:
-    root, project, grant = lease_source
-    job = _native(tmp_path, root, "project", project, (grant,))
+def _write_pinned_lease(root: Path, grant: LeasePermit) -> None:
     _, process, run, task, _ = grant.key.parts
     lease = AgentWorkplaceRegistry().workplace_agent_leases_dir(root) / "l.yaml"
     access = {
@@ -687,6 +684,22 @@ def lease_job(
         "task_id": task,
     }
     lease.write_text(yaml.safe_dump(dict(LEASE, scope=scope, access=access)), "utf8")
+
+
+@pytest.fixture(scope="module")
+def lease_source(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, Path, LeasePermit]:
+    return _lease_source(tmp_path_factory.mktemp("lease"))
+
+
+@pytest.fixture
+def lease_job(
+    tmp_path: Path, lease_source: tuple[Path, Path, LeasePermit]
+) -> WorkplaceImport:
+    root, project, grant = lease_source
+    job = _native(tmp_path, root, "project", project, (grant,))
+    _write_pinned_lease(root, grant)
     return job
 
 
@@ -731,6 +744,181 @@ def test_native_lease_exclusion_and_revocation(lease_job: WorkplaceImport) -> No
             job.plan()
     finally:
         lease.with_name("other.yaml").rename(lease)
+
+
+@pytest.mark.parametrize("other_id", ["a", "z"])
+def test_shared_work_and_separate_history(
+    lease_job: WorkplaceImport, monkeypatch: pytest.MonkeyPatch, other_id: str
+) -> None:
+    """Share one pin per admission, never an individual grant or a prior result."""
+    directory = AgentWorkplaceRegistry().workplace_agent_leases_dir(lease_job.documents)
+    active = directory / "l.yaml"
+    other, old = directory / f"{other_id}.yaml", directory / "old.yaml"
+    original = active.read_bytes()
+    released = dict(
+        yaml.safe_load(original), status="released", updated_at="1970-01-01T00:00:15Z"
+    )
+    past = yaml.safe_dump(dict(released, id="old", session_id="")).encode("utf-8")
+    proof = ClosedLease("old", "released", _digest(past))
+
+    def authorize(candidate: workplace_import.ImportPlan) -> WorkplacePermit:
+        approved = _permit(lease_job, candidate)
+        (grant,) = approved.leases
+        key = replace(grant.key, parts=(*grant.key.parts[:4], other_id))
+        second = replace(grant, key=key, agent_id="b", session_id="session-b")
+        return replace(approved, leases=(grant, second), closed_leases=(proof,))
+
+    calls = 0
+    validate = workplace_access.validate_execution_contract
+
+    def count(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return validate(*args, **kwargs)
+
+    job = replace(lease_job, verify=authorize, archive_ids=frozenset({"old"}))
+    try:
+        _write(other, dict(released, id=other_id, agent_id="b", session_id="session-b"))
+        old.write_bytes(past)
+        _freeze(job)
+        monkeypatch.setattr(workplace_access, "validate_execution_contract", count)
+        plan = job.plan()
+        assert calls == 1
+        assert [r.state.key.parts[-1] for r in plan.manifest] == sorted(["l", other_id])
+        assert job.apply(plan).position == 2 and calls == 2
+        assert job.apply(plan).position == 2 and calls == 3
+        with workplace_state(job.database, job.source) as tx:
+            assert len(tx.pending(DELIVERY_TARGET, 10)) == 2
+            assert [s.key.parts[-1] for s in tx.due(40, 10)] == ["l"]
+        history = History(plan.workplace, "workplace")
+        (record,) = history.entries("director_lease_archive", OWNER)
+        assert record == {**asdict(proof), "document": past.decode("utf-8")}
+        permit = authorize(plan)
+        first, second = permit.leases
+        for changed in (
+            replace(second, agent_id=first.agent_id),
+            replace(second, session_id=first.session_id),
+            replace(second, capsule_checksum="sha256:" + "0" * 64),
+        ):
+            altered = replace(permit, leases=(first, changed))
+            with pytest.raises(MaintenanceError, match="lease_mismatch|work_mismatch"):
+                _with_approval(job, altered).apply(plan)
+        # Active readiness matters even when the first row is already closed.
+        with monkeypatch.context() as scoped:
+            scoped.setattr(
+                workplace_access,
+                "permission_readiness",
+                lambda *_: {"status": "blocked"},
+            )
+            with pytest.raises(MaintenanceError, match="access_mismatch"):
+                job.apply(plan)
+        last = max((active, other), key=lambda path: path.name)
+        data = yaml.safe_load(last.read_bytes())
+        for field, value in (("allowed_files", ["**"]), ("capsule", "../other.yaml")):
+            changed_access = {**data["access"], field: value}
+            for path in (last, job.backup / last.relative_to(job.documents)):
+                _write(path, dict(data, access=changed_access))
+            with pytest.raises(
+                MaintenanceError, match="access_mismatch|lease_mismatch"
+            ):
+                job.plan()
+    finally:
+        active.write_bytes(original)
+        other.unlink(missing_ok=True)
+        old.unlink(missing_ok=True)
+
+
+def test_fresh_grants_after_in_place_commit(tmp_path: Path) -> None:
+    """Recheck each owner's current authority even at the committed generation."""
+    root, project, grant = _lease_source(tmp_path)
+    job = _native(tmp_path, root, "project", project, (grant,))
+    _write_pinned_lease(root, grant)
+    _write(AgentPresenceReader(root).path("a", "s"), STANDALONE)
+    _check_in(job)
+    history = History(root, "workplace")
+    db = history.database()
+    assert db is not None
+    store = db.target.identity.store_id
+    assert store
+
+    def files(directory: Path) -> dict[Path, bytes]:
+        return {
+            p.relative_to(directory): p.read_bytes()
+            for p in directory.rglob("*")
+            if p.is_file()
+        }
+
+    for owner in (PRESENCE_OWNER, OWNER):
+        presence = owner == PRESENCE_OWNER
+        marker = workplace_inventory.owner_directory(root, presence=presence)
+        backup = shutil.copytree(root, tmp_path / owner)
+        frozen = files(backup)
+        source = Source(owner, str(UUID(store)), 1)
+        permit = WorkplacePermit(
+            APPROVAL,
+            root,
+            store,
+            backup,
+            root,
+            source,
+            20,
+            (("project", project),),
+            leases=() if presence else (grant,),
+            workplace_sessions=frozenset({("a", "s")}) if presence else frozenset(),
+        )
+        op = WorkplaceCutover(db, source, backup, 20, lambda _: permit)
+        plan = op.plan()
+        cursor = op.apply(plan)
+        assert cursor.position == 1
+        (receipt,) = history.entries("workplace_cutover", owner)
+        assert receipt["checkpoint"] == plan.checkpoint().decode("ascii")
+        saved, identity = files(root), marker.stat()
+        assert marker.is_file() and identity.st_size == 0
+        for current, reason in (
+            (
+                replace(permit, safety=replace(APPROVAL, state="unknown")),
+                "not_admitted",
+            ),
+            (replace(permit, workplace_sessions=frozenset()), "project_mismatch")
+            if presence
+            else (replace(permit, leases=()), "lease_mismatch"),
+        ):
+            calls: list[workplace_import.ImportPlan] = []
+
+            def authorize(candidate: workplace_import.ImportPlan) -> WorkplacePermit:
+                assert ExecutionAdmission.held(None, root)
+                calls.append(candidate)
+                return current
+
+            assert current.source == source
+            assert current.safety.generation == APPROVAL.generation
+            denied = replace(op, verify=authorize)
+            with pytest.raises(MaintenanceError, match=reason):
+                denied.plan()
+            with pytest.raises(MaintenanceError, match=reason):
+                denied.apply(plan)
+            assert len(calls) == 2 and files(root) == saved and files(backup) == frozen
+            assert list(history.entries("workplace_cutover", owner)) == [receipt]
+            assert os.path.samestat(marker.stat(), identity)
+        assert op.apply(plan) == cursor and files(root) == saved
+
+
+def test_no_archive_for_other_inputs(tmp_path: Path) -> None:
+    """Only native Director documents can be selected as history."""
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    for job in (_job(tmp_path, OWNER), _frozen_session(ledger)):
+        plan = job.plan()
+        previous: list[object] = [
+            [asdict(r) for r in plan.manifest],
+            plan.safety_generation,
+            plan.observed_at,
+        ]
+        if plan.archive:
+            previous.append(plan.archive)
+        assert not plan.lease_history and plan.fingerprint() == _hash(previous)
+        with pytest.raises(MaintenanceError, match="archive_mismatch"):
+            replace(job, archive_ids=frozenset({"past"})).plan()
 
 
 def test_native_reject_unproven_sources(
@@ -1375,7 +1563,7 @@ def test_indirect_start_evidence(
         applied_path(run),
         *(
             flow / "runs" / start_witness.DIRECTORY / name
-            for name in start_witness._NAMES
+            for name in start_witness.FILENAMES
         ),
     )
     for path in paths:

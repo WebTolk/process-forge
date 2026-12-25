@@ -40,6 +40,13 @@ from ..runtime.workplace_state import WorkplaceState, workplace_state
 from .contracts import JsonObject, MaintenanceError, MigrationSafety
 from .execution_migration import _digest, _hash
 from .journal_scan import _check_links, _decode, _signature
+from .lease_archive import (
+    ArchivedLease,
+    ClosedLease,
+    archive_present,
+    publish_archive,
+    reconcile_archive,
+)
 from .workplace_access import WorkplacePermit, admitted_generation, mapping
 from .workplace_inventory import (
     CURRENT,
@@ -79,6 +86,7 @@ class ImportPlan:
     manifest: tuple[ImportRecord, ...]
     safety_generation: str
     archive: Archive = ()
+    lease_history: tuple[ArchivedLease, ...] = ()
 
     def fingerprint(self) -> str:
         """Keep the original v1 message identity stable for exact replays."""
@@ -89,6 +97,8 @@ class ImportPlan:
         ]
         if self.archive:
             identity.append(self.archive)
+        if self.lease_history:
+            identity.append([asdict(entry.proof) for entry in self.lease_history])
         return _hash(identity)
 
     def checkpoint(self) -> bytes:
@@ -191,12 +201,64 @@ def _presence(source: Source, row: JsonObject, now: int) -> State:
     )
 
 
-def _lease(source: Source, row: JsonObject, now: int) -> State:
+def _lease_fields(row: JsonObject) -> None:
+    """Check the v1 envelope before interpreting access or retaining history."""
     if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", _text(row["id"])):
         raise ValueError("invalid lease id")
     scope, access = row["scope"], row["access"]
     if not isinstance(scope, dict) or not isinstance(access, dict):
         raise ValueError("missing lease binding")
+    for field in ("allowed_files", "allowed_read_files", "forbidden_files"):
+        if not isinstance(access[field], list):
+            raise ValueError("invalid scope")
+        for item in access[field]:
+            _text(item)
+
+
+def _closed_lease(row: JsonObject, raw: bytes, now: int) -> ArchivedLease:
+    """Retain a terminal v1 fact without inferring a holder, grant or Work."""
+    scope, access = row["scope"], row["access"]
+    _text(row["agent_id"])
+    fields = {
+        "schema_version",
+        "id",
+        "agent_id",
+        "session_id",
+        "status",
+        "scope",
+        "access",
+        "issued_at",
+        "expires_at",
+        "updated_at",
+    }
+    if (
+        row.keys() != fields
+        or row["status"] not in ("released", "revoked", "stale")
+        or row["id"] != safe_id(row["id"], "lease")
+        or scope.keys() != {"project_id", "process_id", "run_id", "task_id"}
+        or access.keys()
+        != {"capsule", "allowed_files", "allowed_read_files", "forbidden_files"}
+        or not all(
+            isinstance(value, str)
+            for value in (row["session_id"], access["capsule"], *scope.values())
+        )
+    ):
+        raise ValueError("expected a closed v1 lease")
+    issued = _second(row["issued_at"])
+    expires = _second(row["expires_at"])
+    updated = _second(row["updated_at"])
+    # A v1 Director tick can mark a negative-TTL grant stale. Preserve the
+    # observation literally, without turning that interval into an issuance.
+    if not issued <= updated <= now or (
+        updated < expires if row["status"] == "stale" else expires <= issued
+    ):
+        raise ValueError("invalid lease closure")
+    proof = ClosedLease(row["id"], row["status"], _digest(raw))
+    return ArchivedLease(proof, raw.decode("utf-8"))
+
+
+def _lease(source: Source, row: JsonObject, now: int) -> State:
+    scope, access = row["scope"], row["access"]
     key = lease_key(
         _text(scope["project_id"]),
         _text(scope["process_id"]),
@@ -205,11 +267,6 @@ def _lease(source: Source, row: JsonObject, now: int) -> State:
         _text(row["id"]),
     )
     _text(access["capsule"])
-    for field in ("allowed_files", "allowed_read_files", "forbidden_files"):
-        if not isinstance(access[field], list):
-            raise ValueError("invalid scope")
-        for item in access[field]:
-            _text(item)
     holder = LeaseHolder(
         _text(row["agent_id"]), _text(row["session_id"]), _hash(access)
     )
@@ -310,10 +367,19 @@ def _presence_selection(
 
 
 def _manifest(
-    source: Source, observed_at: int, files: dict[str, bytes], workplace: Path | None
-) -> tuple[tuple[ImportRecord, ...], dict[str, JsonObject]]:
+    source: Source,
+    observed_at: int,
+    files: dict[str, bytes],
+    workplace: Path | None,
+    archive_ids: frozenset[str],
+) -> tuple[tuple[ImportRecord, ...], dict[str, JsonObject], tuple[ArchivedLease, ...]]:
     result = []
+    history = []
     presence = source.owner == PRESENCE_OWNER
+    if not isinstance(archive_ids, frozenset) or (
+        archive_ids and (workplace is None or source.owner != OWNER)
+    ):
+        raise MaintenanceError("workplace_import_archive_mismatch")
     convert = _presence if presence else _lease
     rows = {}
     references = {}
@@ -322,14 +388,21 @@ def _manifest(
             row = _decode(files[name]) if presence else _lease_document(files[name])
             if type(row["schema_version"]) is not int or row["schema_version"] != 1:
                 raise ValueError("unsupported document version")
+            if not presence:
+                _lease_fields(row)
             if workplace is not None:
-                rows[name] = row
                 if presence:
+                    rows[name] = row
                     if Path(name).parent == CURRENT:
                         references[name] = row
                         continue
                 elif Path(name).name != f"{safe_id(_text(row['id']), 'lease')}.yaml":
                     raise ValueError("lease filename mismatch")
+                elif row["id"] in archive_ids:
+                    history.append(_closed_lease(row, files[name], observed_at))
+                    continue
+                else:
+                    rows[name] = row
             state = convert(source, row, observed_at)
             result.append(ImportRecord(name, _digest(files[name]), state))
         if presence and workplace is not None:
@@ -346,7 +419,12 @@ def _manifest(
         raise MaintenanceError("workplace_import_record_invalid") from error
     if len({item.state.key for item in result}) != len(result):
         raise MaintenanceError("workplace_import_duplicate_key")
-    return tuple(result), rows
+    if (
+        len(history) != len(archive_ids)
+        or {entry.proof.lease_id for entry in history} != archive_ids
+    ):
+        raise MaintenanceError("workplace_import_archive_mismatch")
+    return tuple(result), rows, tuple(history)
 
 
 def import_root(
@@ -376,15 +454,28 @@ def approved_plan(
     archive: Archive,
     origin: Origin | None,
     verify: Callable[[ImportPlan], MigrationSafety | WorkplacePermit],
+    archive_ids: frozenset[str] = frozenset(),
 ) -> ImportPlan:
     """Normalize once and require current independent authority for all rows."""
-    manifest, rows = _manifest(
-        source, observed_at, files, documents if origin is not None else None
+    manifest, rows, history = _manifest(
+        source,
+        observed_at,
+        files,
+        documents if origin is not None else None,
+        archive_ids,
     )
-    if not manifest and workplace != documents:
+    if not manifest and not history and workplace != documents:
         raise MaintenanceError("workplace_import_empty")
     candidate = ImportPlan(
-        workplace, source, documents, backup, observed_at, manifest, "", archive
+        workplace,
+        source,
+        documents,
+        backup,
+        observed_at,
+        manifest,
+        "",
+        archive,
+        history,
     )
     approval = verify(candidate)
     proof = approval.safety if isinstance(approval, WorkplacePermit) else approval
@@ -414,7 +505,7 @@ def approved_plan(
     return replace(candidate, safety_generation=generation)
 
 
-def reconcile_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
+def _reconcile_rows(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
     """Require the exact complete snapshot, ordered facts and projections."""
     size = len(changes)
     snapshot = tx.snapshot()
@@ -432,8 +523,8 @@ def reconcile_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
             raise MaintenanceError("workplace_import_session_conflict")
 
 
-def publish_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> Cursor:
-    """Publish only into a fresh binding, then reconcile in the same transaction."""
+def _publish_rows(tx: WorkplaceState, changes: tuple[Change, ...]) -> None:
+    """Publish the live projection only into a fresh binding."""
     if not tx.matches_initial_rows(0) or tx.snapshot().cursor.position != 0:
         raise MaintenanceError("workplace_import_conflict")
     written = tuple(tx.apply(change) for change in changes)
@@ -441,7 +532,21 @@ def publish_import(tx: WorkplaceState, changes: tuple[Change, ...]) -> Cursor:
         tx, written, create=True
     ):
         raise MaintenanceError("workplace_import_session_conflict")
-    reconcile_import(tx, changes)
+
+
+def reconcile_import(
+    tx: WorkplaceState, plan: ImportPlan, *, publish: bool = False
+) -> Cursor:
+    """Verify both parts in one transaction on initial publication and replay."""
+    changes = plan.changes()
+    if publish:
+        _publish_rows(tx, changes)
+    if tx.source.owner == OWNER:
+        checkpoint = plan.checkpoint() if plan.lease_history else b""
+        if publish:
+            publish_archive(tx.connection, plan.lease_history, checkpoint)
+        reconcile_archive(tx.connection, plan.lease_history, checkpoint)
+    _reconcile_rows(tx, changes)
     return Cursor(tx.source, len(changes))
 
 
@@ -461,6 +566,7 @@ class WorkplaceImport:
     observed_at: int
     verify: Callable[[ImportPlan], MigrationSafety | WorkplacePermit]
     layout: Literal["flat", "workplace"] = "flat"
+    archive_ids: frozenset[str] = frozenset()
 
     def _root(self) -> Path:
         if self.layout not in ("flat", "workplace"):
@@ -520,6 +626,7 @@ class WorkplaceImport:
             archive=archive,
             origin=origin,
             verify=self.verify,
+            archive_ids=self.archive_ids,
         )
         if origin is not None:
             require_offline(self.documents)
@@ -556,9 +663,8 @@ class WorkplaceImport:
             current = self._prepare(root)
             if plan != current:
                 raise MaintenanceError("workplace_import_plan_changed")
-            changes = current.changes()
             with self._destination(root, write=True) as tx:
-                if tx.matches_initial_rows(0):
-                    return publish_import(tx, changes)
-                reconcile_import(tx, changes)
-                return Cursor(self.source, len(changes))
+                fresh = tx.matches_initial_rows(0) and not (
+                    self.source.owner == OWNER and archive_present(tx.connection)
+                )
+                return reconcile_import(tx, current, publish=fresh)

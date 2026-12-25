@@ -519,12 +519,14 @@ the binding and access of every file. An unknown writer blocks the operation.
 2. Set `Source.database_uuid` to the destination registry UUID. Configure its
    stream generation and the observation time. The importer checks the original
    Workplace UUID separately. Call `plan()` and review the ordered names,
-   SHA-256 digests, exact keys and normalized states. A finished session marked online,
-   incomplete v1 data or a second path to the same directory blocks import.
+   SHA-256 digests, exact keys, normalized states and any selected history.
+   A finished session marked online, incomplete evidence for an imported
+   state or a second path to the same directory blocks import.
    `apply(plan)` repeats admission and comparison. A first revision identifies
    an imported state. Session generations and lease issues start at one in the
-   new stream. No login, heartbeat or grant is inferred. A full lease scope and
-   capsule reference are required. The access digest grants no rights.
+   new stream. No login, heartbeat or grant is inferred. Each lease entering
+   the stream requires a full scope and capsule reference. The access digest
+   grants no rights.
 3. Keep the stream isolated from consumers. On interruption, repeat the same
    plan while the freeze holds. A transaction either rolls back or leaves a
    complete set of facts, indexes and pending deliveries. A retry checks them
@@ -579,7 +581,7 @@ exports. An absent, revoked or incomplete permit stops a native import.
    the entire import. Preserve both input sets and check the login and logout
    history, session copies and host authorization. Do not skip a record or
    assign a project to it.
-3. For Director supply one `LeasePermit` per lease with the full lease key,
+3. For Director supply one `LeasePermit` per state with the full lease key,
    exact agent and session, and independently confirmed capsule checksum.
    The importer checks the pinned Run, assignment, immutable Work capsule,
    start publication, declared readiness and complete file permissions.
@@ -587,10 +589,12 @@ exports. An absent, revoked or incomplete permit stops a native import.
    Work also checks that the granted permissions support the pinned execution
    mode. Read-only access suffices for a read-only task. An active task that
    requires code changes must have permission to write product files.
-   A handoff without a task or capsule, a missing session, or incomplete
-   permissions stop the entire batch. Keep the originals for reconciliation.
-   This check reads no arbitrary Work inputs or live provider lists and
-   grants no right to execute Work.
+   An unverified active lease always stops the batch, even past its deadline.
+   The importer checks each holder, session, capsule path and file permission
+   separately. Within one admission, leases with the same project, process,
+   Run, assignment and independently confirmed capsule checksum share one
+   check of the Work documents. Any active member requires active readiness.
+   The check grants no right to run Work and reads no live provider lists.
 
 The plan incorporates a digest of the evidence and checked project documents.
 Changed evidence invalidates the plan even at the same generation. Use a new
@@ -609,12 +613,43 @@ check `runtime/agent-leases` under the v1 writer lock. The name must match the
 lease ID.
 
 The private inventory records relative names and digests for every copy.
-SQL receives a single initial revision per key. Its message ID incorporates
+SQL receives a single initial revision per state key. Its message ID incorporates
 the approved inventory digest. Normal lookups use the key independently of
 historical names. Ledger history, receipts and cached routes stay in the
 source registry. A cached route never creates a session. Restore a cold copy
 at the original root with the original UUID. The rehearsal destination has
 its own UUID and cannot replace the production binding.
+
+### Keeping closed Director documents as history
+
+Both internal operations accept an explicit `archive_ids` set for native
+Director input. The default is empty. A v1 handoff may lack a task or capsule,
+and a batch lease may lack a session. Preserve an already closed document
+without filling these gaps. Missing evidence for any unselected document
+still stops the whole import. Flat exports and Ledger reject archive selection.
+
+1. Select only v1 `released`, `revoked` or `stale` documents. Check the original
+   ID, filename, fields and timestamps. The recorded closure must fall between
+   issuance and observation. A `stale` observation must also cover the deadline,
+   including when v1 recorded a negative lifetime. Elapsed time alone never
+   changes an active record into history.
+2. Obtain independent host confirmation of every selected ID, status and
+   SHA-256 digest of the original bytes. Supply exactly those
+   [ClosedLease](../../src/processforge_core/maintenance/lease_archive.py)
+   entries in `WorkplacePermit.closed_leases`. Never derive approval from the
+   candidate plan. Omit these IDs from `leases`. Repeat authorization on every
+   call, including after commit. A missing, changed or extra approval blocks
+   the entire operation.
+3. Review `ImportPlan.lease_history` alongside the ordinary manifest. The same
+   SQL transaction stores the original UTF-8 documents in source order under
+   `director_lease_archive` and their count and checkpoint under
+   `director_lease_receipt`. These private history records grant no rights
+   and create no current state, deadline or delivery. An archive-only import
+   leaves the stream at position zero. Check both the receipt and every
+   document on replay. Keep the original cold backup for recovery.
+
+[Archive tests](../../tests/runtime_state/test_lease_archive.py) cover both
+destinations, withdrawn confirmation, interrupted writes and damaged history.
 
 [The tests](../../tests/runtime_state/test_workplace_import.py) exercise the
 repositories and the refusal paths. Work import, scheduling and service
@@ -661,10 +696,11 @@ installation or restart an old client after either switch.
    session references. A recreated directory is a conflict.
 4. Only then can one SQL transaction register missing namespaces, bind the owner
    and commit initial facts, current states, due times, pending deliveries, the
-   Ledger session index and a `workplace_cutover` history receipt. Existing
-   schema versions stay unchanged. A lost response permits a read-only replay
-   of this exact result with the original copy and renewed approval. Reconcile
-   later writes or acknowledgements separately before considering rollback.
+   Ledger session index, selected Director history and a `workplace_cutover`
+   history receipt. Existing schema versions stay unchanged. A lost response
+   permits a read-only replay of this exact result with the original copy
+   and renewed approval. Reconcile later writes or acknowledgements separately
+   before considering rollback.
 
 A legacy status read can appear empty. `ContinuationRecordReader` still checks
 lease YAML. Neither is evidence that the new store is ready.
