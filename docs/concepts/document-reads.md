@@ -1,10 +1,14 @@
 # Reusing YAML parsing
 
-PF keeps YAML files authoritative. The common document reader still opens the
-current file before choosing a parsed result. Identical size or modification
-time never proves that content is unchanged; deleting, replacing or editing a
-file is observed on the next read. Authorization, byte fingerprints, capsule
-validation and file-containment checks are not cached by this mechanism.
+These rules apply to documents for which YAML is authoritative. They apply
+to Work [until the database cutover](runtime-state-contracts.md#cutover-and-verification).
+After cutover, editing a generated YAML view will not change Work state.
+
+The common document reader opens the current file before choosing a parsed
+result. Identical size or modification time never proves that content is
+unchanged. Deletions, replacements and edits are visible on the next read.
+This mechanism does not cache authorization, byte fingerprints, capsule
+validation or file-containment checks.
 
 Within a running process, safe parse results can be reused across requests.
 Keys include a SHA256 of the decoded content and the current safe parser,

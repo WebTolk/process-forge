@@ -10,11 +10,12 @@ records later changes and open findings against a fixed revision.
 
 ## Product and Work
 
-- **D01 — Local, domain-neutral Core.** ProcessForge supports file-first local
-  work and library use. Garage can work without Runtime, MCP, a network or an
-  LLM. SQLite owns selected operational facts. Work definitions, capsules and
-  substantive artifacts use files. [Core boundary](../concepts/domain-neutral-core.md),
-  [execution storage](../concepts/execution-storage.md)
+- **D01 — Local, domain-neutral Core.** Garage supports local CLI and library
+  use without Runtime, MCP, a network or an LLM. Embedded SQLite needs no
+  database server. A process definition supplies reusable rules. Each Run and
+  its assignments belong to a specific project.
+  [Core boundary](../concepts/domain-neutral-core.md),
+  [records and documents](#records-and-documents)
 - **D02 — Pinned Work.** Run and assignment identity, the process definition and
   the context capsule are pinned. The process owns transition selection.
   Effective authorization limits reads and resource references remain portable.
@@ -88,18 +89,20 @@ Implementation requires a separate decision.
   SQLite FTS5 is the default. The October design deferred RAG, additional
   backends and a shared scheduler.
   [Search index](../concepts/resource-search-index.md)
-- **D14 — Storage topology.** The target has a primary Workplace store, a
-  primary store per project and a separate derived Search index. The project
-  owns its canonical Work and execution data. Workplace views use project
-  summaries and references. The Workplace store owns its own
-  [Ledger and Director state](../concepts/runtime-state-contracts.md).
-  Existing journal owners and paths remain explicit at cutover.
-  [Execution storage](../concepts/execution-storage.md)
-- **D15 — R02 execution authority.** Use the synchronous SQL interface for
-  Project execution current state and history. Reserve an attempt before
-  spawning it and switch authority to the validated target durably. Work YAML
-  and capsules stay file-owned. Treat migration of existing stores as an
-  explicit operation. [Execution storage](../concepts/execution-storage.md)
+- **D14 — Storage topology.** In the target design, each owner keeps all its
+  journals and individually addressable records in its database. The primary
+  project database holds concrete Work and execution data. The primary
+  Workplace database holds shared coordination data, project references and
+  summaries. Search has a separate derived index. Identify each journal's
+  owner and path explicitly at cutover. [Data placement](#records-and-documents)
+- **D15 — Work and execution authority.** In R02, the synchronous SQL API
+  stores current project execution state and history. Reserve an attempt
+  before starting it. Work has a separate cutover. Until then, Work YAML
+  remains authoritative. Once the switch is verified and durably recorded,
+  the project database becomes the sole authority for the entire Work
+  instance. Compatible YAML can then serve as a read-only view.
+  [Execution storage](../concepts/execution-storage.md),
+  [cutover requirements](../concepts/runtime-state-contracts.md#cutover-and-verification)
 - **D16 — SQLite default.** SQLite is the default storage driver in PFConfig
   with a supported project override boundary. Wrapping an already supported
   SQLite path alone requires no data movement. Driver selection and readiness
@@ -118,6 +121,31 @@ Implementation requires a separate decision.
   Pin an immutable snapshot to each operation and worker so that a selection
   from one project cannot leak into another.
   [Runtime configuration](../concepts/runtime-configuration.md)
+
+### Records and documents
+
+The decision of 26 December 2026 for [#235](https://github.com/WebTolk/process-forge/issues/235)
+clarifies D01, D14 and D15. The table describes the target design.
+
+PF treats an item as a record when it has its own identity and PF looks it up,
+lists it or links it to other records. Even an immutable journal entry belongs
+in a database. A list of stages declared in a process manifest stays in the file.
+
+| Store | Data |
+| --- | --- |
+| Project database | Complete Run and assignment records, including objectives, parameters, access constraints, dependencies, iterations, stages, statuses and history. |
+| Project database | Continuations, handoff links, event journals and execution journals. |
+| Project database | The artifact registry and document bindings to Work. Each binding records an identifier, a relative path and the checksum of the pinned version. |
+| Workplace database | Ledger sessions and presence, Director leases, Host recheck queues and other shared registries. |
+| Files | Declarative manifests, process definitions, specializations, templates, settings and knowledge packages. |
+| Files | Pinned definition and context snapshots, immutable capsules, inputs, reports, handoff documents and other substantive artifacts. |
+
+After cutover, Runtime queries the database for active assignments or a
+list of reports without scanning directories or the full history. PF checks
+current access when opening a document and verifies its checksum if the
+version is pinned. A registry entry alone grants no access. Stage changes
+preserve the original objective, scope and
+[capsule binding](../concepts/work-context.md).
 
 ## Historical decisions
 

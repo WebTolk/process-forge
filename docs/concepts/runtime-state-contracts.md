@@ -326,12 +326,12 @@ python -m pytest -q -p no:cacheprovider tests/runtime_state/test_metric_queries.
 
 ## Ownership for B1–B8
 
-The following modules define ownership boundaries under
-`src/processforge_core/`. Each owner provides its own schema descriptor where
-needed. The project owns Work and execution in its selected project store.
-Workplace owns coordination and bounded summaries in its registry. Files retain
-manifests, process definitions, immutable capsules, inputs and reports.
-Search remains derived. Keep separate owners in their existing databases.
+The table maps modules under `src/processforge_core/` to their target
+responsibilities. Each owner provides its own schema descriptor where needed.
+[Decisions D01, D14 and D15](../architecture/README.md#records-and-documents)
+place complete Work records and the artifact registry in the project database.
+Workplace owns shared coordination and bounded summaries. Search remains
+derived. Each owner uses its existing database.
 
 | Slice and module | Identity and admission rule |
 | --- | --- |
@@ -468,10 +468,24 @@ or explicit action. Never defer revocation while backing off.
 
 ## Cutover and verification
 
+**The design is approved. Work has not switched owners.** B3 currently reads
+selected metadata and checks links. The C1 rehearsal on a copy does not
+transfer a complete assignment. Until cutover, PF reads the original YAML
+and checks for external edits. Neither tables nor a rehearsal receipt
+authorize writes.
+
+Before cutover, test reads and writes through the CLI, MCP, Runtime and the
+Garage library, including 1.4.0 clients, cancellation, continuation and
+recovery. Verify that an older client cannot write a competing state.
+Reconcile all assignment fields, including parameters, access constraints
+and history, as well as links to the original capsules and artifact files.
+After cutover, Runtime must query lists and current statuses from the database
+without scanning files. Before acting on a selected Work, PF must still
+verify its exact capsule and current permissions.
+
 1. B owners test adapters independently. Preserve Garage and the current
    [ownership decisions](../architecture/README.md) D01, D02, D08, D09,
-   D11, D14–D17 and D19. Changing Work authority requires explicit D01/D15
-   agreement and a file-client compatibility decision. The
+   D11, D14–D17 and D19. Establish file-client compatibility before cutover. The
    [schema migration proposal](../audits/sql-schema-migrations.md) is not
    an installed migration facility.
 2. C1 checks access, identity, generations, schema readiness, external edits,
@@ -497,7 +511,7 @@ or explicit action. Never defer revocation while backing off.
 
 [ProjectWorkImport](../../src/processforge_core/maintenance/work_import.py)
 checks a stopped project on separate copies. The original Work files remain
-authoritative under D01 and D15. The service has no CLI, MCP or automatic
+authoritative during rehearsal. The service has no CLI, MCP or automatic
 startup path. An operator can inspect the restored catalog through the B3
 readers. The rehearsal grants no permission to run or resume Work.
 
@@ -567,8 +581,9 @@ cover these cases.
   Never delete a journal to make a source appear cold.
 - If both destination and local evidence are lost, an empty database cannot
   prove that no attempt occurred. The host needs an independent attempt record
-  before live integration. Switching writers and rollback require a separate
-  decision.
+  outside the database being restored, including the agreed inputs and outcome,
+  before live integration. Before cutover, verify that rollback preserves
+  subsequent writes and reconciles unfinished operations.
 
 ## Rehearsing a Workplace import (C1)
 

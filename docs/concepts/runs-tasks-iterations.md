@@ -33,6 +33,12 @@ A process definition lives in `processes/user/<process-id>.yaml`. It describes h
 
 ## Run
 
+The paths below describe the current layout. Under the
+[storage decision](../architecture/README.md#records-and-documents),
+after Work cutover the project will store Runs, assignments and iterations
+in its database. The process definition, summary and handoff document will
+remain files. The database will list all reports for a given Run ID.
+
 A run lives in `.pf/runs/<run-id>/run.yaml`. It groups assignment-backed tasks and records the final run artifacts:
 
 ```text
@@ -40,7 +46,7 @@ A run lives in `.pf/runs/<run-id>/run.yaml`. It groups assignment-backed tasks a
 .pf/handoffs/runs/<run-id>-handoff.md
 ```
 
-Run files are public ProcessForge project files. They must not contain local absolute paths or secrets.
+Keep local absolute paths and secrets out of public reports.
 
 ## Task
 
