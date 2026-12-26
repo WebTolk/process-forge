@@ -583,10 +583,40 @@ cover these cases.
   Preserve the failed copy. Verify a separate restore with the original UUID.
   Never delete a journal to make a source appear cold.
 - If both destination and local evidence are lost, an empty database cannot
-  prove that no attempt occurred. The host needs an independent attempt record
-  outside the database being restored, including the agreed inputs and outcome,
-  before live integration. Before cutover, verify that rollback preserves
+  prove that no attempt occurred. Use the independent host record below.
+  Before cutover, verify that rollback preserves
   subsequent writes and reconciles unfinished operations.
+
+### Tracking a rehearsal outside the restore
+
+[WorkImportAttempt](../../src/processforge_core/maintenance/work_attempt.py)
+is an offline host entry point. Register `WORK_ATTEMPT_SCHEMA` explicitly
+through `SchemaManager` on a prepared Workplace database in an independent
+directory. Pin its identity and keep it through recovery. The host verifies
+the cold copies, excludes all writers including old clients, and supplies a
+fresh permit on request. Keep exclusive access across the entire operation.
+The SQL record alone cannot stop a file writer.
+
+1. Keep the approved `ProjectWorkImport.plan()` and a host-generated attempt
+   ID (32 lowercase hexadecimal characters). Pass the host database, permit
+   provider and ID to `WorkImportAttempt`. Call `start(plan)` only once.
+   Read-only inspection must verify an unused restore before registration.
+   An existing checkpoint cannot be claimed even for the same plan.
+2. The host reserves the project, store UUID and attempt ID, generation,
+   input hashes and counts. The project commits separately. After a full
+   comparison the host records the verified result hash. No transaction
+   spans the two databases. The record remains reserved after completion.
+3. If interrupted, restore exclusive access and call `recover(plan)` with
+   the original ID. This can confirm a matching result in the host database.
+   It never populates the project. Missing evidence, a conflicting record or
+   a return to an empty cold copy requires separate investigation. Preserve
+   both stores. Never start a new attempt to resolve an uncertain outcome.
+
+The [recovery tests](../../tests/work/test_work_attempt.py) cover competing
+registrations and lost replies. The host must prevent loss or rollback of
+its own record and verify continuity of exclusion. The standalone rehearsal
+has no host record. Do not mix the two paths on the same restore. Neither
+operation transfers authority or enables Runtime writes.
 
 ## Rehearsing a Workplace import (C1)
 
