@@ -474,6 +474,9 @@ transfer a complete assignment. Until cutover, PF reads the original YAML
 and checks for external edits. Neither tables nor a rehearsal receipt
 authorize writes.
 
+The [Work read and write inventory](work-cutover.md) identifies clients
+to exclude at cutover and describes how to test the old version under lock.
+
 Before cutover, test reads and writes through the CLI, MCP, Runtime and the
 Garage library, including 1.4.0 clients, cancellation, continuation and
 recovery. Verify that an older client cannot write a competing state.
