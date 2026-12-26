@@ -64,9 +64,11 @@ remain part of C2 and C3.
 
 The [rehearsal](runtime-state-contracts.md#rehearsing-a-project-work-import-c1)
 validates a file set. [WorkCatalog](../../src/processforge_core/maintenance/work_catalog.py)
-imports selected fields and relationships. The import history records a
-path and digest. These cannot reconstruct a complete assignment if its YAML
-is lost.
+imports full Run and assignment values alongside their compact projections
+and ordered relationships. The import history retains the source path and
+digest. A host that kept a v2 proof can read the corresponding record from
+the isolated store without either YAML tree. Continuations still have only
+selected fields in SQL. Session selections and capsules remain files.
 
 For the [target model](../architecture/README.md#records-and-documents),
 compare full Run and assignment records by ID, order, objectives, parameters,

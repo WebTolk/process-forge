@@ -469,10 +469,9 @@ or explicit action. Never defer revocation while backing off.
 ## Cutover and verification
 
 **The design is approved. Work has not switched owners.** B3 currently reads
-selected metadata and checks links. The C1 rehearsal on a copy does not
-transfer a complete assignment. Until cutover, PF reads the original YAML
-and checks for external edits. Neither tables nor a rehearsal receipt
-authorize writes.
+selected metadata and checks links. C1 also copies full Run and assignment
+values into an isolated database. Until cutover, PF reads the original YAML
+and checks for external edits. The rehearsal grants no write access.
 
 The [Work read and write inventory](work-cutover.md) identifies clients
 to exclude at cutover and describes how to test the old version under lock.
@@ -523,8 +522,8 @@ readers. The rehearsal grants no permission to run or resume Work.
 1. The host excludes all writers, including recovery and compatibility commands,
    and verifies the project, access, source generation and backup provenance.
    Keep the original and a complete cold backup. On a separate project copy,
-   explicitly apply the Work, selection and migration schemas with
-   `SchemaManager.apply`. Preserve the existing project database UUID.
+   explicitly apply the Work, selection, migration and full record schemas
+   (`SCHEMAS`) with `SchemaManager.apply`. Preserve the project database UUID.
    Check the execution data and other tables against the pre-schema backup.
 2. Close the prepared copy, make a complete cold copy of it and restore its
    `.pf/data/pf.sqlite3` as `work-rehearsal.sqlite3` in a dedicated directory.
@@ -564,8 +563,35 @@ normalized copy and the configuration report remain files. A worker capsule
 captured later for a legacy Run (`legacy_run_new_context`) cannot establish
 an original process pin. Such a catalog requires separate review before import.
 
+Each Run and assignment has a [full record](../../src/processforge_core/work/import_records.py)
+in `work_records@1`, keyed by project, kind and ID. It preserves the parsed
+values, including unknown fields and array order. The source digest stays in
+history. YAML formatting and comments remain in the files. The encoding
+accepts JSON values with string keys, finite numbers and at most 64 nested
+containers. Compact projections still have to fit CJ1. In particular,
+each Run membership (`tasks[]`) includes its extension fields in that
+projection. A fractional value or an encoded membership over 2 MiB stops
+planning before any Work write. Nothing is silently dropped. A legacy
+assignment without `process_execution` may declare `process` as an object
+with an ID and a string version. The projection uses its ID and the full
+record retains the object. This declaration establishes no execution pin.
+Active lists use the compact indexes without decoding the full records.
+
+The `work-catalog-rehearsal-v2` receipt covers all full records. A v1 result
+cannot stand in for v2. A fresh prepared copy does not clear a prior host
+reservation for the project or store UUID. Reconcile the previous attempt
+with the host owner first. Preserve both sets of evidence. A conflicting
+`start()` returns `work_attempt_conflict`.
+
+After verification the host
+can retain `receipt.proof(key)` for a Run or assignment. On reopening the copy,
+`SqlWorkRepository.imported_record(proof)` checks the store, generation,
+checkpoint, compact projection and full record in one read transaction.
+This point read needs no YAML. It neither validates other rows nor replaces
+the complete comparison required for recovery.
+
 [The repository](../../src/processforge_core/work/import_store.py) writes
-the catalog, history, selection indexes and verified checkpoint in one
+the catalog, full records, history, selection indexes and checkpoint in one
 transaction, including for an empty project. Before saving the checksum it
 checks the read-only markers and the next sequence number. A nonempty
 catalog must have exactly one applied import with the expected request and

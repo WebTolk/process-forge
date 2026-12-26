@@ -122,6 +122,12 @@ def _change(permit: WorkImportPermit, sql: str) -> None:
         connection.execute(sql)
 
 
+def _disconnect_sources(permit: WorkImportPermit, *other_backups: Path) -> None:
+    """Make the fixture trees unavailable after the last host check."""
+    for root in (permit.project, permit.backup, *other_backups):
+        root.rename(root.with_suffix(".offline"))
+
+
 def _blocked_after_reopen(permit: WorkImportPermit) -> None:
     repo = SqlWorkRepository(_database(_path(permit), permit.binding), permit.binding)
     key = EntityKey("run", "new")
@@ -469,6 +475,72 @@ def test_checkpoint_alone_still_blocks_normal_writes(
         job.apply(plan)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_surviving_records_or_legacy_receipt_block_writes(
+    tmp_path: Path, legacy: bool
+) -> None:
+    """A missing or obsolete seal cannot authorize a compact-only mutation."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    job.apply(plan)
+    _change(permit, "UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
+    if legacy:
+        _change(permit, "DELETE FROM work_records")
+        _change(
+            permit,
+            "UPDATE work_migrations SET migration_id='work-catalog-rehearsal-v1', descriptor_version=1",
+        )
+    else:
+        _change(permit, "DELETE FROM work_migrations")
+    _blocked_after_reopen(permit)
+    with pytest.raises(MaintenanceError):
+        job.apply(plan)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_surviving_import_operation_blocks_writes(tmp_path: Path, legacy: bool) -> None:
+    """Losing the seal and every full body must not reopen an imported catalog."""
+    permit = _kit(tmp_path)
+    job = ProjectWorkImport(lambda: permit)
+    job.apply(job.plan())
+    path = _path(permit)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
+        db.execute("DELETE FROM work_migrations")
+        if legacy:
+            # Model the v1 layout and keep all references to its import operation.
+            db.execute("DROP TABLE work_records")
+            db.execute("DELETE FROM pf_schema_versions WHERE namespace='work_records'")
+            db.execute(
+                "UPDATE work_operations SET operation_id='work-catalog-rehearsal-v1'"
+            )
+            db.execute(
+                "UPDATE work_operation_state SET operation_id='work-catalog-rehearsal-v1'"
+            )
+            db.execute(
+                "UPDATE work_history SET operation_id='work-catalog-rehearsal-v1'"
+            )
+        else:
+            db.execute("DELETE FROM work_records")
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+        before = list(db.iterdump())
+    _blocked_after_reopen(permit)
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before
+
+
+def test_ordinary_operation_id_is_not_an_import(tmp_path: Path) -> None:
+    """An ordinary B3 operation can share an ID without inheriting the import fence."""
+    from tests.work.test_work_repository import Harness
+
+    store = Harness(tmp_path)
+    plan = store.plan([("run", "r", {})], key=None)
+    store.repo.apply(replace(plan, operation_id="work-catalog-rehearsal-v1"))
+    update = store.plan([("run", "r", {})], key=None)
+    assert store.repo.apply(update).acceptance == "accepted"
+
+
 def test_unavailable_permit_does_not_expose_host_details() -> None:
     """Stop before any file access if the independent verifier fails."""
 
@@ -539,6 +611,12 @@ def test_changed_source_same_time_and_size(tmp_path: Path) -> None:
         (".pf/runs/empty/completion-intent.yaml", "{}"),
         (".pf/runs/closed/start-intent.json", "{}"),
         (".pf/runs/closed/start-failure.json", "{}"),
+        (
+            ".pf/assignments/first-assignment.yaml.candidate",
+            '{"schema_version":1,"id":"first-assignment","status":"open",'
+            '"run_id":"project-onboarding-project","process":"project-onboarding"}',
+        ),
+        (".pf/runs/empty/normalized.yaml", "{}"),
         (".pf/assignments/task.lock", ""),
         (".pf/data/pf.sqlite3-wal", ""),
     ],
@@ -549,6 +627,15 @@ def test_incomplete_or_ambiguous_source(tmp_path: Path, entry: str, body: str) -
     for root in (permit.project, permit.backup):
         (root / entry).write_text(body, encoding="utf-8")
     with pytest.raises(MaintenanceError):
+        ProjectWorkImport(lambda: permit).plan()
+
+
+def test_plan_without_run_publication(tmp_path: Path) -> None:
+    """Matching copies of an orchestration plan cannot supply the missing Run."""
+    permit = _kit(tmp_path)
+    for root in (permit.project, permit.backup):
+        _write(root / ".pf/runs/pending/orchestrator-plan.yaml", id="pending")
+    with pytest.raises(MaintenanceError, match="work_import_incomplete_run"):
         ProjectWorkImport(lambda: permit).plan()
 
 
@@ -686,12 +773,25 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
     rejected(cancelled / "run.yaml", "status", value="in_progress")
     rejected(cancelled / "run.yaml", "tasks", 0, "status", value="in_progress")
     assert job.plan() == plan
-    assert job.apply(plan) == job.apply(plan)
+    receipt = job.apply(plan)
+    assert receipt == job.apply(plan)
     for root in (project, permit.backup):
         assert (root / failure.relative_to(project)).read_bytes() == original_failure
     db = _database(_path(permit), binding)
     repo = SqlWorkRepository(db, binding)
+    records = [
+        (path.name == "run.yaml", yaml.safe_load(path.read_bytes()))
+        for path in (run, cancelled / "run.yaml", task, ended)
+    ]
+    _disconnect_sources(permit)
+    for is_run, expected in records:
+        key = EntityKey("run" if is_run else "assignment", expected["id"])
+        assert repo.imported_record(receipt.proof(key)) == expected
     for name, status in (("next-one", "resumed"), ("next-two", "waiting")):
+        key = EntityKey("continuation", name)
+        assert repo.history(key).records
+        with pytest.raises(MutationError, match="work_import_record_missing"):
+            receipt.proof(key)
         result = repo.pinned_work(**selected, continuation_id=name)
         assert result.continuation_status == status
         assert result.pin.work.capsule_checksum == started["context"]["checksum"]

@@ -10,13 +10,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import CompactError, JsonValue, ObjectRef
-from .import_store import CatalogImport, ImportCheckpoint, has_rehearsal
+from .import_records import insert_records
+from .import_store import CatalogImport, ImportCheckpoint, RecordProof, has_rehearsal
 from .mutation_codec import (
     association_history,
     digest,
@@ -469,8 +470,20 @@ class SqlWorkRepository:
             initial = checkpoint.initialize()
             if initial is not None:
                 self._apply(sql, initial, importing=True)
+            insert_records(sql, self._binding, source.records)
             self._state(sql)
             return checkpoint.finish()
+
+    def imported_record(self, proof: RecordProof) -> dict[str, Any]:
+        """Read one sealed rehearsal record using a host-retained expectation."""
+        if (
+            type(proof) is not RecordProof
+            or proof.binding != self._binding
+            or type(proof.key) is not EntityKey
+        ):
+            raise MutationError("mutation_store_mismatch")
+        with self._database.read() as sql:
+            return proof.read(sql, self._state(sql))
 
     def _writable(self, sql: SqlSession) -> Row:
         state = self._state(sql)

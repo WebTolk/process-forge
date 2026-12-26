@@ -14,6 +14,7 @@ from ..process_execution import (
 )
 from ..work.cancellation_replay import cancellation_result
 from ..work.continuation_contract import ContinuationContractPolicy
+from ..work.import_records import FullRecord
 from ..work.import_store import CatalogImport
 from ..work.mutation_codec import document, encode
 from ..work.mutation_model import (
@@ -91,8 +92,17 @@ def _edit(
     return EntityEdit(EntityAfter(key, encode(metadata), order), encode(history), when)
 
 
-def _metadata(data: JsonObject) -> JsonObject:
+def _metadata(data: JsonObject, *, assignment: bool = False) -> JsonObject:
     result = {key: data[key] for key in _METADATA if key in data}
+    process = result.get("process")
+    if assignment and isinstance(process, dict):
+        # A legacy declaration supplies a display ID, never an execution pin.
+        _require(
+            "process_execution" not in data
+            and valid_identifier(process.get("id"))
+            and isinstance(process.get("version"), str)
+        )
+        result["process"] = process["id"]
     _require(all(isinstance(value, str) for value in result.values()))
     if "process_execution" in data:
         pin = data["process_execution"]
@@ -122,13 +132,21 @@ class WorkCatalog:
         self._runs()
         self._assignments()
         self._continuations()
+        records: list[FullRecord] = []
         for edit in self.edits:
             key = edit.after.key
             document(
                 edit.after.payload, key.kind, key.entity_id, self.binding.project_id
             )
+            if key.kind != "continuation":
+                source = self.runs if key.kind == "run" else self.tasks
+                records.append(FullRecord.prepare(key, source[key.entity_id]))
         return CatalogImport(
-            descriptor, self.source.fingerprint, tuple(self.edits), tuple(self.members)
+            descriptor,
+            self.source.fingerprint,
+            tuple(self.edits),
+            tuple(self.members),
+            tuple(records),
         )
 
     def _identity(self) -> None:
@@ -251,7 +269,7 @@ class WorkCatalog:
             name = f"assignments/{task}.yaml"
             capsule = f"{CAPSULES}/{task}.capsule.yaml"
             raw = self.files.get(capsule)
-            metadata = _metadata(assignment)
+            metadata = _metadata(assignment, assignment=True)
             run_id = assignment["run_id"]
             if task in linked:
                 metadata["run_id"] = run_id
@@ -260,7 +278,7 @@ class WorkCatalog:
                     task == "first-assignment"
                     and run_id == f"project-onboarding-{self.binding.project_id}"
                     and run_id not in self.runs
-                    and assignment["process"] == "project-onboarding"
+                    and metadata["process"] == "project-onboarding"
                     and "pin" not in metadata
                 )
             if "context_id" in assignment:
