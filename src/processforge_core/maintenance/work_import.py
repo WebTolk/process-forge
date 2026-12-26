@@ -97,11 +97,20 @@ class ProjectWorkImport:
         """Verify the complete input, backup, target and schema without writing Work."""
         return self._run(None)[0]
 
+    def inspect(self, plan: WorkImportPlan) -> WorkImportReceipt | None:
+        """Reconcile a pinned plan read-only. Only a verified cold copy returns None."""
+        if type(plan) is not WorkImportPlan:
+            raise MaintenanceError("work_import_plan_mismatch")
+        checked, fingerprint = self._run(plan)
+        if fingerprint is None:
+            return None
+        return WorkImportReceipt(checked, fingerprint)
+
     def apply(self, plan: WorkImportPlan) -> WorkImportReceipt:
         """Stage a single catalog or reconcile a prior commit of this exact plan."""
         if type(plan) is not WorkImportPlan:
             raise MaintenanceError("work_import_plan_mismatch")
-        checked, fingerprint = self._run(plan)
+        checked, fingerprint = self._run(plan, apply=True)
         if fingerprint is None:
             raise MaintenanceError("work_import_database_unconfirmed")
         return WorkImportReceipt(checked, fingerprint)
@@ -164,12 +173,12 @@ class ProjectWorkImport:
         return plan, catalog, repository, restored
 
     def _run(
-        self, expected: WorkImportPlan | None
+        self, expected: WorkImportPlan | None, *, apply: bool = False
     ) -> tuple[WorkImportPlan, str | None]:
         try:
             plan, catalog, repository, restored = self._prepare(expected)
             verified = repository.rehearse_import(
-                catalog, restored=restored, apply=expected is not None
+                catalog, restored=restored, apply=apply
             )
             return plan, verified
         except MaintenanceError as error:
