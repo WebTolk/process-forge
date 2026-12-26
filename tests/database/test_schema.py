@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 
 import pytest
@@ -154,6 +155,38 @@ def test_foreign_future_and_owner_mismatch(tmp_path, change, code):
     with pytest.raises(DatabaseError, match=code):
         with database.read():
             pass
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "DROP TABLE pf_store_meta",
+        "ALTER TABLE pf_store_meta RENAME COLUMN owner_id TO other",
+        "UPDATE pf_store_meta SET singleton=2",
+        "UPDATE pf_store_meta SET owner_id=CAST(X'FF' AS TEXT)",
+        "DROP TABLE pf_schema_versions",
+        "ALTER TABLE pf_schema_versions RENAME COLUMN checksum TO other",
+        "UPDATE pf_schema_versions SET checksum='invalid'",
+        "UPDATE pf_schema_versions SET namespace=CAST(X'FF' AS TEXT)",
+    ],
+)
+def test_corrupt_metadata(tmp_path, change):
+    """Keep structural and row defects distinct from unavailable metadata."""
+    database = database_at(tmp_path)
+    manager = SchemaManager()
+    schemas = (definition(),)
+    manager.initialize(database, schemas)
+    with closing(sqlite3.connect(database.target.path, isolation_level=None)) as con:
+        con.execute("PRAGMA ignore_check_constraints=ON").close()
+        con.execute(change).close()
+    with pytest.raises(DatabaseError) as caught:
+        manager.inspect(database, schemas)
+    assert caught.value.code == str(caught.value) == "database_corrupt"
+    assert not caught.value.retryable
+    if "pf_store_meta" in change:
+        with pytest.raises(DatabaseError, match="^database_corrupt$"):
+            with database.read():
+                pass
 
 
 def test_corrupt_and_checksum(tmp_path):

@@ -4,10 +4,18 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from types import SimpleNamespace
 
 import pytest
 
-from processforge_core.database import DatabaseError, SchemaManager, SqlStatement
+from processforge_core.database import (
+    DatabaseError,
+    SchemaManager,
+    SqlStatement,
+    sqlite,
+)
+from processforge_core.database.schema import _status
 
 from . import isolated_path
 from .test_schema import database_at, definition
@@ -67,6 +75,7 @@ def test_binding_commit_rollback_and_redaction(database):
             session.execute(
                 SqlStatement("INSERT INTO private_secret_table VALUES(?)", (value,))
             )
+        assert caught.value.code == "database_io_failed"
         assert value not in str(caught.value)
         assert "private_secret_table" not in str(caught.value)
         assert str(database.target.path) not in str(caught.value)
@@ -201,6 +210,76 @@ def test_busy_and_deadline_bounded(database):
                     "WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<100000000) SELECT sum(x) FROM n"
                 )
             )
+
+
+@pytest.mark.parametrize("table", ["pf_store_meta", "pf_schema_versions"])
+@pytest.mark.parametrize(
+    "native,deadline,code",
+    [
+        (sqlite3.SQLITE_BUSY, 2.0, "database_busy"),
+        (sqlite3.SQLITE_BUSY, 1.0, "database_deadline_exceeded"),
+        (sqlite3.SQLITE_INTERRUPT, 2.0, "database_io_failed"),
+        (sqlite3.SQLITE_INTERRUPT, 1.0, "database_deadline_exceeded"),
+    ],
+)
+def test_metadata_read_failure(database, monkeypatch, table, native, deadline, code):
+    """Fail the selected SELECT inside _admin, then recheck the same store."""
+    schemas = (definition(),)
+    manager = SchemaManager()
+    before = manager.inspect(database, schemas)
+    selected: list[str] = []
+    # Advance only the driver's clock at the target statement. SQLite itself
+    # encounters the exclusive lock or interrupts its virtual machine.
+    clock = SimpleNamespace(monotonic=lambda: 1.0 if selected else 0.0)
+    monkeypatch.setattr(sqlite, "time", clock)
+    with closing(sqlite3.connect(database.target.path, isolation_level=None)) as writer:
+        assert writer.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+
+        def trace(text):
+            if f"FROM {table}" in text:
+                selected.append(text)
+                if native == sqlite3.SQLITE_BUSY:
+                    writer.execute("BEGIN EXCLUSIVE").close()
+
+        def interrupt():
+            return int(bool(selected) and native == sqlite3.SQLITE_INTERRUPT)
+
+        with pytest.raises(DatabaseError) as caught:
+            with database.driver._admin(
+                database.target, mode="ro", timeout_ms=0, deadline=deadline
+            ) as connection:
+                connection.set_progress_handler(interrupt, 1)
+                connection.set_trace_callback(trace)
+                _status(connection, database.target.identity, schemas)
+        assert len(selected) == 1
+        assert writer.in_transaction == (native == sqlite3.SQLITE_BUSY)
+        error = caught.value
+        assert isinstance(error.__context__, sqlite3.OperationalError)
+        assert error.__context__.sqlite_errorcode & 0xFF == native
+        assert error.code == str(error) == code
+        assert error.retryable is (code == "database_busy")
+        assert error.__suppress_context__
+        writer.rollback()
+        assert writer.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    assert manager.inspect(database, schemas) == before
+
+
+def test_metadata_query_limit(database):
+    """A connection limit can produce SQLITE_ERROR with a valid envelope."""
+    with pytest.raises(DatabaseError) as caught:
+        with database.driver._admin(
+            database.target, mode="ro", timeout_ms=0
+        ) as connection:
+            # Load the valid schema before limiting the five-column SELECT.
+            connection.execute("SELECT singleton FROM pf_store_meta").close()
+            connection.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 4)
+            _status(connection, database.target.identity, ())
+    original = caught.value.__context__
+    assert isinstance(original, sqlite3.OperationalError)
+    assert original.sqlite_errorcode == sqlite3.SQLITE_ERROR
+    assert caught.value.code == "database_io_failed"
+    assert not caught.value.retryable
+    assert SchemaManager().inspect(database, (definition(),)).state == "ready"
 
 
 def test_concurrent_writers(database):

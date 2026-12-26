@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 from collections.abc import Generator, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Literal, cast
 
@@ -59,6 +59,30 @@ def _one(connection: sqlite3.Connection, text: str) -> tuple:
         cursor.close()
 
 
+@contextmanager
+def _metadata_cursor(
+    connection: sqlite3.Connection, text: str
+) -> Iterator[sqlite3.Cursor]:
+    """Recognize structural failures only for the two fixed envelope queries."""
+    try:
+        with closing(connection.execute(text)) as cursor:
+            yield cursor
+    except sqlite3.OperationalError as error:
+        # Missing names share SQLITE_ERROR with unrelated failures. Python's
+        # invalid UTF-8 diagnostic for a TEXT field has no native result code.
+        code = getattr(error, "sqlite_errorcode", None)
+        missing_name = code == sqlite3.SQLITE_ERROR and str(error).startswith(
+            ("no such table: ", "no such column: ")
+        )
+        invalid_text = code is None and str(error).startswith(
+            "Could not decode to UTF-8 column "
+        )
+        if missing_name or invalid_text:
+            raise DatabaseError("database_corrupt") from None
+        # Only _admin has the operation's absolute deadline for _failure.
+        raise
+
+
 def _identity(
     connection: sqlite3.Connection, expected: DatabaseIdentity
 ) -> DatabaseIdentity:
@@ -66,27 +90,22 @@ def _identity(
         raise DatabaseError("database_foreign")
     if _one(connection, "PRAGMA user_version") != (_FORMAT_VERSION,):
         raise DatabaseError("database_schema_unsupported")
-    try:
-        cursor = connection.execute(
-            "SELECT singleton,store_id,scope,owner_id,format_version FROM pf_store_meta"
-        )
-        try:
-            rows = cursor.fetchmany(2)
-        finally:
-            cursor.close()
-        if len(rows) != 1 or rows[0][0] != 1 or rows[0][4] != _FORMAT_VERSION:
-            raise DatabaseError("database_corrupt")
-        actual = DatabaseIdentity(rows[0][1], rows[0][2], rows[0][3])
-        if actual.store_id is None:
-            raise DatabaseError("database_corrupt")
-        if (actual.scope, actual.owner_id) != (
-            expected.scope,
-            expected.owner_id,
-        ) or expected.store_id not in (None, actual.store_id):
-            raise DatabaseError("database_foreign")
-        return actual
-    except sqlite3.OperationalError:
-        raise DatabaseError("database_corrupt") from None
+    with _metadata_cursor(
+        connection,
+        "SELECT singleton,store_id,scope,owner_id,format_version FROM pf_store_meta",
+    ) as cursor:
+        rows = cursor.fetchmany(2)
+    if len(rows) != 1 or rows[0][0] != 1 or rows[0][4] != _FORMAT_VERSION:
+        raise DatabaseError("database_corrupt")
+    actual = DatabaseIdentity(rows[0][1], rows[0][2], rows[0][3])
+    if actual.store_id is None:
+        raise DatabaseError("database_corrupt")
+    if (actual.scope, actual.owner_id) != (
+        expected.scope,
+        expected.owner_id,
+    ) or expected.store_id not in (None, actual.store_id):
+        raise DatabaseError("database_foreign")
+    return actual
 
 
 _DENIED = {

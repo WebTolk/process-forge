@@ -11,7 +11,14 @@ from typing import Literal
 
 from .contracts import Database, DatabaseIdentity
 from .errors import DatabaseError
-from .sqlite import _APPLICATION_ID, _FORMAT_VERSION, SQLiteDriver, _identity, _one
+from .sqlite import (
+    _APPLICATION_ID,
+    _FORMAT_VERSION,
+    SQLiteDriver,
+    _identity,
+    _metadata_cursor,
+    _one,
+)
 
 STORE_ENVELOPE_DDL = (
     "CREATE TABLE pf_store_meta(singleton INTEGER PRIMARY KEY CHECK(singleton=1),store_id TEXT NOT NULL UNIQUE,scope TEXT NOT NULL CHECK(scope IN ('project','workplace')),owner_id TEXT NOT NULL,format_version INTEGER NOT NULL CHECK(format_version=1))",
@@ -96,16 +103,11 @@ def _status(
     requirements: tuple[SchemaDefinition, ...],
 ) -> SchemaStatus:
     identity = _identity(connection, expected)
-    try:
-        cursor = connection.execute(
-            "SELECT namespace,version,checksum FROM pf_schema_versions ORDER BY namespace"
-        )
-        try:
-            versions = tuple(tuple(row) for row in cursor)
-        finally:
-            cursor.close()
-    except sqlite3.OperationalError:
-        raise DatabaseError("database_corrupt") from None
+    with _metadata_cursor(
+        connection,
+        "SELECT namespace,version,checksum FROM pf_schema_versions ORDER BY namespace",
+    ) as cursor:
+        versions = tuple(tuple(row) for row in cursor)
     for namespace, version, checksum in versions:
         if (
             type(namespace) is not str
