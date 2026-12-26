@@ -498,8 +498,8 @@ def test_surviving_records_or_legacy_receipt_block_writes(
         job.apply(plan)
 
 
-@pytest.mark.parametrize("legacy", [True, False])
-def test_surviving_import_operation_blocks_writes(tmp_path: Path, legacy: bool) -> None:
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_surviving_import_operation_blocks_writes(tmp_path: Path, version: int) -> None:
     """Losing the seal and every full body must not reopen an imported catalog."""
     permit = _kit(tmp_path)
     job = ProjectWorkImport(lambda: permit)
@@ -508,19 +508,18 @@ def test_surviving_import_operation_blocks_writes(tmp_path: Path, legacy: bool) 
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
         db.execute("DELETE FROM work_migrations")
-        if legacy:
-            # Model the v1 layout and keep all references to its import operation.
+        if version < 3:
+            db.execute("DROP TABLE work_continuation_records")
+            db.execute(
+                "DELETE FROM pf_schema_versions WHERE namespace='work_continuation_records'"
+            )
+            operation = (f"work-catalog-rehearsal-v{version}",)
+            db.execute("UPDATE work_operations SET operation_id=?", operation)
+            db.execute("UPDATE work_operation_state SET operation_id=?", operation)
+            db.execute("UPDATE work_history SET operation_id=?", operation)
+        if version == 1:
             db.execute("DROP TABLE work_records")
             db.execute("DELETE FROM pf_schema_versions WHERE namespace='work_records'")
-            db.execute(
-                "UPDATE work_operations SET operation_id='work-catalog-rehearsal-v1'"
-            )
-            db.execute(
-                "UPDATE work_operation_state SET operation_id='work-catalog-rehearsal-v1'"
-            )
-            db.execute(
-                "UPDATE work_history SET operation_id='work-catalog-rehearsal-v1'"
-            )
         else:
             db.execute("DELETE FROM work_records")
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
@@ -709,7 +708,26 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
         service = ContinuationService(original, workplace, core, events=events)
         for name in ("next-one", "next-two"):
             service.create(continuation_id=name, **selected, apply=True)
-        service.resume(continuation_id="next-one", session_id="bound-session")
+        resume = partial(
+            service.resume, continuation_id="next-one", session_id="bound-session"
+        )
+        write_yaml = ProcessExecutionService._atomic_yaml
+
+        def fail_marker(
+            owner: ProcessExecutionService, path: Path, value: dict
+        ) -> None:
+            if path.name == "next-one.yaml" and value.get("status") == "resumed":
+                raise OSError("interrupted resume marker")
+            write_yaml(owner, path, value)
+
+        with patch.object(ProcessExecutionService, "_atomic_yaml", fail_marker):
+            interrupted = resume()
+        assert interrupted["action"] == "selection_committed"
+        assert interrupted["remediation"] == "retry_same_resume"
+        selections = original / ".pf/continuations/selections"
+        saved = next(selections.glob("*.yaml")).read_bytes()
+        assert resume()["action"] == "continued"
+        assert next(selections.glob("*.yaml")).read_bytes() == saved
         service.cancel_work(
             run_id=first["run_id"],
             assignment_id=first["assignment_id"],
@@ -783,6 +801,11 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
         (path.name == "run.yaml", yaml.safe_load(path.read_bytes()))
         for path in (run, cancelled / "run.yaml", task, ended)
     ]
+    assert (plan.continuations, plan.selections) == (2, 1)
+    originals = {
+        path.stem: yaml.safe_load(path.read_bytes())
+        for path in (flow / "continuations").glob("*.yaml")
+    }
     _disconnect_sources(permit)
     for is_run, expected in records:
         key = EntityKey("run" if is_run else "assignment", expected["id"])
@@ -790,14 +813,21 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
     for name, status in (("next-one", "resumed"), ("next-two", "waiting")):
         key = EntityKey("continuation", name)
         assert repo.history(key).records
-        with pytest.raises(MutationError, match="work_import_record_missing"):
-            receipt.proof(key)
+        assert repo.imported_record(receipt.proof(key)) == originals[name]
         result = repo.pinned_work(**selected, continuation_id=name)
         assert result.continuation_status == status
         assert result.pin.work.capsule_checksum == started["context"]["checksum"]
         assert len(result.memberships) == 1
+    proof = receipt.selection_proof("bound-session")
+    assert repo.imported_selection(proof) == yaml.safe_load(saved)
     with db.read() as sql:
         candidates = CanonicalSelectionQueries(sql, project_uuid=owner).current_active()
         assert [(row.assignment_id, row.session_id) for row in candidates.rows] == [
             (started["assignment_id"], "bound-session")
         ]
+
+    # The receipt and continuation can be intact while the selected Work is not.
+    _change(permit, "DELETE FROM work_members")
+    assert repo.imported_record(proof.record) == originals["next-one"]
+    with pytest.raises(MutationError):
+        repo.imported_selection(proof)

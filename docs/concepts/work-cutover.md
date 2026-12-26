@@ -64,11 +64,12 @@ remain part of C2 and C3.
 
 The [rehearsal](runtime-state-contracts.md#rehearsing-a-project-work-import-c1)
 validates a file set. [WorkCatalog](../../src/processforge_core/maintenance/work_catalog.py)
-imports full Run and assignment values alongside their compact projections
-and ordered relationships. The import history retains the source path and
-digest. A host that kept a v2 proof can read the corresponding record from
-the isolated store without either YAML tree. Continuations still have only
-selected fields in SQL. Session selections and capsules remain files.
+imports full Runs, assignments, continuations and explicit session selections.
+It preserves the ordered relationships and records source paths and digests
+for compact entities in history. A v1 continuation has no Work projection.
+A selection must match a resumed v2 continuation. The host can use a saved
+v3 proof to read the corresponding record without either YAML tree. These
+reads grant no authority to resume Work. Capsules remain files.
 
 For the [target model](../architecture/README.md#records-and-documents),
 compare full Run and assignment records by ID, order, objectives, parameters,

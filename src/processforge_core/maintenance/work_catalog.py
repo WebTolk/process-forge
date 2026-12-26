@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path, PurePosixPath
 
 from ..process_execution import (
@@ -13,7 +12,8 @@ from ..process_execution import (
     canonical_fingerprint,
 )
 from ..work.cancellation_replay import cancellation_result
-from ..work.continuation_contract import ContinuationContractPolicy
+from ..work.import_bindings import SessionSelection
+from ..work.import_continuations import ContinuationRecord
 from ..work.import_records import FullRecord
 from ..work.import_store import CatalogImport
 from ..work.mutation_codec import document, encode
@@ -24,6 +24,7 @@ from ..work.mutation_model import (
     MemberChange,
     StoreBinding,
 )
+from ..work.pinned_state import WorkLink
 from ..work.start_index import publications
 from ..work.start_intent import valid_identifier
 from ..work.start_witness import DIRECTORY, FILENAMES, Copies
@@ -53,7 +54,6 @@ _RUN_DOCUMENTS = {
     "orchestrator-shell-plan.normalized.yaml",
     "config-resolution-report.yaml",
 }
-_CONTINUATION = ContinuationContractPolicy(error=lambda: MaintenanceError)
 
 
 def _require(ok: object) -> None:
@@ -131,7 +131,7 @@ class WorkCatalog:
         self._records()
         self._runs()
         self._assignments()
-        self._continuations()
+        continuations, selections = self._continuations()
         records: list[FullRecord] = []
         for edit in self.edits:
             key = edit.after.key
@@ -147,6 +147,8 @@ class WorkCatalog:
             tuple(self.edits),
             tuple(self.members),
             tuple(records),
+            continuations,
+            selections,
         )
 
     def _identity(self) -> None:
@@ -394,39 +396,40 @@ class WorkCatalog:
         ):
             _require(run["status"] == "cancelled")
 
-    def _continuations(self) -> None:
-        bound: dict[str, JsonObject] = {}
-        selections: list[tuple[str, JsonObject]] = []
+    def _continuations(
+        self,
+    ) -> tuple[tuple[ContinuationRecord, ...], tuple[SessionSelection, ...]]:
+        records: list[ContinuationRecord] = []
+        resumed: dict[str, WorkLink] = {}
+        selections: list[SessionSelection] = []
         for name, raw in sorted(self.files.items()):
             if not name.startswith("continuations/") or name.endswith(".lock.guard"):
                 continue
             record = mapping(raw)
             if name.startswith("continuations/selections/"):
-                selections.append((name, record))
+                selection = SessionSelection.prepare(record)
+                _require(
+                    name == f"continuations/selections/{selection.binding_id}.yaml"
+                )
+                selections.append(selection)
                 continue
             ident = record["id"]
             _require(valid_identifier(ident) and name == f"continuations/{ident}.yaml")
-            _CONTINUATION.validate_record(record, ident)
-            if record["schema_version"] == 1:
-                _require("work" not in record)
+            key = EntityKey("continuation", ident)
+            frozen = ContinuationRecord.prepare(key, record)
+            records.append(frozen)
+            if frozen.schema_version == 1:
                 continue
             link = record["work"]
             _require(link == self.links[link["assignment_id"]])
-            bound[ident] = record
+            if record["status"] == "resumed":
+                resumed[ident] = WorkLink(**link)
             metadata = {
                 k: record[k] for k in ("id", "status", "schema_version", "work")
             }
-            self.edits.append(
-                _edit(EntityKey("continuation", ident), record, name, raw, metadata)
-            )
-        for name, selection in selections:
-            _version(selection)
-            session = selection["session_id"]
-            _require(isinstance(session, str) and 0 < len(session) <= 256)
-            key = hashlib.sha256(session.encode()).hexdigest()
-            target = bound[selection["continuation_id"]]
-            _require(
-                name == f"continuations/selections/{key}.yaml"
-                and target["status"] == "resumed"
-                and selection["work"] == target["work"]
-            )
+            self.edits.append(_edit(key, record, name, raw, metadata))
+        # A selection can be published before the resumed marker. Only the
+        # original owner may finish that operation before freezing the kit.
+        for selection in selections:
+            _require(selection.work == resumed[selection.continuation_id])
+        return tuple(records), tuple(selections)

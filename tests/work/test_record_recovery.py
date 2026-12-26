@@ -12,7 +12,7 @@ import pytest
 from processforge_core.database import DatabaseFactory, SqlSession, SqlStatement
 from processforge_core.maintenance.contracts import MaintenanceError
 from processforge_core.maintenance.work_import import ProjectWorkImport
-from processforge_core.work.import_store import ImportCheckpoint
+from processforge_core.work.import_store import REHEARSAL_ID, ImportCheckpoint
 from processforge_core.work.mutation_codec import digest, encode
 from processforge_core.work.mutation_model import MutationError
 from tests.work.test_catalog_import import (
@@ -24,6 +24,7 @@ from tests.work.test_catalog_import import (
     _disconnect_sources,
     _kit,
     _path,
+    _write,
 )
 from tests.work.test_full_rehearsal import (
     _RUN_KEY,
@@ -173,17 +174,19 @@ def test_saved_proof_requires_verified_state(tmp_path: Path, damage: str) -> Non
         repo.imported_record(proof)
 
 
-def test_old_checkpoint_alone_keeps_writes_closed(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "legacy", ["work-catalog-rehearsal-v1", "work-catalog-rehearsal-v2"]
+)
+def test_old_checkpoint_alone_keeps_writes_closed(tmp_path: Path, legacy: str) -> None:
     permit = _kit(tmp_path)
     job = ProjectWorkImport(lambda: permit)
     proof = job.apply(job.plan()).proof(_TASK_KEY)
     _disconnect_sources(permit)
-    legacy = "work-catalog-rehearsal-v1"
     with _database(_path(permit), permit.binding).transaction() as sql:
         changed = sql.execute(
             SqlStatement(
                 "UPDATE work_migrations SET migration_id=? WHERE migration_id=?",
-                (legacy, "work-catalog-rehearsal-v2"),
+                (legacy, REHEARSAL_ID),
             )
         )
         assert changed.affected_rows == 1
@@ -192,6 +195,26 @@ def test_old_checkpoint_alone_keeps_writes_closed(tmp_path: Path) -> None:
     with pytest.raises(MutationError):
         repo.imported_record(proof)
     _change(permit, "UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
+    _blocked_after_reopen(permit)
+
+
+def test_only_unbound_wait_still_fences_normal_writers(tmp_path: Path) -> None:
+    """A surviving v1 body fences even a catalog with no import operation."""
+    permit = _kit(tmp_path, empty=True)
+    for root in (permit.project, permit.backup):
+        _write(
+            root / ".pf/continuations/legacy.yaml",
+            schema_version=1,
+            id="legacy",
+            status="waiting",
+        )
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    assert (plan.entities, plan.continuations, plan.selections) == (0, 1, 0)
+    job.apply(plan)
+    _disconnect_sources(permit)
+    _change(permit, "UPDATE work_state SET migration_id=NULL, plan_hash=NULL")
+    _change(permit, "DELETE FROM work_migrations")
     _blocked_after_reopen(permit)
 
 
