@@ -22,7 +22,10 @@ the others available.
 | `work-transition`, `pf.work.transition` and completion | [WorkTransitionCommitService](../../src/processforge_core/work/transition_commit.py) updates stage history and prepares a completion intent. Replay restores related records and the result. | Reconcile intermediate and terminal transitions, evidence, outcome, task index and delivery. Recovery also changes state. |
 | Cancellation and continuations | [Cancellation](../../src/processforge_core/work/cancellation_replay.py) covers assignment, Run, events and receipt. [Continuation publication](../../src/processforge_core/work/continuation_publication.py) updates the record and may publish a session selection. | Include the legacy call to `command_continuation_create` without assignment or context. It writes a file directly. Resuming a legacy wait does not start Work. |
 | Compatibility Run and task commands | `run-create`, `run-complete`, `task-create`, `task-start` and `task-complete` write a Run or assignment. `run-summary` calls `save_run_locked`. | Check both ends of each link and preserve order. A lock on one document cannot ensure consistency across documents. Include creation when the file is absent. |
-| Orchestration and context | Applying a plan can create a Run and assignments. Plans, normalized descriptions, worker prompts and capsules have separate publication paths. | Recheck bindings before publication. Keep document contents separate from the registry. A retry must preserve an existing pinned capsule. |
+| `iteration-add`, `iteration-complete` | Both save the assignment and emit events. In 1.4.0 they load it directly. In dev they enter `_task_change`. Adding an active iteration can set the assignment to `debugging` or `in_progress` without updating the Run task list. | Compare the assignment status with each Run entry separately. Reconcile iterations, events and artifact references. |
+| Project handoffs | In both versions `command_handoff_create` records the source. `command_handoff_start_target_run` creates the target Run only if absent, then writes the link through `save_handoff` even for an existing Run. | Include acceptance, return, finalization and Director updates. Moving only `run-create` leaves an independent writer. |
+| Diagnostics | In dev `run-doctor` and `task-doctor` enter `_work_document_write` and emit diagnostic events. | Account for event writes even when the Work record stays unchanged. |
+| Orchestration and context | Applying a plan can create a Run and assignments. The overlap policy can update existing assignments. Plans, normalized descriptions, worker prompts and capsules have separate publication paths. | Recheck bindings before publication. Keep document contents separate from the registry. A retry must preserve an existing pinned capsule. |
 | Worker preparation and recovery | `prepare_worker_run` can save model and reasoning effort on assignments for drivers other than Codex. `sync_failed_worker_lifecycle` can update a legacy task and Run without `process_execution`. | Include preparation retries and failure handling through Host. Distinguish an execution attempt from acceptance of a Work result. |
 | External editors, old scripts, restoring a copy | These can replace files outside Core. | Before cutover compare names and contents. Afterwards exclude writes to the old set and automatic import of exports. |
 
@@ -73,6 +76,12 @@ references, the artifact registry and pinned file versions. Reconcile
 pending operations, event IDs and receipts with their owners. Block cutover
 on unexplained differences, including fields the importer cannot preserve.
 
+Keep handoff IDs, source and target Run IDs, status and artifact links in
+the project database. Keep the documents themselves in files. If a failure
+separates target creation from link publication, verify the existing Run
+and the intended link before recovery. Never infer a match from a file name
+or start a duplicate Run to repair the link.
+
 Check three cases separately.
 
 - The installer's `first-assignment` can reference a logical Run without
@@ -115,6 +124,11 @@ Check three cases separately.
    new facts with their original IDs and receipts. Check the result before
    changing generation. Keep access closed until lossless transfer is
    demonstrated. Simply restoring old YAML would discard new data.
+   After committing the reverse switch, reject the old binding. Before
+   reopening writes, the host must independently verify the selected owner,
+   new generation and attempt result against its own records. Confirm that
+   all later acknowledged changes and unfinished operations are accounted
+   for. Keep writes closed on any mismatch.
 
 [Cutover acceptance](runtime-state-contracts.md#cutover-and-verification)
 requires failure and concurrent writer tests. Routine status reads after
