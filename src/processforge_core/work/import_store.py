@@ -4,16 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import zip_longest
+from types import MappingProxyType
 from typing import Any
 
 from ..database import SqlRow, SqlSession, SqlStatement
+from .import_records import FullRecord, read_record, record_schema
 from .mutation_codec import digest, encode, raw_text
 from .mutation_model import (
     Encoded,
     EntityEdit,
+    EntityKey,
     ExpectedEntity,
     MemberChange,
     MutationError,
@@ -29,16 +32,19 @@ from .selection_update import (
     checked_body,
     contribution,
     edge_facts,
+    entity,
     insert,
     member_fields,
+    number,
     one,
     rows,
     run_projection,
+    string,
     write,
 )
 
-SCHEMAS = (work_schema(), selection_schema(), work_migration_schema())
-REHEARSAL_ID = "work-catalog-rehearsal-v1"
+SCHEMAS = (work_schema(), selection_schema(), work_migration_schema(), record_schema())
+REHEARSAL_ID = "work-catalog-rehearsal-v2"
 _DDL = frozenset(statement for schema in SCHEMAS for statement in schema.statements)
 _TABLES = frozenset(
     statement.split("(", 1)[0].split()[-1]
@@ -49,6 +55,7 @@ _TABLES = frozenset(
 _ORDER = {
     "work_state": "singleton",
     "work_entities": "project_id,kind,entity_id",
+    "work_records": "project_id,kind,entity_id",
     "work_members": "project_id,run_id,ordinal",
     "work_history": "seq",
     "work_operations": "operation_id",
@@ -60,14 +67,43 @@ _ORDER = {
 }
 
 
+def _projection_hash(payload_hash: str, sequence: int, order: str) -> str:
+    """Bind the compact payload and the ordering fields outside that payload."""
+    data = json.dumps((payload_hash, sequence, order)).encode("ascii")
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
 @dataclass(frozen=True)
 class CatalogImport:
-    """Hold only prepared metadata and ordered edits, with no executable grant."""
+    """Hold the complete records and their derived edits, with no executable grant."""
 
     descriptor: str
     manifest: str
     entities: tuple[EntityEdit, ...] = field(repr=False)
     members: tuple[MemberChange, ...] = field(repr=False)
+    records: tuple[FullRecord, ...] = field(repr=False)
+    record_hashes: Mapping[EntityKey, tuple[str, str]] = field(
+        init=False, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        """Bind each complete record to the corresponding compact projection."""
+        records = iter(self.records)
+        result: dict[EntityKey, tuple[str, str]] = {}
+        for seq, edit in enumerate(self.entities, start=2):
+            after = edit.after
+            if after.key.kind == "continuation":
+                continue
+            record = next(records, None)
+            if record is None or after.key != record.key or after.key in result:
+                raise MutationError("work_import_incomplete")
+            projection = _projection_hash(
+                digest(after.payload), seq, after.source_order
+            )
+            result[after.key] = (record.body_hash, projection)
+        if next(records, None) is not None:
+            raise MutationError("work_import_incomplete")
+        object.__setattr__(self, "record_hashes", MappingProxyType(result))
 
     def operation_payloads(self) -> tuple[Encoded, Encoded]:
         """Bind the import request and its receipt to this exact catalog."""
@@ -78,20 +114,36 @@ class CatalogImport:
 
 
 def has_rehearsal(sql: SqlSession) -> bool:
-    """Check the independent receipt even if both state markers have been lost."""
-    # The migration namespace is optional for ordinary B3 stores.
+    """Fence a damaged restore while any independent rehearsal marker remains."""
+    # The operation primary key survives losing even the checkpoint and bodies.
+    # An ordinary client can reuse the ID, but cannot claim the import origin.
     if (
         one(
             sql,
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_migrations'",
+            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?) "
+            "AND origin='legacy_import' LIMIT 1",
+            ("work-catalog-rehearsal-v1", REHEARSAL_ID),
+        )
+        is not None
+    ):
+        return True
+    # Ordinary B3 stores can omit both namespaces. Any legacy receipt or
+    # surviving full record keeps the compact-only writer out of this store.
+    tables = {
+        row["name"]
+        for row in rows(
+            sql,
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN ('work_migrations','work_records')",
             (),
         )
-        is None
-    ):
-        return False
+    }
     return (
-        one(sql, "SELECT 1 FROM work_migrations WHERE migration_id=?", (REHEARSAL_ID,))
-        is not None
+        "work_migrations" in tables
+        and one(sql, "SELECT 1 FROM work_migrations LIMIT 1", ()) is not None
+    ) or (
+        "work_records" in tables
+        and one(sql, "SELECT 1 FROM work_records LIMIT 1", ()) is not None
     )
 
 
@@ -107,10 +159,15 @@ def _prepared(value: Encoded) -> dict[str, Any]:
     return data
 
 
-def _expect_row(stored: Iterator[SqlRow], expected: Row) -> None:
+def _expect_row(
+    stored: Iterator[SqlRow],
+    expected: Row,
+    *,
+    mismatch: str = "work_import_selection_mismatch",
+) -> None:
     row = next(stored, None)
     if row is None or as_row(row) != expected:
-        raise MutationError("work_import_selection_mismatch")
+        raise MutationError(mismatch)
 
 
 def _require_empty(sql: SqlSession, tables: set[str] | frozenset[str]) -> None:
@@ -153,6 +210,102 @@ def _fingerprint(sql: SqlSession) -> str:
     return "sha256:" + result.hexdigest()
 
 
+def _receipt(
+    binding: StoreBinding,
+    descriptor: str,
+    manifest: str,
+    entities: int,
+    members: int,
+    fingerprint: str,
+) -> Row:
+    return dict(
+        project_id=binding.project_id,
+        migration_id=REHEARSAL_ID,
+        descriptor_version=2,
+        descriptor_hash=descriptor,
+        source_manifest_hash=manifest,
+        source_generation=binding.generation,
+        target_namespace_version=SCHEMAS[0].version,
+        phase="verified",
+        cursor="complete",
+        imported_units=entities,
+        high_water=str(members),
+        verification_hash=fingerprint,
+        revision=1,
+        last_error_code="",
+    )
+
+
+def _state(binding: StoreBinding, descriptor: str, entities: int) -> Row:
+    populated = bool(entities)
+    return dict(
+        project_id=binding.project_id,
+        singleton=1,
+        authority="sql",
+        readiness="ready",
+        generation=binding.generation,
+        catalog_revision=2 if populated else 1,
+        next_change_seq=entities + 2 if populated else 1,
+        active_coverage="complete",
+        protocol_version=1,
+        required_features="[]",
+        migration_id=REHEARSAL_ID,
+        plan_hash=descriptor,
+    )
+
+
+@dataclass(frozen=True)
+class RecordProof:
+    """Host-retained expectations for one read. No authority or document bytes."""
+
+    binding: StoreBinding
+    key: EntityKey
+    descriptor: str
+    manifest: str
+    verification_hash: str
+    body_hash: str
+    projection_hash: str
+    entities: int
+    members: int
+
+    def read(self, sql: SqlSession, state: Row) -> dict[str, Any]:
+        """Check the local seal and the requested pair, not the entire history."""
+        _schema(sql)
+        expected = _receipt(
+            self.binding,
+            self.descriptor,
+            self.manifest,
+            self.entities,
+            self.members,
+            self.verification_hash,
+        )
+        if (
+            self.key.kind not in ("run", "assignment")
+            or state != _state(self.binding, self.descriptor, self.entities)
+            or rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()) != (expected,)
+        ):
+            raise MutationError("work_import_checkpoint_mismatch")
+        current = entity(sql, self.binding.project_id, self.key)
+        if (
+            current is None
+            or current["generation"] != self.binding.generation
+            or current["revision"] != 1
+            or current["integrity"] != "valid"
+            or _projection_hash(
+                string(current, "payload_hash"),
+                number(current, "changed_seq"),
+                string(current, "source_order"),
+            )
+            != self.projection_hash
+        ):
+            raise MutationError("work_import_projection_mismatch")
+        checked_body(current)
+        record = read_record(sql, self.binding, self.key)
+        if record.body_hash != self.body_hash:
+            raise MutationError("work_import_record_mismatch")
+        return record.unpack()
+
+
 @dataclass(frozen=True)
 class ImportCheckpoint:
     """Pair one transaction's catalog projection with its durable verification."""
@@ -178,7 +331,7 @@ class ImportCheckpoint:
     def initialize(self) -> MutationPlan | None:
         """Seed the isolated catalog, including the valid empty catalog case."""
         binding, source = self.binding, self.source
-        insert(self.sql, "work_state", self._state(populated=False))
+        insert(self.sql, "work_state", _state(binding, source.descriptor, 0))
         write(
             self.sql,
             "INSERT INTO work_selection_state VALUES(?,1,1)",
@@ -209,43 +362,21 @@ class ImportCheckpoint:
         return fingerprint
 
     def _receipt(self, fingerprint: str) -> Row:
-        return dict(
-            project_id=self.binding.project_id,
-            migration_id=REHEARSAL_ID,
-            descriptor_version=1,
-            descriptor_hash=self.source.descriptor,
-            source_manifest_hash=self.source.manifest,
-            source_generation=self.binding.generation,
-            target_namespace_version=SCHEMAS[0].version,
-            phase="verified",
-            cursor="complete",
-            imported_units=len(self.source.entities),
-            high_water=str(len(self.source.members)),
-            verification_hash=fingerprint,
-            revision=1,
-            last_error_code="",
-        )
-
-    def _state(self, *, populated: bool) -> Row:
-        return dict(
-            project_id=self.binding.project_id,
-            singleton=1,
-            authority="sql",
-            readiness="ready",
-            generation=self.binding.generation,
-            catalog_revision=2 if populated else 1,
-            next_change_seq=len(self.source.entities) + 2 if populated else 1,
-            active_coverage="complete",
-            protocol_version=1,
-            required_features="[]",
-            migration_id=REHEARSAL_ID,
-            plan_hash=self.source.descriptor,
+        return _receipt(
+            self.binding,
+            self.source.descriptor,
+            self.source.manifest,
+            len(self.source.entities),
+            len(self.source.members),
+            fingerprint,
         )
 
     def _verify_operation(self) -> None:
         """Check the sequence, read-only markers and single applied import."""
         populated = bool(self.source.entities)
-        expected = self._state(populated=populated)
+        expected = _state(
+            self.binding, self.source.descriptor, len(self.source.entities)
+        )
         if one(self.sql, "SELECT * FROM work_state", ()) != expected:
             raise MutationError("work_import_checkpoint_mismatch")
         if not populated:
@@ -329,8 +460,36 @@ class ImportCheckpoint:
                     or event["body"] != edit.history.body.decode("utf-8")
                 ):
                     raise MutationError("work_import_projection_mismatch")
+        self._verify_records()
         self._verify_selection()
         return _fingerprint(self.sql)
+
+    def _verify_records(self) -> None:
+        """Compare every full body in bounded reads, including unexpected rows."""
+        statement = SqlStatement(
+            "SELECT * FROM work_records ORDER BY project_id,kind,entity_id"
+        )
+        ordered = sorted(
+            self.source.records,
+            key=lambda record: (record.key.kind, record.key.entity_id),
+        )
+        with self.sql.stream(statement) as stored:
+            for record in ordered:
+                _expect_row(
+                    stored,
+                    dict(
+                        project_id=self.binding.project_id,
+                        kind=record.key.kind,
+                        entity_id=record.key.entity_id,
+                        generation=self.binding.generation,
+                        record_version=1,
+                        body=record.body,
+                        body_hash=record.body_hash,
+                    ),
+                    mismatch="work_import_record_mismatch",
+                )
+            if next(stored, None) is not None:
+                raise MutationError("work_import_record_mismatch")
 
     def _member(
         self, member: MemberChange, position: SqlRow | None

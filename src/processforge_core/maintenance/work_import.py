@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -18,8 +18,8 @@ from ..database import (
 )
 from ..executions.schema import EXECUTION_SCHEMA
 from ..executions.sqlite_repository import SQLiteExecutionRepository
-from ..work.import_store import REHEARSAL_ID, SCHEMAS, CatalogImport
-from ..work.mutation_model import MutationError, StoreBinding
+from ..work.import_store import REHEARSAL_ID, SCHEMAS, CatalogImport, RecordProof
+from ..work.mutation_model import EntityKey, MutationError, StoreBinding
 from ..work.repository import SqlWorkRepository
 from .contracts import MaintenanceError, MigrationSafety
 from .execution_migration import _hash
@@ -63,6 +63,24 @@ class WorkImportReceipt:
 
     plan: WorkImportPlan
     verification_hash: str
+    _hashes: Mapping[EntityKey, tuple[str, str]] = field(repr=False, hash=False)
+
+    def proof(self, key: EntityKey) -> RecordProof:
+        """Pin one full record and its compact projection for later offline reads."""
+        if type(key) is not EntityKey or key not in self._hashes:
+            raise MutationError("work_import_record_missing")
+        body, projection = self._hashes[key]
+        return RecordProof(
+            self.plan.binding,
+            key,
+            self.plan.descriptor,
+            self.plan.manifest,
+            self.verification_hash,
+            body,
+            projection,
+            self.plan.entities,
+            self.plan.members,
+        )
 
 
 def _target(
@@ -101,19 +119,16 @@ class ProjectWorkImport:
         """Reconcile a pinned plan read-only. Only a verified cold copy returns None."""
         if type(plan) is not WorkImportPlan:
             raise MaintenanceError("work_import_plan_mismatch")
-        checked, fingerprint = self._run(plan)
-        if fingerprint is None:
-            return None
-        return WorkImportReceipt(checked, fingerprint)
+        return self._run(plan)[1]
 
     def apply(self, plan: WorkImportPlan) -> WorkImportReceipt:
         """Stage a single catalog or reconcile a prior commit of this exact plan."""
         if type(plan) is not WorkImportPlan:
             raise MaintenanceError("work_import_plan_mismatch")
-        checked, fingerprint = self._run(plan, apply=True)
-        if fingerprint is None:
+        _, receipt = self._run(plan, apply=True)
+        if receipt is None:
             raise MaintenanceError("work_import_database_unconfirmed")
-        return WorkImportReceipt(checked, fingerprint)
+        return receipt
 
     def _permit(self) -> WorkImportPermit:
         try:
@@ -174,13 +189,15 @@ class ProjectWorkImport:
 
     def _run(
         self, expected: WorkImportPlan | None, *, apply: bool = False
-    ) -> tuple[WorkImportPlan, str | None]:
+    ) -> tuple[WorkImportPlan, WorkImportReceipt | None]:
         try:
             plan, catalog, repository, restored = self._prepare(expected)
             verified = repository.rehearse_import(
                 catalog, restored=restored, apply=apply
             )
-            return plan, verified
+            if verified is None:
+                return plan, None
+            return plan, WorkImportReceipt(plan, verified, catalog.record_hashes)
         except MaintenanceError as error:
             if error.code.startswith("workplace_import_"):
                 raise MaintenanceError("work_import_path_invalid") from None
