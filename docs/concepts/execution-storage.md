@@ -53,9 +53,16 @@ an explicit UTC offset; launch/store identities use UUID hex and checksums use
 
 ## Independent owners
 
+The table describes current owners. Moving execution storage to SQL does
+not switch Work. Under [D14 and D15](../architecture/README.md#records-and-documents),
+a [separate cutover](runtime-state-contracts.md#cutover-and-verification)
+will move complete Runs and assignments to the project database, including
+iterations, history and file references. Capsules and artifact contents
+will remain in files.
+
 | Facts | Authority |
 | --- | --- |
-| Run and assignment stages | Existing Work YAML |
+| Runs and assignments before Work cutover | Original project YAML |
 | Canonical knowledge and file resources | Existing files |
 | Capsules, prepared inputs, substantive artifacts | Immutable files |
 | Interpreted execution facts after committed SQL cutover | Project SQL |
