@@ -16,8 +16,16 @@ from ..database import Database, DatabaseError, SqlSession
 from ..sqlite_storage import quote_identifier
 from .compact_codec import decode_canonical
 from .compact_model import CompactError, JsonValue, ObjectRef
+from .import_bindings import insert_selection
+from .import_continuations import insert_continuations
 from .import_records import insert_records
-from .import_store import CatalogImport, ImportCheckpoint, RecordProof, has_rehearsal
+from .import_store import (
+    CatalogImport,
+    ImportCheckpoint,
+    RecordProof,
+    SelectionProof,
+    has_rehearsal,
+)
 from .mutation_codec import (
     association_history,
     digest,
@@ -156,20 +164,23 @@ class SqlWorkRepository:
     def _state(self, sql: SqlSession) -> Row:
         self._schema(sql)
         p = self._binding.project_id
-        state = one(sql, "SELECT * FROM work_state WHERE singleton=1", ())
+        states = rows(sql, "SELECT * FROM work_state LIMIT 2", ())
+        if len(states) != 1:
+            raise MutationError("mutation_state_not_ready")
+        state = states[0]
         selection = one(sql, "SELECT * FROM work_selection_state WHERE p=?", (p,))
         if (
-            state is None
+            number(state, "singleton") != 1
             or state["project_id"] != p
             or state["generation"] != self._binding.generation
             or state["authority"] != "sql"
             or state["readiness"] != "ready"
             or state["active_coverage"] != "complete"
-            or state["protocol_version"] != 1
+            or number(state, "protocol_version") != 1
             or state["required_features"] != "[]"
             or selection is None
-            or selection["coverage_complete"] != 1
-            or selection["catalog_revision"] != state["catalog_revision"]
+            or number(selection, "coverage_complete") != 1
+            or number(selection, "catalog_revision") != state["catalog_revision"]
         ):
             raise MutationError("mutation_state_not_ready")
         number(state, "generation")
@@ -471,17 +482,32 @@ class SqlWorkRepository:
             if initial is not None:
                 self._apply(sql, initial, importing=True)
             insert_records(sql, self._binding, source.records)
+            insert_continuations(sql, self._binding, source.continuations)
+            for selection in source.selections:
+                _, _, seq, _ = source.selection_hashes[selection.session_id]
+                insert_selection(sql, self._binding, selection, seq)
             self._state(sql)
             return checkpoint.finish()
 
-    def imported_record(self, proof: RecordProof) -> dict[str, Any]:
-        """Read one sealed rehearsal record using a host-retained expectation."""
+    def _check_proof(self, proof: RecordProof) -> None:
         if (
             type(proof) is not RecordProof
             or proof.binding != self._binding
             or type(proof.key) is not EntityKey
         ):
             raise MutationError("mutation_store_mismatch")
+
+    def imported_record(self, proof: RecordProof) -> dict[str, Any]:
+        """Read one sealed rehearsal record using a host-retained expectation."""
+        self._check_proof(proof)
+        with self._database.read() as sql:
+            return proof.read(sql, self._state(sql))
+
+    def imported_selection(self, proof: SelectionProof) -> dict[str, Any]:
+        """Check the archived selection and its Work links without resuming."""
+        if type(proof) is not SelectionProof:
+            raise MutationError("mutation_store_mismatch")
+        self._check_proof(proof.record)
         with self._database.read() as sql:
             return proof.read(sql, self._state(sql))
 

@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import zip_longest
 from types import MappingProxyType
 from typing import Any
 
-from ..database import SqlRow, SqlSession, SqlStatement
+from ..database import SqlRow, SqlSession, SqlStatement, SqlValue
+from .import_bindings import SessionSelection, read_selection
+from .import_continuations import (
+    ContinuationRecord,
+    continuation_schema,
+    read_continuation,
+)
 from .import_records import FullRecord, read_record, record_schema
 from .mutation_codec import digest, encode, raw_text
 from .mutation_model import (
@@ -24,6 +30,7 @@ from .mutation_model import (
     ReadProof,
     StoreBinding,
 )
+from .pinned_state import WorkLink
 from .schema import work_migration_schema, work_schema
 from .selection_schema import selection_schema
 from .selection_update import (
@@ -43,8 +50,14 @@ from .selection_update import (
     write,
 )
 
-SCHEMAS = (work_schema(), selection_schema(), work_migration_schema(), record_schema())
-REHEARSAL_ID = "work-catalog-rehearsal-v2"
+SCHEMAS = (
+    work_schema(),
+    selection_schema(),
+    work_migration_schema(),
+    record_schema(),
+    continuation_schema(),
+)
+REHEARSAL_ID = "work-catalog-rehearsal-v3"
 _DDL = frozenset(statement for schema in SCHEMAS for statement in schema.statements)
 _TABLES = frozenset(
     statement.split("(", 1)[0].split()[-1]
@@ -56,6 +69,8 @@ _ORDER = {
     "work_state": "singleton",
     "work_entities": "project_id,kind,entity_id",
     "work_records": "project_id,kind,entity_id",
+    "work_continuation_records": "project_id,continuation_id",
+    "work_bindings": "binding_id",
     "work_members": "project_id,run_id,ordinal",
     "work_history": "seq",
     "work_operations": "operation_id",
@@ -67,10 +82,100 @@ _ORDER = {
 }
 
 
+def _work_types(values: Iterable[SqlValue]) -> bool:
+    """Work v3 has no REAL columns. Python otherwise treats 1.0 as 1."""
+    return all(type(value) is not float for value in values)
+
+
+def _same_rows(actual: tuple[Row, ...], expected: tuple[Row, ...]) -> bool:
+    return actual == expected and all(_work_types(row.values()) for row in actual)
+
+
 def _projection_hash(payload_hash: str, sequence: int, order: str) -> str:
     """Bind the compact payload and the ordering fields outside that payload."""
     data = json.dumps((payload_hash, sequence, order)).encode("ascii")
     return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def _current_projection(row: Row, binding: StoreBinding) -> str:
+    if (
+        not _work_types(row.values())
+        or row["generation"] != binding.generation
+        or row["revision"] != 1
+        or row["integrity"] != "valid"
+    ):
+        raise MutationError("work_import_projection_mismatch")
+    return _projection_hash(
+        string(row, "payload_hash"),
+        number(row, "changed_seq"),
+        string(row, "source_order"),
+    )
+
+
+def _member_hash(ordinal: int, status: str, payload: str) -> str:
+    data = json.dumps((ordinal, status, payload)).encode("ascii")
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+@dataclass(frozen=True)
+class SelectionLink:
+    """Independent expectations for a pinned assignment's only occurrence."""
+
+    run: str
+    assignment: str
+    member: str
+
+    def verify(self, sql: SqlSession, binding: StoreBinding, work: WorkLink) -> None:
+        """Check exact parent projections and bound the reverse lookup to two rows."""
+        for key, expected in (
+            (EntityKey("run", work.run_id), self.run),
+            (EntityKey("assignment", work.assignment_id), self.assignment),
+        ):
+            current = entity(sql, binding.project_id, key)
+            if current is None or _current_projection(current, binding) != expected:
+                raise MutationError("work_import_projection_mismatch")
+            checked_body(current)
+        members = rows(
+            sql,
+            "SELECT * FROM work_members INDEXED BY work_member_lookup "
+            "WHERE project_id=? AND assignment_ref=? LIMIT 2",
+            (binding.project_id, work.assignment_id),
+        )
+        if len(members) != 1 or members[0]["run_id"] != work.run_id:
+            raise MutationError("work_import_membership_mismatch")
+        row = members[0]
+        if (
+            row["run_kind"] != "run"
+            or _member_hash(
+                number(row, "ordinal"),
+                string(row, "member_status"),
+                string(row, "member_payload"),
+            )
+            != self.member
+        ):
+            raise MutationError("work_import_membership_mismatch")
+
+
+def _selection_members(
+    selections: tuple[SessionSelection, ...], members: tuple[MemberChange, ...]
+) -> dict[str, str]:
+    """Ordinary B3 positions can repeat. Explicit selections require pinned Work."""
+    wanted = {selection.work.assignment_id for selection in selections}
+    hashes: dict[str, str] = {}
+    if not wanted:
+        return hashes
+    for member in members:
+        if member.after is None:
+            raise MutationError("work_import_membership_mismatch")
+        task, status = member_fields(_prepared(member.after))
+        if task not in wanted:
+            continue
+        if task in hashes:
+            raise MutationError("work_import_membership_mismatch")
+        hashes[task] = _member_hash(
+            member.ordinal, status, member.after.body.decode("utf-8")
+        )
+    return hashes
 
 
 @dataclass(frozen=True)
@@ -82,34 +187,74 @@ class CatalogImport:
     entities: tuple[EntityEdit, ...] = field(repr=False)
     members: tuple[MemberChange, ...] = field(repr=False)
     records: tuple[FullRecord, ...] = field(repr=False)
-    record_hashes: Mapping[EntityKey, tuple[str, str]] = field(
+    continuations: tuple[ContinuationRecord, ...] = field(repr=False)
+    selections: tuple[SessionSelection, ...] = field(repr=False)
+    record_hashes: Mapping[EntityKey, tuple[str, str | None]] = field(
+        init=False, repr=False, compare=False
+    )
+    selection_hashes: Mapping[str, tuple[EntityKey, str, int, SelectionLink]] = field(
         init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:
-        """Bind each complete record to the corresponding compact projection."""
-        records = iter(self.records)
-        result: dict[EntityKey, tuple[str, str]] = {}
+        """Bind each document to its projection, except explicitly unbound v1."""
+        complete = {record.key: record.body_hash for record in self.records}
+        result: dict[EntityKey, tuple[str, str | None]] = {}
+        sequences: dict[str, int] = {}
+        for record in self.continuations:
+            if record.schema_version == 1:
+                result[record.key] = (record.body_hash, None)
+            else:
+                complete[record.key] = record.body_hash
         for seq, edit in enumerate(self.entities, start=2):
             after = edit.after
-            if after.key.kind == "continuation":
-                continue
-            record = next(records, None)
-            if record is None or after.key != record.key or after.key in result:
+            body = complete.pop(after.key, None)
+            if body is None or after.key in result:
                 raise MutationError("work_import_incomplete")
             projection = _projection_hash(
                 digest(after.payload), seq, after.source_order
             )
-            result[after.key] = (record.body_hash, projection)
-        if next(records, None) is not None:
+            result[after.key] = (body, projection)
+            if after.key.kind == "continuation":
+                sequences[after.key.entity_id] = seq
+        if complete or len(result) != len(self.records) + len(self.continuations):
             raise MutationError("work_import_incomplete")
+        selections: dict[str, tuple[EntityKey, str, int, SelectionLink]] = {}
+        occurrences = _selection_members(self.selections, self.members)
+        for selection in self.selections:
+            ident = selection.continuation_id
+            if ident not in sequences or selection.session_id in selections:
+                raise MutationError("work_import_selection_mismatch")
+            work = selection.work
+            run_hash = result[EntityKey("run", work.run_id)][1]
+            task_hash = result[EntityKey("assignment", work.assignment_id)][1]
+            if (
+                run_hash is None
+                or task_hash is None
+                or work.assignment_id not in occurrences
+            ):
+                raise MutationError("work_import_membership_mismatch")
+            selections[selection.session_id] = (
+                EntityKey("continuation", ident),
+                selection.body_hash,
+                sequences[ident],
+                SelectionLink(run_hash, task_hash, occurrences[work.assignment_id]),
+            )
         object.__setattr__(self, "record_hashes", MappingProxyType(result))
+        object.__setattr__(self, "selection_hashes", MappingProxyType(selections))
 
     def operation_payloads(self) -> tuple[Encoded, Encoded]:
         """Bind the import request and its receipt to this exact catalog."""
         return (
             encode({"descriptor": self.descriptor, "manifest": self.manifest}),
-            encode({"entities": len(self.entities), "members": len(self.members)}),
+            encode(
+                {
+                    "entities": len(self.entities),
+                    "members": len(self.members),
+                    "continuations": len(self.continuations),
+                    "selections": len(self.selections),
+                }
+            ),
         )
 
 
@@ -120,30 +265,38 @@ def has_rehearsal(sql: SqlSession) -> bool:
     if (
         one(
             sql,
-            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?) "
+            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?) "
             "AND origin='legacy_import' LIMIT 1",
-            ("work-catalog-rehearsal-v1", REHEARSAL_ID),
+            ("work-catalog-rehearsal-v1", "work-catalog-rehearsal-v2", REHEARSAL_ID),
         )
         is not None
     ):
         return True
-    # Ordinary B3 stores can omit both namespaces. Any legacy receipt or
+    # Ordinary B3 stores can omit the import namespaces. Any legacy receipt or
     # surviving full record keeps the compact-only writer out of this store.
     tables = {
         row["name"]
         for row in rows(
             sql,
             "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('work_migrations','work_records')",
+            "AND name IN ('work_migrations','work_records','work_continuation_records')",
             (),
         )
     }
     return (
-        "work_migrations" in tables
-        and one(sql, "SELECT 1 FROM work_migrations LIMIT 1", ()) is not None
-    ) or (
-        "work_records" in tables
-        and one(sql, "SELECT 1 FROM work_records LIMIT 1", ()) is not None
+        (
+            "work_migrations" in tables
+            and one(sql, "SELECT 1 FROM work_migrations LIMIT 1", ()) is not None
+        )
+        or (
+            "work_records" in tables
+            and one(sql, "SELECT 1 FROM work_records LIMIT 1", ()) is not None
+        )
+        or (
+            "work_continuation_records" in tables
+            and one(sql, "SELECT 1 FROM work_continuation_records LIMIT 1", ())
+            is not None
+        )
     )
 
 
@@ -166,7 +319,7 @@ def _expect_row(
     mismatch: str = "work_import_selection_mismatch",
 ) -> None:
     row = next(stored, None)
-    if row is None or as_row(row) != expected:
+    if row is None or not _work_types(row.values) or as_row(row) != expected:
         raise MutationError(mismatch)
 
 
@@ -184,7 +337,11 @@ def _schema(sql: SqlSession) -> None:
             "SELECT version,checksum FROM pf_schema_versions WHERE namespace=?",
             (definition.namespace,),
         )
-        if row != {"version": definition.version, "checksum": definition.checksum}:
+        if (
+            row is None
+            or not _work_types(row.values())
+            or row != {"version": definition.version, "checksum": definition.checksum}
+        ):
             raise MutationError("mutation_schema_unsupported")
     objects = rows(
         sql,
@@ -221,7 +378,7 @@ def _receipt(
     return dict(
         project_id=binding.project_id,
         migration_id=REHEARSAL_ID,
-        descriptor_version=2,
+        descriptor_version=3,
         descriptor_hash=descriptor,
         source_manifest_hash=manifest,
         source_generation=binding.generation,
@@ -264,11 +421,13 @@ class RecordProof:
     manifest: str
     verification_hash: str
     body_hash: str
-    projection_hash: str
+    projection_hash: str | None
     entities: int
     members: int
 
-    def read(self, sql: SqlSession, state: Row) -> dict[str, Any]:
+    def read(
+        self, sql: SqlSession, state: Row, *, sequence: int | None = None
+    ) -> dict[str, Any]:
         """Check the local seal and the requested pair, not the entire history."""
         _schema(sql)
         expected = _receipt(
@@ -280,30 +439,77 @@ class RecordProof:
             self.verification_hash,
         )
         if (
-            self.key.kind not in ("run", "assignment")
+            self.key.kind not in ("run", "assignment", "continuation")
+            or not _work_types(state.values())
             or state != _state(self.binding, self.descriptor, self.entities)
-            or rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()) != (expected,)
+            or not _same_rows(
+                rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()), (expected,)
+            )
         ):
             raise MutationError("work_import_checkpoint_mismatch")
         current = entity(sql, self.binding.project_id, self.key)
-        if (
-            current is None
-            or current["generation"] != self.binding.generation
-            or current["revision"] != 1
-            or current["integrity"] != "valid"
-            or _projection_hash(
-                string(current, "payload_hash"),
-                number(current, "changed_seq"),
-                string(current, "source_order"),
-            )
-            != self.projection_hash
-        ):
-            raise MutationError("work_import_projection_mismatch")
-        checked_body(current)
-        record = read_record(sql, self.binding, self.key)
+        record: FullRecord | ContinuationRecord
+        if self.key.kind == "continuation":
+            record = read_continuation(sql, self.binding, self.key)
+        else:
+            record = read_record(sql, self.binding, self.key)
         if record.body_hash != self.body_hash:
             raise MutationError("work_import_record_mismatch")
-        return record.unpack()
+        data = record.unpack()
+        if isinstance(record, ContinuationRecord) and record.schema_version == 1:
+            if (
+                current is not None
+                or self.projection_hash is not None
+                or sequence is not None
+            ):
+                raise MutationError("work_import_projection_mismatch")
+            return data
+        if (
+            current is None
+            or (sequence is not None and current["changed_seq"] != sequence)
+            or _current_projection(current, self.binding) != self.projection_hash
+        ):
+            raise MutationError("work_import_projection_mismatch")
+        projection, _ = checked_body(current)
+        if self.key.kind == "continuation" and any(
+            data.get(key) != value for key, value in projection.items()
+        ):
+            raise MutationError("work_import_projection_mismatch")
+        return data
+
+
+@dataclass(frozen=True)
+class SelectionProof:
+    """Pin one explicit session selection to the resumed record it selected."""
+
+    session_id: str = field(repr=False)
+    record: RecordProof
+    body_hash: str
+    sequence: int
+    link: SelectionLink
+
+    def read(self, sql: SqlSession, state: Row) -> dict[str, Any]:
+        """Verify both halves of the original resume in one SQL snapshot."""
+        if (
+            self.record.key.kind != "continuation"
+            or type(self.sequence) is not int
+            or type(self.link) is not SelectionLink
+        ):
+            raise MutationError("work_import_selection_mismatch")
+        target = self.record.read(sql, state, sequence=self.sequence)
+        stored = read_selection(
+            sql, self.record.binding, self.session_id, self.sequence
+        )
+        selection = stored.unpack()
+        if (
+            stored.body_hash != self.body_hash
+            or stored.continuation_id != target["id"]
+            or target["status"] != "resumed"
+            or selection["work"] != target["work"]
+        ):
+            raise MutationError("work_import_selection_mismatch")
+        self.link.verify(sql, self.record.binding, stored.work)
+        return selection
 
 
 @dataclass(frozen=True)
@@ -324,7 +530,7 @@ class ImportCheckpoint:
                 raise MutationError("work_import_restore_mismatch")
             return None
         fingerprint = self._verify()
-        if saved != (self._receipt(fingerprint),):
+        if not _same_rows(saved, (self._receipt(fingerprint),)):
             raise MutationError("work_import_checkpoint_mismatch")
         return fingerprint
 
@@ -377,7 +583,9 @@ class ImportCheckpoint:
         expected = _state(
             self.binding, self.source.descriptor, len(self.source.entities)
         )
-        if one(self.sql, "SELECT * FROM work_state", ()) != expected:
+        if not _same_rows(
+            rows(self.sql, "SELECT * FROM work_state LIMIT 2", ()), (expected,)
+        ):
             raise MutationError("work_import_checkpoint_mismatch")
         if not populated:
             _require_empty(self.sql, {"work_operations", "work_operation_state"})
@@ -413,7 +621,7 @@ class ImportCheckpoint:
         )
         operations = rows(self.sql, "SELECT * FROM work_operations LIMIT 2", ())
         states = rows(self.sql, "SELECT * FROM work_operation_state LIMIT 2", ())
-        if operations != (operation,) or states != (state,):
+        if not _same_rows(operations, (operation,)) or not _same_rows(states, (state,)):
             raise MutationError("work_import_checkpoint_mismatch")
 
     def _verify(self) -> str:
@@ -426,10 +634,10 @@ class ImportCheckpoint:
                 if edit is None or row is None:
                     raise MutationError("work_import_incomplete")
                 entity = as_row(row)
-                checked_body(entity)
                 after = edit.after
                 if (
-                    entity["project_id"] != self.binding.project_id
+                    not _work_types(row.values)
+                    or entity["project_id"] != self.binding.project_id
                     or entity["generation"] != self.binding.generation
                     or entity["changed_seq"] != seq
                     or entity["revision"] != 1
@@ -441,13 +649,15 @@ class ImportCheckpoint:
                     or entity["payload"] != after.payload.body.decode("utf-8")
                 ):
                     raise MutationError("work_import_projection_mismatch")
+                checked_body(entity)
         history = SqlStatement("SELECT * FROM work_history ORDER BY seq")
         with self.sql.stream(history) as events:
             for seq, (edit, event) in enumerate(zip_longest(edits, events), start=2):
                 if edit is None or event is None:
                     raise MutationError("work_import_incomplete")
                 if (
-                    event["project_id"] != self.binding.project_id
+                    not _work_types(event.values)
+                    or event["project_id"] != self.binding.project_id
                     or event["seq"] != seq
                     or event["operation_id"] != REHEARSAL_ID
                     or event["entity_revision"] != 1
@@ -491,6 +701,30 @@ class ImportCheckpoint:
             if next(stored, None) is not None:
                 raise MutationError("work_import_record_mismatch")
 
+        continuations = SqlStatement(
+            "SELECT * FROM work_continuation_records ORDER BY project_id,continuation_id"
+        )
+        with self.sql.stream(continuations) as stored:
+            for continuation in sorted(
+                self.source.continuations, key=lambda item: item.key.entity_id
+            ):
+                _expect_row(
+                    stored,
+                    continuation.row(self.binding),
+                    mismatch="work_import_record_mismatch",
+                )
+            if next(stored, None) is not None:
+                raise MutationError("work_import_record_mismatch")
+        bindings = SqlStatement("SELECT * FROM work_bindings ORDER BY binding_id")
+        with self.sql.stream(bindings) as stored:
+            for selection in sorted(
+                self.source.selections, key=lambda item: item.binding_id
+            ):
+                _, _, seq, _ = self.source.selection_hashes[selection.session_id]
+                _expect_row(stored, selection.row(self.binding, seq))
+            if next(stored, None) is not None:
+                raise MutationError("work_import_selection_mismatch")
+
     def _member(
         self, member: MemberChange, position: SqlRow | None
     ) -> tuple[str, dict[str, Any]]:
@@ -499,7 +733,9 @@ class ImportCheckpoint:
         raw = _prepared(member.after)
         ref, status = member_fields(raw)
         if (
-            position["project_id"] != self.binding.project_id
+            not _work_types(position.values)
+            or position["project_id"] != self.binding.project_id
+            or position["run_kind"] != "run"
             or position["assignment_ref"] != ref
             or position["member_status"] != status
             or position["run_id"] != member.run_id
@@ -513,8 +749,9 @@ class ImportCheckpoint:
         """Rebuild expected selection rows from the prepared input, one Run at a time."""
         p = self.binding.project_id
         revision = 2 if self.source.entities else 1
-        if rows(self.sql, "SELECT * FROM work_selection_state LIMIT 2", ()) != (
-            dict(p=p, catalog_revision=revision, coverage_complete=1),
+        if not _same_rows(
+            rows(self.sql, "SELECT * FROM work_selection_state LIMIT 2", ()),
+            (dict(p=p, catalog_revision=revision, coverage_complete=1),),
         ):
             raise MutationError("work_import_selection_mismatch")
         # Index references to the original bytes, not a second decoded catalog.
@@ -537,9 +774,9 @@ class ImportCheckpoint:
                     revision=1,
                 ),
             )
-        if (
-            rows(self.sql, "SELECT * FROM work_standalone_selection LIMIT 2", ())
-            != standalone
+        if not _same_rows(
+            rows(self.sql, "SELECT * FROM work_standalone_selection LIMIT 2", ()),
+            standalone,
         ):
             raise MutationError("work_import_selection_mismatch")
 

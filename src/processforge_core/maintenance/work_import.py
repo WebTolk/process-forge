@@ -18,7 +18,14 @@ from ..database import (
 )
 from ..executions.schema import EXECUTION_SCHEMA
 from ..executions.sqlite_repository import SQLiteExecutionRepository
-from ..work.import_store import REHEARSAL_ID, SCHEMAS, CatalogImport, RecordProof
+from ..work.import_store import (
+    REHEARSAL_ID,
+    SCHEMAS,
+    CatalogImport,
+    RecordProof,
+    SelectionLink,
+    SelectionProof,
+)
 from ..work.mutation_model import EntityKey, MutationError, StoreBinding
 from ..work.repository import SqlWorkRepository
 from .contracts import MaintenanceError, MigrationSafety
@@ -55,6 +62,8 @@ class WorkImportPlan:
     manifest: str
     entities: int
     members: int
+    continuations: int
+    selections: int
 
 
 @dataclass(frozen=True)
@@ -63,10 +72,13 @@ class WorkImportReceipt:
 
     plan: WorkImportPlan
     verification_hash: str
-    _hashes: Mapping[EntityKey, tuple[str, str]] = field(repr=False, hash=False)
+    _hashes: Mapping[EntityKey, tuple[str, str | None]] = field(repr=False, hash=False)
+    _selections: Mapping[str, tuple[EntityKey, str, int, SelectionLink]] = field(
+        repr=False, hash=False
+    )
 
     def proof(self, key: EntityKey) -> RecordProof:
-        """Pin one full record and its compact projection for later offline reads."""
+        """Pin one full record and any compact projection for later offline reads."""
         if type(key) is not EntityKey or key not in self._hashes:
             raise MutationError("work_import_record_missing")
         body, projection = self._hashes[key]
@@ -81,6 +93,13 @@ class WorkImportReceipt:
             self.plan.entities,
             self.plan.members,
         )
+
+    def selection_proof(self, session_id: str) -> SelectionProof:
+        """Resolve only a published selection, never an assignment session hint."""
+        if type(session_id) is not str or session_id not in self._selections:
+            raise MutationError("work_import_selection_missing")
+        key, body_hash, sequence, link = self._selections[session_id]
+        return SelectionProof(session_id, self.proof(key), body_hash, sequence, link)
 
 
 def _target(
@@ -173,6 +192,8 @@ class ProjectWorkImport:
             source.fingerprint,
             len(catalog.entities),
             len(catalog.members),
+            len(catalog.continuations),
+            len(catalog.selections),
         )
         if expected is not None and plan != expected:
             raise MaintenanceError("work_import_plan_mismatch")
@@ -197,7 +218,9 @@ class ProjectWorkImport:
             )
             if verified is None:
                 return plan, None
-            return plan, WorkImportReceipt(plan, verified, catalog.record_hashes)
+            return plan, WorkImportReceipt(
+                plan, verified, catalog.record_hashes, catalog.selection_hashes
+            )
         except MaintenanceError as error:
             if error.code.startswith("workplace_import_"):
                 raise MaintenanceError("work_import_path_invalid") from None
