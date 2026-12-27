@@ -498,7 +498,7 @@ def test_surviving_records_or_legacy_receipt_block_writes(
         job.apply(plan)
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_surviving_import_operation_blocks_writes(tmp_path: Path, version: int) -> None:
     """Losing the seal and every full body must not reopen an imported catalog."""
     permit = _kit(tmp_path)
@@ -512,6 +512,11 @@ def test_surviving_import_operation_blocks_writes(tmp_path: Path, version: int) 
             db.execute("DROP TABLE work_continuation_records")
             db.execute(
                 "DELETE FROM pf_schema_versions WHERE namespace='work_continuation_records'"
+            )
+        if version < 4:
+            db.execute("DROP TABLE work_handoff_records")
+            db.execute(
+                "DELETE FROM pf_schema_versions WHERE namespace='work_handoff_records'"
             )
             operation = (f"work-catalog-rehearsal-v{version}",)
             db.execute("UPDATE work_operations SET operation_id=?", operation)

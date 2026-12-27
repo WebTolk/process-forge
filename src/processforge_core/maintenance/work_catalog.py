@@ -33,6 +33,7 @@ from .execution_migration import _digest
 from .import_checks import mapping
 from .journal_scan import execution_json
 from .work_evidence import frozen_contract
+from .work_handoffs import prepare_handoffs
 from .work_inventory import BINDING, CAPSULES, STORE, WorkInventory
 
 _TASK = ACTIVE_ASSIGNMENT_STATUSES | TERMINAL_ASSIGNMENT_STATUSES
@@ -149,6 +150,7 @@ class WorkCatalog:
             tuple(records),
             continuations,
             selections,
+            prepare_handoffs(self.files, self.runs, self.binding.project_id),
         )
 
     def _identity(self) -> None:

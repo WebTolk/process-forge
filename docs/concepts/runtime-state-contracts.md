@@ -540,7 +540,8 @@ readers. The rehearsal grants no permission to run or resume Work.
 
 [The inventory](../../src/processforge_core/maintenance/work_inventory.py)
 covers the manifests, database binding and bytes, Runs, assignments, capsules,
-publication records, continuations and session selections. It checks up to
+publication records, continuations, session selections and handoff packages.
+It checks up to
 10,000 files of at most 8 MiB each and 64 MiB total, excluding database bytes.
 The host separately verifies the full backup, including resources, worker
 prompts and artifacts. Resolve pending starts, transitions and cancellations
@@ -586,8 +587,32 @@ link. Its session can differ from the assignment session. If the file owner
 published the selection before the resumed marker, finish `retry_same_resume`
 there before preparing new copies. The importer never infers a selection.
 
-The `work-catalog-rehearsal-v3` receipt covers all these records. A v1 or
-v2 rehearsal requires a fresh prepared copy. This does not clear a prior host
+For each formal handoff in `handoffs/<id>`, the [catalog check](../../src/processforge_core/maintenance/work_handoffs.py)
+reconciles `handoff.yaml`, `input-manifest.yaml`, `expected-output.yaml`
+and `return-package.yaml`. A Run completion note alone does not count
+as a handoff. The [return contract](../../src/processforge_core/work/handoff_contract.py)
+checks the package status independently of the handoff status. A handoff
+can be finalized without a return. If an interruption left a timestamp and
+artifact list on the handoff while the package is still pending, repair
+the pair with the file owner first. For a returned package, timestamps,
+artifact order and repeated paths must agree. Identical repeated returns
+cannot establish how many events occurred.
+
+The [archive](../../src/processforge_core/work/import_handoffs.py) stores
+the parsed handoff and return together in `work_handoff_records@1`.
+A source Run can be a logical reference. An explicit target must exist and
+match the target process. The import never invents Runs, evaluates agent
+availability or grants leases. The host checks active writers and incomplete
+leases separately before admission. Manifests stay in files. An artifact
+path alone proves neither a content version nor current access.
+
+Retain `receipt.handoff_proof(handoff_id)` on the host. On the restore,
+`SqlWorkRepository.imported_handoff(proof)` checks the checkpoint, full
+pair, projected fields and linked Run records in a single snapshot. It
+returns `handoff` and `return_package` without reading source YAML.
+
+The `work-catalog-rehearsal-v4` receipt covers all these records. A v1, v2 or
+v3 rehearsal requires a fresh prepared copy. This does not clear a prior host
 reservation for the project or store UUID. Reconcile the previous attempt
 with the host owner first. Preserve both sets of evidence. A conflicting
 `start()` returns `work_attempt_conflict`.
@@ -606,9 +631,11 @@ neither YAML tree. Recovery still requires a complete comparison.
 the catalog, full records, history, selection indexes and checkpoint in one
 transaction, including for an empty project. Before saving the checksum it
 checks the read-only markers and the next sequence number. The plan counts
-compact entities, memberships, continuations and explicit selections separately.
+compact entities, memberships, continuations, explicit selections and handoffs
+separately.
 A catalog with compact entities has one applied import with the expected request
-and receipt. An empty catalog or a set of v1 waits alone has no such operation.
+and receipt. A catalog with no compact entities has no such operation, even
+when it contains v1 waits or handoffs.
 The repository recomputes
 selection rows and counters from the input and compares them with the stored
 rows in batches. All checks run again on retry.

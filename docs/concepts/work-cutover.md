@@ -68,8 +68,11 @@ imports full Runs, assignments, continuations and explicit session selections.
 It preserves the ordered relationships and records source paths and digests
 for compact entities in history. A v1 continuation has no Work projection.
 A selection must match a resumed v2 continuation. The host can use a saved
-v3 proof to read the corresponding record without either YAML tree. These
+v4 proof to read the corresponding record without either YAML tree. These
 reads grant no authority to resume Work. Capsules remain files.
+The rehearsal also checks handoffs and returns. Retain the host's
+`receipt.handoff_proof(handoff_id)` to read a pair. Check live leases,
+document versions and artifact access separately.
 
 For the [target model](../architecture/README.md#records-and-documents),
 compare full Run and assignment records by ID, order, objectives, parameters,
