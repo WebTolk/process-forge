@@ -8,6 +8,9 @@ records a design boundary and links to its public contract where available.
 The [November reconciliation](../audits/architecture-decisions-20261118.md)
 records later changes and open findings against a fixed revision.
 
+Apply the [design principles](design-principles.md) when assigning a rule to
+a Core component, choosing a representation or reviewing a change.
+
 ## Product and Work
 
 - **D01 — Local, domain-neutral Core.** Garage supports local CLI and library

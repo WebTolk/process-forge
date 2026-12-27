@@ -210,6 +210,11 @@ issues, design decisions and durable evidence rather than private transcripts.
 Review applies to the final change; rerun affected checks after subsequent edits.
 A successful automation job is not itself a reviewer verdict.
 
+When designing and reviewing changes, follow the
+[ProcessForge design principles](docs/architecture/design-principles.md).
+Identify which component owns the decision and what problem each new
+abstraction solves.
+
 AI-assisted contributions have the same correctness and review requirements as
 other contributions. Authors must understand the change, verify generated output
 and resolve actionable findings. Independent reviewers cannot present their own

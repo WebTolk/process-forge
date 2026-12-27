@@ -4,6 +4,11 @@ Apply these rules when adding or reorganizing code under `processforge_core`.
 They describe source organization. The root AGENTS.md and CONTRIBUTING.md govern
 the contribution workflow.
 
+When designing or reviewing Core changes, follow the
+[design principles](../../docs/architecture/design-principles.md).
+Trace each changed engine rule to the module that owns it and check what
+happens when the operation is refused or retried.
+
 ## Placement
 
 - Put new domain and application implementation modules in the package that owns
