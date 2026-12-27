@@ -39,7 +39,8 @@ def _nonblank(value: object) -> bool:
     return type(value) is str and bool(value.strip()) and "\x00" not in value
 
 
-def _portable_path(value: object) -> bool:
+def is_portable_artifact_path(value: object) -> bool:
+    """Check a canonical relative artifact name without resolving it."""
     if type(value) is not str or _INVALID_PATH_CHAR.search(value):
         return False
     # Inspect the original components before a path parser can collapse them.
@@ -55,7 +56,9 @@ def _portable_path(value: object) -> bool:
 
 
 def _artifacts(value: object) -> bool:
-    return type(value) is list and all(_portable_path(item) for item in value)
+    return type(value) is list and all(
+        is_portable_artifact_path(item) for item in value
+    )
 
 
 def _check_references(handoff: dict[str, Any]) -> None:

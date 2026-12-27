@@ -35,7 +35,7 @@ from tests.work.test_handoff_rehearsal import handoff_permit
 from tests.work.test_work_attempt import _attempt, _host, _records
 from tests.work.test_work_repository import ObservedDriver
 
-_CHECKPOINT = "work-catalog-rehearsal-v4"
+_CHECKPOINT = "work-catalog-rehearsal-v5"
 _DRIFT = {
     "generation": "UPDATE work_handoff_records SET generation=generation+1",
     "source": "UPDATE work_handoff_records SET source_run_id='other'",

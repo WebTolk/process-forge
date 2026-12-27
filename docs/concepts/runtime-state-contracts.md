@@ -611,8 +611,47 @@ Retain `receipt.handoff_proof(handoff_id)` on the host. On the restore,
 pair, projected fields and linked Run records in a single snapshot. It
 returns `handoff` and `return_package` without reading source YAML.
 
-The `work-catalog-rehearsal-v4` receipt covers all these records. A v1, v2 or
-v3 rehearsal requires a fresh prepared copy. This does not clear a prior host
+**Artifact reference history.** During rehearsal,
+[`work_artifact_refs@1`](../../src/processforge_core/work/import_artifacts.py)
+binds each occurrence to the full Run, assignment or handoff body.
+`plan.artifacts` counts occurrences. For example, two iterations that use
+the same `work-log.md` produce two positions. Each list retains its order.
+The `slot` identifies the location in the document, including the stage or
+iteration index. A logical requirement can have just an ID. Matching copies
+of the return list in the handoff package count once.
+For a numeric file name in evidence, the importer reads the spelling at
+that exact YAML position. For example, `42` and `052` remain different
+paths even if the parser reads the same integer in both places. The full
+document retains the parsed value.
+A numeric zero can also mean no file was submitted. Only the writer's
+record of handling the file distinguishes that case from a file named
+`0`. Without it, an unverified digest cannot become a recorded version.
+
+| `version` | What the source recorded |
+| --- | --- |
+| `reference` | A link or ID without a version |
+| `declared` | A digest declared in the context specification |
+| `evidence` | SHA-256 recorded when submitting evidence with a path |
+| `handoff` | SHA-256 of the scope handoff at assignment creation |
+| `pinned` | Input size and SHA-256 from the validated Work capsule |
+| `unavailable` | Reason an optional source was unavailable at capture |
+
+Capsule inputs follow assignment references as separate occurrences.
+Digests never propagate to other uses of the same path. The registry does
+not traverse output directories or open files through these references.
+The material owner checks the content, pinned version and access rights
+when serving a document.
+
+Retain `receipt.artifact_proof(kind, owner_id)` on the host. Supported
+kinds are `run`, `assignment` and `handoff`. On the restore,
+`SqlWorkRepository.imported_artifacts(proof)` checks the owner, count
+and digest of its positions under one snapshot. A known owner without
+links returns an empty tuple. Unknown owners have no proof. A changed
+reference blocks that group's read. Import retries compare every position
+against the complete frozen input again.
+
+The `work-catalog-rehearsal-v5` receipt covers all these records. A v1–v4
+rehearsal requires a fresh prepared copy. This does not clear a prior host
 reservation for the project or store UUID. Reconcile the previous attempt
 with the host owner first. Preserve both sets of evidence. A conflicting
 `start()` returns `work_attempt_conflict`.

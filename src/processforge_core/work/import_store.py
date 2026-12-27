@@ -11,6 +11,14 @@ from types import MappingProxyType
 from typing import Any
 
 from ..database import SqlRow, SqlSession, SqlStatement, SqlValue
+from .import_artifacts import (
+    ARTIFACT_MISMATCH,
+    ArtifactGroup,
+    ArtifactRef,
+    ArtifactSeal,
+    artifact_schema,
+    read_artifacts,
+)
 from .import_bindings import SessionSelection, read_selection
 from .import_continuations import (
     ContinuationRecord,
@@ -58,8 +66,9 @@ SCHEMAS = (
     record_schema(),
     continuation_schema(),
     handoff_schema(),
+    artifact_schema(),
 )
-REHEARSAL_ID = "work-catalog-rehearsal-v4"
+REHEARSAL_ID = "work-catalog-rehearsal-v5"
 _DDL = frozenset(statement for schema in SCHEMAS for statement in schema.statements)
 _TABLES = frozenset(
     statement.split("(", 1)[0].split()[-1]
@@ -73,6 +82,7 @@ _ORDER = {
     "work_records": "project_id,kind,entity_id",
     "work_continuation_records": "project_id,continuation_id",
     "work_handoff_records": "project_id,handoff_id",
+    "work_artifact_refs": "project_id,owner_kind,owner_id,ordinal",
     "work_bindings": "binding_id",
     "work_members": "project_id,run_id,ordinal",
     "work_history": "seq",
@@ -193,6 +203,10 @@ class CatalogImport:
     continuations: tuple[ContinuationRecord, ...] = field(repr=False)
     selections: tuple[SessionSelection, ...] = field(repr=False)
     handoffs: tuple[HandoffRecord, ...] = field(repr=False)
+    artifacts: tuple[ArtifactGroup, ...] = field(repr=False)
+    artifact_seals: Mapping[tuple[str, str], ArtifactSeal] = field(
+        init=False, repr=False, compare=False
+    )
     handoff_hashes: Mapping[str, tuple[str, tuple[str, ...]]] = field(
         init=False, repr=False, compare=False
     )
@@ -255,9 +269,29 @@ class CatalogImport:
             ):
                 raise MutationError("work_import_handoff_invalid")
             handoffs[pair.handoff_id] = (pair.body_hash, pair.run_ids)
+        owners: dict[tuple[str, str], str] = {
+            (key.kind, key.entity_id): value[0]
+            for key, value in result.items()
+            if key.kind != "continuation"
+        }
+        owners.update({("handoff", key): value[0] for key, value in handoffs.items()})
+        seals = {}
+        for group in self.artifacts:
+            identity = (group.kind, group.owner_id)
+            if owners.pop(identity, None) != group.owner_hash:
+                raise MutationError(ARTIFACT_MISMATCH)
+            seals[identity] = group.seal()
+        if owners:
+            raise MutationError(ARTIFACT_MISMATCH)
+        object.__setattr__(self, "artifact_seals", MappingProxyType(seals))
         object.__setattr__(self, "handoff_hashes", MappingProxyType(handoffs))
         object.__setattr__(self, "record_hashes", MappingProxyType(result))
         object.__setattr__(self, "selection_hashes", MappingProxyType(selections))
+
+    @property
+    def artifact_count(self) -> int:
+        """Count occurrences, including repeats, without counting empty owners."""
+        return sum(seal.count for seal in self.artifact_seals.values())
 
     def operation_payloads(self) -> tuple[Encoded, Encoded]:
         """Bind the import request and its receipt to this exact catalog."""
@@ -270,6 +304,7 @@ class CatalogImport:
                     "continuations": len(self.continuations),
                     "selections": len(self.selections),
                     "handoffs": len(self.handoffs),
+                    "artifacts": self.artifact_count,
                 }
             ),
         )
@@ -282,12 +317,13 @@ def has_rehearsal(sql: SqlSession) -> bool:
     if (
         one(
             sql,
-            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?,?) "
+            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?,?,?) "
             "AND origin='legacy_import' LIMIT 1",
             (
                 "work-catalog-rehearsal-v1",
                 "work-catalog-rehearsal-v2",
                 "work-catalog-rehearsal-v3",
+                "work-catalog-rehearsal-v4",
                 REHEARSAL_ID,
             ),
         )
@@ -301,13 +337,14 @@ def has_rehearsal(sql: SqlSession) -> bool:
         "work_records",
         "work_continuation_records",
         "work_handoff_records",
+        "work_artifact_refs",
     )
     existing = {
         row["name"]
         for row in rows(
             sql,
             "SELECT lower(name) AS name FROM sqlite_master "
-            "WHERE type='table' AND name COLLATE NOCASE IN (?,?,?,?)",
+            "WHERE type='table' AND name COLLATE NOCASE IN (?,?,?,?,?)",
             tables,
         )
     }
@@ -395,7 +432,7 @@ def _receipt(
     return dict(
         project_id=binding.project_id,
         migration_id=REHEARSAL_ID,
-        descriptor_version=4,
+        descriptor_version=5,
         descriptor_hash=descriptor,
         source_manifest_hash=manifest,
         source_generation=binding.generation,
@@ -547,6 +584,39 @@ class HandoffProof:
                 raise MutationError("work_import_record_mismatch")
             proof.read(sql, state)
         return pair
+
+
+@dataclass(frozen=True)
+class ArtifactProof:
+    """Bind the host's ordered artifact seal to one specific document proof."""
+
+    owner: RecordProof | HandoffProof
+    seal: ArtifactSeal
+
+    def read(self, sql: SqlSession, state: Row) -> tuple[ArtifactRef, ...]:
+        """Verify the owner and all of its positions under one read snapshot."""
+        owner = self.owner
+        if type(owner) is HandoffProof:
+            kind, identifier = "handoff", owner.handoff_id
+        elif (
+            type(owner) is RecordProof
+            and type(owner.key) is EntityKey
+            and owner.key.kind in ("run", "assignment")
+        ):
+            kind, identifier = owner.key.kind, owner.key.entity_id
+        else:
+            raise MutationError(ARTIFACT_MISMATCH)
+        if (
+            type(identifier) is not str
+            or type(self.seal) is not ArtifactSeal
+            or type(self.seal.count) is not int
+            or self.seal.count < 0
+        ):
+            raise MutationError(ARTIFACT_MISMATCH)
+        owner.read(sql, state)
+        return read_artifacts(
+            sql, owner.binding, kind, identifier, owner.body_hash, self.seal
+        )
 
 
 @dataclass(frozen=True)
@@ -742,8 +812,24 @@ class ImportCheckpoint:
                 ):
                     raise MutationError("work_import_projection_mismatch")
         self._verify_records()
+        self._verify_artifacts()
         self._verify_selection()
         return _fingerprint(self.sql)
+
+    def _verify_artifacts(self) -> None:
+        """Compare every occurrence to frozen inputs, even after a lost reply."""
+        statement = SqlStatement(
+            "SELECT * FROM work_artifact_refs "
+            "ORDER BY project_id,owner_kind,owner_id,ordinal"
+        )
+        with self.sql.stream(statement) as stored:
+            for group in sorted(
+                self.source.artifacts, key=lambda group: (group.kind, group.owner_id)
+            ):
+                for row in group.rows(self.binding):
+                    _expect_row(stored, row, mismatch=ARTIFACT_MISMATCH)
+            if next(stored, None) is not None:
+                raise MutationError(ARTIFACT_MISMATCH)
 
     def _verify_records(self) -> None:
         """Compare every full body in bounded reads, including unexpected rows."""

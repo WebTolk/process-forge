@@ -18,9 +18,11 @@ from ..database import (
 )
 from ..executions.schema import EXECUTION_SCHEMA
 from ..executions.sqlite_repository import SQLiteExecutionRepository
+from ..work.import_artifacts import ArtifactSeal
 from ..work.import_store import (
     REHEARSAL_ID,
     SCHEMAS,
+    ArtifactProof,
     CatalogImport,
     HandoffProof,
     RecordProof,
@@ -66,6 +68,7 @@ class WorkImportPlan:
     continuations: int
     selections: int
     handoffs: int
+    artifacts: int
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,7 @@ class WorkImportReceipt:
     )
 
     _handoffs: Mapping[str, tuple[str, tuple[str, ...]]] = field(repr=False, hash=False)
+    _artifacts: Mapping[tuple[str, str], ArtifactSeal] = field(repr=False, hash=False)
 
     def proof(self, key: EntityKey) -> RecordProof:
         """Pin one full record and any compact projection for later offline reads."""
@@ -118,6 +122,20 @@ class WorkImportReceipt:
             body,
             tuple(runs),
         )
+
+    def artifact_proof(self, kind: str, owner_id: str) -> ArtifactProof:
+        """Pin a group by owner, never by the current contents of a file."""
+        if type(kind) is not str or type(owner_id) is not str:
+            raise MutationError("work_import_artifact_missing")
+        seal = self._artifacts.get((kind, owner_id))
+        if seal is None:
+            raise MutationError("work_import_artifact_missing")
+        if kind == "handoff":
+            return ArtifactProof(self.handoff_proof(owner_id), seal)
+        if kind not in ("run", "assignment"):
+            raise MutationError("work_import_artifact_missing")
+        key = EntityKey("run" if kind == "run" else "assignment", owner_id)
+        return ArtifactProof(self.proof(key), seal)
 
     def selection_proof(self, session_id: str) -> SelectionProof:
         """Resolve only a published selection, never an assignment session hint."""
@@ -220,6 +238,7 @@ class ProjectWorkImport:
             len(catalog.continuations),
             len(catalog.selections),
             len(catalog.handoffs),
+            catalog.artifact_count,
         )
         if expected is not None and plan != expected:
             raise MaintenanceError("work_import_plan_mismatch")
@@ -250,6 +269,7 @@ class ProjectWorkImport:
                 catalog.record_hashes,
                 catalog.selection_hashes,
                 catalog.handoff_hashes,
+                catalog.artifact_seals,
             )
         except MaintenanceError as error:
             if error.code.startswith("workplace_import_"):
