@@ -115,7 +115,7 @@ See [supported actions](action-discovery.md).
 | `src/processforge_core/project/platform_documents.py` | Existing platform document model/byte construction. |
 | `src/processforge_core/project/registry_checks.py` | Current registry paths and package-root validation. |
 | `src/processforge_core/common/text.py` | Canonical trailing newline and diagnostic hint formatting. |
-| `src/processforge_core/common/yaml_dump.py` | Exact existing YAML scalar and recursive serialization. |
+| `src/processforge_core/common/yaml_dump.py` | Scalar formatting and recursive YAML serialization, including quoting of numeric strings. |
 | `src/processforge_core/process_catalog/audit.py` | Existing ordered builtin process catalog report and flat package index. |
 | `src/processforge_core/project/setup.py` | Existing workplace setup proposal mapping and Markdown. |
 | `src/processforge_core/project/registry_write.py` | Existing schema-checked registry upsert and atomic staging. |
@@ -1065,8 +1065,12 @@ owns current registry path checks and package-root checks through the existing
 WorkspacePathReferenceReader, ContextContractInputs and ProjectPackageCatalogReader.
 Actual workplace roots are operation-local. Alias/default/status/writable rules,
 duplicates, current filesystem observations and warning/check order are unchanged.
-`common.yaml_dump` owns the exact existing format_scalar and recursive dump_yaml;
-all actual Main/Runtime/process-execution formatter consumers use that owner.
+Main, Runtime and process execution use `format_scalar` and the recursive
+`dump_yaml` in `common.yaml_dump`. When publishing a Work assignment and
+its capsule, the formatter quotes strings such as `"42"` and `"052"` so
+their type and spelling survive a YAML read. This matters for output IDs,
+literal paths and the checksums of the pinned contract. Existing documents
+keep their original bytes and remain subject to the same integrity checks.
 The zero-argument yaml_formatter provider and one-argument formatting callbacks
 retain their earlier shapes. No serializer replacement or Runtime start is added.
 `common.text` owns the original ensure_trailing_newline and check_with_hint

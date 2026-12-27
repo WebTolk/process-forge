@@ -116,7 +116,7 @@ Work-импорты на текущем dev-этапе не сохраняютс
 | `src/processforge_core/project/platform_documents.py` | Прежнее построение модели и байтов документов платформы. |
 | `src/processforge_core/project/registry_checks.py` | Текущая проверка путей реестров и корней пакетов. |
 | `src/processforge_core/common/text.py` | Прежние завершающая строка и оформление подсказок. |
-| `src/processforge_core/common/yaml_dump.py` | Точная прежняя сериализация скаляров и рекурсивного YAML. |
+| `src/processforge_core/common/yaml_dump.py` | Форматирование скаляров и рекурсивная запись YAML, включая кавычки для числовых строк. |
 | `src/processforge_core/process_catalog/audit.py` | Прежний отчёт каталога процессов и плоский индекс пакетов. |
 | `src/processforge_core/project/setup.py` | Прежние модель предложения настройки workplace и Markdown. |
 | `src/processforge_core/project/registry_write.py` | Прежнее обновление реестра с проверкой схем и атомарным staging. |
@@ -1077,8 +1077,13 @@ UpdateDocumentReader — путём и мягким чтением staged record
 WorkspacePathReferenceReader, ContextContractInputs и ProjectPackageCatalogReader.
 Фактический workplace передаётся на операцию. Правила aliases/default/status/
 writable, дубликаты, наблюдения файлов и порядок предупреждений сохранены.
-`common.yaml_dump` владеет точными прежними format_scalar и рекурсивным dump_yaml;
-все фактические потребители Main/Runtime/process execution используют этого владельца.
+Main, Runtime и исполнение процессов используют `format_scalar` и рекурсивную
+функцию `dump_yaml` из `common.yaml_dump`. При публикации назначения Work и
+его капсулы форматтер заключает строки вида `"42"` и `"052"` в кавычки,
+чтобы при чтении YAML сохранялись их тип и написание. Это важно для ID
+выходов, буквальных путей и контрольных сумм закреплённого контракта.
+Ранее записанные документы сохраняют исходные байты. Для них действуют
+прежние проверки целостности.
 Фабрика yaml_formatter без аргументов и callback форматирования с одним аргументом
 сохраняют прежнюю форму. Сериализатор не подменяется, Runtime не запускается.
 `common.text` владеет прежними ensure_trailing_newline и check_with_hint.
