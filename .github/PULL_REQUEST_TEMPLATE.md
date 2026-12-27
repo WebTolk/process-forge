@@ -4,6 +4,9 @@ Describe the concrete problem and resulting behavior. Link the issue or maintain
 request when available. State the selected task source (`local_pf` or `github`)
 and link the issue when present. An intermediate PR must not close a larger task.
 
+If you change a domain rule, name the component that owns it and explain
+why any new abstraction is needed (see `docs/architecture/design-principles.md`).
+
 ## Validation
 
 List meaningful commands, tested revision/platforms, results and remaining limits.
