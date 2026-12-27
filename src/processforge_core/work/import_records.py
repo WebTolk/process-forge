@@ -1,11 +1,12 @@
-"""Full Run and assignment values for the offline Work import transaction."""
+"""Lossless import documents and full Run and assignment records."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Self
 
 from ..database import SchemaDefinition, SqlSession
 from .mutation_model import EntityKey, MutationError, StoreBinding
@@ -67,6 +68,8 @@ def _check_value(value: object, depth: int, seen: set[int]) -> None:
 def _encode(data: dict[str, Any]) -> str:
     # Check before encoding. The standard encoder accepts tuples, scalar keys
     # and subclasses that would come back with different types or collide.
+    if type(data) is not dict:
+        raise MutationError("work_import_record_invalid")
     _check_value(data, 0, set())
     try:
         return json.dumps(
@@ -80,48 +83,92 @@ def _encode(data: dict[str, Any]) -> str:
         raise MutationError("work_import_record_invalid") from None
 
 
+def _body_bytes(body: str) -> bytes:
+    if type(body) is not str or len(body) > _MAX_BODY_BYTES:
+        raise MutationError("work_import_record_invalid")
+    try:
+        raw = body.encode("utf-8")
+    except UnicodeEncodeError:
+        raise MutationError("work_import_record_invalid") from None
+    if len(raw) > _MAX_BODY_BYTES:
+        raise MutationError("work_import_record_invalid")
+    return raw
+
+
+def encode_document(data: dict[str, Any]) -> str:
+    """Freeze a parsed, alias-free JSON object within the import byte limit."""
+    body = _encode(data)
+    _body_bytes(body)
+    return body
+
+
+def _unpack(body: str) -> dict[str, Any]:
+    try:
+        data = json.loads(body)
+    except (ValueError, OverflowError, RecursionError):
+        raise MutationError("work_import_record_invalid") from None
+    if type(data) is not dict:
+        raise MutationError("work_import_record_invalid")
+    return data
+
+
+def decode_document(body: str) -> dict[str, Any]:
+    """Reject duplicate keys, rounded numbers and alternate spellings on input."""
+    _body_bytes(body)
+    data = _unpack(body)
+    if _encode(data) != body:
+        raise MutationError("work_import_record_invalid")
+    return data
+
+
+def document_hash(body: str) -> str:
+    """Hash the exact stored UTF-8 text independently of the source YAML."""
+    return "sha256:" + hashlib.sha256(_body_bytes(body)).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
-class FullRecord:
-    """Keep only the immutable, key-checked JSON text of one complete document."""
+class _DocumentRecord(ABC):
+    """Keep canonical text and immutable identifiers, never the source tree."""
 
     key: EntityKey
     body: str = field(repr=False)
 
     def __post_init__(self) -> None:
-        """Check stored and directly constructed values under the same v1 rules."""
-        _check_key(self.key)
-        if type(self.body) is not str or len(self.body) > _MAX_BODY_BYTES:
-            raise MutationError("work_import_record_invalid")
-        try:
-            size = len(self.body.encode("utf-8"))
-        except UnicodeEncodeError:
-            raise MutationError("work_import_record_invalid") from None
-        if size > _MAX_BODY_BYTES:
-            raise MutationError("work_import_record_invalid")
-        # A duplicate key, rounded number or alternate spelling cannot reproduce
-        # the original text, even when the stored hash was recomputed.
-        if _encode(self.unpack()) != self.body:
-            raise MutationError("work_import_record_invalid")
+        """Check untrusted text on construction, including reads from SQL."""
+        self._bind(decode_document(self.body))
+
+    @abstractmethod
+    def _bind(self, data: dict[str, Any]) -> None:
+        """Validate the key and retain any record-specific scalar fields."""
 
     @classmethod
-    def prepare(cls, key: EntityKey, data: dict[str, Any]) -> FullRecord:
-        """Freeze the complete parsed document before entering the transaction."""
-        return cls(key, _encode(data))
+    def prepare(cls, key: EntityKey, data: dict[str, Any]) -> Self:
+        """Validate a parsed document without decoding and re-encoding it."""
+        body = encode_document(data)
+        record = cls.__new__(cls)
+        object.__setattr__(record, "key", key)
+        object.__setattr__(record, "body", body)
+        record._bind(data)
+        return record
 
     @property
     def body_hash(self) -> str:
         """Hash the exact stored UTF-8 text independently of the source YAML."""
-        return "sha256:" + hashlib.sha256(self.body.encode("utf-8")).hexdigest()
+        return document_hash(self.body)
 
     def unpack(self) -> dict[str, Any]:
-        """Return a fresh document with no mutable references to another read."""
-        try:
-            data = json.loads(self.body)
-        except (ValueError, OverflowError, RecursionError):
-            raise MutationError("work_import_record_invalid") from None
-        if type(data) is not dict or data.get("id") != self.key.entity_id:
+        """Parse the already validated, immutable text into a fresh object."""
+        return _unpack(self.body)
+
+
+@dataclass(frozen=True, slots=True)
+class FullRecord(_DocumentRecord):
+    """Keep the complete value of one Run or assignment."""
+
+    def _bind(self, data: dict[str, Any]) -> None:
+        _check_key(self.key)
+        if data.get("id") != self.key.entity_id:
             raise MutationError("work_import_record_invalid")
-        return data
 
 
 def insert_records(

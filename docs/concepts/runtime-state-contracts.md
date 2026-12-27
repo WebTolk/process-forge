@@ -522,7 +522,7 @@ readers. The rehearsal grants no permission to run or resume Work.
 1. The host excludes all writers, including recovery and compatibility commands,
    and verifies the project, access, source generation and backup provenance.
    Keep the original and a complete cold backup. On a separate project copy,
-   explicitly apply the Work, selection, migration and full record schemas
+   explicitly apply the Work, selection, migration and full document schemas
    (`SCHEMAS`) with `SchemaManager.apply`. Preserve the project database UUID.
    Check the execution data and other tables against the pre-schema backup.
 2. Close the prepared copy, make a complete cold copy of it and restore its
@@ -556,10 +556,9 @@ confirms publication.
 preserves each membership position and its own status. A standalone
 `first-assignment` retains its logical Run in history. Executable Work requires
 one exact membership and the original capsule. A bound session is metadata.
-Version 2 continuations retain their distinct IDs and exact links. Legacy
-continuations and session selections remain files. The import neither restores
-a session nor rechecks current resource access. The orchestration plan, its
-normalized copy and the configuration report remain files. A worker capsule
+The import does not resume a session or recheck current resource access.
+The orchestration plan, its normalized copy and the configuration report
+remain files. A worker capsule
 captured later for a legacy Run (`legacy_run_new_context`) cannot establish
 an original process pin. Such a catalog requires separate review before import.
 
@@ -577,25 +576,40 @@ with an ID and a string version. The projection uses its ID and the full
 record retains the object. This declaration establishes no execution pin.
 Active lists use the compact indexes without decoding the full records.
 
-The `work-catalog-rehearsal-v2` receipt covers all full records. A v1 result
-cannot stand in for v2. A fresh prepared copy does not clear a prior host
+The [continuation store](../../src/processforge_core/work/import_continuations.py)
+in `work_continuation_records@1` preserves both document versions using
+the same full record encoding. A v1 wait has no Work link or compact entity.
+A v2 continuation also has a compact projection with its own ID, status and
+exact Work link. The [session receipt](../../src/processforge_core/work/import_bindings.py)
+in `work_bindings` must select a resumed v2 continuation with the same Work
+link. Its session can differ from the assignment session. If the file owner
+published the selection before the resumed marker, finish `retry_same_resume`
+there before preparing new copies. The importer never infers a selection.
+
+The `work-catalog-rehearsal-v3` receipt covers all these records. A v1 or
+v2 rehearsal requires a fresh prepared copy. This does not clear a prior host
 reservation for the project or store UUID. Reconcile the previous attempt
 with the host owner first. Preserve both sets of evidence. A conflicting
 `start()` returns `work_attempt_conflict`.
 
-After verification the host
-can retain `receipt.proof(key)` for a Run or assignment. On reopening the copy,
-`SqlWorkRepository.imported_record(proof)` checks the store, generation,
-checkpoint, compact projection and full record in one read transaction.
-This point read needs no YAML. It neither validates other rows nor replaces
-the complete comparison required for recovery.
+The host can retain `receipt.proof(key)` for a Run, assignment or continuation
+and `receipt.selection_proof(session_id)` for an explicit selection. On reopening
+the copy, `SqlWorkRepository.imported_record(proof)` checks the store, generation,
+checkpoint, full record and presence or absence of its compact projection.
+`imported_selection(proof)` also checks the receipt, selected continuation and
+Work links in the same read transaction. The host proof covers both parent
+projections and the position and contents of the single pinned membership.
+Other B3 reads can still report repeated positions. These point reads need
+neither YAML tree. Recovery still requires a complete comparison.
 
 [The repository](../../src/processforge_core/work/import_store.py) writes
 the catalog, full records, history, selection indexes and checkpoint in one
 transaction, including for an empty project. Before saving the checksum it
-checks the read-only markers and the next sequence number. A nonempty
-catalog must have exactly one applied import with the expected request and
-receipt. An empty catalog must have no operations. The repository recomputes
+checks the read-only markers and the next sequence number. The plan counts
+compact entities, memberships, continuations and explicit selections separately.
+A catalog with compact entities has one applied import with the expected request
+and receipt. An empty catalog or a set of v1 waits alone has no such operation.
+The repository recomputes
 selection rows and counters from the input and compares them with the stored
 rows in batches. All checks run again on retry.
 Ordinary Work writes stay blocked after reopening.
