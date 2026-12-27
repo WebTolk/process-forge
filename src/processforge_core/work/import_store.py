@@ -17,6 +17,7 @@ from .import_continuations import (
     continuation_schema,
     read_continuation,
 )
+from .import_handoffs import HandoffRecord, handoff_schema, linked_runs, read_handoff
 from .import_records import FullRecord, read_record, record_schema
 from .mutation_codec import digest, encode, raw_text
 from .mutation_model import (
@@ -56,8 +57,9 @@ SCHEMAS = (
     work_migration_schema(),
     record_schema(),
     continuation_schema(),
+    handoff_schema(),
 )
-REHEARSAL_ID = "work-catalog-rehearsal-v3"
+REHEARSAL_ID = "work-catalog-rehearsal-v4"
 _DDL = frozenset(statement for schema in SCHEMAS for statement in schema.statements)
 _TABLES = frozenset(
     statement.split("(", 1)[0].split()[-1]
@@ -70,6 +72,7 @@ _ORDER = {
     "work_entities": "project_id,kind,entity_id",
     "work_records": "project_id,kind,entity_id",
     "work_continuation_records": "project_id,continuation_id",
+    "work_handoff_records": "project_id,handoff_id",
     "work_bindings": "binding_id",
     "work_members": "project_id,run_id,ordinal",
     "work_history": "seq",
@@ -83,7 +86,7 @@ _ORDER = {
 
 
 def _work_types(values: Iterable[SqlValue]) -> bool:
-    """Work v3 has no REAL columns. Python otherwise treats 1.0 as 1."""
+    """Work import has no REAL columns. Python otherwise treats 1.0 as 1."""
     return all(type(value) is not float for value in values)
 
 
@@ -189,6 +192,10 @@ class CatalogImport:
     records: tuple[FullRecord, ...] = field(repr=False)
     continuations: tuple[ContinuationRecord, ...] = field(repr=False)
     selections: tuple[SessionSelection, ...] = field(repr=False)
+    handoffs: tuple[HandoffRecord, ...] = field(repr=False)
+    handoff_hashes: Mapping[str, tuple[str, tuple[str, ...]]] = field(
+        init=False, repr=False, compare=False
+    )
     record_hashes: Mapping[EntityKey, tuple[str, str | None]] = field(
         init=False, repr=False, compare=False
     )
@@ -240,6 +247,15 @@ class CatalogImport:
                 sequences[ident],
                 SelectionLink(run_hash, task_hash, occurrences[work.assignment_id]),
             )
+        handoffs = {}
+        for pair in self.handoffs:
+            target = pair.target_run_id
+            if pair.handoff_id in handoffs or (
+                target is not None and EntityKey("run", target) not in result
+            ):
+                raise MutationError("work_import_handoff_invalid")
+            handoffs[pair.handoff_id] = (pair.body_hash, pair.run_ids)
+        object.__setattr__(self, "handoff_hashes", MappingProxyType(handoffs))
         object.__setattr__(self, "record_hashes", MappingProxyType(result))
         object.__setattr__(self, "selection_hashes", MappingProxyType(selections))
 
@@ -253,6 +269,7 @@ class CatalogImport:
                     "members": len(self.members),
                     "continuations": len(self.continuations),
                     "selections": len(self.selections),
+                    "handoffs": len(self.handoffs),
                 }
             ),
         )
@@ -265,38 +282,38 @@ def has_rehearsal(sql: SqlSession) -> bool:
     if (
         one(
             sql,
-            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?) "
+            "SELECT 1 FROM work_operations WHERE operation_id IN (?,?,?,?) "
             "AND origin='legacy_import' LIMIT 1",
-            ("work-catalog-rehearsal-v1", "work-catalog-rehearsal-v2", REHEARSAL_ID),
+            (
+                "work-catalog-rehearsal-v1",
+                "work-catalog-rehearsal-v2",
+                "work-catalog-rehearsal-v3",
+                REHEARSAL_ID,
+            ),
         )
         is not None
     ):
         return True
     # Ordinary B3 stores can omit the import namespaces. Any legacy receipt or
     # surviving full record keeps the compact-only writer out of this store.
-    tables = {
+    tables = (
+        "work_migrations",
+        "work_records",
+        "work_continuation_records",
+        "work_handoff_records",
+    )
+    existing = {
         row["name"]
         for row in rows(
             sql,
-            "SELECT name FROM sqlite_master WHERE type='table' "
-            "AND name IN ('work_migrations','work_records','work_continuation_records')",
-            (),
+            "SELECT lower(name) AS name FROM sqlite_master "
+            "WHERE type='table' AND name COLLATE NOCASE IN (?,?,?,?)",
+            tables,
         )
     }
-    return (
-        (
-            "work_migrations" in tables
-            and one(sql, "SELECT 1 FROM work_migrations LIMIT 1", ()) is not None
-        )
-        or (
-            "work_records" in tables
-            and one(sql, "SELECT 1 FROM work_records LIMIT 1", ()) is not None
-        )
-        or (
-            "work_continuation_records" in tables
-            and one(sql, "SELECT 1 FROM work_continuation_records LIMIT 1", ())
-            is not None
-        )
+    return any(
+        name in existing and one(sql, f"SELECT 1 FROM {name} LIMIT 1", ()) is not None  # nosec B608
+        for name in tables
     )
 
 
@@ -378,7 +395,7 @@ def _receipt(
     return dict(
         project_id=binding.project_id,
         migration_id=REHEARSAL_ID,
-        descriptor_version=3,
+        descriptor_version=4,
         descriptor_hash=descriptor,
         source_manifest_hash=manifest,
         source_generation=binding.generation,
@@ -411,6 +428,27 @@ def _state(binding: StoreBinding, descriptor: str, entities: int) -> Row:
     )
 
 
+def _check_seal(sql: SqlSession, state: Row, proof: RecordProof | HandoffProof) -> None:
+    """Compare the local checkpoint with the host's independently retained seal."""
+    _schema(sql)
+    expected = _receipt(
+        proof.binding,
+        proof.descriptor,
+        proof.manifest,
+        proof.entities,
+        proof.members,
+        proof.verification_hash,
+    )
+    if (
+        not _work_types(state.values())
+        or state != _state(proof.binding, proof.descriptor, proof.entities)
+        or not _same_rows(
+            rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()), (expected,)
+        )
+    ):
+        raise MutationError("work_import_checkpoint_mismatch")
+
+
 @dataclass(frozen=True)
 class RecordProof:
     """Host-retained expectations for one read. No authority or document bytes."""
@@ -429,23 +467,8 @@ class RecordProof:
         self, sql: SqlSession, state: Row, *, sequence: int | None = None
     ) -> dict[str, Any]:
         """Check the local seal and the requested pair, not the entire history."""
-        _schema(sql)
-        expected = _receipt(
-            self.binding,
-            self.descriptor,
-            self.manifest,
-            self.entities,
-            self.members,
-            self.verification_hash,
-        )
-        if (
-            self.key.kind not in ("run", "assignment", "continuation")
-            or not _work_types(state.values())
-            or state != _state(self.binding, self.descriptor, self.entities)
-            or not _same_rows(
-                rows(sql, "SELECT * FROM work_migrations LIMIT 2", ()), (expected,)
-            )
-        ):
+        _check_seal(sql, state, self)
+        if self.key.kind not in ("run", "assignment", "continuation"):
             raise MutationError("work_import_checkpoint_mismatch")
         current = entity(sql, self.binding.project_id, self.key)
         record: FullRecord | ContinuationRecord
@@ -476,6 +499,54 @@ class RecordProof:
         ):
             raise MutationError("work_import_projection_mismatch")
         return data
+
+
+@dataclass(frozen=True)
+class HandoffProof:
+    """Pin one pair, including the Run records that existed at import."""
+
+    binding: StoreBinding
+    handoff_id: str
+    descriptor: str
+    manifest: str
+    verification_hash: str
+    entities: int
+    members: int
+    body_hash: str
+    runs: tuple[tuple[str, RecordProof | None], ...]
+
+    def read(self, sql: SqlSession, state: Row) -> dict[str, Any]:
+        """Resolve explicit links under the same snapshot, without issuing a lease."""
+        _check_seal(sql, state, self)
+        pair = read_handoff(sql, self.binding, self.handoff_id, self.body_hash)
+        handoff = pair["handoff"]
+        target = handoff.get("target", {}).get("run_id")
+        if tuple(key for key, _ in self.runs) != linked_runs(handoff):
+            raise MutationError("work_import_record_mismatch")
+        for run_id, proof in self.runs:
+            key = EntityKey("run", run_id)
+            if proof is None:
+                if (
+                    run_id == target
+                    or entity(sql, self.binding.project_id, key) is not None
+                    or one(
+                        sql,
+                        "SELECT 1 FROM work_records WHERE project_id=? "
+                        "AND kind='run' AND entity_id=?",
+                        (self.binding.project_id, run_id),
+                    )
+                    is not None
+                ):
+                    raise MutationError("work_import_record_mismatch")
+                continue
+            if (
+                type(proof) is not RecordProof
+                or proof.binding != self.binding
+                or proof.key != key
+            ):
+                raise MutationError("work_import_record_mismatch")
+            proof.read(sql, state)
+        return pair
 
 
 @dataclass(frozen=True)
@@ -711,6 +782,18 @@ class ImportCheckpoint:
                 _expect_row(
                     stored,
                     continuation.row(self.binding),
+                    mismatch="work_import_record_mismatch",
+                )
+            if next(stored, None) is not None:
+                raise MutationError("work_import_record_mismatch")
+        handoffs = SqlStatement(
+            "SELECT * FROM work_handoff_records ORDER BY project_id,handoff_id"
+        )
+        with self.sql.stream(handoffs) as stored:
+            for pair in sorted(self.source.handoffs, key=lambda item: item.handoff_id):
+                _expect_row(
+                    stored,
+                    pair.row(self.binding),
                     mismatch="work_import_record_mismatch",
                 )
             if next(stored, None) is not None:

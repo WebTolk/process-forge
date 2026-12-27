@@ -21,6 +21,7 @@ from .import_continuations import insert_continuations
 from .import_records import insert_records
 from .import_store import (
     CatalogImport,
+    HandoffProof,
     ImportCheckpoint,
     RecordProof,
     SelectionProof,
@@ -483,6 +484,8 @@ class SqlWorkRepository:
                 self._apply(sql, initial, importing=True)
             insert_records(sql, self._binding, source.records)
             insert_continuations(sql, self._binding, source.continuations)
+            for pair in source.handoffs:
+                insert(sql, "work_handoff_records", pair.row(self._binding))
             for selection in source.selections:
                 _, _, seq, _ = source.selection_hashes[selection.session_id]
                 insert_selection(sql, self._binding, selection, seq)
@@ -500,6 +503,17 @@ class SqlWorkRepository:
     def imported_record(self, proof: RecordProof) -> dict[str, Any]:
         """Read one sealed rehearsal record using a host-retained expectation."""
         self._check_proof(proof)
+        with self._database.read() as sql:
+            return proof.read(sql, self._state(sql))
+
+    def imported_handoff(self, proof: HandoffProof) -> dict[str, Any]:
+        """Read a sealed handoff and return pair without evaluating live readiness."""
+        if (
+            type(proof) is not HandoffProof
+            or proof.binding != self._binding
+            or type(proof.handoff_id) is not str
+        ):
+            raise MutationError("mutation_store_mismatch")
         with self._database.read() as sql:
             return proof.read(sql, self._state(sql))
 

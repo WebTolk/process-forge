@@ -22,6 +22,7 @@ from ..work.import_store import (
     REHEARSAL_ID,
     SCHEMAS,
     CatalogImport,
+    HandoffProof,
     RecordProof,
     SelectionLink,
     SelectionProof,
@@ -64,6 +65,7 @@ class WorkImportPlan:
     members: int
     continuations: int
     selections: int
+    handoffs: int
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,8 @@ class WorkImportReceipt:
     _selections: Mapping[str, tuple[EntityKey, str, int, SelectionLink]] = field(
         repr=False, hash=False
     )
+
+    _handoffs: Mapping[str, tuple[str, tuple[str, ...]]] = field(repr=False, hash=False)
 
     def proof(self, key: EntityKey) -> RecordProof:
         """Pin one full record and any compact projection for later offline reads."""
@@ -92,6 +96,27 @@ class WorkImportReceipt:
             projection,
             self.plan.entities,
             self.plan.members,
+        )
+
+    def handoff_proof(self, handoff_id: str) -> HandoffProof:
+        """Pin the return and explicit Run links without manufacturing a source."""
+        if type(handoff_id) is not str or handoff_id not in self._handoffs:
+            raise MutationError("work_import_handoff_missing")
+        body, run_ids = self._handoffs[handoff_id]
+        runs = []
+        for run_id in run_ids:
+            key = EntityKey("run", run_id)
+            runs.append((run_id, self.proof(key) if key in self._hashes else None))
+        return HandoffProof(
+            self.plan.binding,
+            handoff_id,
+            self.plan.descriptor,
+            self.plan.manifest,
+            self.verification_hash,
+            self.plan.entities,
+            self.plan.members,
+            body,
+            tuple(runs),
         )
 
     def selection_proof(self, session_id: str) -> SelectionProof:
@@ -194,6 +219,7 @@ class ProjectWorkImport:
             len(catalog.members),
             len(catalog.continuations),
             len(catalog.selections),
+            len(catalog.handoffs),
         )
         if expected is not None and plan != expected:
             raise MaintenanceError("work_import_plan_mismatch")
@@ -219,7 +245,11 @@ class ProjectWorkImport:
             if verified is None:
                 return plan, None
             return plan, WorkImportReceipt(
-                plan, verified, catalog.record_hashes, catalog.selection_hashes
+                plan,
+                verified,
+                catalog.record_hashes,
+                catalog.selection_hashes,
+                catalog.handoff_hashes,
             )
         except MaintenanceError as error:
             if error.code.startswith("workplace_import_"):

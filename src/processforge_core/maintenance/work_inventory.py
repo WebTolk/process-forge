@@ -12,11 +12,19 @@ from ..work.start_witness import DIRECTORY, FILENAMES
 from .contracts import MaintenanceError
 from .execution_migration import _digest, _hash
 from .import_checks import isolated_bytes, isolated_file, optional_stat
-from .journal_scan import _check_links, _snapshot, execution_ordered
+from .journal_scan import _check_links, _snapshot, _stat_signature, execution_ordered
 
 BINDING = "data/execution-storage.json"
 STORE = "data/pf.sqlite3"
 CAPSULES = "contexts/assignment-capsules"
+HANDOFF_DOCUMENTS = frozenset(
+    {
+        "handoff.yaml",
+        "input-manifest.yaml",
+        "expected-output.yaml",
+        "return-package.yaml",
+    }
+)
 _MAX_DOCUMENTS = 10_000
 _MAX_BYTES = 64 * 1024**2
 
@@ -30,12 +38,72 @@ class WorkInventory:
     documents: dict[str, bytes] = field(repr=False, compare=False)
 
 
+def _handoff_entries(directory: Path) -> Iterator[Path]:
+    """Keep the same directory throughout enumeration and the bounded reads."""
+    before = directory.lstat()
+    if not stat.S_ISDIR(before.st_mode) or not before.st_ino:
+        raise MaintenanceError("work_import_invalid_catalog")
+    for path in execution_ordered(directory):
+        # Reject aliases before inspecting extensions. Win32 trims terminal
+        # dots and spaces, while POSIX preserves them in the directory entry.
+        if path.name.endswith((".", " ")):
+            raise MaintenanceError("work_import_invalid_catalog")
+        yield path
+    if _stat_signature(directory.lstat()) != _stat_signature(before):
+        raise MaintenanceError("migration_source_changed")
+
+
+def _handoff_sidecar(path: Path) -> Iterator[Path]:
+    name = path.name.lower()
+    if name.endswith((".lock", ".lock.guard")):
+        yield path
+    elif {"yaml", "yml"}.intersection(name.split(".")[1:]):
+        raise MaintenanceError("work_import_invalid_catalog")
+    elif stat.S_ISDIR(path.lstat().st_mode):
+        for item in _handoff_entries(path):
+            yield from _handoff_sidecar(item)
+    elif isolated_file(path) is None:
+        raise MaintenanceError("migration_source_changed")
+
+
+def _handoff_paths(root: Path) -> Iterator[Path]:
+    if optional_stat(root) is None:
+        return
+    for folder in _handoff_entries(root):
+        if not stat.S_ISDIR(folder.lstat().st_mode):
+            if folder.name.lower() == "runs":
+                raise MaintenanceError("work_import_invalid_catalog")
+            yield from _handoff_sidecar(folder)
+            continue
+        # Ownership documents and completion reports share this tree with
+        # formal handoffs. Only package markers require the four witnesses.
+        required = False
+        nested = False
+        seen: set[str] = set()
+        for path in _handoff_entries(folder):
+            if path.name in HANDOFF_DOCUMENTS:
+                seen.add(path.name)
+                yield path
+            else:
+                if path.name.lower() == "handoff.md":
+                    required = True
+                if stat.S_ISDIR(path.lstat().st_mode):
+                    nested = True
+                yield from _handoff_sidecar(path)
+        if (required or seen) and (
+            nested or not valid_identifier(folder.name) or seen != HANDOFF_DOCUMENTS
+        ):
+            raise MaintenanceError("work_import_invalid_catalog")
+
+
 def _paths(flow: Path) -> Iterator[Path]:
     yield flow / "process-forge.yaml"
     yield flow / BINDING
     local = flow / "process-forge.local.yaml"
     if isolated_file(local) is not None:
         yield local
+
+    yield from _handoff_paths(flow / "handoffs")
 
     for folder in ("assignments", CAPSULES, "continuations"):
         for path in execution_ordered(flow / folder):
@@ -90,7 +158,8 @@ def inventory(project: Path) -> WorkInventory:
         raw = isolated_bytes(path, MAX_START_BYTES)
         if raw is None:
             raise MaintenanceError("migration_source_changed")
-        if path.name.endswith(".lock") or (path.name.endswith(".lock.guard") and raw):
+        name = path.name.lower()
+        if name.endswith(".lock") or (name.endswith(".lock.guard") and raw):
             raise MaintenanceError("work_import_source_not_cold")
         total += len(raw)
         if total > _MAX_BYTES:
