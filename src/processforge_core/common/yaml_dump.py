@@ -3,7 +3,40 @@
 from __future__ import annotations
 
 import json
+import re
+from functools import cache
 from typing import Any
+
+
+@cache
+def _implicit_patterns() -> dict[str, tuple[re.Pattern[str], ...]]:
+    """Reuse PyYAML's compiled scalar rules without loading any values."""
+    try:
+        from yaml import SafeLoader
+    except ModuleNotFoundError as exc:
+        if exc.name != "yaml":
+            raise
+        return {}
+    return {
+        first: tuple(pattern for _, pattern in rules)
+        for first, rules in SafeLoader.yaml_implicit_resolvers.items()
+        if first is not None
+    }
+
+
+def _has_implicit_type(text: str, *, mapping_key: bool = False) -> bool:
+    patterns = _implicit_patterns()
+    if not patterns:
+        # The standalone reader keeps keys verbatim and coerces decimal values.
+        return not mapping_key and text.removeprefix("-").isdecimal()
+    for pattern in patterns.get(text[:1], ()):
+        if pattern.match(text):
+            return True
+    return False
+
+
+def _single_quoted(text: str) -> str:
+    return "'" + text.replace("'", "''") + "'"
 
 
 def format_scalar(value: Any) -> str:
@@ -40,8 +73,9 @@ def format_scalar(value: Any) -> str:
         or text.startswith(special_start)
         or any(char in text for char in [":", "#", "{", "}", "[", "]", "\\"])
         or text.strip() != text
+        or (isinstance(value, str) and _has_implicit_type(text))
     ):
-        return "'" + text.replace("'", "''") + "'"
+        return _single_quoted(text)
     return text
 
 
@@ -53,6 +87,8 @@ def dump_yaml(data: Any, indent: int = 0) -> str:
         if not data:
             lines.append(f"{prefix}{{}}")
         for key, value in data.items():
+            if isinstance(key, str) and _has_implicit_type(key, mapping_key=True):
+                key = _single_quoted(key)
             if isinstance(value, (dict, list)):
                 lines.append(f"{prefix}{key}:")
                 lines.append(dump_yaml(value, indent + 2))

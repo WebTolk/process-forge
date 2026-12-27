@@ -29,6 +29,7 @@ from processforge_core.maintenance.work_import import (
     ProjectWorkImport,
     WorkImportPermit,
 )
+from processforge_core.work.import_artifacts import ArtifactRef
 from processforge_core.work.import_store import SCHEMAS, ImportCheckpoint
 from processforge_core.work.mutation_codec import encode
 from processforge_core.work.mutation_model import (
@@ -76,6 +77,14 @@ def _copies(base: Path, project: Path, binding: StoreBinding) -> WorkImportPermi
         binding,
         MigrationSafety("proven", "generation", ("stopped", "archived", "restored")),
     )
+
+
+def _published_copies(base: Path, project: Path) -> WorkImportPermit:
+    source = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
+    owner = source["project_id"]
+    binding = StoreBinding(owner, source["store_id"], owner, 2)
+    SchemaManager().apply(_database(project / _STORE, binding), SCHEMAS)
+    return _copies(base, project, binding)
 
 
 def _kit(base: Path, *, empty: bool = False) -> WorkImportPermit:
@@ -665,6 +674,102 @@ def test_restore_boundaries(tmp_path: Path) -> None:
         ProjectWorkImport(lambda: permit).plan()
 
 
+def test_published_numeric_strings_survive_import(tmp_path: Path) -> None:
+    """Keep the literal read grant, source version and output ID across publication."""
+    import processforge as core
+    import yaml
+    from process_execution_smoke_support import assignment, fixture, run
+
+    from processforge_core.agents.process_events import ProcessEventRecorder
+    from processforge_core.composition import bind_process_events
+    from processforge_core.process_execution import ProcessExecutionService
+    from processforge_core.work.context import scope_allows
+
+    project = tmp_path / "source"
+    content = b"pinned input"
+    checksum = "sha256:" + hashlib.sha256(content).hexdigest()
+    output = {"id": "42", "path": "docs/out.md", "type": "document", "required": True}
+    with fixture() as (workplace, original, _):
+        (original / "0").write_bytes(content)
+        execution = bind_process_events(
+            ProcessExecutionService(original, workplace, core), ProcessEventRecorder()
+        )
+        started = execution.start(
+            objective="Publish numeric strings",
+            scope_intent={
+                "schema_version": 1,
+                "assignment": {
+                    "allowed_actions": ["read", "write_product"],
+                    "allowed_files": ["docs/out.md"],
+                    "allowed_read_files": ["0"],
+                    "required_sources": ["0"],
+                    "required_outputs": [output],
+                },
+            },
+        )
+        assert started["action"] == "created_new"
+        task_id = started["assignment_id"]
+        state = execution.state(
+            run_id=started["run_id"],
+            assignment_id=task_id,
+            context_id=started["context"]["id"],
+        )
+        assert state["context"] == started["context"]
+        assert state["context"]["validation"]["status"] == "valid"
+        assert state["execution_readiness"]["allowed_read_files"] == ["0"]
+        shutil.copytree(original, project)
+
+    task = assignment(project, started)
+    raw = core.assignment_capsule_path(project, task_id).read_bytes()
+    capsule = yaml.safe_load(raw)
+    contract = capsule["execution_contract"]
+    intent = contract["assignment_intent"]
+    digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+    assert state["context"]["checksum"] == digest
+    for record in (run(project, started), task):
+        assert record["process_execution"]["assignment_capsule_checksum"] == digest
+    assert task["allowed_read_files"] == task["required_sources"] == ["0"]
+    assert task["required_outputs"] == [output]
+    assert intent["required_sources"] == ["0"]
+    assert "0" in capsule["context"]["required_sources"]
+    for view in (capsule, contract, intent):
+        assert view["scope"]["allowed_read_files"] == ["0"]
+        assert view["outputs"]["required_outputs"] == [output]
+    assert scope_allows(contract["scope"], "0", "read")
+    assert not scope_allows(contract["scope"], "00", "read")
+    (source,) = contract["required_sources"]
+    assert source["path"] == "0"
+    assert source["checksum"] == checksum
+
+    permit = _published_copies(tmp_path, project)
+    job = ProjectWorkImport(lambda: permit)
+    plan = job.plan()
+    receipt = job.apply(plan)
+    assert receipt.plan == plan
+
+    # Matching copies still have to agree with the pinned intent.
+    changed = dict(task, required_outputs=[dict(output, id="43")])
+    for root in (project, permit.backup):
+        _write(root / ".pf/assignments" / f"{task_id}.yaml", **changed)
+    with pytest.raises(MaintenanceError, match="^work_import_contract_mismatch$"):
+        job.plan()
+
+    _disconnect_sources(permit)
+    repo = SqlWorkRepository(_database(_path(permit), permit.binding), permit.binding)
+    assert repo.imported_record(receipt.proof(EntityKey("assignment", task_id))) == task
+    assert repo.imported_artifacts(receipt.artifact_proof("assignment", task_id)) == (
+        ArtifactRef("/required_sources/0", "0"),
+        ArtifactRef("/required_outputs/0", "docs/out.md", "42"),
+        ArtifactRef(
+            "/execution_contract/required_sources/0",
+            "0",
+            version="pinned",
+            checksum=checksum,
+            size=len(content),
+        ),
+    )
+
+
 def test_publication_session_and_continuations(tmp_path: Path) -> None:
     """Import real published Work and verify precise links without resuming it."""
     import processforge as core
@@ -748,11 +853,8 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
         )
         shutil.copytree(original, project)
 
-    source = json.loads((project / ".pf/data/execution-storage.json").read_bytes())
-    owner = source["project_id"]
-    binding = StoreBinding(owner, source["store_id"], owner, 2)
-    SchemaManager().apply(_database(project / _STORE, binding), SCHEMAS)
-    permit = _copies(tmp_path, project, binding)
+    permit = _published_copies(tmp_path, project)
+    binding = permit.binding
     job = ProjectWorkImport(lambda: permit)
     plan = job.plan()
     flow = project / ".pf"
@@ -831,7 +933,9 @@ def test_publication_session_and_continuations(tmp_path: Path) -> None:
     proof = receipt.selection_proof("bound-session")
     assert repo.imported_selection(proof) == yaml.safe_load(saved)
     with db.read() as sql:
-        candidates = CanonicalSelectionQueries(sql, project_uuid=owner).current_active()
+        candidates = CanonicalSelectionQueries(
+            sql, project_uuid=binding.project_id
+        ).current_active()
         assert [(row.assignment_id, row.session_id) for row in candidates.rows] == [
             (started["assignment_id"], "bound-session")
         ]

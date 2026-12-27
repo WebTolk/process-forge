@@ -6,12 +6,12 @@ import hashlib
 import json
 import shutil
 from pathlib import Path
+from textwrap import dedent
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
-from processforge_core.common.yaml_dump import dump_yaml
 from processforge_core.database import SchemaManager
 from processforge_core.evidence.validation import EvidenceValidationService
 from processforge_core.maintenance.work_import import (
@@ -347,56 +347,67 @@ def test_capsule_observations_follow_assignment_declarations(tmp_path: Path) -> 
     assert receipt.plan.artifacts == len(expected) + 1
 
 
-def test_empty_fallback_never_erases_output_zero(tmp_path: Path) -> None:
-    permit = _kit(tmp_path)
-    outputs: list[dict[str, str | None]] = [
-        {"id": "0", "path": "out.md"},
-        {"id": "0", "name": "", "path": "out.md"},
-        {"id": "0", "name": None, "path": "out.md"},
-        {"id": "0", "name": "other", "path": "out.md"},
-        {"name": "0", "path": "out.md"},
-    ]
-    task = _extend(permit, _TASK, required_outputs=outputs)
-    raw = dump_yaml(task).encode("utf-8")
+def _write_legacy_task(permit: WorkImportPermit, fields: str) -> None:
+    """Keep historical plain YAML scalars independent of the current writer."""
+    header = "schema_version: 1\nid: task\nrun_id: closed\nstatus: open\n"
+    raw = (header + dedent(fields)).encode("utf-8")
     for root in (permit.project, permit.backup):
         (root / _TASK).write_bytes(raw)
+
+
+def test_empty_fallback_never_erases_output_zero(tmp_path: Path) -> None:
+    permit = _kit(tmp_path)
+    _write_legacy_task(
+        permit,
+        """\
+        required_outputs:
+          - {id: 0, path: out.md}
+          - {id: 0, name: "", path: out.md}
+          - {id: 0, name: null, path: out.md}
+          - {id: 0, name: other, path: out.md}
+          - {name: 0, path: out.md}
+        """,
+    )
     receipt, repo = _rehearse(permit)
     refs = repo.imported_artifacts(receipt.artifact_proof("assignment", "task"))
     assert refs == tuple(
-        ArtifactRef(f"/required_outputs/{i}", "out.md", "0")
-        for i in range(len(outputs))
+        ArtifactRef(f"/required_outputs/{i}", "out.md", "0") for i in range(5)
     )
     body = repo.imported_record(receipt.proof(EntityKey("assignment", "task")))
-    assert body["required_outputs"] == [
-        {key: 0 if value == "0" else value for key, value in item.items()}
-        for item in outputs
+    outputs = body["required_outputs"]
+    assert outputs == [
+        {"id": 0, "path": "out.md"},
+        {"id": 0, "name": "", "path": "out.md"},
+        {"id": 0, "name": None, "path": "out.md"},
+        {"id": 0, "name": "other", "path": "out.md"},
+        {"name": 0, "path": "out.md"},
     ]
+    assert all(type(item["id"]) is int for item in outputs[:4])
+    assert type(outputs[4]["name"]) is int
 
 
 def test_legacy_task_paths_outputs_and_waiver(tmp_path: Path) -> None:
     """Read task-create declarations and the earlier logical output form."""
     permit = _kit(tmp_path)
-    task = _extend(
+    _write_legacy_task(
         permit,
-        _TASK,
-        required_sources=["42"],
-        input_artifacts=["052"],
-        context_artifacts=[{"path": "42"}, "052"],
-        required_artifacts=["42"],
-        expected_artifacts=["052"],
-        required_outputs=[
-            {"id": "report", "path": "42"},
-            {"id": "42", "path": "out.md"},
-            "id=waived,path=",
-            {"name": "other", "path": " out.md "},
-            {"path": "052"},
-        ],
-        expected_report={"artifact": "42"},
-        result={"waivers": {"waived": "accepted"}},
+        """\
+        required_sources: [42]
+        input_artifacts: [052]
+        context_artifacts: [{path: 42}, 052]
+        required_artifacts: [42]
+        expected_artifacts: [052]
+        required_outputs:
+          - {id: report, path: 42}
+          - {id: 42, path: out.md}
+          - id=waived,path=
+          - {name: other, path: ' out.md '}
+          - {path: 052}
+        expected_report: {artifact: 42}
+        result:
+          waivers: {waived: accepted}
+        """,
     )
-    raw = dump_yaml(task).encode("utf-8")
-    for root in (permit.project, permit.backup):
-        (root / _TASK).write_bytes(raw)
     receipt, repo = _rehearse(permit)
     refs = repo.imported_artifacts(receipt.artifact_proof("assignment", "task"))
     assert refs == (
@@ -415,9 +426,10 @@ def test_legacy_task_paths_outputs_and_waiver(tmp_path: Path) -> None:
     )
     body = repo.imported_record(receipt.proof(EntityKey("assignment", "task")))
     assert body["required_sources"] == [42]
+    assert body["input_artifacts"] == [42]
     assert body["required_outputs"][1]["id"] == 42
     assert body["required_outputs"][2] == "id=waived,path="
-    assert body["result"] == task["result"]
+    assert body["result"] == {"waivers": {"waived": "accepted"}}
     assert body["expected_report"] == {"artifact": 42}
 
 
@@ -459,16 +471,25 @@ def test_yaml_zero_requires_an_observed_file(tmp_path: Path) -> None:
     )
     assert not blockers
     artifact.unlink()
-    task = _extend(
+    (present,) = actual
+    assert present["path"] == "0"
+    # The old YAML writer left the observed filename unquoted too.
+    evidence = [*omitted, {**present, "path": 0}]
+    _write_legacy_task(
         permit,
-        _TASK,
-        stage_history=[{"evidence": omitted + actual}],
-        stage_execution={"evidence": [{"artifact_id": "42", "path": "out.md"}]},
-        required_outputs=[{"id": "", "name": None, "path": "out.md"}],
+        f"""\
+        stage_history:
+          - evidence: {json.dumps(evidence)}
+        stage_execution:
+          evidence:
+            - artifact_id: 42
+              path: out.md
+        required_outputs:
+          - id: ""
+            name: null
+            path: out.md
+        """,
     )
-    raw = dump_yaml(task).encode("utf-8")
-    for folder in (permit.project, permit.backup):
-        (folder / _TASK).write_bytes(raw)
     receipt, repo = _rehearse(permit)
     refs = repo.imported_artifacts(receipt.artifact_proof("assignment", "task"))
     assert refs == (
@@ -486,31 +507,32 @@ def test_yaml_zero_requires_an_observed_file(tmp_path: Path) -> None:
     )
     body = repo.imported_record(receipt.proof(EntityKey("assignment", "task")))
     assert body["stage_execution"]["evidence"][0]["artifact_id"] == 42
-    assert body["required_outputs"] == task["required_outputs"]
+    assert body["required_outputs"] == [{"id": "", "name": None, "path": "out.md"}]
     history = body["stage_history"][0]["evidence"]
     assert [entry["path"] for entry in history] == [0, 0, 0]
-    assert history[1]["sha256"] == _EARLY
+    assert all(type(entry["path"]) is int for entry in history)
+    assert history[0]["sha256"] == history[1]["sha256"] == _EARLY
 
 
 def test_yaml_numeric_paths_keep_distinct_spellings(tmp_path: Path) -> None:
     """Path spelling comes from the source slot, not the parsed number."""
     permit = _kit(tmp_path)
     names = ["42", "052", "0x2a", "42.00"]
-
-    def stage(path: str) -> dict[str, Any]:
-        return {"evidence": [{"kind": "artifact", "path": path, "sha256": _EARLY}]}
-
-    task = _extend(
+    _write_legacy_task(
         permit,
-        _TASK,
-        stage_history=[stage(name) for name in names],
-        stage_execution=stage("052"),
-        result={"artifacts": names},
+        f"""\
+        stage_history:
+          - evidence: [{{kind: artifact, path: 42, sha256: '{_EARLY}'}}]
+          - evidence: [{{kind: artifact, path: 052, sha256: '{_EARLY}'}}]
+          - evidence: [{{kind: artifact, path: 0x2a, sha256: '{_EARLY}'}}]
+          - evidence: [{{kind: artifact, path: 42.00, sha256: '{_EARLY}'}}]
+        stage_execution:
+          evidence: [{{kind: artifact, path: 052, sha256: '{_EARLY}'}}]
+        result:
+          artifacts: [42, 052, 0x2a, 42.00]
+        stage_execution/evidence/0/path: 0x2a
+        """,
     )
-    task["stage_execution/evidence/0/path"] = "0x2a"
-    raw = dump_yaml(task).encode("utf-8")
-    for root in (permit.project, permit.backup):
-        (root / _TASK).write_bytes(raw)
     receipt, repo = _rehearse(permit)
     refs = repo.imported_artifacts(receipt.artifact_proof("assignment", "task"))
     assert refs == (
@@ -529,30 +551,32 @@ def test_yaml_numeric_paths_keep_distinct_spellings(tmp_path: Path) -> None:
         *(ArtifactRef(f"/result/artifacts/{i}", name) for i, name in enumerate(names)),
     )
     body = repo.imported_record(receipt.proof(EntityKey("assignment", "task")))
-    assert body["result"]["artifacts"] == [42, 42, 42, 42.0]
+    paths = body["result"]["artifacts"]
+    assert paths == [42, 42, 42, 42.0]
+    assert [type(path) for path in paths] == [int, int, int, float]
     assert body["stage_execution"]["evidence"][0]["path"] == 42
 
 
 def test_yaml_scalar_ids_survive_offline_readback(tmp_path: Path) -> None:
     """Keep the parsed body and project IDs as the evidence owner sees them."""
     permit = _kit(tmp_path)
-    current = {"kind": "input", "artifact_id": 0, "id": "fallback"}
-    past = {
-        "kind": "artifact",
-        "artifact_id": "brief",
-        "id": "42",
-        "path": _LOG,
-        "sha256": _EARLY,
-    }
-    task = _extend(
+    _write_legacy_task(
         permit,
-        _TASK,
-        stage_history=[{"evidence": [past]}],
-        stage_execution={"evidence": [current]},
+        f"""\
+        stage_history:
+          - evidence:
+              - kind: artifact
+                artifact_id: brief
+                id: 42
+                path: {_LOG}
+                sha256: '{_EARLY}'
+        stage_execution:
+          evidence:
+            - kind: input
+              artifact_id: 0
+              id: fallback
+        """,
     )
-    raw = dump_yaml(task).encode("utf-8")
-    for root in (permit.project, permit.backup):
-        (root / _TASK).write_bytes(raw)
     receipt, repo = _rehearse(permit)
     proof = receipt.artifact_proof("assignment", "task")
     assert repo.imported_artifacts(proof) == (
@@ -562,7 +586,10 @@ def test_yaml_scalar_ids_survive_offline_readback(tmp_path: Path) -> None:
     )
     body = repo.imported_record(receipt.proof(EntityKey("assignment", "task")))
     assert body["stage_history"][0]["evidence"][0]["id"] == 42
-    assert body["stage_execution"]["evidence"] == [current]
+    assert body["stage_execution"]["evidence"] == [
+        {"kind": "input", "artifact_id": 0, "id": "fallback"}
+    ]
+    assert type(body["stage_execution"]["evidence"][0]["artifact_id"]) is int
 
 
 def test_source_whitespace_keeps_both_declarations_and_one_pin(tmp_path: Path) -> None:
